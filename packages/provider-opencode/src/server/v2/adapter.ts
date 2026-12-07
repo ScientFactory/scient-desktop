@@ -5202,13 +5202,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ) {
                   // OpenCode keeps the empty session it got earlier until the entry is removed.
                   const removed = yield* restore(removeOrphanMcp(connector));
-                  if (removed) {
-                    yield* mcpStateLock.withPermits(1)(
-                      Effect.sync(() => {
-                        state.mcp = state.mcp.filter((entry) => mcpEntryKey(entry) !== key);
-                      }),
-                    );
+                  if (!removed) {
+                    // An unchanged re-add would keep that session; the entry stays for cleanup.
+                    if (mcpEntryOwners.get(key)?.token !== ownerToken) {
+                      return yield* yieldToNewerClaim;
+                    }
+                    mcpEntryOwners.delete(key);
+                    return "skipped" as const;
                   }
+                  yield* mcpStateLock.withPermits(1)(
+                    Effect.sync(() => {
+                      state.mcp = state.mcp.filter((entry) => mcpEntryKey(entry) !== key);
+                    }),
+                  );
                 }
                 if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
                 const hadOrphanBefore = orphanMcp.has(key);
@@ -5337,6 +5343,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             const candidates: Array<{
               readonly connector: (typeof wanted.connectors)[number];
               readonly tier: number;
+              readonly warm: boolean;
               readonly estimateMs: number;
               readonly rank: number;
             }> = [];
@@ -5345,15 +5352,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               // The broker answers an empty server until cooldown ends; its existing entry stays.
               if (discovery === "cooldown") continue;
               const key = mcpEntryKey(connector);
+              const fallback = fallbackMcp.has(key);
               // A fallback entry is removed before its add, which is then a fresh one.
-              const held =
-                !fallbackMcp.has(key) && state.mcp.some((entry) => mcpEntryKey(entry) === key);
-              // Warm: a started program waits at the broker for its next add.
-              const warm = discovery === "warm";
+              const held = !fallback && state.mcp.some((entry) => mcpEntryKey(entry) === key);
+              // The broker holds a started program for this credential, or has cleared the fallback
+              // this entry met: the add is quick, and is always sent.
+              const warm = discovery === "warm" || (fallback && discovery === "ok");
               // Recovering: the broker restarted it, or its last add failed or met the fallback.
               const recovering = !warm && (discovery === "retry" || slowMcp.has(connector.url));
               const known = mcpAddMillis.has(connector.url) || mcpReAddMillis.has(connector.url);
-              const tier = recovering ? 2 : known || warm ? 0 : 1;
+              const tier = warm || (known && !recovering) ? 0 : recovering ? 1 : 2;
               const measured = held
                 ? (mcpReAddMillis.get(connector.url) ?? CONNECTOR_READD_ESTIMATE_MS)
                 : (mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);
@@ -5364,34 +5372,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               candidates.push({
                 connector,
                 tier,
+                warm,
                 estimateMs,
                 // Within a tier, skipped ones first, oldest skip first; then by estimate.
                 rank: skipped !== undefined ? skipped - nextBudgetSkip - 1 : estimateMs,
               });
             }
-            // Answered connectors fill the window first, then untried ones, then recovering ones.
+            // Answered and warm connectors fill the window first, then recovering ones, then
+            // untried ones.
             const ordered = candidates.toSorted((a, b) => a.tier - b.tier || a.rank - b.rank);
+            let deadlineMs = admissionDeadlineMs;
             let sentKnown = false;
-            let sentOther = false;
-            for (const [index, { connector, tier, estimateMs }] of ordered.entries()) {
+            let deferredSlot = true;
+            for (const { connector, tier, warm, estimateMs } of ordered) {
               if (!isCurrentGeneration()) break;
               const now = yield* nowMillis;
-              if (now >= admissionDeadlineMs) {
-                for (const rest of ordered.slice(index)) markBudgetSkipped(rest.connector.url);
-                break;
-              }
-              // The first known add and the first other add in a window are sent whatever their
-              // estimate, so none is shut out for good.
-              const first = tier === 0 ? !sentKnown : !sentOther;
+              // Warm adds are quick, and the first deferred add is sent even past the window, so
+              // none is shut out for good.
+              const deferred = tier > 0 && deferredSlot;
+              const first = tier === 0 && !sentKnown;
               const fits = (at: number) =>
-                at < admissionDeadlineMs && (first || at + estimateMs <= admissionDeadlineMs);
+                warm || deferred || (at < deadlineMs && (first || at + estimateMs <= deadlineMs));
               if (!fits(now)) {
                 markBudgetSkipped(connector.url);
                 continue;
               }
               if ((yield* registerOneConnector(connector, fits)) === "skipped") continue;
               if (tier === 0) sentKnown = true;
-              else sentOther = true;
+              if (deferred) {
+                deferredSlot = false;
+                // A cold hang that went first does not take the window from the others.
+                if (slowMcp.has(connector.url)) deadlineMs += (yield* nowMillis) - now;
+              }
             }
           });
           yield* runSequentialBudget.pipe(

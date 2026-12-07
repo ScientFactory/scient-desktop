@@ -4360,9 +4360,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           // Off while a thread unloads, whose removals the clock does not drive.
           timing: true,
           beforeResponse: (path: string) => {
-            const prefix = `/api/experimental/mcp/${server}`;
-            if (!clock.timing || !path.startsWith(prefix)) return Effect.void;
-            const name = path === prefix ? "t3" : path.slice(prefix.length + 1);
+            // Any thread's server: `t3-code-<key>` for its own, `t3-code-<key>-<name>` for each connector.
+            const match = /^\/api\/experimental\/mcp\/t3-code-[0-9a-f]{16}(?:-(.+))?$/.exec(path);
+            if (!clock.timing || match === null) return Effect.void;
+            const name = match[1] ?? "t3";
             return Queue.offer(entered, name).pipe(
               Effect.andThen(Effect.sleep(durationOf(name))),
               Effect.andThen(Effect.sync(() => onAnswered(name))),
@@ -4371,10 +4372,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           runTurn: (
             runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
             thread: OrchestrationV2ProviderThread,
+            forThread: ThreadId = threadId,
           ) =>
             Effect.gen(function* () {
               const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-              const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+              const started = yield* runtime
+                .startTurn({ ...turnInput(thread), threadId: forThread })
+                .pipe(Effect.forkScoped);
               const sent: Array<string> = [];
               let promptAfterMs = 0;
               while (true) {
@@ -5171,8 +5175,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             reply("session.update", null),
           ];
           const t3Add = [add(server, "http://127.0.0.1:3773/mcp"), reply("mcp.add", null)];
-          const firstSent = ["hang", "slow"];
-          const secondSent = ["slow", "alpha", "beta"];
+          // hang goes first and met the fallback, so its time is not charged to the window.
+          const firstSent = ["hang", "slow", "alpha"];
+          // hang met the fallback again, so untried beta still fits.
+          const secondSent = ["alpha", "slow", "hang", "beta"];
           const { runtime, thread } = yield* resumed(
             [
               ...permissions,
@@ -5185,7 +5191,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               ...noOpenRequests,
               ...shellRecovery245,
               ...permissions,
-              // slow's broker program finished starting, so it goes first; hang is left over.
+              // slow's broker program finished starting, so it joins the answered ones; recovering
+              // hang is the one deferred add, ahead of untried beta.
               ...t3Add,
               ...secondSent.flatMap(addTimedConnector),
               out("session.instructions.entry.put", {
@@ -5225,6 +5232,154 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           clock.timing = false;
           yield* runtime.unloadThread!({ providerThread: reopened });
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("reconnects a slow connector in the next thread beside a hanging one, as live", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const healthy = ["alpha", "beta", "gamma", "kv"] as const;
+        const names = [...healthy, "slow", "hang"];
+        // Each thread has its own credential, whose outcomes the broker keeps apart: a fresh
+        // one reads "ok" for every connector.
+        const brokerA = new Map<string, "ok" | "warm" | "retry" | "cooldown">();
+        const brokerB = new Map<string, "ok" | "warm" | "retry" | "cooldown">();
+        const readFrom = (broker: typeof brokerA) => (connectorId: string) =>
+          Effect.sync(() => broker.get(connectorId.replace("connector-", "")) ?? "ok");
+        yield* setConnectors(
+          names.map((name) => connector(name, name)),
+          undefined,
+          readFrom(brokerA),
+        );
+        const threadB = ThreadId.make("thread:opencode2-adapter:b");
+        const SESSION_B = "ses_f148ca2deffeBBBBBBBBBBBBBB";
+        const serverB = `t3-code-${NodeCrypto.createHash("sha256").update(threadB).digest("hex").slice(0, 16)}`;
+        yield* mcpSessions.set({
+          ...(yield* mcpSessions.read(threadId))!,
+          threadId: threadB,
+          providerSessionId: "mcp:opencode2-adapter-b",
+          readConnectorDiscoveryState: readFrom(brokerB),
+        });
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadB));
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        // slow's first start outlasts the broker's bound and gets the empty fallback; its program
+        // keeps starting and is warm by the next thread. hang never finishes starting.
+        let slowStarted = false;
+        let current = brokerA;
+        const clock = yield* makeAddClock(
+          (name) =>
+            name === "t3"
+              ? 500
+              : name === "hang"
+                ? 3_500
+                : name === "slow"
+                  ? slowStarted
+                    ? 300
+                    : 3_500
+                  : 200,
+          (name) => {
+            if (name === "hang") current.set("hang", "cooldown");
+            if (name === "slow") current.set("slow", slowStarted ? "ok" : "cooldown");
+          },
+        );
+        const rulesB = [
+          t3Rules[0],
+          mcpRules[0],
+          { action: `${serverB}_*`, resource: "*", effect: "allow" },
+          mcpRules[2],
+          ...names.map((name) => allowed(`${serverB}-${name}`)),
+        ];
+        const addB = (name: string) => [
+          add(`${serverB}-${name}`, `http://127.0.0.1:3773/mcp/connectors/connector-${name}`, {
+            startup: 4_000,
+            catalog: 4_000,
+          }),
+          reply("mcp.add", null),
+        ];
+        const forB = (entries: ReadonlyArray<ProviderReplayEntry>): ProviderReplayEntry[] =>
+          JSON.parse(JSON.stringify(entries).split(SESSION).join(SESSION_B));
+        const t3Add = [add(server, "http://127.0.0.1:3773/mcp"), reply("mcp.add", null)];
+        const sentA1 = [...healthy, "slow"];
+        const sentB = [...healthy, "slow", "hang"];
+        const sentA2 = [...healthy, "slow", "hang"];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+            // Thread A, cold: hang does not fit after slow's fallback.
+            ...t3Add,
+            ...sentA1.flatMap(addTimedConnector),
+            ...turn,
+            // Thread B, a new thread with its own registration names.
+            out("session.create", {
+              id: null,
+              parentID: null,
+              title: null,
+              agent: null,
+              model: { providerID: "opencode", id: "big-pickle" },
+              location: { directory: WORK },
+              metadata: null,
+              permissions: rulesB,
+            }),
+            replyData("session.create", sessionInfo({ id: SESSION_B, permissions: rulesB })),
+            add(serverB, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            // The answered connectors, then slow, which met the fallback, before untried hang.
+            ...sentB.flatMap(addB),
+            out("session.instructions.entry.put", {
+              sessionID: SESSION_B,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            reply("session.instructions.entry.put", null),
+            ...forB(turn),
+            // Thread A again: its held slow entry is backed by the fallback, so it is replaced.
+            ...t3Add,
+            ...healthy.flatMap(addTimedConnector),
+            ...removeServers([connectorServer("slow")]),
+            ...addTimedConnector("slow"),
+            // hang, which met the fallback in thread B, is the turn's one deferred add.
+            ...addTimedConnector("hang"),
+            ...turn,
+            ...removeServers([serverB, ...sentB.map((name) => `${serverB}-${name}`)]),
+            ...removeServers([server, ...sentA2.map(connectorServer)]),
+          ],
+          {
+            version: "2.4.5",
+            shellRecovery: shellRecovery245,
+            beforeResponse: clock.beforeResponse,
+          },
+        );
+
+        const first = yield* clock.runTurn(runtime, thread);
+        assert.deepEqual(first.sent, ["t3", ...sentA1]);
+        assert.equal(brokerA.get("slow"), "cooldown");
+
+        // slow's program finished starting; only thread A's credential saw its fallback.
+        slowStarted = true;
+        brokerA.set("slow", "warm");
+        current = brokerB;
+        clock.timing = false;
+        const second = yield* runtime.ensureThread({
+          threadId: threadB,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        clock.timing = true;
+        const onB = yield* clock.runTurn(runtime, second, threadB);
+        assert.deepEqual(onB.sent, ["t3", ...sentB]);
+
+        current = brokerA;
+        const again = yield* clock.runTurn(runtime, thread);
+        // slow twice: its removal, then its add.
+        assert.deepEqual(again.sent, ["t3", ...healthy, "slow", "slow", "hang"]);
+
+        clock.timing = false;
+        yield* runtime.unloadThread!({ providerThread: second });
+        yield* runtime.unloadThread!({ providerThread: thread });
+      }).pipe(Effect.scoped),
     );
 
     it.effect("removes a connection that met the broker's fallback before adding it again", () =>
@@ -5290,37 +5445,38 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
 
     it.effect(
-      "admits every healthy connector in each new thread before a deferred hanging one",
+      "admits every healthy connector in each new thread beside a hanging one listed first",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
           const healthy = ["alpha", "beta", "gamma", "kv"] as const;
-          const names = [...healthy, "hang"];
-          let hangDiscovery: "ok" | "cooldown" | "retry" = "ok";
-          yield* setConnectors(
-            names.map((name) => connector(name, name)),
-            undefined,
-            (connectorId) =>
-              Effect.sync(() => (connectorId === "connector-hang" ? hangDiscovery : "ok")),
-          );
+          const names = ["hang", ...healthy];
+          // Each thread has a fresh credential, for which the broker has recorded nothing.
+          const freshCredential = () => {
+            const broker = new Map<string, "ok" | "cooldown">();
+            return {
+              broker,
+              read: (connectorId: string) =>
+                Effect.sync(() => broker.get(connectorId.replace("connector-", "")) ?? "ok"),
+            };
+          };
+          let credential = freshCredential();
+          const issue = () =>
+            setConnectors(
+              names.map((name) => connector(name, name)),
+              undefined,
+              credential.read,
+            );
+          yield* issue();
           yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
           // Each thread's adds are cold. hang's broker start never finishes: it answers the
-          // empty fallback at 3.5 s and cools down.
+          // empty fallback at 3.5 s.
           const clock = yield* makeAddClock(
             (name) => (name === "t3" ? 500 : name === "hang" ? 3_500 : 1_100),
             (name) => {
-              if (name === "hang") hangDiscovery = "cooldown";
+              if (name === "hang") credential.broker.set("hang", "cooldown");
             },
           );
-          // Broker state of hang at each thread's turn, and whether the turn sends it.
-          const plan = [
-            { discovery: "ok", hang: false },
-            { discovery: "ok", hang: true },
-            { discovery: "cooldown", hang: false },
-            { discovery: "retry", hang: true },
-            { discovery: "cooldown", hang: false },
-            { discovery: "retry", hang: true },
-          ] as const;
           const permissions = [
             out("session.update", {
               sessionID: SESSION,
@@ -5328,42 +5484,47 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             }),
             reply("session.update", null),
           ];
-          const threadEntries = plan.flatMap(({ hang }, index) => {
-            const sent = hang ? names : [...healthy];
-            return [
-              ...(index === 0
-                ? []
-                : [
-                    out("session.get", { sessionID: SESSION }),
-                    replyData("session.get", sessionInfo()),
-                    ...noOpenRequests,
-                    ...shellRecovery245,
-                  ]),
-              ...permissions,
-              add(server, "http://127.0.0.1:3773/mcp"),
-              reply("mcp.add", null),
-              ...sent.flatMap(addTimedConnector),
-              ...(index === 0
-                ? []
-                : [
-                    out("session.instructions.entry.put", {
-                      sessionID: SESSION,
-                      key: "t3-code",
-                      value: "<any>",
-                    }),
-                    reply("session.instructions.entry.put", null),
-                  ]),
-              ...turn,
-              ...removeServers([server, ...sent.map(connectorServer)]),
-            ];
-          });
+          // Nothing is measured on the first turn, so hang goes in its listed place; after that
+          // it follows the healthy set.
+          const order = (index: number) => (index === 0 ? names : [...healthy, "hang"]);
+          const turns = 6;
+          const threadEntries = Array.from({ length: turns }, (_, index) => [
+            ...(index === 0
+              ? []
+              : [
+                  out("session.get", { sessionID: SESSION }),
+                  replyData("session.get", sessionInfo()),
+                  ...noOpenRequests,
+                  ...shellRecovery245,
+                ]),
+            ...permissions,
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            ...order(index).flatMap(addTimedConnector),
+            ...(index === 0
+              ? []
+              : [
+                  out("session.instructions.entry.put", {
+                    sessionID: SESSION,
+                    key: "t3-code",
+                    value: "<any>",
+                  }),
+                  reply("session.instructions.entry.put", null),
+                ]),
+            ...turn,
+            ...removeServers([server, ...order(index).map(connectorServer)]),
+          ]).flat();
           const { runtime, thread } = yield* resumed(threadEntries, {
             version: "2.4.5",
             shellRecovery: shellRecovery245,
             beforeResponse: clock.beforeResponse,
           });
 
-          for (const [index, { discovery, hang }] of plan.entries()) {
+          for (let index = 0; index < turns; index += 1) {
+            if (index > 0) {
+              credential = freshCredential();
+              yield* issue();
+            }
             const current =
               index === 0
                 ? thread
@@ -5373,13 +5534,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                     modelSelection: bigPickle,
                     runtimePolicy: policy(),
                   });
-            assert.equal(hangDiscovery, discovery === "retry" ? "cooldown" : discovery);
-            hangDiscovery = discovery;
             clock.timing = true;
             const result = yield* clock.runTurn(runtime, current);
-            assert.deepEqual(result.sent, ["t3", ...(hang ? names : healthy)]);
-            // The healthy set ends inside the window; one deferred add may follow it.
-            assert.isAtMost(result.promptAfterMs, hang ? 8_500 : 5_000);
+            assert.deepEqual(result.sent, ["t3", ...order(index)]);
+            // The healthy set fills the window; hang's one deferred add is not charged to it.
+            assert.isAtMost(result.promptAfterMs, 8_500);
             clock.timing = false;
             yield* runtime.unloadThread!({ providerThread: current });
           }
