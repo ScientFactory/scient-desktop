@@ -86,8 +86,10 @@ export class CloudLeaseGuard extends Context.Service<
   { readonly movedTo: (threadId: ThreadId) => Effect.Effect<MovedThread | undefined> }
 >()("t3/scient/cloud/CloudSyncState/CloudLeaseGuard") {}
 
-const makeInMemory = Effect.fn("CloudSyncState.makeInMemory")(function* (
-  initial: CloudSyncStateDocument = emptyCloudSyncState,
+/** Holds the state and serializes updates; `persist` saves each changed state. */
+const makeStore = Effect.fn("CloudSyncState.makeStore")(function* (
+  initial: CloudSyncStateDocument,
+  persist: (next: CloudSyncStateDocument) => Effect.Effect<void> = () => Effect.void,
 ) {
   let state = initial;
   const lock = yield* Semaphore.make(1);
@@ -95,9 +97,12 @@ const makeInMemory = Effect.fn("CloudSyncState.makeInMemory")(function* (
     get: Effect.sync(() => state),
     update: Effect.fn("CloudSyncState.update")((change) =>
       lock.withPermits(1)(
-        Effect.sync(() => {
-          state = change(state);
-          return state;
+        Effect.gen(function* () {
+          const next = change(state);
+          if (next === state) return state;
+          state = next;
+          yield* persist(next);
+          return next;
         }),
       ),
     ),
@@ -124,8 +129,6 @@ const makeFile = Effect.gen(function* () {
       ),
     ),
   );
-  let state = initial;
-  const lock = yield* Semaphore.make(1);
   const persist = Effect.fn("CloudSyncState.persist")(
     function* (next: CloudSyncStateDocument) {
       const text = yield* encodeState(next);
@@ -136,20 +139,7 @@ const makeFile = Effect.gen(function* () {
     },
     Effect.catchCause((cause) => Effect.logWarning("Cloud copy state was not saved.", { cause })),
   );
-  return CloudSyncState.of({
-    get: Effect.sync(() => state),
-    update: Effect.fn("CloudSyncState.update")((change) =>
-      lock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = change(state);
-          if (next === state) return state;
-          state = next;
-          yield* persist(next);
-          return next;
-        }),
-      ),
-    ),
-  });
+  return yield* makeStore(initial, persist);
 });
 
 const guardFrom = (store: CloudSyncState["Service"], live = true) =>
@@ -174,7 +164,7 @@ export const layer = Layer.effectContext(
 export const layerInMemory = (initial?: CloudSyncStateDocument) =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const store = yield* makeInMemory(initial);
+      const store = yield* makeStore(initial ?? emptyCloudSyncState);
       return Context.make(CloudSyncState, store).pipe(
         Context.add(CloudLeaseGuard, guardFrom(store)),
       );
