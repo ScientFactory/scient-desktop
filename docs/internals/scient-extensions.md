@@ -91,7 +91,8 @@ command catalog lists them while bash is active. When Scient Agent groups tools 
 read the advertised `help://services/<key>` link for the exact commands. Runtimes
 below the discovery threshold receive all schemas directly.
 Each service's description is the first line of its MCP server's `instructions`. Scient's
-own server sends `SCIENT_MCP_INSTRUCTIONS`, which Codex also shows for its namespace.
+own server sends `scientMcpInstructions`, which names only the domains the session is granted;
+Codex also shows it for its namespace.
 
 Pi's `tool_search` finds only tools that are not loaded yet. On completion gateways the
 bridge loads every schema, so its guidance says that loaded tools are called directly

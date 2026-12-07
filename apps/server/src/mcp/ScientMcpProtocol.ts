@@ -20,6 +20,46 @@ import { scientInvocationForMcp } from "./ScientMcpInvocation.ts";
 import { outsideCall, withProjectInput } from "./toolkits/sources/outside.ts";
 
 class ScientToolList extends RpcMiddleware.Service<ScientToolList>()("scient/mcp/ToolList") {}
+class ScientGreeting extends RpcMiddleware.Service<ScientGreeting>()("scient/mcp/Greeting") {}
+
+const GREETING_DOMAINS: ReadonlyArray<readonly [string, ReadonlyArray<McpCapability>]> = [
+  ["papers and sources", ["sources:read", "sources:write"]],
+  ["Compute and notebooks", ["compute"]],
+  ["documents, PDF builds and Overleaf", ["documents:build"]],
+  ["browser preview", ["preview"]],
+  ["devices", ["device"]],
+  ["WhatsApp", ["whatsapp"]],
+  ["skills", ["skills:read", "skills:write"]],
+  ["connectors and accounts", ["accounts"]],
+  ["transcription", ["transcription"]],
+  ["projects, threads and delegation", ["orchestration", "threads:read"]],
+  ["pull requests, issues and worktrees", ["pull-requests", "issues", "worktree"]],
+];
+
+/** One line clients show for this server (Codex as its namespace, Scient Agent as its catalog
+ * row), naming only the domains this session is granted. */
+export function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string {
+  const domains = GREETING_DOMAINS.filter(([, grants]) =>
+    grants.some((grant) => capabilities.has(grant)),
+  ).map(([domain]) => domain);
+  return domains.length === 0
+    ? "Scient workspace tools."
+    : `Scient workspace tools: ${domains.join(", ")}.`;
+}
+
+/** Listed tools are the server's registered descriptors, so each copy is made once per tool. */
+export function makeScientToolCopy() {
+  const standard = new WeakMap<object, unknown>();
+  const outside = new WeakMap<object, unknown>();
+  return <T extends object>(tool: T, isOutside: boolean): T => {
+    const copies = isOutside ? outside : standard;
+    const cached = copies.get(tool);
+    if (cached !== undefined) return cached as T;
+    const copy = scientAgentToolCopy(isOutside ? withProjectInput(tool) : tool);
+    copies.set(tool, copy);
+    return copy;
+  };
+}
 // The adapter owns the dated wire schema. Inspect only the fields needed for
 // filtering; do not replace its plain result with the public authoring model.
 const isToolListResult = Schema.is(
@@ -78,7 +118,8 @@ export function makeScientToolListLayer(
   gated: Partial<Record<McpCapability, ReadonlyArray<Tool.Any>>> = {},
 ) {
   const host = hostToolVisibility(hostTools, gated);
-  return Layer.effect(
+  const copyTool = makeScientToolCopy();
+  const toolList = Layer.effect(
     ScientToolList,
     Effect.gen(function* () {
       const resolver = yield* WorkspaceBindingResolver;
@@ -115,9 +156,7 @@ export function makeScientToolListLayer(
                   ? host.listed(tool.name, mcpInvocation.capabilities)
                   : ids.has(operation.id) || outside(tool.name);
               })
-              .map((tool) =>
-                scientAgentToolCopy(outside(tool.name) ? withProjectInput(tool) : tool),
-              ),
+              .map((tool) => copyTool(tool, outside(tool.name))),
           };
           // RPC middleware erases the handler success type to an opaque marker.
           // This middleware is attached only to ListTools, checked above, and returns
@@ -127,20 +166,43 @@ export function makeScientToolListLayer(
       );
     }),
   );
+  const greeting = Layer.succeed(
+    ScientGreeting,
+    ScientGreeting.of((effect) =>
+      Effect.gen(function* () {
+        const result = yield* effect;
+        const { capabilities } = yield* Effect.withFiber((fiber) =>
+          Effect.succeed(Context.getUnsafe(fiber.context, McpInvocationContext)),
+        );
+        // Attached only to initialize and server/discover, whose results are objects.
+        return {
+          ...(result as object),
+          instructions: scientMcpInstructions(capabilities),
+        } as unknown as RpcMiddleware.SuccessValue;
+      }),
+    ),
+  );
+  return Layer.mergeAll(toolList, greeting);
 }
 
-/** Preserve Effect's protocol and add only request-scoped tool discovery. */
+/** Preserve Effect's protocol and add request-scoped tool discovery and session greeting. */
 function withScientToolList(protocol: McpProtocol.ProtocolAdapter): McpProtocol.ProtocolAdapter {
   const listTools = protocol.clientRpcs.requests.get("tools/list");
-  if (!listTools) throw new Error("The selected MCP protocol has no tool discovery RPC.");
+  const greet =
+    protocol.clientRpcs.requests.get("initialize") ??
+    protocol.clientRpcs.requests.get("server/discover");
+  if (!listTools || !greet)
+    throw new Error("The selected MCP protocol has no tool discovery or greeting RPC.");
   return {
     ...protocol,
     // The public adapter erases the RPC union. Rebuilding from that map cannot
     // recover its generic handler union; restore only the adapter's erased shape.
     // The original RPC schemas and client middleware are retained and tested.
-    clientRpcs: RpcGroup.make(...protocol.clientRpcs.requests.values()).merge(
-      RpcGroup.make(listTools).middleware(ScientToolList),
-    ) as unknown as McpProtocol.ErasedClientRpcGroup,
+    clientRpcs: RpcGroup.make(...protocol.clientRpcs.requests.values())
+      .merge(RpcGroup.make(listTools).middleware(ScientToolList))
+      .merge(
+        RpcGroup.make(greet).middleware(ScientGreeting),
+      ) as unknown as McpProtocol.ErasedClientRpcGroup,
   };
 }
 
