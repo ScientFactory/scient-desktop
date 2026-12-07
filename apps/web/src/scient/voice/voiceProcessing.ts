@@ -13,6 +13,9 @@ import type {
 
 import { randomUUID } from "../../lib/utils.ts";
 import type { ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 import { describeVoiceError } from "./voiceErrorPresentation.ts";
 import {
   correctVoiceTranscript,
@@ -20,7 +23,8 @@ import {
 } from "./voiceTranscriptCorrectionClient.ts";
 import type { VoiceWavClip } from "./voiceWavEncoder.ts";
 
-const EMPTY_TRANSCRIPT_MESSAGE = "No speech detected";
+/** Shown when a recording held no words, in the interface language. */
+const emptyTranscriptMessage = () => m(msg("No speech detected"));
 
 export type VoiceJobPhase = "transcribing" | "correcting";
 
@@ -220,7 +224,7 @@ async function run(job: VoiceJob): Promise<void> {
           durationMs: performance.now() - job.startedAt,
         },
       });
-      input.fail(EMPTY_TRANSCRIPT_MESSAGE);
+      input.fail(emptyTranscriptMessage());
     }
     return;
   }
@@ -281,7 +285,7 @@ async function run(job: VoiceJob): Promise<void> {
           transcriptionDurationMs: job.transcriptionDurationMs,
         },
       });
-      input.fail(EMPTY_TRANSCRIPT_MESSAGE);
+      input.fail(emptyTranscriptMessage());
       return;
     }
     if (!input.correction) {

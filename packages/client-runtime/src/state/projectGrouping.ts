@@ -468,6 +468,16 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   };
 }
 
+/** A project's title for display: the scratch project's stored English title follows the interface language. */
+export function projectDisplayTitle(
+  project: Pick<EnvironmentProject, "title" | "isScratch" | "hasCustomTitle">,
+  resolve: M = mFallback,
+): string {
+  return project.isScratch && project.hasCustomTitle !== true
+    ? resolve(msg("No project"))
+    : project.title;
+}
+
 export function buildProjectGroups<TProject extends EnvironmentProject>(
   input: {
     readonly projects: ReadonlyArray<TProject>;
@@ -541,7 +551,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
                 representative,
                 members: entries.map(memberWithResolvedIdentity),
               })
-            : representative.title,
+            : projectDisplayTitle(representative, resolve),
       representative,
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],

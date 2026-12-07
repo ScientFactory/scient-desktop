@@ -1,4 +1,5 @@
 import { scientRecordingsSurface } from "~/scient/rightPanel/surfaces";
+import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerCitations } from "./chat/useComposerCitations";
 // SCIENT-FORK:START — consented update restarts: save barriers and restart receipts.
 import { DesktopWorkspaceReadiness } from "./desktop/DesktopWorkspaceReadiness";
@@ -1631,6 +1632,8 @@ function ChatViewContent(props: ChatViewProps) {
       : null;
   // SCIENT-FORK:END
   const activeProject = useProject(activeProjectRef);
+  // SCIENT-FORK: the scratch project's stored English title follows the interface language.
+  const activeProjectName = activeProject ? projectDisplayTitle(activeProject, messages) : null;
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
@@ -4656,7 +4659,7 @@ function ChatViewContent(props: ChatViewProps) {
         issuesSupported={serverConfig?.environment.capabilities.issues === true}
         files={{
           projectId: activeProject?.id,
-          projectName: activeProject?.title ?? null,
+          projectName: activeProjectName,
           workspaceRoot: activeWorkspaceRoot,
           availableEditors,
           pendingSurfaceIds: pendingFileSurfaceIds,
@@ -4666,7 +4669,7 @@ function ChatViewContent(props: ChatViewProps) {
           // SCIENT-FORK:START — citations, presentation requests, in-place renames and sources.
           scientPanelProps: (surface) =>
             scientFilePanelProps(surface, {
-              projectName: activeProject?.title ?? null,
+              projectName: activeProjectName,
               workspaceRoot: activeWorkspaceRoot,
               onCiteFile: (citation, anchor, destination) => {
                 if (destination === "side-chat") {
@@ -5300,7 +5303,7 @@ function ChatViewContent(props: ChatViewProps) {
                                 }
                                 activeThreadModelSelection={activeThread?.modelSelection}
                                 activeProjectId={activeProject?.id ?? null}
-                                projectName={activeProject?.title}
+                                projectName={activeProjectName ?? undefined}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}
                                 resolvedTheme={resolvedTheme}
@@ -5708,7 +5711,7 @@ function ChatViewContent(props: ChatViewProps) {
               surface={renderedRightPanelSurface}
               environmentId={activeThreadRef.environmentId}
               cwd={activeWorkspaceRoot}
-              projectName={activeProject?.title ?? null}
+              projectName={activeProjectName}
               workspaceMutationId={workspaceMutationId}
               onOpenFile={openFileSurfaceStable}
               onOpenFileSource={openFileSourceSurface}

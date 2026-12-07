@@ -8,6 +8,9 @@ import {
   type VoiceJobInput,
 } from "./voiceProcessing.ts";
 
+// Shows which text went through the interface catalog.
+vi.mock("~/i18n/messages", () => ({ m: (message: string) => `[catalog] ${message}` }));
+
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -126,6 +129,14 @@ describe("voice job analytics lifecycle", () => {
       stage: "delivering",
     });
     expect(JSON.stringify(f.events)).not.toContain("private");
+  });
+
+  it("reports silence in the interface language", async () => {
+    const f = fixture({
+      voiceBridge: { transcribe: async () => ({ engine: "local", text: "  " }) },
+    });
+    await startVoiceJob(f.input).done;
+    expect(f.fail).toHaveBeenCalledWith("[catalog] No speech detected");
   });
 
   it("cancels only its own in-flight transcription and ignores the late result", async () => {
