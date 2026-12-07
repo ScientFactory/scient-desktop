@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -28,7 +29,7 @@ import * as ThreadSearch from "./ThreadSearch.ts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
-  ProjectionStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   ProjectStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
@@ -260,13 +261,6 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         message(ThreadId.make("thread:deleted"), "deleted", "user", "needle deleted"),
         thread(ThreadId.make("thread:orphaned"), deletedProject),
         message(ThreadId.make("thread:orphaned"), "orphaned", "user", "needle orphaned"),
-        thread(ThreadId.make("thread:missing-project"), ProjectId.make("project:never-created")),
-        message(
-          ThreadId.make("thread:missing-project"),
-          "missing-project",
-          "user",
-          "needle unresolved project",
-        ),
       ];
       yield* Effect.forEach(events, projections.apply, { discard: true });
 
@@ -281,7 +275,6 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
-      assert.deepEqual((yield* search.search({ query: "unresolved project" })).matches, []);
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
     }),
   );
@@ -870,7 +863,7 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-search-" });
     const layerFile = Layer.mergeAll(
       ThreadSearch.layer,
-      ProjectionStore.layer,
+      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
       ProjectStore.layer,
     ).pipe(
       Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite"))),

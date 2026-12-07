@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -44,9 +45,11 @@ import { freezeShownHistory } from "./scient-fork/ForkHistoryFreeze.ts";
 
 vi.mock("@t3tools/shared/threadFindText", { spy: true });
 
-const layerTest = Layer.mergeAll(EventStore.layer, ProjectionStore.layer, ProjectStore.layer).pipe(
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-);
+const layerTest = Layer.mergeAll(
+  EventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ProjectStore.layer,
+).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 27, 0, minute));
@@ -537,6 +540,7 @@ const timelinePayloadSources = (query: string, params: ReadonlyArray<unknown>) =
 // SCIENT-FORK:END
 
 describe("V2 history materialization", () => {
+  // SCIENT-FORK:START — Scient forks keep a frozen copy of the history they showed.
   it.effect(
     "keeps Find and older history on the fork's frozen version after source mutation and deletion",
     () =>
@@ -764,6 +768,7 @@ describe("V2 history materialization", () => {
         );
       }).pipe(Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
 
   it.effect(
     "combines history pages through a match's message identity without skipping intervening turns",

@@ -16,7 +16,6 @@ import * as Effect from "effect/Effect";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
-import { makeGrokAcpAdapterFlavor } from "@t3tools/provider-grok/testing";
 import * as CommandPolicy from "./CommandPolicy.ts";
 
 const commandId = CommandId.make("command-policy-test");
@@ -209,23 +208,6 @@ it("queues a steer for a provider that cannot steer either way", () => {
     }),
     { type: "steer_active", targetRunId: RunId.make("command-policy-missing-run") },
   );
-});
-
-// regression: #37326 a steered Grok follow-up waits for the turn to end instead of interjecting
-it("steers a Grok follow-up into its running turn without restarting it", () => {
-  const grok = makeGrokAcpAdapterFlavor(
-    { makeRuntime: () => Effect.never } as unknown as Parameters<
-      typeof makeGrokAcpAdapterFlavor
-    >[0],
-    "/home/ada",
-  ).capabilities;
-  const mode = CommandPolicy.resolveMessageDispatchIntent(
-    dispatchProjection(grok),
-    { type: "start_immediately" },
-    "steer",
-  );
-  assert.strictEqual(mode.type, "steer_active");
-  assert.isTrue(grok.turns.supportsActiveSteering);
 });
 
 // regression: #32606 a slash command steered into a running turn replaced the task

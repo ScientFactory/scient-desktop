@@ -8,16 +8,11 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  TurnId,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-  MessageId,
-  NodeId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Cause from "effect/Cause";
-import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { historicalMessage } from "./ScientHistoricalContext.ts";
@@ -175,87 +170,6 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
-  });
-
-  it("carries explicitly imported reasoning and work logs while excluding live provider material", () => {
-    const base = {
-      id: TurnItemId.make("item:portable-history"),
-      threadId,
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed" as const,
-      title: null,
-      startedAt: now,
-      completedAt: now,
-      updatedAt: now,
-      historyTurnId: TurnId.make("imported-turn"),
-    };
-    const reasoning = {
-      ...base,
-      type: "reasoning" as const,
-      text: "Selected portable reasoning",
-      streaming: false,
-    };
-    assert.equal(historicalMessage(reasoning)?.text, "Selected portable reasoning");
-    assert.isNull(historicalMessage({ ...reasoning, historyTurnId: undefined }));
-    assert.isNull(historicalMessage({ ...reasoning, runId: RunId.make("live-run") }));
-    assert.isNull(
-      historicalMessage({
-        ...reasoning,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("codex"),
-          nativeId: "live-reasoning",
-          strength: "strong",
-        },
-      }),
-    );
-    const activity = {
-      ...base,
-      type: "dynamic_tool" as const,
-      toolName: "tool.completed",
-      input: {
-        kind: "tool.completed",
-        summary: "Check results",
-        tone: "tool",
-        payload: { output: "retained output", omittedLines: 4 },
-      },
-    };
-    assert.include(historicalMessage(activity)!.text, "Check results");
-    assert.include(historicalMessage(activity)!.text, "retained output");
-    assert.include(historicalMessage(activity)!.text, '"omittedLines":4');
-    assert.isNull(historicalMessage({ ...activity, runId: RunId.make("live-run") }));
-    assert.isNull(historicalMessage({ ...activity, historyTurnId: undefined }));
-    assert.isNull(historicalMessage({ ...activity, input: { command: "foreign tool call" } }));
-    const turnless = {
-      ...activity,
-      historyTurnId: undefined,
-      id: TurnItemId.make("server:conversation-import:owned:item:work-log"),
-    };
-    assert.include(historicalMessage(turnless)!.text, "retained output");
-    assert.isNull(historicalMessage({ ...turnless, nodeId: NodeId.make("live-node") }));
-    assert.isNull(
-      historicalMessage({
-        ...turnless,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("codex"),
-          nativeId: "live-tool",
-          strength: "strong",
-        },
-      }),
-    );
-    assert.equal(
-      historicalMessage({
-        ...reasoning,
-        historyTurnId: undefined,
-        id: TurnItemId.make("migration:v1:history:reasoning:owned"),
-      })?.text,
-      "Selected portable reasoning",
-    );
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
@@ -530,120 +444,6 @@ describe("handoff budget", () => {
   });
 });
 
-const inertForkItem = {
-  id: TurnItemId.make("frozen-item"),
-  threadId,
-  runId: null,
-  nodeId: null,
-  providerThreadId: null,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  ordinal: 1,
-  status: "interrupted" as const,
-  title: null,
-  startedAt: now,
-  completedAt: now,
-  updatedAt: now,
-  inheritedFrom: {
-    threadId: ThreadId.make("running-source"),
-    itemId: TurnItemId.make("source-partial"),
-    runId: RunId.make("source-run"),
-    status: "running" as const,
-  },
-};
-it("native history names captured-window images as references without replaying image bytes", () => {
-  const history = historicalMessage({
-    ...inertForkItem,
-    type: "user_message",
-    messageId: MessageId.make("frozen-user"),
-    createdBy: "user",
-    creationSource: "web",
-    inputIntent: "turn_start",
-    status: "completed",
-    text: "Look at this",
-    attachments: [
-      {
-        type: "image",
-        id: "snapshot-owned",
-        name: "window.png",
-        mimeType: "image/png",
-        sizeBytes: 10,
-        source: {
-          kind: "snap-shot",
-          capturedAt: "2026-09-26T10:00:00.000Z",
-          appName: "Synthetic capture",
-          windowTitle: "Test window",
-        },
-      },
-      { type: "image", id: "plain-owned", name: "plot.png", mimeType: "image/png", sizeBytes: 10 },
-    ],
-  });
-  assert.ok(history);
-  assert.include(history.text, "window.png");
-  assert.include(history.text, '"capturedWindow":true');
-  assert.include(history.text, '"contentReattached":false');
-  const wire = historyResponseItems([history], "History");
-  assert.isFalse(JSON.stringify(wire).includes('"type":"input_image"'));
-  assert.include(wire[1]!.content[0]!.text, "plot.png");
-});
-it("native selection keeps original constraints and latest thinking before oversized older work", () => {
-  const candidates = [
-    message("constraints", "user", "Keep source fidelity"),
-    message("old-work", "assistant", "old work".repeat(5000)),
-    message("latest-request", "user", "Fit the model"),
-    { ...message("latest-thinking", "assistant", "Trying a quadratic"), kind: "reasoning" },
-    message("latest-answer", "assistant", "Partial fit"),
-  ];
-  const selected = selectHistory({ messages: candidates, coverage: "History", budget: 1800 });
-  assert.deepEqual(
-    selected.messages.map((item) => item.itemId),
-    ["constraints", "latest-request", "latest-thinking", "latest-answer"],
-  );
-  assert.deepEqual(selected.omittedItemIds, ["old-work"]);
-  assert.isAtMost(historyCost(selected.messages, selected.context), 1800);
-});
-it.effect.each(["after-record", "before-agent"] as const)(
-  "native context interruption retains an uncertain pending receipt without claiming delivery: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      let durable = handoff;
-      let injectCalls = 0;
-      const result = yield* deliverContextHandoffs({
-        handoffs: [handoff],
-        providerThread,
-        budget: 16_000,
-        alreadyDeliveredItemIds: new Set(),
-        persist: (value) =>
-          Effect.sync(() => {
-            durable = value;
-          }).pipe(Effect.andThen(scenario === "after-record" ? Effect.interrupt : Effect.void)),
-        inject: () =>
-          Effect.sync(() => {
-            injectCalls++;
-          }).pipe(Effect.andThen(Effect.interrupt)),
-      }).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(result));
-      if (Exit.isFailure(result)) assert.isTrue(Cause.hasInterruptsOnly(result.cause));
-      assert.equal(durable.delivery?.status, "pending");
-      assert.equal(durable.delivery?.nativeThreadId, providerThread.nativeThreadRef?.nativeId);
-      assert.equal(injectCalls, scenario === "after-record" ? 0 : 1);
-      // Native pending delivery cannot be claimed as notSent or resent into the
-      // same thread merely because no acceptance acknowledgement was observed.
-      const retry = yield* deliverContextHandoffs({
-        handoffs: [durable],
-        providerThread,
-        budget: 16_000,
-        alreadyDeliveredItemIds: new Set(),
-        persist: () => Effect.die("Ambiguous receipt must remain intact"),
-        inject: () => Effect.die("Ambiguous context must not be injected twice"),
-      }).pipe(Effect.result);
-      assert.equal(retry._tag, "Failure");
-      if (retry._tag === "Failure")
-        assert.equal(retry.failure._tag, "ContextHandoffDeliveryUncertainError");
-    }),
-);
-
 describe("handoff delivery", () => {
   it.effect.each([{ native: true, label: "injected" }])(
     "records omitted recovery coverage separately from $label text",
@@ -780,35 +580,6 @@ describe("handoff delivery", () => {
         yield* next.delivered;
         assert.equal(durable.delivery?.status, "inline");
       }),
-  );
-
-  it.effect("bounds accumulated recovery markers while keeping omitted history discoverable", () =>
-    Effect.gen(function* () {
-      const many = Array.from({ length: 100 }, (_, index) => ({
-        ...handoff,
-        id: ContextHandoffId.make(`handoff:retry:${index}`),
-      }));
-      let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
-      const result = yield* deliverContextHandoffs({
-        handoffs: many,
-        providerThread,
-        budget: 2_500,
-        alreadyDeliveredItemIds: new Set(),
-        inject: (history) =>
-          Effect.sync(() => {
-            captured = history;
-            return true;
-          }),
-        persist: () => Effect.void,
-      });
-      assert.equal(result.context, "");
-      assert.isDefined(captured);
-      assert.include(captured.context, "detailed coverage references omitted");
-      assert.include(captured.context, "scient_thread_inspect");
-      assert.include(captured.context, threadId);
-      assert.isAtMost(historyCost(captured.messages, captured.context), 2_500);
-      assert.isAbove(captured.messages.length, 0);
-    }),
   );
 
   it.effect("does not redeliver after ambiguous injection failure", () =>

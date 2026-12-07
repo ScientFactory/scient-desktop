@@ -615,6 +615,7 @@ const layerBoot = (input: {
   );
   const layerEventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));
   const layerProjectionStoreProvided = ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
     Layer.provideMerge(layerDatabase),
   );
   const layerStoresProvided = Layer.mergeAll(
@@ -857,7 +858,6 @@ describe("orchestration v2 legacy v1 cutover", () => {
               ["message:cutover:interrupted:2", 2, "interrupted"],
             ]);
 
-            // receives bounded whole history items through the receiving handoff budget.
             const continued = yield* dispatchMessageAwaitingRun({
               threadId: longThreadId,
               messageId: "message:cutover:long:continuation",

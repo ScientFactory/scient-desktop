@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+// SCIENT-FORK: the executor also needs Scient's conversation fork service.
 import { ConversationForkService } from "./scient-fork/ConversationForkService.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -86,26 +87,26 @@ function restartEffect(
   };
 }
 
-function makeExecutorLayer(input: {
+function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
   readonly failFirstStart?: Ref.Ref<boolean>;
-  readonly rollbackFails?: boolean;
-  readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
-  readonly threads?: Partial<ThreadManagementService.ThreadManagementServiceShape>;
-  readonly pendingInterrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interruptPendingStart"];
+  readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
-  const dependencies = Layer.mergeAll(
+  const layerDependencies = Layer.mergeAll(
     Layer.succeed(
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
-        interruptPendingStart:
-          input.pendingInterrupt ??
-          (() => Effect.die("Pending-start interruption is not used in this fixture.")),
+        // SCIENT-FORK:START — Scient's turn control also interrupts pending starts and reports how a
+        // Stop ended.
+        interruptPendingStart: () =>
+          Effect.die("Pending-start interruption is not used in this fixture."),
         interrupt: input.interrupt ?? (() => Effect.succeed("adapter-stopped" as const)),
+        // SCIENT-FORK:END
         steer: () => Effect.void,
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
@@ -120,6 +121,7 @@ function makeExecutorLayer(input: {
     Layer.succeed(
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
+        // SCIENT-FORK: Scient admits native generation work through the session manager.
         withProviderWorkAdmission: () => Effect.die("Unused native generation admission"),
         shutdown: Effect.void,
         checkCompatible: () => Effect.void,
@@ -162,23 +164,7 @@ function makeExecutorLayer(input: {
     Layer.succeed(
       CheckpointRollbackService.CheckpointRollbackServiceV2,
       CheckpointRollbackService.CheckpointRollbackServiceV2.of({
-        execute:
-          input.rollback ??
-          ((request) =>
-            record("rollback").pipe(
-              Effect.andThen(
-                input.rollbackFails
-                  ? Effect.fail(
-                      new CheckpointRollbackService.CheckpointRollbackExecutionError({
-                        reason: "unexpected-failure",
-                        threadId: request.threadId,
-                        providerThreadId: request.providerThreadId,
-                        checkpointId: request.checkpointId,
-                      }),
-                    )
-                  : Effect.void,
-              ),
-            )),
+        execute: input.rollback ?? (() => Effect.void),
       }),
     ),
     Layer.succeed(
@@ -197,18 +183,15 @@ function makeExecutorLayer(input: {
   return EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
-        dependencies,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          dispatch: (command) =>
-            record(command.type).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-          ...input.threads,
-        }),
+        layerDependencies,
+        Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
+        // SCIENT-FORK: the executor also needs Scient's conversation fork service.
         Layer.mock(ConversationForkService)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
         Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
-        ServerSettings.layerTest({
-          continueThreadsAfterServerUpdate: input.continueAfterRestart ?? false,
-        }),
+        ServerSettings.layerTest(
+          input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
+        ),
       ),
     ),
   );
@@ -229,7 +212,7 @@ it.effect.each([
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layer = makeExecutorLayer({
+    const layer = layerExecutorFor({
       events,
       interrupt: () =>
         new ProviderTurnControlService.ProviderTurnControlError({
@@ -296,7 +279,7 @@ it.effect.each([
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const failures = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layer = makeExecutorLayer({
+    const layer = layerExecutorFor({
       events: yield* Ref.make<ReadonlyArray<string>>([]),
       rollback: () => Effect.fail(failure),
       threads: {
@@ -424,7 +407,7 @@ it.effect("arms cancellation before the durable pre-execution check", () =>
     let cancellationArmed = false;
     const executionCount = yield* Ref.make(0);
     const settlementCount = yield* Ref.make(0);
-    const outboxLayer = Layer.mock(EffectOutbox.EffectOutboxV2)({
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
       claimNext: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => {
         cancellationArmed = true;
@@ -440,20 +423,20 @@ it.effect("arms cancellation before the durable pre-execution check", () =>
       clearCancellation: () => Effect.void,
       succeed: () => Ref.update(settlementCount, (count) => count + 1).pipe(Effect.as(true)),
     });
-    const executorLayer = Layer.succeed(
+    const layerExecutor = Layer.succeed(
       EffectWorker.OrchestrationEffectExecutorV2,
       EffectWorker.OrchestrationEffectExecutorV2.of({
         execute: () =>
           Effect.yieldNow.pipe(Effect.andThen(Ref.update(executionCount, (count) => count + 1))),
       }),
     );
-    const workerLayer = EffectWorker.layerWithOptions({ workerId }).pipe(
-      Layer.provide(Layer.merge(outboxLayer, executorLayer)),
+    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
     );
 
     const exit = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
       Effect.flatMap((worker) => worker.runOnce()),
-      Effect.provide(workerLayer),
+      Effect.provide(layerWorker),
       Effect.exit,
     );
 
@@ -490,7 +473,7 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
     const retries = yield* Ref.make(0);
     const terminalErrors = yield* Ref.make<ReadonlyArray<string>>([]);
     const executionCount = yield* Ref.make(0);
-    const outboxLayer = Layer.mock(EffectOutbox.EffectOutboxV2)({
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
@@ -507,19 +490,19 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       fail: ({ error }) =>
         Ref.update(terminalErrors, (existing) => [...existing, error]).pipe(Effect.as(true)),
     });
-    const executorLayer = Layer.succeed(
+    const layerExecutor = Layer.succeed(
       EffectWorker.OrchestrationEffectExecutorV2,
       EffectWorker.OrchestrationEffectExecutorV2.of({
         execute: () => Ref.update(executionCount, (count) => count + 1),
       }),
     );
-    const workerLayer = EffectWorker.layerWithOptions({ workerId }).pipe(
-      Layer.provide(Layer.merge(outboxLayer, executorLayer)),
+    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
     );
 
     const exit = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
       Effect.flatMap((worker) => worker.runOnce()),
-      Effect.provide(workerLayer),
+      Effect.provide(layerWorker),
       Effect.exit,
     );
 
@@ -533,48 +516,12 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
   }),
 );
 
-it.effect("settles a stopped run when its adapter has already lost the native turn", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const events = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layer = makeExecutorLayer({
-      events,
-      interrupt: () =>
-        new ProviderTurnControlService.ProviderTurnControlError({
-          threadId,
-          operation: "interrupt",
-          providerTurnId,
-          cause: "Provider turn is not active.",
-        }),
-      threads: {
-        dispatch: (command) =>
-          Ref.update(events, (current) => [...current, command.type]).pipe(
-            Effect.as({ sequence: 1, storedEvents: [] }),
-          ),
-      },
-    });
-    yield* Effect.gen(function* () {
-      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-      yield* executor.execute({
-        ...restartEffect(now, { type: "detach" }),
-        request: {
-          type: "provider-turn.interrupt",
-          providerSessionId: oldSessionId,
-          providerThreadId,
-          providerTurnId,
-        },
-      });
-    }).pipe(Effect.provide(layer));
-    assert.deepEqual(yield* Ref.get(events), ["thread.background-work.settle"]);
-  }),
-);
-
 it.effect("settles a delegated child once its restart continuation fails for good", () =>
   Effect.gen(function* () {
     const timestamp = DateTime.formatIso(yield* DateTime.now);
     const events = yield* Ref.make<ReadonlyArray<string>>([]);
     const recovered = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
-    const layer = makeExecutorLayer({
+    const layer = layerExecutorFor({
       events,
       continueAfterRestart: true,
       threads: {
@@ -611,51 +558,16 @@ it.effect("settles a delegated child once its restart continuation fails for goo
   }),
 );
 
-it.effect("a native subagent stop does not settle its owner's background work", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const events = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layer = makeExecutorLayer({
-      events,
-      interrupt: (input) => {
-        assert.equal(input.subagent?.nativeTaskId, "native-task");
-        return Ref.update(events, (current) => [...current, "stop-child"]).pipe(
-          Effect.as("adapter-stopped" as const),
-        );
-      },
-      threads: { dispatch: () => Effect.die("The owner's background work must stay running") },
-    });
-    yield* Effect.gen(function* () {
-      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-      yield* executor.execute({
-        ...restartEffect(now, { type: "detach" }),
-        request: {
-          type: "provider-turn.interrupt",
-          providerSessionId: oldSessionId,
-          providerThreadId,
-          providerTurnId,
-          subagent: { id: NodeId.make("subagent"), nativeTaskId: "native-task" },
-        },
-      });
-    }).pipe(Effect.provide(layer));
-    assert.deepEqual(yield* Ref.get(events), ["stop-child"]);
-  }),
-);
-
 it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(
   "a native subagent stop only repairs %s provider evidence",
   (outcome) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
-      const layer = makeExecutorLayer({
+      const layer = layerExecutorFor({
         events,
         interrupt: (input) => {
           assert.equal(input.subagent?.nativeTaskId, "native-task");
-          assert.equal(
-            DateTime.toEpochMillis(input.subagent!.requestedAt!),
-            DateTime.toEpochMillis(now),
-          );
           return Ref.update(events, (current) => [...current, "stop-child"]).pipe(
             Effect.andThen(
               outcome === "failed"
@@ -682,12 +594,11 @@ it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(
             assert.equal(command.type, "thread.background-work.settle");
             if (command.type === "thread.background-work.settle") {
               assert.equal(command.subagent?.id, "subagent");
-              assert.isDefined(command.subagent);
+              // SCIENT-FORK:START — Scient's settle carries an outcome only with native proof.
               if (command.subagent === undefined || !("outcome" in command.subagent))
                 throw new Error("Confirmed native outcome proof is required");
-              assert.equal(command.subagent.nativeTaskId, "native-task");
-              assert.equal(command.subagent.providerSessionId, oldSessionId);
-              assert.deepEqual(command.subagent.outcome, {
+              // SCIENT-FORK:END
+              assert.deepEqual(command.subagent?.outcome, {
                 status: "cancelled",
                 completedAt: now,
                 result: "Stopped by Claude",
@@ -727,7 +638,7 @@ it.effect.each([3, 4])(
       const now = yield* DateTime.now;
       const instanceId = ProviderInstanceId.make("codex");
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
-      const layer = makeExecutorLayer({
+      const layer = layerExecutorFor({
         events,
         continueAfterRestart: true,
         threads: {

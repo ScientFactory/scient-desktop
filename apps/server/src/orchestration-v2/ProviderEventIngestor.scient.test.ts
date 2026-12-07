@@ -1,9 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
+  MessageId,
+  type ModelSelection,
+  NodeId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  PlanId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -11,7 +17,9 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -42,6 +50,18 @@ const layerTest = Layer.mergeAll(
     Layer.provide(
       Layer.mergeAll(instances, stores, sink, IdAllocator.layer, ThreadCommandExecutor.layer, git),
     ),
+  ),
+);
+// The same executor the ingestor locks with, so a test can watch its parent lock.
+const executor = ThreadCommandExecutor.layer;
+const layerWithExecutor = Layer.mergeAll(
+  database,
+  stores,
+  sink,
+  IdAllocator.layer,
+  executor,
+  ProviderEventIngestor.layer.pipe(
+    Layer.provide(Layer.mergeAll(instances, stores, sink, IdAllocator.layer, executor, git)),
   ),
 );
 
@@ -170,4 +190,188 @@ it.effect.each([
     assert.equal(stored?.nativeMetadata?.title, "Renamed natively");
     assert.equal(stored?.nativeMetadata?.cwd, row.expected);
   }).pipe(Effect.provide(layerTest)),
+);
+
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+} satisfies ModelSelection;
+const CODEX_DRIVER = ProviderDriverKind.make("codex");
+
+function threadCreatedEvent(
+  now: DateTime.Utc,
+): Effect.Effect<
+  OrchestrationV2DomainEvent,
+  IdAllocator.IdAllocatorV2Error,
+  IdAllocator.IdAllocatorV2
+> {
+  return Effect.gen(function* () {
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const projectId = yield* idAllocator.allocate.project({
+      fixtureName: "provider-event-ingestor",
+    });
+    const threadId = yield* idAllocator.allocate.thread({
+      fixtureName: "provider-event-ingestor",
+      projectId,
+    });
+    const providerThreadId = idAllocator.derive.providerThread({
+      driver: CODEX_DRIVER,
+      nativeThreadId: "native-thread",
+    });
+    const thread: OrchestrationV2AppThread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId,
+      title: "Provider event ingestor",
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection: modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      branchPullRequest: null,
+      activeOrderKey: null,
+      activeProviderThreadId: providerThreadId,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+      },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+
+    return {
+      id: yield* idAllocator.allocate.event({ threadId }),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: thread,
+    };
+  });
+}
+
+it.effect("discards native child creation queued behind deletion of its parent", () =>
+  Effect.gen(function* () {
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const events = yield* EventStore.EventStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const now = yield* DateTime.now;
+    const root = yield* threadCreatedEvent(now);
+    if (root.type !== "thread.created") throw new Error("Expected thread fixture");
+    const childId = ThreadId.make("native-child-racing-parent-deletion");
+    const providerSessionId = yield* ids.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId: root.threadId,
+    });
+    const input = {
+      providerSessionId,
+      providerInstanceId: modelSelection.instanceId,
+      threadId: root.threadId,
+      event: {
+        type: "app_thread.created",
+        driver: CODEX_DRIVER,
+        appThread: {
+          ...root.payload,
+          id: childId,
+          lineage: {
+            parentThreadId: root.threadId,
+            rootThreadId: root.threadId,
+            relationshipToParent: "subagent",
+          },
+        },
+      },
+    } satisfies ProviderEventIngestor.ProviderEventIngestInput;
+    yield* eventSink.write({ events: [root] });
+    const childQueued = yield* Deferred.make<void>();
+    const withLock = executor.withLock;
+    const observeLock: typeof withLock = (key, effect) =>
+      key === root.threadId
+        ? Deferred.succeed(childQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
+        : withLock(key, effect);
+    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+    yield* Effect.gen(function* () {
+      const child = yield* withLock(
+        root.threadId,
+        Effect.gen(function* () {
+          const child = yield* ingestor
+            .ingestNormalized(input)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(childQueued),
+            Fiber.join(child).pipe(
+              Effect.andThen(Effect.die("Native child creation bypassed its parent's lock.")),
+            ),
+          );
+          yield* eventSink.write({
+            events: [
+              {
+                ...root,
+                id: yield* ids.allocate.event({ threadId: root.threadId }),
+                type: "thread.deleted",
+                payload: { ...root.payload, deletedAt: now },
+              },
+            ],
+          });
+          return child;
+        }),
+      );
+      assert.deepEqual(yield* Fiber.join(child), []);
+      assert.isNull(yield* projections.findThread(childId));
+      const childOutput = yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: root.threadId,
+        event: {
+          type: "message.updated",
+          driver: CODEX_DRIVER,
+          message: {
+            id: MessageId.make("late-native-child-message"),
+            threadId: childId,
+            runId: null,
+            nodeId: null,
+            createdBy: "agent",
+            creationSource: "provider",
+            role: "assistant",
+            text: "Output in flight when the parent was deleted.",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      });
+      assert.deepEqual(childOutput, []);
+      const childPlan = yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: root.threadId,
+        event: {
+          type: "plan.updated",
+          driver: CODEX_DRIVER,
+          plan: {
+            kind: "todo_list",
+            id: PlanId.make("late-native-child-plan"),
+            threadId: childId,
+            nodeId: NodeId.make("late-native-child-plan-node"),
+            runId: null,
+            status: "active",
+            steps: [],
+          },
+        },
+      });
+      assert.deepEqual(childPlan, []);
+      assert.equal(yield* events.latestSequence({ threadId: childId }), 0);
+    }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+  }).pipe(Effect.provide(layerWithExecutor)),
 );

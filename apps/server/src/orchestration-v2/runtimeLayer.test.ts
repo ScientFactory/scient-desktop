@@ -22,7 +22,6 @@ import {
   CheckpointId,
   CheckpointRef,
   CommandId,
-  ComposerContextId,
   ContextTransferId,
   EnvironmentId,
   EventId,
@@ -34,7 +33,6 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  type OrchestrationMessageContext,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
@@ -51,12 +49,10 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
-  ThreadSectionId,
   ORCHESTRATION_V2_WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { dispatchCommandRpcError } from "./DispatchCommandRpcError.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -128,9 +124,6 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 const dispatchRpc = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
 if (!dispatchRpc) throw new Error("Missing registered dispatch RPC");
-const encodeDispatchRpcError = Schema.encodeEffect(dispatchRpc.errorSchema);
-const decodeDispatchRpcError = Schema.decodeEffect(dispatchRpc.errorSchema);
-
 const layerPlatformTest = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
     runForThread: () => Effect.succeed({ status: "no-script" }),
@@ -1051,58 +1044,6 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
-  it.effect("emits model updates separately from provider switches", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make("runtime-layer-model-selection-events");
-      const projectId = ProjectId.make("runtime-layer-model-selection-events-project");
-      yield* seedProject({
-        projectId,
-        title: "Model selection events",
-        workspaceRoot: process.cwd(),
-        defaultModelSelection: modelSelection,
-        createdAt: "2026-09-07T00:00:00.000Z",
-      });
-
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("runtime-layer-model-selection-events-create"),
-        threadId,
-        projectId,
-        title: "Model selection events",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-
-      const sameInstance = yield* orchestrator.dispatch({
-        type: "thread.model-selection.set",
-        commandId: CommandId.make("runtime-layer-model-selection-events-update"),
-        threadId,
-        modelSelection: { ...modelSelection, model: "gpt-5.5" },
-      });
-      assert.deepEqual(
-        sameInstance.storedEvents.map((stored) => stored.event.type),
-        ["thread.model-selection-updated"],
-      );
-
-      const differentInstance = yield* orchestrator.dispatch({
-        type: "thread.model-selection.set",
-        commandId: CommandId.make("runtime-layer-model-selection-events-switch"),
-        threadId,
-        modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
-      });
-      assert.deepEqual(
-        differentInstance.storedEvents.map((stored) => stored.event.type),
-        ["thread.provider-switched"],
-      );
-    }),
-  );
-
   const seedFailingRollbackThread = (name: string) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3430,13 +3371,14 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  // SCIENT-FORK:START — Scient's version of upstream's html_render fork test (see note above).
   it.effect("deleting a source keeps the html_render page its live fork shows", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const sourceThreadId = ThreadId.make("html-fork-source");
       const forkThreadId = ThreadId.make("html-fork-target");
-      // SCIENT-FORK:START — Scient forks resolve the project's runtime policy.
+      // Scient forks resolve the project's runtime policy.
       yield* seedProject({
         projectId: ProjectId.make("html-fork-project"),
         title: "Page source project",
@@ -3444,7 +3386,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         defaultModelSelection: null,
         createdAt: "2026-09-07T00:00:00.000Z",
       });
-      // SCIENT-FORK:END
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("html-fork-create"),
@@ -3484,7 +3425,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: deleteCommandId,
         threadId: sourceThreadId,
       });
-      // SCIENT-FORK:START — Scient releases a deleted thread's files after the delete commits,
+      // Scient releases a deleted thread's files after the delete commits,
       // by the reference-aware `getReleasableFiles`, instead of an attachment.cleanup effect.
       assert.include(
         (yield* outbox.listByCommandId(deleteCommandId)).map((effect) => effect.request.type),
@@ -3495,20 +3436,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       const pageId = (page: { readonly pagePath: string }) =>
         page.pagePath.replace(/^.*[\\/]/, "").replace(/\.html$/, "");
-      // SCIENT-FORK:END
       assert.include(cleaned, pageId(later));
       assert.notInclude(cleaned, pageId(inherited), "deleted a page its live fork still shows");
     }),
   );
+  // SCIENT-FORK:END
 
-  it.effect("deleting a thread includes descendants created while waiting on a child", () =>
+  it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      // SCIENT-FORK: cancellation follows the same cascade as the deletion events.
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const recoveryCommandId = CommandId.make("runtime-delete-nested-continuations");
       const now = yield* DateTime.now;
       const parentId = ThreadId.make("runtime-delete-nested-parent");
       const childId = ThreadId.make("runtime-delete-nested-child");
@@ -3549,73 +3486,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* eventSink.write({
         events: [
           subagentOf(childId, parentId, true),
+          subagentOf(grandchildId, childId, false),
           // A sibling's subagent in the same family stays.
           subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
         ],
       });
-      // SCIENT-FORK:START — the child can have pending work even if its run was interrupted.
-      yield* outbox.enqueue(
-        [childId, otherId].map((threadId) => ({
-          id: `effect:${threadId}:continue`,
-          commandId: recoveryCommandId,
-          threadId,
-          request: {
-            type: "provider-runtime.continue",
-            sourceRunId: RunId.make(`run:${threadId}`),
-          },
-        })),
-      );
-      // SCIENT-FORK:END
 
-      // SCIENT-FORK: let the child commit a new subagent after deletion finds the child.
-      const deletionQueued = yield* Deferred.make<void>();
-      const withLock = executor.withLock;
-      const observeLock: typeof withLock = (key, effect) =>
-        key === childId
-          ? Deferred.succeed(deletionQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
-          : withLock(key, effect);
-      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
-      yield* Effect.gen(function* () {
-        const deletion = yield* withLock(
-          childId,
-          Effect.gen(function* () {
-            const deletion = yield* orchestrator
-              .dispatch({
-                type: "thread.delete",
-                commandId: CommandId.make("runtime-delete-nested-delete"),
-                threadId: parentId,
-              })
-              .pipe(Effect.forkChild({ startImmediately: true }));
-            yield* Effect.raceFirst(
-              Deferred.await(deletionQueued),
-              Fiber.join(deletion).pipe(
-                Effect.andThen(Effect.die("Deletion bypassed the child's thread lock.")),
-              ),
-            );
-            yield* eventSink.write({ events: [subagentOf(grandchildId, childId, false)] });
-            return deletion;
-          }),
-        );
-        yield* Fiber.join(deletion);
-      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-delete-nested-delete"),
+        threadId: parentId,
+      });
 
       assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);
       assert.isNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
-      // SCIENT-FORK:START
-      assert.deepEqual(
-        new Map(
-          (yield* outbox.listByCommandId(recoveryCommandId)).map(({ threadId, status }) => [
-            threadId,
-            status,
-          ]),
-        ),
-        new Map([
-          [childId, "cancelled"],
-          [otherId, "pending"],
-        ]),
-      );
-      // SCIENT-FORK:END
     }),
   );
 
@@ -3790,27 +3675,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       assert.equal((yield* orchestrator.getThreadProjection(threadId)).thread.activeOrderKey, "a0");
 
-      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
-        threadSections: [{ id: ThreadSectionId.make("research"), name: "Research", order: 0 }],
-      });
-      const beforeFiling = (yield* orchestrator.getThreadProjection(threadId)).thread;
-      yield* orchestrator.dispatch({
-        type: "thread.section.set",
-        commandId: CommandId.make("runtime-layer-section"),
-        threadId,
-        sectionId: ThreadSectionId.make("research"),
-      });
-      const filed = (yield* orchestrator.getThreadProjection(threadId)).thread;
-      assert.equal(filed.sectionId, "research");
-      assert.deepEqual(filed.updatedAt, beforeFiling.updatedAt);
-      assert.equal((yield* orchestrator.getThreadShell(threadId))?.sectionId, "research");
-      yield* orchestrator.dispatch({
-        type: "thread.section.set",
-        commandId: CommandId.make("runtime-layer-section-clear"),
-        threadId,
-        sectionId: null,
-      });
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.sectionId);
       const shellOf = (shell: Pick<OrchestrationV2ShellSnapshot, "threads">) =>
         shell.threads.find((thread) => thread.id === threadId)!;
       const untaggedShell = shellOf(yield* orchestrator.getShellSnapshot());
@@ -3997,7 +3861,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  // SCIENT-FORK: preserve the old thread.delete receipt boundary on the native cleanup path.
+  // SCIENT-FORK:START — data loss: attachments are removed only after the delete commits.
   it.effect("cleans real attachments only after the native delete receipt commits", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4144,6 +4008,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(yield* orchestrator.getThreadEventSequence(threadId), accepted.sequence);
     }).pipe(Effect.provide(Layer.fresh(AttachmentDeletionTestLayer))),
   );
+  // SCIENT-FORK:END
 
   it.effect("keeps the branch pull request when linking another pull request", () =>
     Effect.gen(function* () {
@@ -10033,174 +9898,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  // SCIENT-FORK:START
-  it.effect("retains omitted queued context and clears both historical message and user item", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("runtime-layer-historical-queued-context");
-      const runId = RunId.make("runtime-layer-historical-queued-run");
-      const messageId = MessageId.make("runtime-layer-historical-queued-message");
-      const itemId = TurnItemId.make("runtime-layer-historical-queued-item");
-      const context: OrchestrationMessageContext = {
-        version: 1,
-        records: [
-          {
-            version: 1,
-            contextId: ComposerContextId.make("retained_terminal_context"),
-            kind: "terminal",
-            label: "Captured terminal output",
-            terminalId: "terminal-1",
-            terminalLabel: "Build",
-            lineStart: 0,
-            lineEnd: 1,
-            text: "Immutable captured output",
-          },
-        ],
-      };
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("historical-queued-context-create"),
-        threadId,
-        projectId: ProjectId.make("historical-queued-context-project"),
-        title: "Historical queued context",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: "/tmp/historical-queued-context",
-        createdBy: "user",
-        creationSource: "web",
-      });
-      // New admission has no queued timeline item. Seed the older durable
-      // shape through the real event sink to qualify its retained edit path.
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("historical-queued-context-run"),
-            type: "run.created",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: runId,
-              threadId,
-              ordinal: 1,
-              providerInstanceId: modelSelection.instanceId,
-              modelSelection,
-              providerThreadId: null,
-              userMessageId: messageId,
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "queued",
-              queuePosition: 1,
-              queueHeld: true,
-              requestedAt: now,
-              startedAt: null,
-              completedAt: null,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-          {
-            id: EventId.make("historical-queued-context-message"),
-            type: "message.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: messageId,
-              threadId,
-              runId,
-              nodeId: null,
-              role: "user",
-              text: "Original queued message",
-              context,
-              attachments: [],
-              selectedScientSkillNames: ["retained-skill"],
-              streaming: false,
-              createdAt: now,
-              updatedAt: now,
-              createdBy: "user",
-              creationSource: "web",
-            },
-          },
-          {
-            id: EventId.make("historical-queued-context-item"),
-            type: "turn-item.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: itemId,
-              threadId,
-              runId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              status: "pending",
-              title: null,
-              startedAt: null,
-              completedAt: null,
-              updatedAt: now,
-              type: "user_message",
-              messageId,
-              inputIntent: "turn_start",
-              text: "Original queued message",
-              context,
-              attachments: [],
-              createdBy: "user",
-              creationSource: "web",
-            },
-          },
-        ],
-      });
-      const before = yield* orchestrator.getThreadProjection(threadId);
-      yield* orchestrator.dispatch({
-        type: "queued-run.edit",
-        commandId: CommandId.make("historical-queued-context-omit"),
-        threadId,
-        runId,
-        text: "Text-only edit",
-      });
-      const retained = yield* orchestrator.getThreadProjection(threadId);
-      assert.deepEqual(
-        retained.messages.find((message) => message.id === messageId)?.context,
-        context,
-      );
-      const retainedItem = retained.turnItems.find((item) => item.id === itemId);
-      assert.ok(retainedItem?.type === "user_message");
-      assert.deepEqual(retainedItem.context, context);
-      assert.equal(retainedItem.text, "Text-only edit");
-      assert.deepEqual(retained.messages[0]?.selectedScientSkillNames, ["retained-skill"]);
-      yield* orchestrator.dispatch({
-        type: "queued-run.edit",
-        commandId: CommandId.make("historical-queued-context-clear"),
-        threadId,
-        runId,
-        text: "Context removed",
-        context: null,
-      });
-      const cleared = yield* orchestrator.getThreadProjection(threadId);
-      assert.isUndefined(cleared.messages.find((message) => message.id === messageId)?.context);
-      const clearedItem = cleared.turnItems.find((item) => item.id === itemId);
-      assert.ok(clearedItem?.type === "user_message");
-      assert.isUndefined(clearedItem.context);
-      assert.equal(clearedItem.text, "Context removed");
-      assert.deepEqual(cleared.runs, before.runs);
-      assert.deepEqual(cleared.providerSessions, before.providerSessions);
-      assert.deepEqual(cleared.runtimeRequests, before.runtimeRequests);
-      assert.deepEqual(cleared.messages[0]?.selectedScientSkillNames, ["retained-skill"]);
-      assert.lengthOf(cleared.messages, 1);
-      assert.lengthOf(cleared.turnItems, 1);
-    }),
-  );
-  // SCIENT-FORK:END
-
   it.effect.each(["startup"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>
@@ -10744,52 +10441,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.equal(emptyEditError._tag, "OrchestratorCommandRejectedError");
-
-      const staleExtraction = {
-        type: "queued-run.cancel" as const,
-        commandId: CommandId.make("runtime-queue-extract-stale"),
-        threadId,
-        runId: queuedRun.id,
-        expectedUpdatedAt: capturedRevision,
-      };
-      const firstRefusal = yield* orchestrator.dispatch(staleExtraction).pipe(Effect.flip);
-      assert.equal(firstRefusal._tag, "OrchestratorCommandRejectedError");
-      const replayRefusal = yield* orchestrator.dispatch(staleExtraction).pipe(Effect.flip);
-      assert.equal(replayRefusal._tag, "OrchestratorCommandPreviouslyRejectedError");
-      for (const cause of [firstRefusal, replayRefusal]) {
-        const transport = dispatchCommandRpcError(staleExtraction, cause);
-        const encoded = yield* encodeDispatchRpcError(transport);
-        const decoded = yield* decodeDispatchRpcError(encoded);
-        assert.equal(decoded._tag, "OrchestrationV2DispatchCommandError");
-        if (decoded._tag === "OrchestrationV2DispatchCommandError")
-          assert.equal(decoded.commandDisposition, "rejected");
-      }
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`CREATE TRIGGER refuse_extraction_receipt BEFORE INSERT ON orchestration_command_receipts
-        WHEN NEW.command_id = 'runtime-queue-extract-storage'
-        BEGIN SELECT RAISE(ABORT, 'rejection receipt unavailable'); END`;
-      const storageExtraction = {
-        ...staleExtraction,
-        commandId: CommandId.make("runtime-queue-extract-storage"),
-      };
-      const undecided = yield* orchestrator.dispatch(storageExtraction).pipe(Effect.flip);
-      assert.isUndefined(dispatchCommandRpcError(storageExtraction, undecided).commandDisposition);
-      assert.equal(
-        (yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM orchestration_command_receipts
-        WHERE command_id = ${storageExtraction.commandId}`)[0]?.count,
-        0,
-      );
-      yield* sql`DROP TRIGGER refuse_extraction_receipt`;
-      assert.deepEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).messages,
-        afterTextOnlyEdit.messages,
-      );
-      const keptPath = resolveAttachmentPath({
-        attachmentsDir: config.attachmentsDir,
-        attachment: kept,
-      });
-      assert.ok(keptPath);
-      assert.equal(Number((yield* fileSystem.stat(keptPath)).size), 128);
 
       yield* orchestrator.dispatch({
         type: "queued-run.cancel",

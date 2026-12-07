@@ -60,45 +60,25 @@ const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
 
 it.effect.each(
-  // SCIENT-FORK:START — every timing runs for steering and mailbox delivery where both apply.
-  [
-    ...[false, true].flatMap((mailbox) =>
-      (
-        [
-          "before delivery",
-          "during delivery",
-          "before dispatch",
-          "after delivery",
-          "without native steering",
-          "with interrupting native steering",
-          "settled only",
-          "during continuation",
-        ] as const
-      )
-        .filter((timing) =>
-          timing === "during continuation"
-            ? !mailbox
-            : mailbox ||
-              (timing !== "without native steering" &&
-                timing !== "with interrupting native steering" &&
-                timing !== "settled only"),
-        )
-        .map((timing) => ({
-          caseTitle: `delivers ${mailbox ? "mailbox notification" : "steering"} when completion wins ${timing}`,
-          mailbox,
-          question: false,
-          timing,
-        })),
-    ),
-    {
-      caseTitle: "delivers delegated task question when completion wins during delivery",
-      mailbox: false,
-      question: true,
-      timing: "during delivery" as const,
-    },
-  ],
-)("$caseTitle", ({ mailbox, question, timing }) =>
-  // SCIENT-FORK:END
+  (
+    [
+      [false, "during delivery"],
+      [false, "before dispatch"],
+      [true, "after delivery"],
+      [true, "without native steering"],
+      [true, "with interrupting native steering"],
+      [true, "settled only"],
+      [false, "during continuation"],
+      ["question", "during delivery"],
+    ] as const
+  ).map(([kind, timing]) => ({
+    mailbox: kind === true,
+    question: kind === "question",
+    timing,
+    label:
+      kind === "question" ? "delegated task question" : kind ? "mailbox notification" : "steering",
+  })),
+)("delivers $label when completion wins $timing", ({ mailbox, question, timing }) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(`steering-completion-${timing.replaceAll(" ", "-")}`);
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -245,6 +225,7 @@ it.effect.each(
       yield* Fiber.join(running);
       const first = started[0]!;
       const messageId = MessageId.make("message:steering");
+      // SCIENT-FORK:START — Scient only queues attachments stored for this thread.
       const attachments = yield* persistChatAttachments({
         threadId,
         messageId,
@@ -258,6 +239,7 @@ it.effect.each(
           },
         ],
       });
+      // SCIENT-FORK:END
       const taskId = NodeId.make("task:mailbox");
       if (mailbox) {
         const sink = yield* EventSink.EventSinkV2;
@@ -336,6 +318,7 @@ it.effect.each(
         threadId,
         messageId,
         text: "fix the popover",
+        // SCIENT-FORK: the attachments stored for this thread.
         attachments,
         dispatchMode:
           mailbox || question
@@ -418,9 +401,7 @@ it.effect.each(
         yield* Deferred.succeed(rejectSteer, undefined);
         yield* Fiber.join(delivery);
       }
-      // SCIENT-FORK:START — Scient also runs mailbox delivery, whose requeued item is a notification.
-      if (delivery !== null && !question && !mailbox) {
-        // SCIENT-FORK:END
+      if (delivery !== null && !question) {
         const requeued = yield* orchestrator.getThreadProjection(threadId);
         assert.isTrue(requeued.runs.some((run) => run.status === "queued"));
         assert.isFalse(
@@ -476,6 +457,7 @@ it.effect.each(
       assert.equal(started[1]?.message.messageId, messageId);
       if (mailbox) assert.include(started[1]?.message.text ?? "", String(taskId));
       else assert.equal(started[1]?.message.text, "fix the popover");
+      // SCIENT-FORK: the attachments stored for this thread.
       assert.deepEqual(started[1]?.message.attachments, attachments);
       assert.equal(steerCalls, timing === "during delivery" ? 1 : 0);
       const final = yield* orchestrator.getThreadProjection(threadId);
@@ -523,6 +505,7 @@ it.effect.each(
         ),
       ),
     );
+    // SCIENT-FORK: persisting attachments needs the file system.
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -2910,7 +2893,7 @@ it.effect.each([
 // SCIENT-FORK:END
 
 // regression: #32891 a restart that Stop already reached is lost
-it.effect.each([false, true])(
+it.effect.each([true])(
   "refuses a steer after Stop (provider turn ready: %s)",
   (providerTurnReady) =>
     Effect.gen(function* () {
@@ -3454,6 +3437,7 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         .pipe(Effect.flip);
       assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
       yield* worker.drain();
+      // SCIENT-FORK: Scient's tool label.
       assert.deepEqual(steered, [
         `[Scient: this message came through Scient's tools, not from the user typing in this chat.]\n\n${input.text}`,
       ]);

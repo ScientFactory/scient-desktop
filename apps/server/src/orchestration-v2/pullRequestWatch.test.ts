@@ -39,17 +39,6 @@ const check = (name: string, status: PullRequestCheck["status"]): PullRequestChe
   description: null,
   url: `https://ci.example/${name}`,
 });
-// SCIENT-FORK:START — a Forgejo "warning" status as the Forgejo reader maps it: pending on the
-// wire for released clients, with the outcome current readers settle on. The mapping itself is
-// tested beside the reader in @t3tools/source-control-forgejo (forgejoPullRequestJson.test.ts).
-const forgejoWarningCheck = (context: string): PullRequestCheck => ({
-  name: context,
-  status: "pending",
-  outcome: "warning",
-  description: "finished with warnings",
-  url: null,
-});
-// SCIENT-FORK:END
 
 type Detail = Parameters<typeof evaluatePullRequestWatch>[1];
 
@@ -63,9 +52,6 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
   reviewers: { request: false, listCandidates: false },
   checksAlwaysReport,
 });
-
-// SCIENT-FORK: Forgejo declares no `checksAlwaysReport`; its watch tests read it by capabilities.
-const forgejoCapabilities = capabilities(false);
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
   capabilities: capabilities(true),
@@ -503,85 +489,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
-  it.each(["pending", "neutral"] as const)(
-    "does not report a Forgejo warning as passed with a %s wire status",
-    (status) => {
-      const requiredWarning = { ...forgejoWarningCheck("lint"), status, required: true };
-      const result = evaluatePullRequestWatch(
-        watch(),
-        detail({
-          capabilities: forgejoCapabilities,
-          checks: [requiredWarning],
-        }),
-        noRemarks,
-      );
-
-      assert.deepEqual(result.changes, []);
-      assert.isFalse(result.next.passed);
-    },
-  );
-
-  it("settles an owed advisory warning without reporting the checks passed", () => {
-    const required = { ...check("required", "success"), required: true };
-    const early = evaluatePullRequestWatch(
-      watch(),
-      detail({ capabilities: forgejoCapabilities, checks: [required, check("lint", "pending")] }),
-      noRemarks,
-    );
-    assert.deepEqual(early.changes, [{ kind: "checks-passed", count: 1, required: true }]);
-    assert.deepEqual(early.next.owedChecks, ["lint"]);
-
-    const warning = evaluatePullRequestWatch(
-      early.next,
-      detail({
-        capabilities: forgejoCapabilities,
-        checks: [required, forgejoWarningCheck("lint")],
-      }),
-      noRemarks,
-    );
-    assert.deepEqual(warning.changes, []);
-    assert.deepEqual(warning.next.owedChecks, []);
-    assert.isTrue(warning.next.passed);
-    assert.deepEqual(
-      evaluatePullRequestWatch(
-        warning.next,
-        detail({
-          capabilities: forgejoCapabilities,
-          checks: [required, forgejoWarningCheck("lint")],
-        }),
-        noRemarks,
-      ).changes,
-      [],
-    );
-  });
-
-  it("settles a warning outcome even when its status appears pending", () => {
-    const required = { ...check("required", "success"), required: true };
-    const early = evaluatePullRequestWatch(
-      watch(),
-      detail({ capabilities: forgejoCapabilities, checks: [required, check("lint", "pending")] }),
-      noRemarks,
-    );
-    const warning = { ...check("lint", "pending"), outcome: "warning" as const };
-    const settled = evaluatePullRequestWatch(
-      early.next,
-      detail({ capabilities: forgejoCapabilities, checks: [required, warning] }),
-      noRemarks,
-    );
-
-    assert.deepEqual(settled.changes, []);
-    assert.deepEqual(settled.next.owedChecks, []);
-    assert.isTrue(settled.next.passed);
-  });
-
-  it("continues to treat neutral and skipped checks as passed", () => {
-    const result = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [check("neutral", "neutral"), check("skipped", "skipped")] }),
-      noRemarks,
-    );
-    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
-  });
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",

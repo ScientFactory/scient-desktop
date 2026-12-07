@@ -87,8 +87,6 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
-  // SCIENT-FORK: the folders each rewind asked to re-read Git status for.
-  readonly statusRefreshes: Array<ReadonlyArray<string>>;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -222,7 +220,7 @@ const layerFor = (state: State, options: Options) => {
           Layer.succeed(RunFinalizationObserver, {
             refresh: () => Effect.void,
             refreshAfterTurn: () => Effect.void,
-            refreshRepositories: ({ cwds }) => Effect.sync(() => state.statusRefreshes.push(cwds)),
+            refreshRepositories: () => Effect.void,
           }),
           // SCIENT-FORK:END rewind-status-refresh
         ),
@@ -521,8 +519,6 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
-    // SCIENT-FORK: rewind-status-refresh
-    statusRefreshes: state.statusRefreshes,
   };
 });
 
@@ -532,14 +528,7 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = {
-    workspaceRoot: "/unset",
-    trackedFolders: [],
-    thread: null,
-    committed: [],
-    // SCIENT-FORK: rewind-status-refresh
-    statusRefreshes: [],
-  };
+  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state, options)),
