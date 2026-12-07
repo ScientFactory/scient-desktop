@@ -744,19 +744,19 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
     const threads = yield* options.activeThreads;
     if (threads === null) return null;
     const self = caller._tag === "thread" ? caller.threadId : null;
-    const others: OverleafOtherAgent[] = [];
-    for (const thread of threads) {
-      if (
-        self !== null &&
-        (thread.threadId === self || (thread.subagent && thread.parentThreadId === self))
-      )
-        continue;
-      const real = yield* Effect.promise(() =>
-        NodeFSP.realpath(thread.checkoutPath).catch(() => null),
-      );
-      if (real === document.checkout.canonicalRoot)
-        others.push({ threadId: thread.threadId, title: thread.title });
-    }
+    const candidates = threads.filter(
+      (thread) =>
+        self === null ||
+        (thread.threadId !== self && !(thread.subagent && thread.parentThreadId === self)),
+    );
+    const reals = yield* Effect.forEach(
+      candidates,
+      (thread) => Effect.promise(() => NodeFSP.realpath(thread.checkoutPath).catch(() => null)),
+      { concurrency: 8 },
+    );
+    const others: OverleafOtherAgent[] = candidates
+      .filter((_, index) => reals[index] === document.checkout.canonicalRoot)
+      .map((thread) => ({ threadId: thread.threadId, title: thread.title }));
     return others as OverleafActivity;
   });
 
