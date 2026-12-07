@@ -30,9 +30,11 @@ import type * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import {
   findTerminalAuthorizationUrl,
   normalizeTerminalOutput,
+  OFFICIAL_ACCOUNT_ENVIRONMENT_KEYS,
   pickProcessEnvironment,
   ProviderConnectionActionError,
   providerConnectionActionError as connectionError,
+  readOneTimeCode,
   withProviderSessionShutdown,
 } from "./ProviderConnectionActions.ts";
 
@@ -43,7 +45,6 @@ const AUTH_URL_GRACE = "3 seconds";
 // OAuth URLs are long enough to wrap in an ordinary terminal. This PTY is
 // hidden, so give the provider enough width to emit one complete, copyable URL.
 const AUTH_TERMINAL_COLUMNS = 2_000;
-const AUTHORIZATION_CODE_MAX_LENGTH = 8_192;
 const LOGOUT_TIMEOUT = "15 seconds";
 const LOCAL_LOGOUT_VERIFY_TIMEOUT = "5 seconds";
 const MAX_AUTH_OUTPUT_BYTES = 128 * 1024;
@@ -69,63 +70,10 @@ type LegacyAntigravityConnectionSettings = Pick<
   "enabled" | "binaryPath" | "customModels"
 >;
 
-function hasControlCharacter(value: string): boolean {
-  return [...value].some((character) => {
-    const codePoint = character.codePointAt(0);
-    return codePoint !== undefined && (codePoint <= 31 || codePoint === 127);
-  });
-}
-
 export function officialAntigravityAccountEnvironment(
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
-  const allowedKeys = [
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMP",
-    "TEMP",
-    "TMPDIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    "SystemRoot",
-    "SYSTEMROOT",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "USERPROFILE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "BROWSER",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
-  ] as const;
-  const result = pickProcessEnvironment(environment, allowedKeys);
+  const result = pickProcessEnvironment(environment, OFFICIAL_ACCOUNT_ENVIRONMENT_KEYS);
   // Scient owns updates for its reviewed app-private runtime. Google documents
   // this exact variable for disabling Antigravity's in-place auto-updater.
   result.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
@@ -495,12 +443,8 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
       });
 
       const submitAuthorizationCode = (code: string) => {
-        const normalized = code.trim();
-        if (
-          normalized.length === 0 ||
-          normalized.length > AUTHORIZATION_CODE_MAX_LENGTH ||
-          hasControlCharacter(normalized)
-        ) {
+        const normalized = readOneTimeCode(code);
+        if (normalized === undefined) {
           return Effect.fail(
             connectionError("Enter the one-time authorization code shown by Google."),
           );

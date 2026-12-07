@@ -21,16 +21,18 @@ import type {
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   findTerminalAuthorizationUrl,
+  OFFICIAL_ACCOUNT_ENVIRONMENT_KEYS,
   pickProcessEnvironment,
   ProviderConnectionActionError,
   providerConnectionActionError as connectionError,
+  readOneTimeCode,
 } from "./ProviderConnectionActions.ts";
 
 const MAX_AUTH_OUTPUT_BYTES = 128 * 1024;
 const AUTH_URL_TIMEOUT = "30 seconds";
 const AUTH_LOGIN_TIMEOUT = "10 minutes";
 const AUTH_STATUS_TIMEOUT = "15 seconds";
-const AUTHORIZATION_CODE_MAX_LENGTH = 8_192;
+
 function isClaudeAuthorizationHost(hostname: string): boolean {
   return (
     hostname === "claude.ai" ||
@@ -45,14 +47,6 @@ function isClaudeAuthorizationHost(hostname: string): boolean {
 function isClaudeAuthorizationPath(url: URL): boolean {
   const path = url.pathname.toLowerCase();
   return path.includes("oauth") || path.includes("authorize");
-}
-
-function hasControlCharacters(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
 }
 
 export function findClaudeAuthorizationUrl(output: string): string | undefined {
@@ -116,60 +110,10 @@ export function makeClaudeConnectionActionsFromRuntime(
 export function officialClaudeAccountEnvironment(
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
-  const allowedKeys = [
-    // Executable discovery, user-scoped credential storage, and temporary IO.
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMP",
-    "TEMP",
-    "TMPDIR",
+  const result = pickProcessEnvironment(environment, [
+    ...OFFICIAL_ACCOUNT_ENVIRONMENT_KEYS,
     "CLAUDE_CONFIG_DIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_DATA_HOME",
-    // Windows executable discovery and credential storage.
-    "SystemRoot",
-    "SYSTEMROOT",
-    "WINDIR",
-    "COMSPEC",
-    "PATHEXT",
-    "USERPROFILE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    // Locale and the host desktop/browser bridge used by the official flow.
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "BROWSER",
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    // Enterprise network and trust configuration. These are connectivity
-    // inputs, not provider credentials, and omitting them can make a valid
-    // official login fail on managed networks.
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
-  ] as const;
-  const result = pickProcessEnvironment(environment, allowedKeys);
+  ]);
   // Scient owns this private runtime version. Claude must not mutate it or
   // route around the reviewed artifact pipeline.
   result.DISABLE_UPDATES = "1";
@@ -332,12 +276,8 @@ export const makeClaudeConnectionActions = Effect.fn("ClaudeConnectionActions.ma
     );
 
     const submitAuthorizationCode = (code: string) => {
-      const normalized = code.trim();
-      if (
-        normalized.length === 0 ||
-        normalized.length > AUTHORIZATION_CODE_MAX_LENGTH ||
-        hasControlCharacters(normalized)
-      ) {
+      const normalized = readOneTimeCode(code);
+      if (normalized === undefined) {
         return Effect.fail(connectionError("Enter the one-time code shown by Claude."));
       }
       return Stream.run(Stream.encodeText(Stream.make(`${normalized}\n`)), child.stdin).pipe(
