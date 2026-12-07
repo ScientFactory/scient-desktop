@@ -561,6 +561,11 @@ an address you trust: the code is sent there.
   access, the link's agents can change only threads it started, not that
   machine's own threads, projects or settings, and they skip its project setup
   scripts.
+- Over a full-access link, agents here can read and send that machine's
+  [WhatsApp](./whatsapp.md) by naming the machine, and threads they start there
+  use its [Accounts](./accounts.md) sign-ins, connectors and WhatsApp like a
+  thread started there. Accounts and connectors belong to a thread, so to use
+  them an agent starts or messages a thread on that machine.
 - The link shows up in that machine's **Settings → Sharing & access** like any
   outside agent, and can be revoked there. **Forget** on this machine also ends
   it there when that machine confirms it. If it can't, such as when it is
