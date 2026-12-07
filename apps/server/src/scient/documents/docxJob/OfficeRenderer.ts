@@ -44,6 +44,8 @@ export class OfficeRenderError extends Schema.TaggedError<OfficeRenderError>()(
 }
 
 const isOfficeRenderError = Schema.is(OfficeRenderError);
+const renderError = (reason: OfficeRenderError["reason"], exitCode: number | null = null) =>
+  new OfficeRenderError({ reason, exitCode });
 
 export interface OfficeStagedFile {
   /** A plain file name inside the job folder, such as `candidate.docx`. */
@@ -166,8 +168,6 @@ const runOffice = (input: {
   readonly timeout: Duration.Duration;
 }) => {
   let stop: (() => Promise<void>) | undefined;
-  const fail = (reason: OfficeRenderError["reason"], exitCode: number | null = null) =>
-    new OfficeRenderError({ reason, exitCode });
   const run = Effect.tryPromise({
     try: (signal) =>
       new Promise<string>((resolve, reject) => {
@@ -223,19 +223,19 @@ const runOffice = (input: {
         child.on("close", (code) => {
           closed = true;
           signal.removeEventListener("abort", kill);
-          if (spawnError) reject(fail("spawn-failed"));
-          else if (code !== 0) reject(fail("failed", code));
+          if (spawnError) reject(renderError("spawn-failed"));
+          else if (code !== 0) reject(renderError("failed", code));
           else resolve(Buffer.concat(stdout).toString("utf8"));
         });
       }),
-    catch: (cause) => (isOfficeRenderError(cause) ? cause : fail("spawn-failed")),
+    catch: (cause) => (isOfficeRenderError(cause) ? cause : renderError("spawn-failed")),
   });
   return Effect.acquireUseRelease(
     Effect.void,
     () =>
       run.pipe(
         Effect.timeoutOption(input.timeout),
-        Effect.flatMap((done) => Effect.fromOption(done, () => fail("timeout"))),
+        Effect.flatMap((done) => Effect.fromOption(done, () => renderError("timeout"))),
       ),
     () => Effect.promise(() => stop?.() ?? Promise.resolve()),
   );
@@ -261,15 +261,14 @@ export const probeOfficeVersion = Effect.fn("OfficeRenderer.probeVersion")(funct
   readonly hostEnvironment: NodeJS.ProcessEnv;
 }) {
   const staging = yield* makeStaging(options.stagingRoot).pipe(
-    Effect.mapError(() => new OfficeRenderError({ reason: "staging-failed", exitCode: null })),
+    Effect.mapError(() => renderError("staging-failed")),
   );
   const env = officeEnvironment({ staging, ...options });
   const args = [
     `-env:UserInstallation=${NodeURL.pathToFileURL(staging.profile).href}`,
     "--version",
   ];
-  if (unsafeLaunch(options.soffice, args, env))
-    return yield* new OfficeRenderError({ reason: "unsafe-environment", exitCode: null });
+  if (unsafeLaunch(options.soffice, args, env)) return yield* renderError("unsafe-environment");
   return yield* runOffice({
     soffice: options.soffice,
     args,
@@ -297,10 +296,10 @@ export const makeOfficeRenderer = Effect.fn("OfficeRenderer.make")(function* (op
     files: ReadonlyArray<OfficeStagedFile>,
   ) {
     const staging = yield* makeStaging(options.stagingRoot).pipe(
-      Effect.mapError(() => new OfficeRenderError({ reason: "staging-failed", exitCode: null })),
+      Effect.mapError(() => renderError("staging-failed")),
     );
     if (files.some((file) => !STAGED_NAME.test(file.name)))
-      return yield* new OfficeRenderError({ reason: "staging-failed", exitCode: null });
+      return yield* renderError("staging-failed");
     yield* Effect.forEach(
       files,
       (file) =>
@@ -310,19 +309,16 @@ export const makeOfficeRenderer = Effect.fn("OfficeRenderer.make")(function* (op
               flag: "wx",
               mode: 0o600,
             }),
-          catch: () => new OfficeRenderError({ reason: "staging-failed", exitCode: null }),
+          catch: () => renderError("staging-failed"),
         }),
       { discard: true },
-    ).pipe(
-      Effect.mapError(() => new OfficeRenderError({ reason: "staging-failed", exitCode: null })),
     );
     const env = officeEnvironment({ staging, ...options });
     const args = officeArguments(
       staging,
       files.map((file) => path.join(staging.input, file.name)),
     );
-    if (unsafeLaunch(options.soffice, args, env))
-      return yield* new OfficeRenderError({ reason: "unsafe-environment", exitCode: null });
+    if (unsafeLaunch(options.soffice, args, env)) return yield* renderError("unsafe-environment");
     yield* runOffice({
       soffice: options.soffice,
       args,
@@ -337,20 +333,14 @@ export const makeOfficeRenderer = Effect.fn("OfficeRenderer.make")(function* (op
       const pdf = path.join(staging.output, file.name.replace(/\.docx$/u, ".pdf"));
       const info = yield* fileSystem
         .stat(pdf)
-        .pipe(
-          Effect.mapError(() => new OfficeRenderError({ reason: "missing-output", exitCode: 0 })),
-        );
-      if (info.type !== "File")
-        return yield* new OfficeRenderError({ reason: "missing-output", exitCode: 0 });
-      if (Number(info.size) > MAX_PDF_BYTES)
-        return yield* new OfficeRenderError({ reason: "too-large", exitCode: 0 });
+        .pipe(Effect.mapError(() => renderError("missing-output", 0)));
+      if (info.type !== "File") return yield* renderError("missing-output", 0);
+      if (Number(info.size) > MAX_PDF_BYTES) return yield* renderError("too-large", 0);
       rendered.set(
         file.name,
         yield* fileSystem
           .readFile(pdf)
-          .pipe(
-            Effect.mapError(() => new OfficeRenderError({ reason: "missing-output", exitCode: 0 })),
-          ),
+          .pipe(Effect.mapError(() => renderError("missing-output", 0))),
       );
     }
     return rendered as ReadonlyMap<string, Uint8Array>;
