@@ -16,7 +16,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-// SCIENT-FORK:START — Scient numbers these migrations after its own.
 import WorkflowsMigration from "../persistence/Migrations/114_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/117_WorkflowSkippedRuns.ts";
 import WorkflowRunTagsMigration from "../persistence/Migrations/119_WorkflowRunTags.ts";
@@ -26,7 +25,6 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/123_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/127_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/128_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/136_WorkflowRunResultPreviews.ts";
-// SCIENT-FORK:END
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -78,10 +76,6 @@ const setup = Effect.fn("setup")(function* (
     ),
     database,
   );
-  // SCIENT-FORK:START — one connection outlives every engine, as the server's does. Each engine
-  // opening its own closed it on a swap under a start still in flight ("database is not open").
-  const connection = yield* Layer.build(database);
-  // SCIENT-FORK:END
   const folder = { path: directory, info: yield* fileSystem.stat(directory) };
   const made = WorkflowRuntime.make(
     Effect.succeed(
@@ -93,8 +87,7 @@ const setup = Effect.fn("setup")(function* (
               ? Layer.mock(WorkflowAgents)({})
               : Layer.succeed(WorkflowAgents, agents),
           ),
-          // SCIENT-FORK: the shared connection above.
-          Layer.provide(Layer.succeedContext(connection)),
+          Layer.provide(database),
           Layer.provide(NodeCrypto.layer),
         ),
     ),
