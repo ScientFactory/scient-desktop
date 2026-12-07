@@ -21,8 +21,8 @@ import { CitationActionBar } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext } from "~/scient/chat/sideChatCitation";
 import {
   observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 
 import type { ScientPdfRuntime } from "../pdfRuntime";
@@ -217,7 +217,15 @@ function PdfAskInChat(props: {
   const composerRef = useComposerHandleContext();
   const citeInSideChat = use(SideChatCitationContext);
   const annotate = use(PdfAnnotationActionsContext);
-  const [shown, setShown] = useState<(Captured & { position: SelectionActionPoint }) | null>(null);
+  const [shown, setShown] = useState<
+    | (Captured & {
+        placement: Pick<
+          Parameters<typeof resolveSelectionToolbarPosition>[0],
+          "bounds" | "selection" | "anchorLeft"
+        >;
+      })
+    | null
+  >(null);
   const buttonRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const { container, ready, runtimeRef, source, citeThread } = props;
@@ -268,7 +276,7 @@ function PdfAskInChat(props: {
   useEffect(() => {
     if (!container || !citable) return;
     const clear = () => setShown(null);
-    const update = (pointer: SelectionActionPoint | null) => {
+    const update = () => {
       const captured = captureRef.current();
       if (!captured) {
         clear();
@@ -281,23 +289,22 @@ function PdfAskInChat(props: {
         clear();
         return;
       }
-      const pointerOnText =
-        pointer !== null &&
-        rects.some(
-          (line) =>
-            pointer.x >= line.left - 8 &&
-            pointer.x <= line.right + 8 &&
-            pointer.y >= line.top - 8 &&
-            pointer.y <= line.bottom + 8,
-        );
+      const lines = rects.length > 0 ? rects : [last];
+      const startElement =
+        captured.range.startContainer instanceof Element
+          ? captured.range.startContainer
+          : captured.range.startContainer.parentElement;
       setShown({
         ...captured,
-        position: resolveSelectionActionPosition({
+        placement: {
           bounds,
-          selectionRect: last,
-          pointer: pointerOnText ? pointer : null,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        }),
+          selection: {
+            top: Math.min(...lines.map((line) => line.top)),
+            bottom: Math.max(...lines.map((line) => line.bottom)),
+          },
+          // The page's own edge, so every selection on it shows the actions in one column.
+          anchorLeft: (startElement?.closest(".page") ?? container).getBoundingClientRect().left,
+        },
       });
     };
     const actions = observeSelectionActions({
@@ -338,14 +345,22 @@ function PdfAskInChat(props: {
     };
   }, [citable, container]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the quote-action button DOM node within the viewport before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the quote-action DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const button = buttonRef.current;
     if (!button || !shown) return;
-    const rect = button.getBoundingClientRect();
-    button.style.left = `${Math.max(8, Math.min(shown.position.x, window.innerWidth - rect.width - 8))}px`;
-    button.style.top = `${Math.max(8, Math.min(shown.position.y, window.innerHeight - rect.height - 8))}px`;
-  }, [shown]);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    // Set before measuring: an earlier position near the right edge would narrow the bar.
+    button.style.left = "0px";
+    button.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: shown.placement.bounds, viewport })}px`;
+    const position = resolveSelectionToolbarPosition({
+      ...shown.placement,
+      size: { width: button.offsetWidth, height: button.offsetHeight },
+      viewport,
+    });
+    button.style.left = `${position.x}px`;
+    button.style.top = `${position.y}px`;
+  });
 
   if (!shown || !citable) return null;
   const dismiss = () => {
@@ -399,7 +414,8 @@ function PdfAskInChat(props: {
     <CitationActionBar
       ref={buttonRef}
       pdf
-      style={{ left: shown.position.x, top: shown.position.y }}
+      // Placed before paint by the layout effect above.
+      style={{}}
       {...(refusal === null ? {} : { label: refusal, refused: true })}
       onAskInChat={canAsk ? ask : undefined}
       onAskInSideChat={

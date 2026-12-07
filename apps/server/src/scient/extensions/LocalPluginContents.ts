@@ -117,9 +117,12 @@ async function readLocalPluginMcpContents(root: string) {
     "mcp_config.json",
   ]) {
     const text = await readContainedPluginText(root, file).catch((error: unknown) => {
-      if (
-        !(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-      )
+      if (!(
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ))
         keysKnown = false;
       return undefined;
     });

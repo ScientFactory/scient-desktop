@@ -1342,7 +1342,12 @@ export const buildAppUnderTest = (options?: {
             : Layer.succeed(HttpClient.HttpClient, options.layers.httpClient),
         ),
         // Hosts are read through each driver's own services; no route test reads host media.
-        Layer.provide(Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, [])),
+        Layer.provide(
+          Layer.mock(SourceControlBuiltInDrivers.SourceControlDrivers)({
+            kinds: [],
+            loaded: () => [],
+          }),
+        ),
         Layer.provide(gitVcsDriverLayer),
         Layer.provide(serverSettingsLayer),
         Layer.provide(ThreadCommandExecutor.layer),

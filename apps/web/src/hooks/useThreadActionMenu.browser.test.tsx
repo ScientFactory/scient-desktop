@@ -98,7 +98,7 @@ vi.mock("../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: { createFromThread: {} } }));
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("../components/ui/toast", () => ({
   toastManager: { add: vi.fn() },
   stackedThreadToast: vi.fn(),

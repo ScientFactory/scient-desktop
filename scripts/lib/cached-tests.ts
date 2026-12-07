@@ -13,6 +13,7 @@ interface CachedTestTask {
     | {
         input: Array<string | { auto: true }>;
         output: Array<string>;
+        untrackedEnv: Array<string>;
       };
 }
 
@@ -22,6 +23,36 @@ interface TaskRunSummary {
     command: string;
     result: { CacheHit?: { source: string; saved_duration_ms: number } };
   }>;
+}
+
+// Vite Task records every directory Vitest's `include` globs list as an input, so a new file anywhere
+// would miss every cached task; generated commands set this marker to include only the named files.
+// Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
+const includeMarker = "T3_CACHED_TEST_INCLUDE";
+
+/** The literal `test.include` for a generated cached test command, or undefined for any other run. */
+export async function cachedTestInclude(
+  env = process.env,
+  argv = process.argv,
+  cwd = process.cwd(),
+) {
+  if (env[includeMarker] !== "1") return undefined;
+  const root = NodePath.resolve(import.meta.dirname, "../..");
+  // SCIENT-FORK:START — Scient's runner (below) names its files after `--`.
+  const separator = argv.indexOf("--");
+  const { cliTestFiles } = await import("./cli-test-files.ts");
+  const files =
+    argv[1] && NodePath.resolve(argv[1]) === import.meta.filename && separator >= 0
+      ? argv
+          .slice(separator + 1)
+          .map((file) => NodePath.relative(root, NodePath.resolve(cwd, file)).replaceAll("\\", "/"))
+      : await cliTestFiles(argv, cwd);
+  // SCIENT-FORK:END
+  return files?.map((file) =>
+    NodePath.relative(cwd, NodePath.join(root, file))
+      .replaceAll("\\", "/")
+      .replace(/[\\*?[\]{}()!+@|]/g, "\\$&"),
+  );
 }
 
 // vp keeps one last-summary.json per cache, rewritten by every `vp run`, so a run is
@@ -162,13 +193,13 @@ export function cachedTestTasks(
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const workerOptions = group.length > 1 ? " --isolate --maxWorkers=1" : "";
       const paths = group.map((file) => quoteRelativePath(NodePath.join(root, file))).join(" ");
+      const cached = !uncached.includes(group[0]!);
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `node ${runner} ${command.slice("vp ".length)}${workerOptions} -- ${paths}`,
+        command: `${cached ? `${includeMarker}=1 ` : ""}node ${runner} ${command.slice("vp ".length)}${workerOptions} -- ${paths}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
-        cache: uncached.includes(group[0]!)
-          ? false
-          : {
+        cache: cached
+          ? {
               // Vitest reads and rewrites these caches while running otherwise unchanged tests.
               input: [
                 { auto: true },
@@ -176,7 +207,11 @@ export function cachedTestTasks(
                 "!**/node_modules/.vitest-cache/**",
               ],
               output: [],
-            },
+              // Vite+ withholds GITHUB_* from cached tasks; Vitest needs these for CI annotations
+              // and the job summary.
+              untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+            }
+          : false,
       };
     }
   }

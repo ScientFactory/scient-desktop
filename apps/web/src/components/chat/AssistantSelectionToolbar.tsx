@@ -22,8 +22,8 @@ import {
 import {
   isSelectionRectVisible,
   observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import { CitationActionBar } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext, type CitationDestination } from "~/scient/chat/sideChatCitation";
@@ -59,7 +59,10 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
 }) {
   const [selection, setSelection] = useState<{
     citation: T;
-    position: SelectionActionPoint;
+    placement: Pick<
+      Parameters<typeof resolveSelectionToolbarPosition>[0],
+      "bounds" | "selection" | "anchorLeft"
+    >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -68,20 +71,29 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   const sideChatOffered = use(SideChatCitationContext) !== null;
   const gt = useGT();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
-  }, [selection]);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
+    // an earlier position near the right edge would wrap them sooner.
+    toolbar.style.left = "0px";
+    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const position = resolveSelectionToolbarPosition({
+      ...selection.placement,
+      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
+      viewport,
+    });
+    toolbar.style.left = `${position.x}px`;
+    toolbar.style.top = `${position.y}px`;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (pointer: SelectionActionPoint | null) => {
+    const update = () => {
       const captured = capture();
       if (!captured) {
         clear();
@@ -148,24 +160,19 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
         clear();
         return;
       }
-      const pointerOnText =
-        pointer !== null &&
-        rects.some(
-          (line) =>
-            pointer.x >= line.left - 8 &&
-            pointer.x <= line.right + 8 &&
-            pointer.y >= line.top - 8 &&
-            pointer.y <= line.bottom + 8,
-        );
+      const selectionLines = captured.sourceAnchor.resolveRects ? rects : [rect];
       setSelection({
         sourceAnchor: captured.sourceAnchor,
         citation: captured.citation,
-        position: resolveSelectionActionPosition({
+        placement: {
           bounds: viewportRect,
-          selectionRect: rects.at(-1) ?? rect,
-          pointer: pointerOnText ? pointer : null,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        }),
+          selection: {
+            top: Math.min(...selectionLines.map((line) => line.top)),
+            bottom: Math.max(...selectionLines.map((line) => line.bottom)),
+          },
+          // The source's own edge, so every selection in it shows the actions in one column.
+          anchorLeft: captured.sourceAnchor.source.getBoundingClientRect().left,
+        },
       });
     };
     const actions = observeSelectionActions({
@@ -246,7 +253,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   return createPortal(
     <CitationActionBar
       ref={toolbarRef}
-      style={{ left: selection.position.x, top: selection.position.y }}
+      // Placed before paint by the layout effect above.
+      style={{}}
       ownerId={selectionOwnerId}
       {...(tooLong
         ? {

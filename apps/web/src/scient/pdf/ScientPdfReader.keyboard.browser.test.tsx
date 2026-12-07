@@ -1,6 +1,7 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { EnvironmentId } from "@t3tools/contracts";
 import { ScientPdfReader } from "./ScientPdfReader";
 import { workspacePdfSource } from "./pdfSource";
@@ -9,6 +10,7 @@ import {
   reloadKeyboardPreferences,
   saveKeyboardPreferences,
 } from "../keyboard/preferences";
+import { shouldTypeToFocusComposer } from "../../components/chat/composerFocusRedirect";
 
 const reader = vi.hoisted(() => ({
   state: {
@@ -35,7 +37,28 @@ const reader = vi.hoisted(() => ({
   rotate: vi.fn(),
   setSearchQuery: vi.fn(),
   findAgain: vi.fn(),
+  // The pages' scroller PDF.js gets: a child of the presentation layers, as in createPdfPresentationLayer.
+  scrollers: new WeakMap<HTMLDivElement, HTMLDivElement>(),
 }));
+function presentedScroller(viewerElement: HTMLDivElement | null) {
+  if (!viewerElement) return document.createElement("div");
+  let scroller = reader.scrollers.get(viewerElement);
+  if (!scroller) {
+    scroller = document.createElement("div");
+    scroller.className = "scient-pdf-viewer-container";
+    const pages = document.createElement("div");
+    pages.className = "pdfViewer";
+    pages.innerHTML = Array.from(
+      { length: 8 },
+      (_, index) =>
+        `<div class="page" data-page-number="${index + 1}" style="height: 600px"></div>`,
+    ).join("");
+    scroller.append(pages);
+    viewerElement.append(scroller);
+    reader.scrollers.set(viewerElement, scroller);
+  }
+  return scroller;
+}
 vi.mock("./useScientPdfReader", () => ({
   useScientPdfReader: (input: {
     documentKey: string;
@@ -49,7 +72,7 @@ vi.mock("./useScientPdfReader", () => ({
       documentKey: input.documentKey,
       revisionId: input.revisionId,
       sourceUrl: input.sourceUrl,
-      container: input.viewerElement ?? document.createElement("div"),
+      container: presentedScroller(input.viewerElement),
     },
   }),
 }));
@@ -85,6 +108,7 @@ async function _setupFixture0(_fixture: _Fixture) {
   reloadKeyboardPreferences();
   vi.clearAllMocks();
   _fixture.host = document.createElement("div");
+  _fixture.host.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
   document.body.append(_fixture.host);
   _fixture.root0 = _fixture.stack.use(
     await _fixtureRender(null, { container: _fixture.host, router: false }),
@@ -124,6 +148,41 @@ it("uses document zoom without claiming application zoom and updates active bind
   expect(reader.setZoom).not.toHaveBeenCalled();
   await act(() => target.dispatchEvent(key("q", { altKey: true })));
   expect(reader.setZoom).toHaveBeenCalledExactlyOnceWith(1.05);
+});
+it("pages the focused PDF with Space and Shift+Space instead of typing into the composer", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+  await _setupFixture0(_fixture);
+
+  const mount = _fixture.host.querySelector<HTMLElement>(".scient-pdf-presentation-mount")!;
+  const scroller = mount.querySelector<HTMLElement>(".scient-pdf-viewer-container")!;
+  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+  const typedToComposer: boolean[] = [];
+  const watch = (event: KeyboardEvent) => {
+    if (event.key === " ") typedToComposer.push(shouldTypeToFocusComposer(event));
+  };
+  window.addEventListener("keydown", watch, true);
+  _fixture.cleanup.defer(() => window.removeEventListener("keydown", watch, true));
+
+  // Keyboard focus on the reader.
+  mount.focus();
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+  const paged = scroller.scrollTop;
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+
+  // Focus from a click on a page.
+  await userEvent.click(scroller.querySelector('.page[data-page-number="1"]')!);
+  expect(mount.contains(document.activeElement)).toBe(true);
+  const clicked = scroller.scrollTop;
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(clicked));
+  const pagedAgain = scroller.scrollTop;
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(pagedAgain));
+
+  expect(typedToComposer).toEqual([false, false, false, false]);
 });
 function _createFixture() {
   const stack = new AsyncDisposableStack();

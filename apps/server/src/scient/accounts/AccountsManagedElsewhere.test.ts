@@ -53,7 +53,7 @@ it.effect(
       }).pipe(
         Effect.provide(
           Layer.mock(SourceControlProviderRegistry)({
-            resolveLink: () => undefined,
+            resolveLink: () => Effect.undefined,
             discover: Effect.sync(() => (aggregateDiscoveries += 1)).pipe(
               Effect.andThen(Deferred.await(gate)),
               Effect.as([githubItem]),
@@ -378,7 +378,7 @@ it.effect(
       const { service } = yield* makeHarness().pipe(
         Effect.provide(
           Layer.mock(SourceControlProviderRegistry)({
-            resolveLink: () => undefined,
+            resolveLink: () => Effect.undefined,
             discover: Effect.die("Accounts must not run aggregate discovery."),
             discoverProvider: (kind) =>
               kind === "github"

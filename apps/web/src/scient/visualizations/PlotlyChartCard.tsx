@@ -70,7 +70,7 @@ type ChartStatus =
 
 type ChartAction = "copy-png" | "copy-source" | "download-png" | "download-svg" | null;
 
-export function plotlySlotStatus(
+function plotlySlotStatus(
   status: ChartStatus,
   input: { readonly active: boolean; readonly expanded: boolean; readonly hasWebGl: boolean },
 ): ChartStatus {

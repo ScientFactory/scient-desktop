@@ -91,7 +91,7 @@ const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* () {
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
     Layer.mock(SecureRandom.SecureRandom)({}),
     ServerConfig.layerTest(process.cwd(), { prefix: "scient-signed-url-test-" }),
-    Layer.succeed(SourceControlDrivers)([]),
+    Layer.mock(SourceControlDrivers)({ kinds: [], loaded: () => [] }),
     Layer.mock(WorkspacePaths.WorkspacePaths)({}),
     Layer.mock(WorkspacePreviewRevisions.WorkspacePreviewRevisions)({}),
     Layer.mock(ScheduledTaskService)({

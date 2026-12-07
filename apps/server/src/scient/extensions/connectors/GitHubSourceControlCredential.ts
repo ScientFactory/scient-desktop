@@ -1,3 +1,4 @@
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import type { SourceControlCredentials } from "@t3tools/source-control-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,7 +34,7 @@ export const layer = Layer.effect(
   GitHubSourceControlCredential,
   Effect.gen(function* () {
     const drivers = yield* SourceControlDrivers;
-    const credential = drivers.find((entry) => entry.driver.kind === "github")?.instance.credential;
+    const credential = (yield* drivers.get(SourceControlProviderKind.make("github")))?.credential;
     return GitHubSourceControlCredential.of({
       mcpUrl: GITHUB_MCP_URL,
       get: credential?.get ?? (() => Effect.succeedNone),

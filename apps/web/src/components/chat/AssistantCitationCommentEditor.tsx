@@ -3,6 +3,8 @@ import { useThreadShell } from "~/state/entities";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
+
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { textDirection } from "~/textDirection";
 
 import { ScientVoiceCommentControl } from "~/scient/voice/ScientVoiceCommentControl";
@@ -29,6 +31,7 @@ export function AssistantCitationCommentEditor({
   onDraftChange?: (comment: string) => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const sourceThread = useThreadShell(
     citation.threadId ? scopeThreadRef(citation.environmentId, citation.threadId) : null,
   );
@@ -106,7 +109,7 @@ export function AssistantCitationCommentEditor({
         <p role="status" className="pt-1 text-xs text-destructive">
           <T>
             Comments can contain up to{" "}
-            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString()}</Var> characters.
+            <Var>{ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(locale)}</Var> characters.
           </T>
         </p>
       ) : null}

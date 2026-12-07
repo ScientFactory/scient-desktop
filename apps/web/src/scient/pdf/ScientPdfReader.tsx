@@ -95,6 +95,9 @@ export interface PdfSyncNavigation {
 
 type Translate = ReturnType<typeof useGT>;
 
+/** The share of the visible height one Space press pages, as Chromium pages a scroller. */
+const PDF_SPACE_PAGE_FRACTION = 0.875;
+
 /** Scanned pages still being read, which a search's results do not include yet. */
 function searchRecognitionStatus(state: PdfReaderState, gt: Translate) {
   const ocr = state.ocr;
@@ -985,8 +988,29 @@ function LoadedScientPdfReader(props: {
             ref={setContainer}
             className="scient-pdf-presentation-mount"
             tabIndex={0}
+            // Space and Shift+Space page the document instead of typing into the composer.
+            aria-keyshortcuts="Space Shift+Space"
             onKeyDown={(event) => {
               const presented = reader.presentation?.container;
+              // The browser scrolls from the focused element upward, so with the mount itself
+              // focused its Space would miss the pages' scroller below it. Page that scroller as
+              // the browser would; focus inside the scroller keeps the native behavior.
+              if (
+                presented &&
+                event.key === " " &&
+                event.target === event.currentTarget &&
+                !event.defaultPrevented &&
+                !event.nativeEvent.isComposing &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                presented.scrollBy({
+                  top: (event.shiftKey ? -1 : 1) * presented.clientHeight * PDF_SPACE_PAGE_FRACTION,
+                });
+                return;
+              }
               const target = event.nativeEvent.composedPath()[0];
               if (
                 !presented ||

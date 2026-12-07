@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - verifies native task caching in isolated subprocesses.
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 
-import { cachedTestTasks } from "./cached-tests.ts";
+import { cachedTestInclude, cachedTestTasks } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("keeps shell metacharacters in filenames out of the command", () => {
@@ -10,7 +12,21 @@ describe("cachedTestTasks", () => {
     );
     const task = Object.entries(tasks).find(([key]) => key !== "test-cache")![1];
     expect(task.command).toBe(
-      "node 'scripts/lib/cached-tests.ts' test run -- 'src/a'\"'\"'$(touch injected).test.ts'",
+      "T3_CACHED_TEST_INCLUDE=1 node 'scripts/lib/cached-tests.ts' test run -- 'src/a'\"'\"'$(touch injected).test.ts'",
     );
+  });
+});
+
+describe("cachedTestInclude", () => {
+  it("includes only the files Scient's runner names after --", async () => {
+    const root = NodePath.resolve(import.meta.dirname, "../..");
+    const cwd = NodePath.join(root, "apps/web");
+    const runner = NodePath.join(import.meta.dirname, "cached-tests.ts");
+    const include = await cachedTestInclude(
+      { T3_CACHED_TEST_INCLUDE: "1" },
+      ["node", runner, "test", "run", "--isolate", "--", "src/a(b).test.ts", "src/c.test.ts"],
+      cwd,
+    );
+    expect(include).toEqual(["src/a\\(b\\).test.ts", "src/c.test.ts"]);
   });
 });

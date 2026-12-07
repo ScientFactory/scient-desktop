@@ -879,8 +879,8 @@ it.live("keeps a task folder's checkout that gains ignored files after it was in
         remove: (input) =>
           taskFolders.remove({
             ...input,
-            inspect: (checkout) =>
-              input.inspect!(checkout).pipe(
+            inspect: (checkout, phase) =>
+              input.inspect!(checkout, phase).pipe(
                 Effect.tap(() =>
                   checkout.worktreePath.endsWith("web")
                     ? fs

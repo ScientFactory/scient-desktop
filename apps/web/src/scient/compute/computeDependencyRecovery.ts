@@ -180,19 +180,17 @@ export function managedDependencyRuntime(input: {
   const catalogued = language?.toolkits.some((toolkit) =>
     toolkit.packageRequirements.some((requirement) => requirement.name === distribution),
   );
-  if (
-    !(
-      input.session.runtime !== null &&
-      input.session.runtime.source !== "managed" &&
-      language !== undefined &&
-      catalogued &&
-      status?.installed &&
-      status.operation === null &&
-      !status.failure &&
-      !status.failureMessage &&
-      !status.toolkitChanges?.some((change) => change.state !== "failed")
-    )
-  )
+  if (!(
+    input.session.runtime !== null &&
+    input.session.runtime.source !== "managed" &&
+    language !== undefined &&
+    catalogued &&
+    status?.installed &&
+    status.operation === null &&
+    !status.failure &&
+    !status.failureMessage &&
+    !status.toolkitChanges?.some((change) => change.state !== "failed")
+  ))
     return null;
   return (
     language.runtimes.find(
