@@ -110,6 +110,11 @@ function analysisError(
   });
 }
 
+/** Wraps any failure as an analysis error, keeping the original failure as its cause. */
+function failAs(operation: AnalysisOperation, reason: AnalysisReason, message: string) {
+  return Effect.mapError((cause: unknown) => analysisError(operation, reason, message, cause));
+}
+
 function isTerminal(status: ExecutionStatus): boolean {
   return TERMINAL_EXECUTION_STATUSES.has(status);
 }
@@ -426,57 +431,27 @@ const make = Effect.gen(function* () {
     const mutation = yield* runIndex
       .beginMutation(run.projectId)
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            operation,
-            "persistence-failed",
-            "Unable to begin the local analysis history update.",
-            cause,
-          ),
+        failAs(
+          operation,
+          "persistence-failed",
+          "Unable to begin the local analysis history update.",
         ),
       );
-    yield* store
-      .persistRun(run)
-      .pipe(
-        Effect.catch((cause) =>
-          markIndexDirty(run.projectId).pipe(
-            Effect.andThen(
-              Effect.fail(
-                analysisError(
-                  operation,
-                  "persistence-failed",
-                  "Unable to persist the local run journal.",
-                  cause,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    yield* runIndex
-      .upsert(summarizeAnalysisRun(run), mutation)
-      .pipe(
-        Effect.catch((cause) =>
-          markIndexDirty(run.projectId).pipe(
-            Effect.andThen(
-              Effect.fail(
-                analysisError(
-                  operation,
-                  "persistence-failed",
-                  "The run was saved, but its local history projection could not be updated.",
-                  cause,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+    yield* store.persistRun(run).pipe(
+      Effect.tapError(() => markIndexDirty(run.projectId)),
+      failAs(operation, "persistence-failed", "Unable to persist the local run journal."),
+    );
+    yield* runIndex.upsert(summarizeAnalysisRun(run), mutation).pipe(
+      Effect.tapError(() => markIndexDirty(run.projectId)),
+      failAs(
+        operation,
+        "persistence-failed",
+        "The run was saved, but its local history projection could not be updated.",
+      ),
+    );
   });
 
-  const mapIndexLoadError = (message: string) =>
-    Effect.mapError((cause: AnalysisRunIndex.AnalysisRunIndexError) =>
-      analysisError("list", "persistence-failed", message, cause),
-    );
+  const mapIndexLoadError = (message: string) => failAs("list", "persistence-failed", message);
 
   const putRun = Effect.fn("AnalysisService.putRun")(function* (
     operation: AnalysisOperation,
@@ -527,11 +502,7 @@ const make = Effect.gen(function* () {
         project === null ||
         (yield* store
           .hasRuns(folder)
-          .pipe(
-            Effect.mapError((cause) =>
-              analysisError(operation, "persistence-failed", "Unable to read run history.", cause),
-            ),
-          ));
+          .pipe(failAs(operation, "persistence-failed", "Unable to read run history.")));
       if (ranAsFolder) return { projectId: folder };
     }
     if (project !== null) return { projectId: project.projectId as string };
@@ -548,16 +519,7 @@ const make = Effect.gen(function* () {
   ) {
     const runtimeConfiguration = yield* runtimePreferences
       .readRuntimeExecutablePath(adapter.kind)
-      .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "inspect",
-            "persistence-failed",
-            `Unable to read ${adapter.kind} settings.`,
-            cause,
-          ),
-        ),
-      );
+      .pipe(failAs("inspect", "persistence-failed", `Unable to read ${adapter.kind} settings.`));
     const cached = (yield* Ref.get(runtimeProfilesRef)).get(adapter.kind);
     if (
       cached !== undefined &&
@@ -636,16 +598,7 @@ const make = Effect.gen(function* () {
         if (rebuild) {
           loadedRuns = yield* store
             .loadRuns(projectId)
-            .pipe(
-              Effect.mapError((cause) =>
-                analysisError(
-                  "list",
-                  "persistence-failed",
-                  "Unable to load local run history.",
-                  cause,
-                ),
-              ),
-            );
+            .pipe(failAs("list", "persistence-failed", "Unable to load local run history."));
         } else {
           const nonTerminal = yield* runIndex
             .listNonTerminal(projectId)
@@ -656,14 +609,7 @@ const make = Effect.gen(function* () {
               store
                 .loadRun(projectId, summary.receipt.runId)
                 .pipe(
-                  Effect.mapError((cause) =>
-                    analysisError(
-                      "list",
-                      "persistence-failed",
-                      "Unable to recover an interrupted run.",
-                      cause,
-                    ),
-                  ),
+                  failAs("list", "persistence-failed", "Unable to recover an interrupted run."),
                 ),
             { concurrency: 8 },
           );
@@ -672,14 +618,7 @@ const make = Effect.gen(function* () {
             loadedRuns = yield* store
               .loadRuns(projectId)
               .pipe(
-                Effect.mapError((cause) =>
-                  analysisError(
-                    "list",
-                    "persistence-failed",
-                    "Unable to rebuild stale local run history.",
-                    cause,
-                  ),
-                ),
+                failAs("list", "persistence-failed", "Unable to rebuild stale local run history."),
               );
           } else {
             loadedRuns = restored.filter((run): run is AnalysisRunSnapshot => run !== null);
@@ -698,16 +637,7 @@ const make = Effect.gen(function* () {
           } else if (!isTerminal(loadedRun.receipt.status)) {
             const recovered = yield* store
               .loadRun(projectId, loadedRun.receipt.runId)
-              .pipe(
-                Effect.mapError((cause) =>
-                  analysisError(
-                    "list",
-                    "persistence-failed",
-                    "Unable to recover an interrupted run.",
-                    cause,
-                  ),
-                ),
-              );
+              .pipe(failAs("list", "persistence-failed", "Unable to recover an interrupted run."));
             const recoveredReceipt = recovered?.receipt ?? loadedRun.receipt;
             run = {
               ...loadedRun,
@@ -732,13 +662,10 @@ const make = Effect.gen(function* () {
             const measured = yield* store
               .measureRunStorage(projectId, run.receipt.runId)
               .pipe(
-                Effect.mapError((cause) =>
-                  analysisError(
-                    "list",
-                    "persistence-failed",
-                    "Unable to measure existing local analysis data.",
-                    cause,
-                  ),
+                failAs(
+                  "list",
+                  "persistence-failed",
+                  "Unable to measure existing local analysis data.",
                 ),
               );
             if (measured.totalBytes > 0) run = { ...run, localStorage: measured };
@@ -851,11 +778,7 @@ const make = Effect.gen(function* () {
     for (const chunk of update.chunks) {
       yield* store
         .appendOutput(update.run.projectId, runId, chunk)
-        .pipe(
-          Effect.mapError((cause) =>
-            analysisError("start", "persistence-failed", "Unable to append run output.", cause),
-          ),
-        );
+        .pipe(failAs("start", "persistence-failed", "Unable to append run output."));
     }
     if (update.run.receipt.outputTruncated) yield* persist("start", update.run);
     yield* publishOutput(update.run, update.chunks);
@@ -876,14 +799,7 @@ const make = Effect.gen(function* () {
         : yield* store
             .measureRunStorage(current.projectId, runId)
             .pipe(
-              Effect.mapError((cause) =>
-                analysisError(
-                  "start",
-                  "persistence-failed",
-                  "Unable to measure retained local run data.",
-                  cause,
-                ),
-              ),
+              failAs("start", "persistence-failed", "Unable to measure retained local run data."),
             );
     const finished = yield* updateReceipt(runId, "start", (run) => ({
       ...run,
@@ -943,16 +859,7 @@ const make = Effect.gen(function* () {
         }
         const artifactStagingDirectory = yield* store
           .prepareArtifactStaging(startingRun.projectId, startingRun.receipt.runId)
-          .pipe(
-            Effect.mapError((cause) =>
-              analysisError(
-                "start",
-                "persistence-failed",
-                "Unable to prepare local artifact capture.",
-                cause,
-              ),
-            ),
-          );
+          .pipe(failAs("start", "persistence-failed", "Unable to prepare local artifact capture."));
         const runContext = {
           runId: startingRun.receipt.runId,
           projectId: startingRun.projectId,
@@ -1131,13 +1038,10 @@ const make = Effect.gen(function* () {
                 candidates: collected.candidates,
               })
               .pipe(
-                Effect.mapError((cause) =>
-                  analysisError(
-                    "start",
-                    "persistence-failed",
-                    `Unable to publish ${profile.label} artifacts.`,
-                    cause,
-                  ),
+                failAs(
+                  "start",
+                  "persistence-failed",
+                  `Unable to publish ${profile.label} artifacts.`,
                 ),
               );
             return {
@@ -1361,16 +1265,7 @@ const make = Effect.gen(function* () {
             (yield* Ref.get(runsRef)).get(input.runId) ??
             (yield* store
               .loadRun(identity.projectId, input.runId)
-              .pipe(
-                Effect.mapError((cause) =>
-                  analysisError(
-                    "start",
-                    "persistence-failed",
-                    "Unable to resolve the requested run.",
-                    cause,
-                  ),
-                ),
-              ));
+              .pipe(failAs("start", "persistence-failed", "Unable to resolve the requested run.")));
           if (existing !== null && existing !== undefined) {
             if (
               existing.projectId !== identity.projectId ||
@@ -1406,14 +1301,7 @@ const make = Effect.gen(function* () {
         const file = yield* workspaceFiles
           .readFile({ cwd: input.cwd, relativePath: input.relativePath })
           .pipe(
-            Effect.mapError((cause) =>
-              analysisError(
-                "start",
-                "invalid-source",
-                `Unable to read the ${adapter.kind} source file.`,
-                cause,
-              ),
-            ),
+            failAs("start", "invalid-source", `Unable to read the ${adapter.kind} source file.`),
           );
         if (file.truncated) {
           return yield* analysisError(
@@ -1467,11 +1355,7 @@ const make = Effect.gen(function* () {
             workspaceRoot: input.cwd,
             relativePath: input.relativePath,
           })
-          .pipe(
-            Effect.mapError((cause) =>
-              analysisError("start", "invalid-source", "The source path is invalid.", cause),
-            ),
-          );
+          .pipe(failAs("start", "invalid-source", "The source path is invalid."));
         yield* Effect.tryPromise({
           try: async () => {
             scriptParametersJson(
@@ -1611,14 +1495,7 @@ const make = Effect.gen(function* () {
     }
     if (handle) {
       yield* handle.cancel.pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cancel",
-            "process-failed",
-            `Unable to stop the ${run.runtime.label} process tree.`,
-            cause,
-          ),
-        ),
+        failAs("cancel", "process-failed", `Unable to stop the ${run.runtime.label} process tree.`),
       );
     }
     return (yield* Ref.get(runsRef)).get(input.runId) ?? updated;
@@ -1710,11 +1587,7 @@ const make = Effect.gen(function* () {
     if (run && !isTerminal(run.receipt.status)) return run;
     const persistedRun = yield* store
       .loadRun(identity.projectId, input.runId)
-      .pipe(
-        Effect.mapError((cause) =>
-          analysisError("get", "persistence-failed", "Unable to load the local run output.", cause),
-        ),
-      );
+      .pipe(failAs("get", "persistence-failed", "Unable to load the local run output."));
     if (persistedRun === null) {
       return yield* analysisError("get", "run-not-found", "The analysis run no longer exists.");
     }
@@ -1731,16 +1604,7 @@ const make = Effect.gen(function* () {
         projectId: identity.projectId,
         ...(input.relativePath === undefined ? {} : { relativePath: input.relativePath }),
       })
-      .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "storage",
-            "persistence-failed",
-            "Unable to calculate local analysis storage.",
-            cause,
-          ),
-        ),
-      );
+      .pipe(failAs("storage", "persistence-failed", "Unable to calculate local analysis storage."));
   });
 
   const cleanPersistedRun = Effect.fn("AnalysisService.cleanPersistedRun")(function* (
@@ -1758,14 +1622,7 @@ const make = Effect.gen(function* () {
     const run = yield* store
       .loadRun(projectId, runId)
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to load the analysis run before cleanup.",
-            cause,
-          ),
-        ),
+        failAs("cleanup", "persistence-failed", "Unable to load the analysis run before cleanup."),
       );
     if (run === null) {
       return yield* analysisError("cleanup", "run-not-found", "The analysis run no longer exists.");
@@ -1783,46 +1640,26 @@ const make = Effect.gen(function* () {
     const mutation = yield* runIndex
       .beginMutation(projectId)
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to begin the local cleanup transaction.",
-            cause,
-          ),
-        ),
+        failAs("cleanup", "persistence-failed", "Unable to begin the local cleanup transaction."),
       );
     const measured = yield* store.measureRunStorage(projectId, runId).pipe(
-      Effect.mapError((cause) =>
-        analysisError(
-          "cleanup",
-          "persistence-failed",
-          "Unable to measure the local run data before cleanup.",
-          cause,
-        ),
+      failAs(
+        "cleanup",
+        "persistence-failed",
+        "Unable to measure the local run data before cleanup.",
       ),
       Effect.tapError(() => markIndexDirty(projectId)),
     );
     const removedAt = yield* nowIso;
     const cleaned = yield* store.removeDisposableRunData(run, removedAt).pipe(
-      Effect.mapError((cause) =>
-        analysisError(
-          "cleanup",
-          "persistence-failed",
-          "Unable to remove the local output and artifacts.",
-          cause,
-        ),
-      ),
+      failAs("cleanup", "persistence-failed", "Unable to remove the local output and artifacts."),
       Effect.tapError(() => markIndexDirty(projectId)),
     );
     yield* runIndex.upsert(summarizeAnalysisRun(cleaned), mutation).pipe(
-      Effect.mapError((cause) =>
-        analysisError(
-          "cleanup",
-          "persistence-failed",
-          "Local data was removed, but the history index could not be updated.",
-          cause,
-        ),
+      failAs(
+        "cleanup",
+        "persistence-failed",
+        "Local data was removed, but the history index could not be updated.",
       ),
       Effect.tapError(() => markIndexDirty(projectId)),
     );
@@ -1845,13 +1682,10 @@ const make = Effect.gen(function* () {
     const storage = yield* runIndex
       .storageSummary({ projectId: identity.projectId })
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to refresh local analysis storage after cleanup.",
-            cause,
-          ),
+        failAs(
+          "cleanup",
+          "persistence-failed",
+          "Unable to refresh local analysis storage after cleanup.",
         ),
       );
     return {
@@ -1869,13 +1703,10 @@ const make = Effect.gen(function* () {
     const before = yield* runIndex
       .storageSummary({ projectId: identity.projectId })
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to confirm local analysis storage before cleanup.",
-            cause,
-          ),
+        failAs(
+          "cleanup",
+          "persistence-failed",
+          "Unable to confirm local analysis storage before cleanup.",
         ),
       );
     if (before.totalBytes !== input.expectedRetainedBytes) {
@@ -1888,13 +1719,10 @@ const make = Effect.gen(function* () {
     const retainedRuns = yield* runIndex
       .listRetainedTerminal(identity.projectId)
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to list retained analysis runs for cleanup.",
-            cause,
-          ),
+        failAs(
+          "cleanup",
+          "persistence-failed",
+          "Unable to list retained analysis runs for cleanup.",
         ),
       );
     let freedBytes = 0;
@@ -1909,13 +1737,10 @@ const make = Effect.gen(function* () {
     const storage = yield* runIndex
       .storageSummary({ projectId: identity.projectId })
       .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "cleanup",
-            "persistence-failed",
-            "Unable to refresh local analysis storage after cleanup.",
-            cause,
-          ),
+        failAs(
+          "cleanup",
+          "persistence-failed",
+          "Unable to refresh local analysis storage after cleanup.",
         ),
       );
     return { cleanedRunCount, freedBytes, storage };
@@ -1929,13 +1754,10 @@ const make = Effect.gen(function* () {
         const run = yield* store
           .loadRun(identity.projectId, input.runId)
           .pipe(
-            Effect.mapError((cause) =>
-              analysisError(
-                "promote",
-                "persistence-failed",
-                "Unable to load the analysis run before saving it to the project.",
-                cause,
-              ),
+            failAs(
+              "promote",
+              "persistence-failed",
+              "Unable to load the analysis run before saving it to the project.",
             ),
           );
         if (run === null) {
@@ -1955,13 +1777,10 @@ const make = Effect.gen(function* () {
         const workspaceRoot = yield* workspacePaths
           .normalizeWorkspaceRoot(input.cwd)
           .pipe(
-            Effect.mapError((cause) =>
-              analysisError(
-                "promote",
-                "persistence-failed",
-                "Unable to resolve the project folder before saving the analysis result.",
-                cause,
-              ),
+            failAs(
+              "promote",
+              "persistence-failed",
+              "Unable to resolve the project folder before saving the analysis result.",
             ),
           );
         const createdAt = yield* nowIso;
@@ -1981,16 +1800,7 @@ const make = Effect.gen(function* () {
   }) =>
     store
       .resolveArtifact(input)
-      .pipe(
-        Effect.mapError((cause) =>
-          analysisError(
-            "get",
-            "persistence-failed",
-            "Unable to resolve the analysis artifact.",
-            cause,
-          ),
-        ),
-      );
+      .pipe(failAs("get", "persistence-failed", "Unable to resolve the analysis artifact."));
 
   const subscribeRuns = Effect.fn("AnalysisService.subscribeRuns")(function* (
     input: AnalysisSubscribeRunsInput,
