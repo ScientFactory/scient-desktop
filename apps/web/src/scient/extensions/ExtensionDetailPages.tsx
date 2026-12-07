@@ -58,6 +58,7 @@ import {
   connectorProblem,
   LocalConnectorMenuItems,
   mcpServerSummary,
+  SaveAddressButton,
 } from "./ExtensionItems";
 import {
   fixConnectorPrompt,
@@ -460,12 +461,14 @@ function ToolsSection({
   testing,
   testResult,
   onTest,
+  onSaveAddress,
 }: {
   readonly canTest: boolean;
   readonly locked: boolean;
   readonly testing: boolean;
   readonly testResult: ConnectorTestResult | null;
   readonly onTest: () => void;
+  readonly onSaveAddress?: (url: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -495,11 +498,20 @@ function ToolsSection({
           <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
         </button>
         {testResult ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            {testResult.message
-              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
-              : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
-          </p>
+          <div className="grid gap-2 px-4 py-3">
+            <p className="text-sm break-words text-muted-foreground">
+              {testResult.message
+                ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
+                : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
+            </p>
+            {testResult.movedTo !== undefined && onSaveAddress !== undefined ? (
+              <SaveAddressButton
+                url={testResult.movedTo}
+                locked={locked}
+                onSaveAddress={onSaveAddress}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </DetailSection>
@@ -950,6 +962,7 @@ function ConnectorDetail({
         testing={actions.busy === "test"}
         testResult={actions.testResult}
         onTest={() => void actions.test()}
+        onSaveAddress={(url) => void actions.saveAddress(url)}
       />
       <AboutCard
         rows={[

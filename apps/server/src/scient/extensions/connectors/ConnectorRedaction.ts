@@ -159,7 +159,7 @@ const base64Carries = (text: string, credentials: CredentialSet): boolean => {
  * Whether text carries a credential in any supported encoding, or holds encoding too deep to
  * check. The marker itself is not checked, but text that splits a secret around it is.
  */
-const isTainted = (text: string, credentials: CredentialSet): boolean => {
+export const isTainted = (text: string, credentials: CredentialSet): boolean => {
   if (credentials.secrets.length === 0 || text.length === 0) return false;
   if (text.includes(REDACTED)) {
     const parts = text.split(REDACTED);

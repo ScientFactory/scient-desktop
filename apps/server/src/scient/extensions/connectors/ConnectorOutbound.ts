@@ -2,7 +2,8 @@
 /**
  * Public https, plus the exact typed origin within the class pinned when it was added; every socket
  * lookup rechecks it (no rebinding) and special-use ranges are never reached. A typed loopback host
- * may reach its other ports only during its own sign-in. Only unauthenticated GET/HEAD follow redirects.
+ * may reach its other ports only during its own sign-in. Only unauthenticated GET/HEAD follow redirects;
+ * a hosted exchange follows same-origin 307/308 only, and reports any other same-origin move typed.
  */
 import * as NodeDns from "node:dns";
 import * as NodeModule from "node:module";
@@ -66,6 +67,51 @@ export class ConnectorEgressRejected extends Schema.TaggedError<ConnectorEgressR
 ) {}
 
 export const isConnectorEgressRejected = Schema.is(ConnectorEgressRejected);
+
+// SCIENT-FORK:START — owner Decision 8 (2026-12-07): a same-origin move is offered, never followed
+// with a body or credentials.
+/** The server moved to `url`, on the same origin: origin and path only, safe to show and save. */
+export class ConnectorMoved extends Schema.TaggedError<ConnectorMoved>()("ConnectorMoved", {
+  url: Schema.String,
+  message: Schema.String,
+}) {}
+
+export const isConnectorMoved = Schema.is(ConnectorMoved);
+
+const MAX_MOVED_URL_LENGTH = 2048;
+
+/**
+ * A 307/308 `Location` that is a new path on the same origin, with the request's own query and no
+ * fragment or user info; anything else is no move Scient offers.
+ */
+const sameOriginMove = (status: number, location: string | null, from: URL): URL | undefined => {
+  if ((status !== 307 && status !== 308) || location === null) return undefined;
+  let next: URL;
+  try {
+    next = new URL(location, from);
+  } catch {
+    return undefined;
+  }
+  if (
+    next.origin !== from.origin ||
+    next.username !== "" ||
+    next.password !== "" ||
+    next.hash !== "" ||
+    next.search !== from.search ||
+    next.pathname === from.pathname ||
+    next.href.length > MAX_MOVED_URL_LENGTH ||
+    // Shown to people and agents as written.
+    /[^\x21-\x7e]/.test(next.pathname)
+  )
+    return undefined;
+  return next;
+};
+
+const movedTo = (target: URL): ConnectorMoved => {
+  const url = `${target.origin}${target.pathname}`;
+  return new ConnectorMoved({ url, message: `The connector moved to ${url}.` });
+};
+// SCIENT-FORK:END
 
 // undici stays external to the CLI bundle; only `require` loads it from disk
 // inside a single executable (see outboundHttp.ts).
@@ -451,23 +497,22 @@ const limitBody = (
 export interface ConnectorFetchOptions {
   readonly policy: ConnectorEgressPolicy;
   /**
-   * `error`: every redirect is refused (proxied MCP). `unauthenticated-get`:
-   * only GET/HEAD requests without a body or identifying headers follow
-   * redirects, each hop re-checked; everything else is refused.
+   * `error`: none followed. `unauthenticated-get`: bare GET/HEAD follow, each hop re-checked.
+   * `same-origin-get` (proxied MCP): bare GET/HEAD follow same-origin 307/308 only. Outside
+   * `error`, an unfollowed same-origin 307/308 throws `ConnectorMoved`; the rest are refused.
    */
-  readonly redirect: "unauthenticated-get" | "error";
+  readonly redirect: "unauthenticated-get" | "same-origin-get" | "error";
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   /** Tests only: synthetic DNS answers. */
   readonly resolver?: ConnectorResolver;
 }
 
+export const REDIRECT_REFUSED_MESSAGE =
+  "The connector answered with a redirect, which Scient does not follow for this request.";
+
 const redirectRefused = () =>
-  new ConnectorEgressRejected({
-    reason: "redirect",
-    message:
-      "The connector answered with a redirect, which Scient does not follow for this request.",
-  });
+  new ConnectorEgressRejected({ reason: "redirect", message: REDIRECT_REFUSED_MESSAGE });
 
 /** A WHATWG fetch bound to the connector egress policy. */
 export const makeConnectorFetch =
@@ -487,7 +532,7 @@ export const makeConnectorFetch =
     const headers = new Headers(init?.headers);
     const body = init?.body;
     let redirectable =
-      options.redirect === "unauthenticated-get" &&
+      (options.redirect === "unauthenticated-get" || options.redirect === "same-origin-get") &&
       (method === "GET" || method === "HEAD") &&
       (body === undefined || body === null);
     headers.forEach((_value, name) => {
@@ -505,8 +550,31 @@ export const makeConnectorFetch =
       if (response.status >= 300 && response.status < 400 && response.status !== 304) {
         await response.body?.cancel().catch(() => undefined);
         const location = response.headers.get("location");
-        if (!redirectable || location === null || hop >= MAX_REDIRECTS) throw redirectRefused();
-        const next = checkConnectorUrl(new URL(location, target), redirectPolicy);
+        // SCIENT-FORK:START — owner Decision 8 (2026-12-07)
+        const moved =
+          options.redirect === "error"
+            ? undefined
+            : sameOriginMove(response.status, location, target);
+        const follows =
+          redirectable &&
+          location !== null &&
+          hop < MAX_REDIRECTS &&
+          (options.redirect !== "same-origin-get" || moved !== undefined);
+        if (!follows) {
+          if (moved !== undefined && hop === 0 && !redirectable) {
+            const checked = checkConnectorUrl(moved, redirectPolicy);
+            if (!isConnectorEgressRejected(checked)) throw movedTo(checked);
+          }
+          throw redirectRefused();
+        }
+        // SCIENT-FORK:END
+        let resolved: URL;
+        try {
+          resolved = new URL(location, target);
+        } catch {
+          throw redirectRefused();
+        }
+        const next = checkConnectorUrl(resolved, redirectPolicy);
         if (isConnectorEgressRejected(next)) throw next;
         target = next;
         continue;
@@ -546,7 +614,7 @@ export const controlFetch = (
 export const proxyFetch = (policy: ConnectorEgressPolicy): ConnectorFetch =>
   makeConnectorFetch({
     policy,
-    redirect: "error",
+    redirect: "same-origin-get",
     timeoutMs: CONNECTOR_PROXY_BACKSTOP_MS,
     maxResponseBytes: CONNECTOR_MAX_RESPONSE_BYTES,
   });
@@ -594,6 +662,7 @@ export const describeEgressFailure = (error: unknown): string => {
   const reason = error instanceof TypeError && error.cause !== undefined ? error.cause : error;
   if (isConnectorEgressRejected(reason)) return reason.message;
   if (isConnectorExchangeTimeout(reason)) return reason.message;
+  if (isConnectorMoved(reason)) return reason.message;
   if (isCertificateFailure(error)) return UNTRUSTED_CERTIFICATE_MESSAGE;
   return reason instanceof Error && reason.name === "TimeoutError"
     ? "The connector did not answer in time."

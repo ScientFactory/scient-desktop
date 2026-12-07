@@ -94,6 +94,8 @@ export interface ConnectorActionsState extends ItemActionsState {
   readonly undo: () => Promise<void>;
   /** Local connectors: saves it as an .mcpb file to share. */
   readonly exportBundle: () => Promise<void>;
+  /** Saves the same-origin address a Test reported it moved to; the server checks it again. */
+  readonly saveAddress: (url: string) => Promise<void>;
 }
 
 export interface PluginActionsState extends ItemActionsState {
@@ -315,6 +317,12 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       );
       if (exported?._tag === "Success")
         downloadFile(exported.value.fileName, exported.value.base64);
+    },
+    saveAddress: async (url: string) => {
+      const saved = await lock.run("move", () =>
+        update({ environmentId, input: { connectorId, url } }),
+      );
+      if (saved?._tag === "Success") setTested(null);
     },
   };
 }

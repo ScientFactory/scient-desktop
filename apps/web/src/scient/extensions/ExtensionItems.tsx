@@ -109,10 +109,15 @@ export function ActionFeedback({
   feedback,
   waitingForSignIn = false,
   testResult = null,
+  onSaveAddress,
+  locked = false,
 }: {
   readonly feedback: ActionFeedbackState;
   readonly waitingForSignIn?: boolean;
   readonly testResult?: ConnectorTestResult | null;
+  /** Offered when a Test found the server moved on its own origin. */
+  readonly onSaveAddress?: (url: string) => void;
+  readonly locked?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -134,7 +139,28 @@ export function ActionFeedback({
               : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
         </p>
       ) : null}
+      {testResult?.movedTo !== undefined && onSaveAddress !== undefined ? (
+        <SaveAddressButton url={testResult.movedTo} locked={locked} onSaveAddress={onSaveAddress} />
+      ) : null}
     </>
+  );
+}
+
+export function SaveAddressButton({
+  url,
+  locked,
+  onSaveAddress,
+}: {
+  readonly url: string;
+  readonly locked: boolean;
+  readonly onSaveAddress: (url: string) => void;
+}) {
+  return (
+    <div>
+      <Button size="xs" variant="outline" disabled={locked} onClick={() => onSaveAddress(url)}>
+        <T>Save new address</T>
+      </Button>
+    </div>
   );
 }
 
@@ -314,6 +340,8 @@ export function ConnectorItem({
             feedback={actions.feedback}
             waitingForSignIn={actions.waitingForSignIn}
             testResult={actions.testResult}
+            onSaveAddress={(url) => void actions.saveAddress(url)}
+            locked={actions.locked}
           />
         ) : null
       }

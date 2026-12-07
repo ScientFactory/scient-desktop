@@ -13,11 +13,13 @@ import {
   classifyTypedAddress,
   controlFetch,
   ConnectorEgressRejected,
+  ConnectorMoved,
   type ConnectorResolver,
   describeEgressFailure,
   egressPolicyFor,
   isPublicAddress,
   makeConnectorFetch,
+  proxyFetch,
   signInEgressPolicy,
   STRICT_EGRESS_POLICY,
   UNTRUSTED_CERTIFICATE_MESSAGE,
@@ -224,7 +226,8 @@ describe("connector redirects", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      expect(failure).toBeInstanceOf(ConnectorEgressRejected);
+      // SCIENT-FORK: owner Decision 8 (2026-12-07): offered as a move, never followed.
+      expect(failure).toBeInstanceOf(ConnectorMoved);
     }
     const followed = typed.received.slice(before).map((entry) => entry.path);
     expect(followed).toEqual([
@@ -534,6 +537,139 @@ describe("connector certificates", () => {
     expect(describeEgressFailure(await failureAt("https://localhost:1/mcp"))).toBe(
       "The connector could not be reached.",
     );
+  });
+});
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — owner Decision 8 (2026-12-07): same-origin moves.
+describe("connector moves", () => {
+  let moving: TestOrigin;
+  const routes: Record<string, (origin: string) => readonly [number, string | undefined]> = {
+    "/mcp": () => [307, "/mcp/"],
+    "/mcp-308": () => [308, "/mcp/"],
+    "/mcp-301": () => [301, "/mcp/"],
+    "/mcp-302": () => [302, "/mcp/"],
+    "/mcp?team=7": () => [307, "/mcp/?team=7"],
+    "/query-changed": () => [307, "/mcp/?team=8"],
+    "/fragment": () => [307, "/mcp/#top"],
+    "/userinfo": (origin) => [307, origin.replace("http://", "http://someone:pw@") + "/mcp/"],
+    "/malformed": () => [307, "http://[::1"],
+    "/no-location": () => [307, undefined],
+    "/cross": () => [307, `${other.origin}/mcp/`],
+    "/loop-a": () => [307, "/loop-b"],
+    "/loop-b": () => [307, "/loop-a"],
+  };
+
+  beforeAll(async () => {
+    moving = await startOrigin((path, response) => {
+      const route = routes[path]?.(moving.origin);
+      if (route === undefined) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      response.writeHead(route[0], route[1] === undefined ? {} : { location: route[1] });
+      response.end();
+    });
+  });
+
+  afterAll(async () => {
+    moving.server.closeAllConnections();
+    const closed = Promise.withResolvers<void>();
+    moving.server.close(() => closed.resolve());
+    await closed.promise;
+  });
+
+  const policy = () => egressPolicyFor(`${moving.origin}/mcp`, { type: "url" });
+  const settle = (promise: Promise<Response>) =>
+    promise.then(
+      (response) => response.status,
+      (error: unknown) => error,
+    );
+  const reachedNewPath = () => moving.received.filter((entry) => entry.path.startsWith("/mcp/"));
+
+  it("follows a same-origin 307 or 308 only for a bare GET at the proxy", async () => {
+    const fetch = proxyFetch(policy());
+    const before = moving.received.length;
+    for (const path of ["/mcp", "/mcp-308"]) {
+      expect(
+        await settle(
+          fetch(`${moving.origin}${path}`, { headers: { accept: "text/event-stream" } }),
+        ),
+      ).toBe(200);
+    }
+    expect(moving.received.slice(before).map((entry) => entry.path)).toEqual([
+      "/mcp",
+      "/mcp/",
+      "/mcp-308",
+      "/mcp/",
+    ]);
+  });
+
+  it("offers the move, and sends nothing to it, for bodies, credentials, sessions and custom headers", async () => {
+    const before = reachedNewPath().length;
+    for (const fetch of [proxyFetch(policy()), controlFetch(policy())]) {
+      for (const init of [
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+        { method: "GET", headers: { authorization: "Bearer SYNTHETIC_TOKEN" } },
+        { method: "GET", headers: { "x-api-key": "SYNTHETIC_KEY" } },
+        { method: "GET", headers: { "mcp-session-id": "SYNTHETIC_SESSION" } },
+        { method: "GET", headers: { "last-event-id": "SYNTHETIC_RESUME" } },
+        { method: "GET", headers: { cookie: "sid=SYNTHETIC_COOKIE" } },
+        { method: "DELETE", headers: { "mcp-session-id": "SYNTHETIC_SESSION" } },
+      ]) {
+        for (const path of ["/mcp", "/mcp-308"]) {
+          const failure = await settle(fetch(`${moving.origin}${path}`, init));
+          expect(failure).toBeInstanceOf(ConnectorMoved);
+          expect((failure as ConnectorMoved).url).toBe(`${moving.origin}/mcp/`);
+          expect(describeEgressFailure(failure)).toBe(
+            `The connector moved to ${moving.origin}/mcp/.`,
+          );
+        }
+      }
+    }
+    expect(reachedNewPath().length).toBe(before);
+  });
+
+  it("keeps the request's query out of the move it shows", async () => {
+    const failure = await settle(
+      proxyFetch(policy())(`${moving.origin}/mcp?team=7`, { method: "POST", body: "{}" }),
+    );
+    expect(failure).toBeInstanceOf(ConnectorMoved);
+    expect((failure as ConnectorMoved).url).toBe(`${moving.origin}/mcp/`);
+    expect((failure as ConnectorMoved).message).not.toContain("team");
+  });
+
+  it("refuses other redirects as before: 301/302, cross-origin, user info, fragment, a changed query, malformed or missing", async () => {
+    const before = moving.received.length;
+    const paths = [
+      "/mcp-301",
+      "/mcp-302",
+      "/cross",
+      "/userinfo",
+      "/fragment",
+      "/query-changed",
+      "/malformed",
+      "/no-location",
+    ];
+    for (const path of paths) {
+      for (const init of [{ method: "POST", body: "{}" }, { method: "GET" }]) {
+        const failure = await settle(proxyFetch(policy())(`${moving.origin}${path}`, init));
+        expect(failure, path).toBeInstanceOf(ConnectorEgressRejected);
+        expect((failure as ConnectorEgressRejected).reason).toBe("redirect");
+      }
+    }
+    expect(moving.received.slice(before).map((entry) => entry.path)).toEqual(
+      paths.flatMap((path) => [path, path]),
+    );
+    expect(other.received.filter((entry) => entry.path === "/mcp/")).toEqual([]);
+  });
+
+  it("stops a redirect loop at the hop cap", async () => {
+    const before = moving.received.length;
+    const failure = await settle(proxyFetch(policy())(`${moving.origin}/loop-a`));
+    expect(failure).toBeInstanceOf(ConnectorEgressRejected);
+    expect(moving.received.length - before).toBe(6);
   });
 });
 // SCIENT-FORK:END

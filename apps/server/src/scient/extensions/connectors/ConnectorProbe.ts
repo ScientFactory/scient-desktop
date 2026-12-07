@@ -12,6 +12,7 @@ import {
   CONNECTOR_CONTROL_TIMEOUT_MS,
   type ConnectorFetch,
   describeEgressFailure,
+  isConnectorMoved,
 } from "./ConnectorOutbound.ts";
 import { MAX_SSE_EVENT_BYTES } from "./ConnectorRedaction.ts";
 import { makeSseParser, type SseSink } from "./ConnectorSse.ts";
@@ -29,7 +30,9 @@ export type ConnectorProbeResult =
     }
   | { readonly type: "not-an-mcp-server"; readonly message: string }
   | { readonly type: "unreachable"; readonly message: string }
-  | { readonly type: "busy"; readonly message: string };
+  | { readonly type: "busy"; readonly message: string }
+  // SCIENT-FORK: owner Decision 8 (2026-12-07): a same-origin 307/308, origin and path only.
+  | { readonly type: "moved"; readonly url: string; readonly message: string };
 
 const PROBE_REQUEST_ID = 1;
 
@@ -182,6 +185,7 @@ export const probeConnector = async (input: {
       });
     } catch (error) {
       if (deadline.aborted || timedOut(error)) return notAnsweredIn(timeoutMs);
+      if (isConnectorMoved(error)) return { type: "moved", url: error.url, message: error.message };
       return temporary
         ? { type: "busy", message: "The service is busy right now." }
         : { type: "unreachable", message: describeEgressFailure(error) };

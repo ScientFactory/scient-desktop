@@ -147,6 +147,14 @@ const validateResource = async (serverUrl: string | URL, advertised?: string): P
   return new URL(advertised);
 };
 
+// SCIENT-FORK: owner Decision 8 (2026-12-07): a sign-in moves with its connector only where it covers it.
+/** Whether a sign-in's RFC 8707 resource covers this connector address. */
+export const sessionServes = (session: ConnectorOAuthSession, serverUrl: string): boolean =>
+  checkResourceAllowed({
+    requestedResource: resourceUrlFromServerUrl(serverUrl),
+    configuredResource: session.resource,
+  });
+
 /** Refresh or exchange failures that mean the grant is gone, not a transient fault. */
 export const isGrantLost = (error: unknown): boolean =>
   error instanceof InvalidGrantError ||

@@ -390,6 +390,19 @@ uses one policy:
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
+  <!-- SCIENT-FORK: owner Decision 8 (2026-12-07). -->
+  A proxied bare `GET` (no session, resume, cookie, auth or custom header)
+  follows only same-origin 307/308 within the same hop cap and clock. Any other
+  request answered by a same-origin 307/308 to a new path, with the request's
+  own query and no user info or fragment, fails as `ConnectorMoved`: origin and
+  path only, never followed, and dropped when it contains a credential that was
+  sent. Add returns it as `ExtensionsError.movedTo`, Test as
+  `ConnectorTestResult.movedTo`, an agent's call as text. Only the person
+  saves it (`ConnectorUpdateInput.url`, same origin, record query kept): the
+  runtime checks the address again and probes it with the connector's own
+  credential through the same Accounts check as a request. A sign-in's token
+  goes there only if its RFC 8707 resource covers the new address and the
+  service accepts it; otherwise the connector needs a new sign-in.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.

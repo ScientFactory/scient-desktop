@@ -2625,6 +2625,36 @@ describe("Detail pages", () => {
     expect(state.commands.test).toHaveBeenCalledOnce();
   });
 
+  // SCIENT-FORK:START — owner Decision 8 (2026-12-07): a same-origin move is saved only on request.
+  it("offers a moved connector's new address after Test and saves it only when asked", async () => {
+    await using fixture = setup();
+    const movedTo = "https://mcp.linear.app/mcp/";
+    state.commands.test.mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        connectorId: LINEAR,
+        outcome: "unreachable",
+        checkedAt: "2026-10-21T00:00:00.000Z",
+        tools: [],
+        message: `Linear moved to ${movedTo}.`,
+        movedTo,
+      },
+    });
+    state.commands.update.mockResolvedValueOnce({ _tag: "Success", value: undefined });
+    await fixture.render(<ConnectorDetailPage connectorId="con_linear0001" />);
+    await userEvent.click(buttonIn(fixture.section("Tools"), "See tools")!);
+    expect(fixture.section("Tools").textContent).toContain(`Linear moved to ${movedTo}.`);
+    expect(state.commands.update).not.toHaveBeenCalled();
+
+    await userEvent.click(buttonIn(fixture.section("Tools"), "Save new address")!);
+    expect(state.commands.update).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { connectorId: LINEAR, url: movedTo },
+    });
+    expect(buttonIn(fixture.section("Tools"), "Save new address")).toBeNull();
+  });
+  // SCIENT-FORK:END
+
   it("says tools appear after adding and signing in, without testing", async () => {
     await using fixture = setup();
     await fixture.render(<ServerDetailPage name="io.notion/notion" />);

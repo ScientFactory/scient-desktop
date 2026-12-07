@@ -39,6 +39,13 @@ export function commandFailureMessage(result: AtomCommandResult<unknown, unknown
   return m(msg("Scient could not complete this request. Try again."));
 }
 
+/** The same-origin address an Add or update failure says the server moved to. */
+export function commandFailureMove(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return isExtensionsError(error) ? (error.movedTo ?? null) : null;
+}
+
 export function ActionError({ message }: { readonly message: string | null }) {
   if (message === null) return null;
   return (
