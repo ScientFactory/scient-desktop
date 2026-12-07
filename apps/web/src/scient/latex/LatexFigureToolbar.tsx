@@ -18,6 +18,7 @@ import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { relativeLatexImagePath } from "./figureSource";
 import { uploadLatexImage } from "./imageUpload";
+import { settleAfter } from "../sources/settleAfter";
 
 function FigureWidth(props: { value: string; onChange: (width: string) => void }) {
   const gt = useGT();
@@ -142,19 +143,20 @@ export function LatexFigureToolbar(props: {
     if (!environmentId || !cwd || !relativePath || uploading) return;
     setUploading(true);
     report(null);
-    await settleImageImport(
+    await settleAfter(
       async () => {
-        const result = await uploadLatexImage(environmentId, {
-          cwd,
-          documentRelativePath: relativePath,
-          file: image,
-        });
-        if (!live.current) return;
-        refreshProjectFiles(environmentId, cwd);
-        replace(result.relativePath);
-      },
-      () => {
-        if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
+        try {
+          const result = await uploadLatexImage(environmentId, {
+            cwd,
+            documentRelativePath: relativePath,
+            file: image,
+          });
+          if (!live.current) return;
+          refreshProjectFiles(environmentId, cwd);
+          replace(result.relativePath);
+        } catch {
+          if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
+        }
       },
       () => {
         if (live.current) setUploading(false);
@@ -290,19 +292,4 @@ export function LatexFigureToolbar(props: {
       )}
     </LatexObjectToolbar>
   );
-}
-
-// Outside the component: the React Compiler does not compile try/finally.
-async function settleImageImport(
-  task: () => Promise<void>,
-  failed: () => void,
-  settled: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    failed();
-  } finally {
-    settled();
-  }
 }

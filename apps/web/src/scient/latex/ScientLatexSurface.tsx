@@ -161,6 +161,7 @@ import { observeLatexHeaderFit } from "./observeLatexHeaderFit";
 import { LatexCompilerMenu } from "./LatexCompilerControl";
 import { changeLatexDocumentCompiler } from "./changeLatexDocumentCompiler";
 import { useLatexDocumentCompiler } from "./useLatexDocumentCompiler";
+import { settleAfter } from "../sources/settleAfter";
 import {
   declaredLatexCompiler,
   isLatexCompilerUnavailable,
@@ -583,15 +584,6 @@ const LatexViewerPane = memo(function LatexViewerPane({
 interface SourceSyncPosition {
   readonly line: number;
   readonly column: number;
-}
-
-/** Outside the component: the React Compiler does not compile `finally`. */
-async function settleAfter(task: () => Promise<void>, settle: () => void): Promise<void> {
-  try {
-    await task();
-  } finally {
-    settle();
-  }
 }
 
 interface LatexSourceBinding {
