@@ -11,7 +11,6 @@ import {
   rootPackageJsonAffects,
   workspaceClosureDirs,
 } from "./lockfile-impact.mjs";
-import { classifyServerViteConfigDiff } from "./vite-config-impact.mjs";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("./ci-changes.cjs");
@@ -26,7 +25,6 @@ const EXACT = new Set([
   ".github/scripts/overleaf-macos-ci-gate.mjs",
   ".github/scripts/overleaf-macos-ci-gate.test.mjs",
   ".github/scripts/lockfile-impact.mjs",
-  ".github/scripts/vite-config-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/scripts/google-sign-in-smoke.mjs",
   "apps/desktop/scripts/password-reveal-smoke.mjs",
@@ -88,20 +86,9 @@ function rootPackageAffectsMacOverleaf(context) {
   });
 }
 
-function serverViteConfigAffectsMacOverleaf(context) {
-  if (!context?.base || !context?.head) return true;
-  const baseSource = readGitBlob(context.base, "apps/server/vite.config.ts", context.cwd);
-  const headSource = readGitBlob(context.head, "apps/server/vite.config.ts", context.cwd);
-  return classifyServerViteConfigDiff(baseSource, headSource) !== "none";
-}
-
 export function needsMacOverleaf(paths, context = null) {
   for (const path of paths) {
     if (EXACT.has(path) || PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
-    if (path === "apps/server/vite.config.ts") {
-      if (serverViteConfigAffectsMacOverleaf(context)) return true;
-      continue;
-    }
     if (PACKAGE_CONFIG.test(path)) return true;
     if (path === "pnpm-lock.yaml") {
       if (lockfileAffectsMacOverleaf(context)) return true;

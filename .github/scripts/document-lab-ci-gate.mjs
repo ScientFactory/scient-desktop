@@ -13,7 +13,6 @@ import {
   rootPackageJsonAffects,
   workspaceClosureDirs,
 } from "./lockfile-impact.mjs";
-import { classifyServerViteConfigDiff } from "./vite-config-impact.mjs";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("./ci-changes.cjs");
@@ -23,7 +22,6 @@ const EXACT = new Set([
   ".github/scripts/document-lab-ci-gate.mjs",
   ".github/scripts/document-lab-ci-gate.test.mjs",
   ".github/scripts/lockfile-impact.mjs",
-  ".github/scripts/vite-config-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/server/src/mcp/toolkits/documents/projectDocumentBuild.ts",
   "apps/server/src/scient/workspace/WorkspaceFileMutations.ts",
@@ -31,6 +29,7 @@ const EXACT = new Set([
   "apps/server/src/config.ts",
   "apps/server/package.json",
   "apps/server/tsconfig.json",
+  "apps/server/vite.config.ts",
   "scripts/package.json",
   "scripts/document-lab-office.mjs",
   "scripts/local-dev-app.mjs",
@@ -89,20 +88,9 @@ function rootPackageAffectsDocumentLab(context) {
   });
 }
 
-function serverViteAffectsDocumentLab(context) {
-  if (!context?.base || !context?.head) return true;
-  const baseSource = readGitBlob(context.base, "apps/server/vite.config.ts", context.cwd);
-  const headSource = readGitBlob(context.head, "apps/server/vite.config.ts", context.cwd);
-  return classifyServerViteConfigDiff(baseSource, headSource) !== "none";
-}
-
 export function needsDocumentLab(paths, context = null) {
   for (const path of paths) {
     if (EXACT.has(path) || PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
-    if (path === "apps/server/vite.config.ts") {
-      if (serverViteAffectsDocumentLab(context)) return true;
-      continue;
-    }
     if (path === "pnpm-lock.yaml") {
       if (lockfileAffectsDocumentLab(context)) return true;
       continue;

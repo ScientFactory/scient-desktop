@@ -16,7 +16,6 @@ on:
       - ".github/scripts/document-lab-ci-gate.mjs"
       - ".github/scripts/document-lab-ci-gate.test.mjs"
       - ".github/scripts/lockfile-impact.mjs"
-      - ".github/scripts/vite-config-impact.mjs"
       - ".github/workflows/scient-document-lab-qualification.yml"
       - ".node-version"
       - ".npmrc"
@@ -88,7 +87,7 @@ jobs:
 
       - name: Test Document Lab qualification gate
         if: github.event_name == 'pull_request'
-        run: node --test .github/scripts/document-lab-ci-gate.test.mjs .github/scripts/lockfile-impact.test.mjs .github/scripts/vite-config-impact.test.mjs
+        run: node --test .github/scripts/document-lab-ci-gate.test.mjs .github/scripts/lockfile-impact.test.mjs
 
       - name: Detect Document Lab changes
         id: gate

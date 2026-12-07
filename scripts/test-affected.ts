@@ -144,11 +144,10 @@ export function selectNodeTests(files: ReadonlyArray<string>, root: string): str
             selected.add(candidate);
           }
         }
-        // Shared helper changes (lockfile-impact, vite-config-impact, ci-comparison-base, ci-changes)
+        // Shared helper changes (lockfile-impact, ci-comparison-base, ci-changes)
         // affect multiple gate scripts, so run the full .github/scripts Node suite.
         if (
           stem === "lockfile-impact" ||
-          stem === "vite-config-impact" ||
           stem === "ci-comparison-base" ||
           stem === "ci-changes" ||
           stem === "ci-check"
