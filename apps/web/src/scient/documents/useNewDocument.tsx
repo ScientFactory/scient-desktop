@@ -58,7 +58,7 @@ import {
 import { newDocuments, pathHasLeftoverDrafts, templateEdits } from "./newDocuments";
 import { builtInPreviewReference } from "./templatePreviews";
 import { TemplateRow } from "./TemplateRow";
-import { useNewDocumentFiles } from "./useNewDocumentFiles";
+import { isPathExistsFailure, useNewDocumentFiles } from "./useNewDocumentFiles";
 import { useTemplateChoices } from "./useTemplateChoices";
 import { useTemplateSaving } from "./useTemplateSaving";
 import { userTemplates } from "./userTemplates";
@@ -302,14 +302,7 @@ export function useNewDocument(input: {
         if (outcome.kind === "moved" || outcome.kind === "repair") return outcome.revision;
         if (outcome.kind === "attention")
           return { attention: outcome.attention, cause: outcome.cause };
-        if (
-          outcome.kind === "failed" &&
-          typeof outcome.cause === "object" &&
-          outcome.cause !== null &&
-          "failure" in outcome.cause &&
-          outcome.cause.failure === "path_exists"
-        )
-          return "taken";
+        if (outcome.kind === "failed" && isPathExistsFailure(outcome.cause)) return "taken";
         return null;
       },
       () => {
@@ -452,13 +445,7 @@ export function useNewDocument(input: {
                 return;
               }
               if (outcome.kind === "failed") {
-                const cause = outcome.cause;
-                const taken =
-                  typeof cause === "object" &&
-                  cause !== null &&
-                  "failure" in cause &&
-                  cause.failure === "path_exists";
-                if (taken) continue;
+                if (isPathExistsFailure(outcome.cause)) continue;
                 break;
               }
               templateEdits.move(key, { ...key, relativePath: outcome.destinationRelativePath });
