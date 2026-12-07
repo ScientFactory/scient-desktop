@@ -591,16 +591,7 @@ export function EditableCustomModelsContent({
                       ? gt`API key saved`
                       : gt`No key needed`}
             </span>
-            {keyMissing(connection) && !dedicated(connection) && accounts.data ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy || !accounts.canWrite}
-                onClick={() => setChoosingKey(connection.id)}
-              >
-                <T>Reconnect</T>
-              </Button>
-            ) : dedicated(connection) ? (
+            {dedicated(connection) ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -616,7 +607,7 @@ export function EditableCustomModelsContent({
                 disabled={busy || !accounts.canWrite}
                 onClick={() => setChoosingKey(connection.id)}
               >
-                <T>Choose a saved key…</T>
+                {keyMissing(connection) ? <T>Reconnect</T> : <T>Choose a saved key…</T>}
               </Button>
             ) : null}
             {accountFor(connection) && !keyMissing(connection) ? (
