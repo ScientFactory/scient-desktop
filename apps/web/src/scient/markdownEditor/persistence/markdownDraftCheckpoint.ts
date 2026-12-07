@@ -7,106 +7,50 @@ import type {
   DocumentAuthorizedCurrentReview,
   DocumentFilePublicationAttention,
   DocumentPersistenceAttention,
-  DocumentPersistenceFailureKind,
   DocumentPublicationOutcome,
   DocumentSaveIntent,
 } from "@scientfactory/scient-document";
 import type { MarkdownPersistenceSnapshot } from "@scientfactory/scient-markdown";
 import { EnvironmentId, ProjectFilePublicationAttention } from "@t3tools/contracts";
-import type { MarkdownPersistenceTarget } from "./markdownPersistenceTransport";
 import * as Schema from "effect/Schema";
-
-export interface DocumentRenameIntent {
-  readonly mutationId: string;
-  readonly from: MarkdownPersistenceTarget;
-  readonly destination: MarkdownPersistenceTarget;
-  readonly expectedRevision: string;
-  readonly removeEmptyFolders?: true;
-  readonly baselineSource: string;
-  readonly source: string;
-  readonly draftSource: string;
-  readonly acknowledgement?: {
-    readonly destinationRelativePath: string;
-    readonly revision: string;
-  };
-}
-
-/** Binary/oversized files can rename without inventing a textual baseline. */
-export interface MetadataFileRenameIntent {
-  readonly mutationId: string;
-  readonly from: MarkdownPersistenceTarget;
-  readonly destination: MarkdownPersistenceTarget;
-  readonly expectedRevision?: string;
-  readonly removeEmptyFolders?: true;
-  readonly acknowledgement?: {
-    readonly destinationRelativePath: string;
-    readonly revision: string;
-  };
-}
-
-export interface MetadataFileRenameCheckpoint {
-  readonly kind: "file-rename";
-  readonly token: string;
-  readonly intent: MetadataFileRenameIntent;
-}
-
-export interface GenericFileSaveCheckpointState {
-  readonly editRevision: number;
-  readonly confirmedEditRevision: number;
-  readonly failureKind: DocumentPersistenceFailureKind | null;
-  readonly acceptedMissingHold: boolean;
-  readonly unchangedRefusal: boolean;
-  readonly recoveryReceiptPending: boolean;
-  readonly resolvedRecoveryId: string | null;
-  readonly authorizedRecovery: {
-    readonly recoveryId: string;
-    readonly currentRevision: string | null;
-  } | null;
-  readonly pendingReview: {
-    readonly recoveryId: string | null;
-    readonly currentRevision: string | null;
-  } | null;
-}
 
 const RenameTarget = Schema.Struct({
   environmentId: EnvironmentId,
   cwd: Schema.String,
   relativePath: Schema.String,
 });
-const RenameIntent = Schema.Struct({
+const renameFields = {
   mutationId: Schema.String,
   from: RenameTarget,
   destination: RenameTarget,
-  expectedRevision: Schema.String,
   removeEmptyFolders: Schema.optionalKey(Schema.Literal(true)),
-  baselineSource: Schema.String,
-  source: Schema.String,
-  draftSource: Schema.String,
   acknowledgement: Schema.optionalKey(
     Schema.Struct({
       destinationRelativePath: Schema.String,
       revision: Schema.String,
     }),
   ),
+};
+const RenameIntent = Schema.Struct({
+  ...renameFields,
+  expectedRevision: Schema.String,
+  baselineSource: Schema.String,
+  source: Schema.String,
+  draftSource: Schema.String,
 });
+export type DocumentRenameIntent = typeof RenameIntent.Type;
 
 const MetadataRenameCheckpoint = Schema.Struct({
   kind: Schema.Literal("file-rename"),
   token: Schema.String,
+  /** Binary/oversized files can rename without inventing a textual baseline. */
   intent: Schema.Struct({
-    mutationId: Schema.String,
-    from: RenameTarget,
-    destination: RenameTarget,
+    ...renameFields,
     expectedRevision: Schema.optionalKey(Schema.String),
-    removeEmptyFolders: Schema.optionalKey(Schema.Literal(true)),
-    acknowledgement: Schema.optionalKey(
-      Schema.Struct({
-        destinationRelativePath: Schema.String,
-        revision: Schema.String,
-      }),
-    ),
   }),
 });
+export type MetadataFileRenameCheckpoint = typeof MetadataRenameCheckpoint.Type;
+export type MetadataFileRenameIntent = MetadataFileRenameCheckpoint["intent"];
 
 const isMetadataRenameCheckpoint = Schema.is(MetadataRenameCheckpoint);
 function decodeMetadataRename(value: unknown): MetadataFileRenameCheckpoint | undefined {
@@ -151,6 +95,7 @@ const GenericSaveState = Schema.Struct({
     }),
   ),
 });
+export type GenericFileSaveCheckpointState = typeof GenericSaveState.Type;
 
 const isProjectFilePublicationAttention = Schema.is(ProjectFilePublicationAttention);
 const isAuthorizedCurrentReview = Schema.is(
