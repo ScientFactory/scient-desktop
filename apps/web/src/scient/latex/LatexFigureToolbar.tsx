@@ -1,6 +1,5 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Input } from "~/components/ui/input";
@@ -15,7 +14,7 @@ import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { useLatexObjectContext } from "./useLatexObjectContext";
+import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { relativeLatexImagePath } from "./figureSource";
 import { uploadLatexImage } from "./imageUpload";
@@ -123,7 +122,6 @@ export function LatexFigureToolbar(props: {
   onDelete: () => void;
 }) {
   const gt = useGT();
-  const { active, bar } = useLatexObjectContext(props.editor, props.root, props.selected);
   const [uploading, setUploading] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const live = useRef(true);
@@ -163,12 +161,6 @@ export function LatexFigureToolbar(props: {
       },
     );
   };
-  const host = active
-    ? props.editor.view.dom
-        .closest(".scient-latex-visual-workspace")
-        ?.querySelector(".scient-latex-context-tools-slot")
-    : null;
-  if (!active || !host || !props.editor.isEditable) return null;
   const disabled = !props.editable || uploading;
   const placements = [
     { value: "", label: gt`Automatic` },
@@ -182,17 +174,14 @@ export function LatexFigureToolbar(props: {
       value: props.placement,
       label: gt({ context: "custom float placement" })`Custom`,
     });
-  return createPortal(
-    <div
-      ref={bar}
-      role="toolbar"
-      aria-label={gt`Figure tools`}
-      data-context-name={gt({ context: "LaTeX object" })`Figure`}
-      data-context-presentation="inline"
-      className="scient-latex-context-toolbar"
-      onPointerDown={(event) => event.stopPropagation()}
-      onFocusCapture={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
+  return (
+    <LatexObjectToolbar
+      editor={props.editor}
+      root={props.root}
+      selected={props.selected}
+      label={gt`Figure tools`}
+      name={gt({ context: "LaTeX object" })`Figure`}
+      inline
     >
       <input
         ref={file}
@@ -299,8 +288,7 @@ export function LatexFigureToolbar(props: {
           onCommit={props.onLabel}
         />
       )}
-    </div>,
-    host,
+    </LatexObjectToolbar>
   );
 }
 

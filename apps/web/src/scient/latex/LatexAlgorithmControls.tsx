@@ -3,10 +3,9 @@ import { useContext } from "react";
 import { useEditorState, type NodeViewProps } from "@tiptap/react";
 import { MenuCheckboxItem, MenuSeparator } from "~/components/ui/menu";
 import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
+import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
-import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexAuthoringContext, useLatexActionNotice } from "./latexObjectAuthoring";
-import { latexLabelInventory } from "./latexLabelAuthoring";
 import { algorithmStepSelection, type AlgorithmStepOperation } from "./latexAlgorithmEditing";
 import { applyAlgorithmStepEdit } from "./latexAlgorithmCommands";
 
@@ -45,7 +44,6 @@ export function LatexAlgorithmControls({
   const messages = useMessages();
   const context = useContext(LatexAuthoringContext);
   const report = useLatexActionNotice();
-  const labels = latexLabelInventory(context.source);
   const active = useEditorState({
     editor,
     selector: ({ editor }) => {
@@ -192,21 +190,12 @@ export function LatexAlgorithmControls({
         </button>
       )}
       {floating && captioned && (
-        <LatexReferenceLabelControl
+        <LatexFooterLabel
           label={gt`Algorithm reference label`}
-          allowEmpty
           value={label}
           draftKey={draftKey && `${draftKey}:label`}
-          commitOn="blur"
           disabled={!editable}
-          isAvailable={(value) =>
-            !value || value === label || !labels.targets.some((target) => target.key === value)
-          }
-          onCommit={(value, fieldId) => {
-            if (value === label) return;
-            if (label && value && context.renameLabel) context.renameLabel(label, value, fieldId);
-            else property({ label: value });
-          }}
+          onCommit={(value) => property({ label: value })}
         />
       )}
     </>

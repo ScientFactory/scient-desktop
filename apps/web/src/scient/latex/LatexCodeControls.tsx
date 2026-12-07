@@ -21,9 +21,8 @@ import {
   type LatexListingPresentation,
 } from "./latexLiteral";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
+import { LatexFooterLabel } from "./LatexFooterLabel";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
-import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
-import { latexLabelInventory } from "./latexLabelAuthoring";
 
 function CodeLanguage(props: { value: string; onChange: (value: string) => void }) {
   const gt = useGT();
@@ -106,7 +105,6 @@ export function LatexCodeControls({
   const gt = useGT();
   const context = useContext(LatexAuthoringContext);
   const report = useLatexActionNotice();
-  const inventory = latexLabelInventory(context.source);
   const settings = node.attrs.sourceMeta?.listingPresentation as LatexListingPresentation;
   const option = (changes: Record<string, string | null>) => {
     if (!editable || !editor.isEditable || !context.prepare()) return;
@@ -273,20 +271,14 @@ export function LatexCodeControls({
         <T>Caption</T>
       </button>
       {captioned && (
-        <LatexReferenceLabelControl
+        <LatexFooterLabel
           label={gt`Code reference label`}
           value={label}
-          allowEmpty
           draftKey={draftKey}
-          commitOn="blur"
           disabled={!editable}
-          isAvailable={(value) =>
-            !value || value === label || !inventory.targets.some((target) => target.key === value)
-          }
-          onCommit={(value, fieldId) => {
-            if (value === label || !editable) return;
-            if (value && label && context.renameLabel) context.renameLabel(label, value, fieldId);
-            else if (context.prepare()) updateAttributes({ label: value || null });
+          rename={editable}
+          onCommit={(value) => {
+            if (editable && context.prepare()) updateAttributes({ label: value || null });
           }}
         />
       )}
