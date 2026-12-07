@@ -1021,6 +1021,10 @@ function FleetCanvas({
       )}
       <div
         ref={setCanvas}
+        // SCIENT-FORK:START — the map is a drawing placed in left-to-right coordinates, like a data
+        // grid; a right-to-left interface keeps it as drawn.
+        dir="ltr"
+        // SCIENT-FORK:END
         data-dragging={dragging || undefined}
         data-glide={glide || undefined}
         className="relative min-h-45 cursor-grab touch-none overflow-clip bg-background/50 select-none data-dragging:cursor-grabbing data-glide:transition-[height,background-size,background-position] data-glide:duration-200 data-glide:ease-out motion-reduce:transition-none"
