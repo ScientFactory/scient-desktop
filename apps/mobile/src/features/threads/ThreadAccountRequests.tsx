@@ -37,6 +37,12 @@ export function ThreadAccountRequests(props: {
   const typeSaved = useAtomCommand(accountsEnvironment.typeSavedInHandoff, "Use saved password");
   const answer = (approval: AccountApproval, decision: "once" | "project" | "always" | "deny") =>
     void respond({ environmentId, input: { approvalId: approval.approvalId, decision } });
+  const insertCode = (handoffId: string, codeId: string) =>
+    void insert({ environmentId, input: { handoffId, codeId } }).then((result) => {
+      // Another click or Scient itself may have put a code in first.
+      const message = result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
+      if (message) Alert.alert(gt`Code not inserted`, message);
+    });
   const show = useAtomCommand(accountsEnvironment.showHandoff, "Open sign-in");
   const signInNow = useAtomCommand(accountsEnvironment.signInAsPerson, "Sign in");
   const signInBefore = useAtomCommand(accountsEnvironment.universitySignIn, "Sign in");
@@ -129,33 +135,14 @@ export function ThreadAccountRequests(props: {
                   : gt`Insert code ${{ number: index + 1 }} of ${{ count: codes.length }}`
               }
               tone={codes.length === 1 ? "primary" : "secondary"}
-              onPress={() =>
-                void insert({
-                  environmentId,
-                  input: { handoffId: handoff.handoffId, codeId: code.codeId },
-                }).then((result) => {
-                  // Another click or Scient itself may have put a code in first.
-                  const message =
-                    result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
-                  if (message) Alert.alert(gt`Code not inserted`, message);
-                })
-              }
+              onPress={() => insertCode(handoff.handoffId, code.codeId)}
             />
           ))}
           {handoff.backupCodes ? (
             <Button
               label={gt`Use a backup code`}
               tone="secondary"
-              onPress={() =>
-                void insert({
-                  environmentId,
-                  input: { handoffId: handoff.handoffId, codeId: BACKUP_CODE_ID },
-                }).then((result) => {
-                  const message =
-                    result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
-                  if (message) Alert.alert(gt`Code not inserted`, message);
-                })
-              }
+              onPress={() => insertCode(handoff.handoffId, BACKUP_CODE_ID)}
             />
           ) : null}
           {handoff.tabId ? (
