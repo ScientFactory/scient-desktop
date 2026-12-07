@@ -957,6 +957,16 @@ export function summarizeRevision(
   };
 }
 
+/** The promise kept under key, started on first use. */
+function memo<T>(cache: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
+  let pending = cache.get(key);
+  if (pending === undefined) {
+    pending = make();
+    cache.set(key, pending);
+  }
+  return pending;
+}
+
 /** Reads revisions and checks the project once per request, however many references share them. */
 export function makeResultsReader(layout: ResultsLayout, projectId: string, root: string) {
   let revisions: Promise<ReadonlyArray<ComputeResultRevision>> | null = null;
@@ -967,49 +977,34 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
     );
   const causes = new Map<string, Promise<ReadonlyArray<ComputeResultCause>>>();
   const listingHashes = new Map<string, Promise<string | null>>();
-  const readListingHash = (path: string, kind: "directory" | "legacy-directory" | "glob") => {
-    const key = `${kind}:${path}`;
-    let pending = listingHashes.get(key);
-    if (pending === undefined) {
-      pending = NodeFSP.realpath(root)
+  const readListingHash = (path: string, kind: "directory" | "legacy-directory" | "glob") =>
+    memo(listingHashes, `${kind}:${path}`, () =>
+      NodeFSP.realpath(root)
         .then((realRoot) =>
           kind === "glob"
             ? globHash(realRoot, path)
             : directoryHash(realRoot, path, kind === "directory"),
         )
-        .catch(() => null);
-      listingHashes.set(key, pending);
-    }
-    return pending;
-  };
+        .catch(() => null),
+    );
   const lockfiles = new Map<string, Promise<string | null>>();
-  const lockfileHash = (path: string) => {
-    let pending = lockfiles.get(path);
-    if (pending === undefined) {
-      pending = NodeFSP.realpath(root)
+  const lockfileHash = (path: string) =>
+    memo(lockfiles, path, () =>
+      NodeFSP.realpath(root)
         .then((realRoot) => rootLockfileHash(realRoot, path))
-        .catch(() => null);
-      lockfiles.set(path, pending);
-    }
-    return pending;
-  };
+        .catch(() => null),
+    );
   const attempts = new Map<string, ReturnType<typeof readLastResultAttempt>>();
-  const lastAttempt = (scriptPath: string) => {
-    let pending = attempts.get(scriptPath);
-    if (pending === undefined) {
-      pending = latestPublished(scriptPath).then((published) =>
+  const lastAttempt = (scriptPath: string) =>
+    memo(attempts, scriptPath, () =>
+      latestPublished(scriptPath).then((published) =>
         readLastResultAttempt(layout, projectId, scriptPath, published?.run.finishedAt),
-      );
-      attempts.set(scriptPath, pending);
-    }
-    return pending;
-  };
+      ),
+    );
   const summary = async (revision: ComputeResultRevision) => {
-    let pending = causes.get(revision.revision);
-    if (pending === undefined) {
-      pending = revisionCauses(root, revision, lockfileHash, readListingHash);
-      causes.set(revision.revision, pending);
-    }
+    const pending = memo(causes, revision.revision, () =>
+      revisionCauses(root, revision, lockfileHash, readListingHash),
+    );
     const failure = await lastAttempt(revision.script.path);
     return {
       ...summarizeRevision(revision, await pending),
@@ -1044,17 +1039,12 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
       return { value: null, figure: false, table: text === null ? null : parseCsv(text) };
     }
     if (output.kind !== "values" || pointer === null) return { value: null, figure: false };
-    const key = `${revision.revision}/${output.name}`;
-    let values = parsedValues.get(key);
-    if (values === undefined) {
+    const parsed = await memo(parsedValues, `${revision.revision}/${output.name}`, () => {
       const path = revisionOutputPath(layout, projectId, revision.revision, output.name);
-      values =
-        path === null
-          ? Promise.resolve(null)
-          : NodeFSP.readFile(path, "utf8").then(parseResultValues, () => null);
-      parsedValues.set(key, values);
-    }
-    const parsed = await values;
+      return path === null
+        ? Promise.resolve(null)
+        : NodeFSP.readFile(path, "utf8").then(parseResultValues, () => null);
+    });
     return { value: parsed === null ? null : resultValueIn(parsed, pointer), figure: false };
   };
 
