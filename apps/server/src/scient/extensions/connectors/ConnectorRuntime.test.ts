@@ -3787,6 +3787,14 @@ const fakeKeyAccounts = (
   let duringNextRead: (() => void) | undefined;
   /** Changes made one per start's key read; checks of a running copy's keys pass them by. */
   const duringLaunchReads: Array<() => void> = [];
+  /** A start's key read that waits forever, telling when it is reached and when interrupted. */
+  let stalledLaunchRead:
+    | { readonly arrived: () => void; readonly interrupted: () => void }
+    | undefined;
+  /** The next revision read made in the named span waits for its release. */
+  let revisionHold:
+    | { readonly span: string; readonly arrived: () => void; readonly released: Promise<void> }
+    | undefined;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -3804,7 +3812,21 @@ const fakeKeyAccounts = (
     authorizeUse: () => Effect.void,
     rowVersion: () => Effect.succeed({ updatedAt: "2026-01-01T00:00:00.000Z" }),
     snapshot: Effect.sync(() => ({ accounts: summaries() }) as never),
-    bindingRevision: Effect.sync(() => (opened ? revision : undefined)),
+    bindingRevision: Effect.suspend(() => {
+      const current = Effect.sync(() => (opened ? revision : undefined));
+      const hold = revisionHold;
+      if (hold === undefined) return current;
+      return Effect.currentSpan.pipe(
+        Effect.map((span) => span.name),
+        Effect.orElseSucceed(() => undefined),
+        Effect.flatMap((span) => {
+          if (span !== hold.span || revisionHold !== hold) return current;
+          revisionHold = undefined;
+          hold.arrived();
+          return Effect.promise(() => hold.released).pipe(Effect.andThen(current));
+        }),
+      );
+    }),
     save: (input) =>
       Effect.sync(() => {
         const accountId =
@@ -3835,6 +3857,12 @@ const fakeKeyAccounts = (
       }),
     resolveBound: (ref, consumer, read) =>
       Effect.suspend(() => {
+        const stalled = read === undefined ? stalledLaunchRead : undefined;
+        if (stalled !== undefined) {
+          stalledLaunchRead = undefined;
+          stalled.arrived();
+          return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(stalled.interrupted)));
+        }
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = off.has(accountId) ? undefined : keys.get(accountId);
         const change =
@@ -3871,6 +3899,20 @@ const fakeKeyAccounts = (
     /** Replaces the key during each of the next starts' reads, one value per start. */
     changeDuringLaunchReads: (values: ReadonlyArray<string>) => {
       duringLaunchReads.push(...values.map(replaceKey));
+    },
+    /** Stalls the next start's key read until it is interrupted. */
+    stallNextLaunchRead: () => {
+      const arrived = Promise.withResolvers<void>();
+      const interrupted = Promise.withResolvers<void>();
+      stalledLaunchRead = { arrived: arrived.resolve, interrupted: interrupted.resolve };
+      return { arrived: arrived.promise, interrupted: interrupted.promise };
+    },
+    /** Holds the next binding-revision read made in `span` until `release`. */
+    holdRevisionIn: (span: string) => {
+      const arrived = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      revisionHold = { span, arrived: arrived.resolve, released: released.promise };
+      return { arrived: arrived.promise, release: released.resolve };
     },
   };
 };
@@ -5242,6 +5284,29 @@ describe("connectors agents make and fix", () => {
       const malformed = yield* harness.runtime.checkFolder({ folder: work }, undefined);
       expect(malformed).toMatchObject({ ok: false });
       expect(malformed.error).toContain("is not valid");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("ends a check's start, still reading its key, when the check's deadline passes", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness({ checkTimeoutMs: 200 }).pipe(
+        Effect.provide(accounts.layer),
+      );
+      yield* addKeyedGatedBundle(harness, gate, "ok");
+      const [keyed] = (yield* harness.runtime.list()).connectors;
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "keyed");
+      yield* writeConnectorFolder(work, { version: "1.0.0" });
+      const stalled = accounts.stallNextLaunchRead();
+      expect(
+        yield* harness.runtime.checkFolder(
+          { folder: work, connector: keyed!.serverName },
+          undefined,
+        ),
+      ).toMatchObject({ ok: false, error: expect.stringContaining("within 0.2 seconds") });
+      // regression: the key read went on after the check answered, holding a place in the host.
+      yield* Effect.promise(() => stalled.interrupted).pipe(Effect.timeout("2 seconds"));
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -9151,6 +9216,42 @@ describe("bounded discovery: binding scope, key snapshots, outcomes and handoffs
       const next = yield* open("next", initialize(6));
       expect(yield* send("next", next.session, callPing(7))).toMatchObject([
         { result: { content: [{ text: `pong ${sparePid}` }] } },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("forwards a call when the program's tools change after its attach was checked", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      }).pipe(Effect.provide(accounts.layer));
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      yield* gated.setVariant("announce-idle");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      const asking = yield* open("asking", initialize(2));
+      // The call adopts the ready program, whose catalog passes; the next spare waits to start.
+      const spare = accounts.holdRevisionIn("ConnectorRuntime.startSpare");
+      const calling = yield* send("asking", asking.session, callPing(3, "fresh")).pipe(
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => spare.arrived);
+      // Meanwhile the program says its tools changed.
+      yield* gated.setVariant("announce-now");
+      yield* signals.next("tools-changed");
+      spare.release();
+      // regression: the catalog from before the change ruled out the tool it now offers. The
+      // program's own announcement comes first on the call's stream.
+      expect(yield* Fiber.join(calling)).toMatchObject([
+        { method: "notifications/tools/list_changed" },
+        { id: 3, result: { content: [{ text: expect.stringContaining("pong") }] } },
       ]);
     }).pipe(Effect.provide(testLayer)),
   );

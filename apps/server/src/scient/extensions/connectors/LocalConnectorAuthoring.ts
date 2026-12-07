@@ -685,10 +685,17 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
     >;
     const identity = { connectorId: checkId, displayName };
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    /** The check's deadline while it starts and lists; cleanup after it runs on its own. */
+    let listingSignal: AbortSignal | undefined;
     const fetch = async (_url: string | URL, init?: RequestInit): Promise<Response> => {
       const headers = new Headers(init?.headers);
       const method = init?.method ?? "GET";
       const body = init?.body;
+      const signal = AbortSignal.any([
+        ...(init?.signal == null ? [] : [init.signal]),
+        ...(listingSignal === undefined ? [] : [listingSignal]),
+      ]);
+      // Cancelling the request also interrupts its start, while its launch is still prepared.
       return run(
         host.exchange(
           identity,
@@ -696,10 +703,11 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
             method: method === "POST" || method === "DELETE" ? method : "GET",
             sessionId: headers.get("mcp-session-id") ?? undefined,
             body: typeof body === "string" ? new TextEncoder().encode(body) : undefined,
-            signal: init?.signal ?? new AbortController().signal,
+            signal,
           },
           start,
         ),
+        { signal },
       );
     };
     const credentials = () => started?.credentials ?? NO_CREDENTIALS;
@@ -711,12 +719,15 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
           fetch,
         });
         const client = new Client({ name: "Scient check", version: "1" });
-        // One deadline for the start and every page of the list; it ends their requests too.
+        // One deadline for the start and every page of the list. It ends their requests and any
+        // start still being prepared, but not streams that outlive the listing.
         const timedOut = AbortSignal.timeout(checkTimeoutMs);
-        const listing = {
-          signal: AbortSignal.any([interrupted, timedOut]),
-          timeout: checkTimeoutMs,
-        };
+        const deadline = new AbortController();
+        const endListing = () => deadline.abort();
+        timedOut.addEventListener("abort", endListing, { once: true });
+        interrupted.addEventListener("abort", endListing, { once: true });
+        const listing = { signal: deadline.signal, timeout: checkTimeoutMs };
+        listingSignal = deadline.signal;
         try {
           let tools: Array<Tool>;
           try {
@@ -729,9 +740,13 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
                 )
               : cause;
           }
+          timedOut.removeEventListener("abort", endListing);
+          listingSignal = undefined;
           const calls = await callTools(client, listOnly ? [] : (input.calls ?? []), credentials);
           return { tools, calls };
         } finally {
+          timedOut.removeEventListener("abort", endListing);
+          listingSignal = undefined;
           await transport.terminateSession().catch(() => undefined);
           await client.close().catch(() => undefined);
         }

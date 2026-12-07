@@ -586,20 +586,16 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     );
   });
 
-  const startSession = Effect.fn("LocalConnectorHost.startSession")(function* (
+  /** Spawns a prepared start and publishes its session, naming it on `owner` as it does. */
+  const publish = Effect.fn("LocalConnectorHost.publish")(function* (
     identity: LocalConnectorIdentity,
+    prepared: LocalStart,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
     signIn: LocalSignInHandler | undefined,
     signal: AbortSignal,
+    generation: number,
+    owner: { session?: Session | undefined },
   ) {
-    const generation = generations.get(identity.connectorId) ?? 0;
-    const prepared = yield* start;
-    if (signal.aborted) {
-      return yield* Effect.fail({
-        message: `${identity.displayName} stopped starting after the request was cancelled.`,
-        aborted: true as const,
-      });
-    }
     const id = `local-${++sequence}-${now().toString(36)}`;
     const { scope, process } = yield* spawn(identity, prepared, id);
     if (signal.aborted || (generations.get(identity.connectorId) ?? 0) !== generation) {
@@ -640,14 +636,38 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       stderrDone: yield* Deferred.make<void>(),
       drained: undefined,
     };
+    owner.session = session;
     sessions.set(id, session);
-    yield* watch(session).pipe(
-      Effect.onInterrupt(() =>
-        stopSession(
-          session,
-          `${identity.displayName} stopped starting after the request was cancelled.`,
-        ),
-      ),
+    yield* watch(session);
+    return session;
+  });
+
+  const startSession = Effect.fn("LocalConnectorHost.startSession")(function* (
+    identity: LocalConnectorIdentity,
+    start: Effect.Effect<LocalStart, LocalLaunchError>,
+    signIn: LocalSignInHandler | undefined,
+    signal: AbortSignal,
+    /** Names the session as it is published, so the caller owns it from then on. */
+    owner: { session?: Session | undefined },
+  ) {
+    const generation = generations.get(identity.connectorId) ?? 0;
+    const cancelled = {
+      message: `${identity.displayName} stopped starting after the request was cancelled.`,
+      aborted: true as const,
+    };
+    // A request cancelled while its start is prepared (keys read, sign-in) ends the preparation.
+    const prepared = yield* Effect.raceFirst(
+      start,
+      Effect.callback<never, typeof cancelled>((resume) => {
+        const onAbort = () => resume(Effect.fail(cancelled));
+        if (signal.aborted) return onAbort();
+        signal.addEventListener("abort", onAbort, { once: true });
+        return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+      }),
+    );
+    if (signal.aborted) return yield* Effect.fail(cancelled);
+    const session = yield* Effect.uninterruptible(
+      publish(identity, prepared, start, signIn, signal, generation, owner),
     );
     yield* options.onEvent({ type: "started", connectorId: identity.connectorId });
     return session;
@@ -815,109 +835,109 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const requests = messages.filter((message) => "method" in message && "id" in message);
     const initialize = requests.find((message) => message.method === "initialize");
 
-    let session: Session | undefined;
-    let issued = false;
-    if (request.sessionId === undefined) {
-      if (initialize === undefined) {
-        return jsonResponse(400, { error: "Start a session with initialize first." });
-      }
-      if (request.signal.aborted) {
-        return new Response(null, { status: 499 });
-      }
-      // The place is held, and its release installed, with interruption masked; only the
-      // teardown it waits on and the start itself can be interrupted.
-      const reservation = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
+    const cancelled = `${identity.displayName} stopped starting after the request was cancelled.`;
+    /** A session this request started: its own to stop until its answer is handed back. */
+    const issued: { session?: Session | undefined } = {};
+    // Masked from the slot to the answer: only the eviction teardown, the start's preparation and
+    // the write can be interrupted, and an interruption stops a session this request started.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        let session: Session | undefined;
+        if (request.sessionId === undefined) {
+          if (initialize === undefined) {
+            return jsonResponse(400, { error: "Start a session with initialize first." });
+          }
+          if (request.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
           const releaseSlot = yield* reserveSlot(
             identity.connectorId,
             request.spare === true,
             restore,
           );
-          if (releaseSlot === undefined) return undefined;
+          if (releaseSlot === undefined) {
+            return jsonResponse(
+              200,
+              rpcError(
+                initialize.id,
+                `Too many copies of ${identity.displayName} are running. Close other chats that use it, or restart it in Scient Settings → Extensions.`,
+              ),
+            );
+          }
           const generation = generations.get(identity.connectorId) ?? 0;
           const started = yield* restore(
-            startSession(identity, start, signIn, request.signal),
+            startSession(identity, start, signIn, request.signal, issued),
           ).pipe(Effect.result, Effect.ensuring(Effect.sync(releaseSlot)));
-          return { started, generation };
-        }),
-      );
-      if (reservation === undefined) {
-        return jsonResponse(
-          200,
-          rpcError(
-            initialize.id,
-            `Too many copies of ${identity.displayName} are running. Close other chats that use it, or restart it in Scient Settings → Extensions.`,
-          ),
-        );
-      }
-      const { started, generation } = reservation;
-      if (started._tag === "Failure") {
-        const message = started.failure.message;
-        const aborted = "aborted" in started.failure && started.failure.aborted === true;
-        // A stop or deadline abort while starting is not the program's own crash failure.
-        if (!aborted && (generations.get(identity.connectorId) ?? 0) === generation) {
-          yield* options.onEvent({ type: "failed", connectorId: identity.connectorId, message });
+          if (started._tag === "Failure") {
+            const message = started.failure.message;
+            const aborted = "aborted" in started.failure && started.failure.aborted === true;
+            // A stop or deadline abort while starting is not the program's own crash failure.
+            if (!aborted && (generations.get(identity.connectorId) ?? 0) === generation) {
+              yield* options.onEvent({
+                type: "failed",
+                connectorId: identity.connectorId,
+                message,
+              });
+            }
+            return jsonResponse(200, rpcError(initialize.id, message));
+          }
+          session = started.success;
+          session.spare = request.spare === true;
+        } else {
+          session = sessions.get(request.sessionId);
+          if (session === undefined || session.identity.connectorId !== identity.connectorId) {
+            return jsonResponse(404, { error: "Session not found." });
+          }
         }
-        return jsonResponse(200, rpcError(initialize.id, message));
-      }
-      session = started.success;
-      session.spare = request.spare === true;
-      issued = true;
-    } else {
-      session = sessions.get(request.sessionId);
-      if (session === undefined || session.identity.connectorId !== identity.connectorId) {
-        return jsonResponse(404, { error: "Session not found." });
-      }
-    }
-    const owner = session;
-    const stopIssuedOnAbort = () =>
-      issued
-        ? stopSession(
-            owner,
-            `${identity.displayName} stopped starting after the request was cancelled.`,
-          )
-        : Effect.void;
-    return yield* Effect.gen(function* () {
-      if (request.signal.aborted) {
-        yield* stopIssuedOnAbort();
-        return new Response(null, { status: 499 });
-      }
-      owner.lastActivity = now();
-      // Only an explicit claim makes a spare a chat's: the broker's own start requests keep it one.
-      if (request.claim === true) owner.spare = false;
-      const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
-      if (requests.length === 0) {
-        yield* write(owner, messages).pipe(Effect.ignore);
-        return new Response(null, { status: 202, headers });
-      }
-      const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
-      let channel: PostChannel | undefined;
-      const { stream, channel: base } = channelStream(() => {
-        if (channel !== undefined) owner.posts.delete(channel);
-      });
-      channel = { ...base, pending };
-      const registered = channel;
-      // Registered before writing, so a fast response always finds its stream.
-      owner.posts.add(registered);
-      for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
-      request.signal.addEventListener("abort", () => {
-        owner.posts.delete(registered);
-        registered.close();
-      });
-      const written = yield* write(owner, messages).pipe(Effect.exit);
-      if (Exit.isFailure(written)) {
-        yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
-      } else if (request.signal.aborted) {
-        owner.posts.delete(registered);
-        registered.close();
-        yield* stopIssuedOnAbort();
-        return new Response(null, { status: 499 });
-      }
-      return new Response(stream, {
-        status: 200,
-        headers: { ...headers, "content-type": "text/event-stream" },
-      });
-    }).pipe(Effect.onInterrupt(() => stopIssuedOnAbort()));
+        const owner = session;
+        const stopIssuedOnAbort = () =>
+          issued.session === undefined ? Effect.void : stopSession(issued.session, cancelled);
+        if (request.signal.aborted) {
+          yield* stopIssuedOnAbort();
+          return new Response(null, { status: 499 });
+        }
+        owner.lastActivity = now();
+        // Only an explicit claim makes a spare a chat's: the broker's own start requests keep it one.
+        if (request.claim === true) owner.spare = false;
+        const headers: Record<string, string> =
+          issued.session === undefined ? {} : { "mcp-session-id": owner.id };
+        if (requests.length === 0) {
+          yield* restore(write(owner, messages)).pipe(Effect.ignore);
+          return new Response(null, { status: 202, headers });
+        }
+        const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
+        let channel: PostChannel | undefined;
+        const { stream, channel: base } = channelStream(() => {
+          if (channel !== undefined) owner.posts.delete(channel);
+        });
+        channel = { ...base, pending };
+        const registered = channel;
+        // Registered before writing, so a fast response always finds its stream.
+        owner.posts.add(registered);
+        for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
+        request.signal.addEventListener("abort", () => {
+          owner.posts.delete(registered);
+          registered.close();
+        });
+        const written = yield* restore(write(owner, messages)).pipe(Effect.exit);
+        if (Exit.isFailure(written)) {
+          yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
+        } else if (request.signal.aborted) {
+          owner.posts.delete(registered);
+          registered.close();
+          yield* stopIssuedOnAbort();
+          return new Response(null, { status: 499 });
+        }
+        return new Response(stream, {
+          status: 200,
+          headers: { ...headers, "content-type": "text/event-stream" },
+        });
+      }),
+    ).pipe(
+      Effect.onInterrupt(() =>
+        issued.session === undefined ? Effect.void : stopSession(issued.session, cancelled),
+      ),
+    );
   });
 
   const exchange = Effect.fn("LocalConnectorHost.exchange")(function* (

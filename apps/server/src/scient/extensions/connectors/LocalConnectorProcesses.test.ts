@@ -630,4 +630,51 @@ process.on("SIGTERM", () => {
         expect(places.host.running(places.identity.connectorId)).toBe(8);
       }).pipe(Effect.provide(layer)),
   );
+
+  it.live("stops a program whose start is cancelled once it runs, before its answer", () =>
+    Effect.gen(function* () {
+      const root = yield* scratch;
+      let cancelAtStart = true;
+      const host = yield* makeLocalConnectorHost({
+        // Cancels the request at the host's own milestone: the program runs, unanswered.
+        onEvent: (event) =>
+          Effect.sync(() => {
+            if (event.type !== "started" || !cancelAtStart) return;
+            cancelAtStart = false;
+            Fiber.getCurrent()?.interruptUnsafe();
+          }),
+      });
+      const identity = { connectorId: "con_cancelled", displayName: "Cancelled" };
+      const launch = Effect.succeed({
+        launch: {
+          executable: process.execPath,
+          args: [NodePath.join(root, "server.mjs")],
+          shell: false,
+          cwd: root,
+          environment: {
+            SESSION_FILE: NodePath.join(root, "session"),
+            STARTS_FILE: NodePath.join(root, "starts"),
+            WRITES_FILE: NodePath.join(root, "writes"),
+          },
+        },
+        credentials: credentialSet([]),
+        signInGeneration: 0,
+      });
+      const opening = yield* host
+        .exchange(
+          identity,
+          {
+            method: "POST",
+            sessionId: undefined,
+            body: encode({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+            signal: openSignal(),
+          },
+          launch,
+        )
+        .pipe(Effect.forkChild);
+      yield* Fiber.await(opening);
+      // regression: the program kept running with no session handed out to stop it.
+      expect(host.running(identity.connectorId)).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
 });

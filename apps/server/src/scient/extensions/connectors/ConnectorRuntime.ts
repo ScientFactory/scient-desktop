@@ -1312,11 +1312,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const accountRevision = yield* accountsBindingRevision;
     const kept = stamp.accountRevision === undefined ? { ...stamp, accountRevision } : stamp;
     // A later page's cursor belongs to the program that issued it, so only a whole catalog serves.
+    // The epoch is read again after the asynchronous checks: a change during them is not missed.
     if (
       !isCompleteCatalog(catalog) ||
       copy === undefined ||
       !(yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) ||
-      !(yield* stampHolds(kept, record, location))
+      !(yield* stampHolds(kept, record, location)) ||
+      kept.epoch !== catalogEpoch(record.connectorId)
     ) {
       discoveryCache.delete(key);
       return undefined;
@@ -1390,7 +1392,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     | {
         readonly type: "attached";
         readonly upstreamSessionId: string;
-        readonly catalog: string | undefined;
+        /** Its catalog and the epoch it was fenced at, while known whole. */
+        readonly catalog: { readonly document: string; readonly epoch: number } | undefined;
       }
     | { readonly type: "changed"; readonly dropSession: boolean; readonly message: string }
     | { readonly type: "failed"; readonly message: string };
@@ -2241,48 +2244,43 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const stamp = yield* stampFor(record);
     let program: AttachedProgram | undefined;
     yield* retireStaleStarts(detached.startKey, record, detached.location);
-    const claimable = startsFor(detached.startKey).filter((start) => start.claimed !== true);
-    const candidate = claimable.find((start) => start.warm !== undefined) ?? claimable[0];
-    if (candidate !== undefined) {
-      // Claimed and handed to `held` with interruption masked, so no interruption between them
-      // strands the claim: only the wait for a starting spare can be interrupted.
-      const ready = yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          candidate.claimed = true;
-          options.onStartSettled?.({ connectorId: record.connectorId, outcome: "claimed" });
-          const ready = yield* restore(
-            candidate.warm === undefined
-              ? Deferred.await(candidate.changed).pipe(Effect.map(() => candidate.warm))
-              : Effect.succeed(candidate.warm),
-          ).pipe(
-            Effect.onInterrupt(() =>
-              Effect.sync(() => {
-                candidate.claimed = false;
-              }),
-            ),
-          );
-          if (ready === undefined || !backgroundStarts.has(candidate)) {
-            candidate.claimed = false;
-            return undefined;
-          }
-          backgroundStarts.delete(candidate);
-          candidate.adopted = true;
-          held.upstreamSessionId = ready.upstreamSessionId;
-          candidate.fiber?.interruptUnsafe();
-          return ready;
-        }),
-      );
-      if (ready !== undefined) {
-        if (yield* localSessionAlive(record, detached.location, ready.upstreamSessionId, true)) {
-          program = ready;
-        } else {
-          held.upstreamSessionId = undefined;
-          yield* stopLocalSession(
-            record,
-            ready.upstreamSessionId,
-            `${record.displayName} stopped.`,
-          );
+    // Selected and claimed in one synchronous step with interruption masked, so no other attach
+    // takes the same spare and no interruption strands the claim; only the wait is interruptible.
+    const ready = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const claimable = startsFor(detached.startKey).filter((start) => start.claimed !== true);
+        const candidate = claimable.find((start) => start.warm !== undefined) ?? claimable[0];
+        if (candidate === undefined) return undefined;
+        candidate.claimed = true;
+        options.onStartSettled?.({ connectorId: record.connectorId, outcome: "claimed" });
+        const ready = yield* restore(
+          candidate.warm === undefined
+            ? Deferred.await(candidate.changed).pipe(Effect.map(() => candidate.warm))
+            : Effect.succeed(candidate.warm),
+        ).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              candidate.claimed = false;
+            }),
+          ),
+        );
+        if (ready === undefined || !backgroundStarts.has(candidate)) {
+          candidate.claimed = false;
+          return undefined;
         }
+        backgroundStarts.delete(candidate);
+        candidate.adopted = true;
+        held.upstreamSessionId = ready.upstreamSessionId;
+        candidate.fiber?.interruptUnsafe();
+        return ready;
+      }),
+    );
+    if (ready !== undefined) {
+      if (yield* localSessionAlive(record, detached.location, ready.upstreamSessionId, true)) {
+        program = ready;
+      } else {
+        held.upstreamSessionId = undefined;
+        yield* stopLocalSession(record, ready.upstreamSessionId, `${record.displayName} stopped.`);
       }
     }
     if (program === undefined) {
@@ -2330,7 +2328,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return {
       type: "attached",
       upstreamSessionId: program.upstreamSessionId,
-      catalog: fenced === undefined ? undefined : program.catalog,
+      catalog:
+        fenced === undefined || program.catalog === undefined
+          ? undefined
+          : { document: program.catalog, epoch: fenced.epoch },
     } satisfies AttachOutcome;
   });
 
@@ -2408,12 +2409,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }),
       ),
     );
+    // Absence rules a tool out only while the catalog's epoch is still the connector's.
     if (
       outcome.type === "attached" &&
       toolName !== undefined &&
       outcome.catalog !== undefined &&
-      isCompleteCatalog(outcome.catalog) &&
-      !catalogToolNames(outcome.catalog).has(toolName)
+      outcome.catalog.epoch === catalogEpoch(record.connectorId) &&
+      isCompleteCatalog(outcome.catalog.document) &&
+      !catalogToolNames(outcome.catalog.document).has(toolName)
     ) {
       return {
         type: "changed",
