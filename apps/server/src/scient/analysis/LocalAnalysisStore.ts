@@ -17,6 +17,7 @@ import {
 } from "@scientfactory/analysis";
 import {
   ExecutionOutputChunk,
+  executionOutputContentParts,
   type ExecutionOutputChunk as OutputChunk,
 } from "@scientfactory/execution";
 import * as Context from "effect/Context";
@@ -49,6 +50,13 @@ const MAXIMUM_ARTIFACTS_PER_RUN = 50;
 const MAXIMUM_REPRESENTATIONS_PER_ARTIFACT = 8;
 const MAXIMUM_ARTIFACT_FILE_BYTES = 128 * 1024 * 1024;
 const MAXIMUM_ARTIFACT_RUN_BYTES = 512 * 1024 * 1024;
+
+/** The hash a run receipt stores for its output: SHA-256 of the canonical output content. */
+export function canonicalOutputHash(chunks: ReadonlyArray<OutputChunk>): string {
+  const hash = NodeCrypto.createHash("sha256");
+  for (const part of executionOutputContentParts(chunks)) hash.update(part, "utf8");
+  return `sha256:${hash.digest("hex")}`;
+}
 
 export async function sha256File(filePath: string): Promise<string> {
   return await new Promise<string>((resolve, reject) => {

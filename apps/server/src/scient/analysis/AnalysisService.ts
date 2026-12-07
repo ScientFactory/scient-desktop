@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- local execution receipts use host SHA-256.
-import * as NodeCrypto from "node:crypto";
-
 import { inspectScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -33,7 +30,6 @@ import {
 import {
   ExecutionRunId,
   TERMINAL_EXECUTION_STATUSES,
-  executionOutputContentParts,
   transitionExecutionStatus,
   type ExecutionOutputChunk,
   type ExecutionProcessHandle,
@@ -119,18 +115,12 @@ function isTerminal(status: ExecutionStatus): boolean {
   return TERMINAL_EXECUTION_STATUSES.has(status);
 }
 
-function outputContentHash(chunks: ReadonlyArray<ExecutionOutputChunk>): string {
-  const hash = NodeCrypto.createHash("sha256");
-  for (const part of executionOutputContentParts(chunks)) hash.update(part, "utf8");
-  return `sha256:${hash.digest("hex")}`;
-}
-
 /** Interrupted output known to be incomplete or corrupt must not receive a fidelity hash. */
 export function recoveredOutputContentHash(
   chunks: ReadonlyArray<ExecutionOutputChunk>,
   outputTruncated: boolean,
 ): string | null {
-  return outputTruncated ? null : outputContentHash(chunks);
+  return outputTruncated ? null : LocalAnalysisStore.canonicalOutputHash(chunks);
 }
 
 function matchesSubscription(
@@ -792,7 +782,8 @@ const make = Effect.gen(function* () {
   ) {
     const finishedAt = yield* nowIso;
     const current = (yield* Ref.get(runsRef)).get(runId);
-    const contentHash = current === undefined ? null : outputContentHash(current.receipt.output);
+    const contentHash =
+      current === undefined ? null : LocalAnalysisStore.canonicalOutputHash(current.receipt.output);
     const localStorage =
       current === undefined
         ? null
