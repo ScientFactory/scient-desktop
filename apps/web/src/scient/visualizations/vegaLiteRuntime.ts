@@ -1,6 +1,7 @@
 import type { Loader, Spec as VegaSpec, View } from "vega";
 import type { Result as VegaEmbedResult, VisualizationSpec } from "vega-embed";
 
+import { isRecord } from "./chartJson";
 import { SCIENT_CHART_SERIES_COLORS } from "./chartPalette";
 import {
   type ParsedVegaLiteSource,
@@ -345,10 +346,6 @@ function vegaLiteThemeConfig(
       subtitleFont: font,
     },
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function hasEncodedProperty(encode: Record<string, unknown>, property: string): boolean {
