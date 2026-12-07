@@ -43,6 +43,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
 import { MODEL_NAME_HIDDEN_TRIGGER_CLASS_NAME } from "../../scient/modelPicker/modelNameFit";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
@@ -354,6 +355,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       props.isComposerOwned && "max-w-56",
     ),
     "data-chat-provider-model-picker-label": "true",
+    // SCIENT-FORK:START — a Latin name keeps its order right to left ("6 Luna", not "Luna 6").
+    ...ownDirectionProps(triggerText),
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
     "data-model-trigger-text": props.statusLabel ? undefined : "true",
     // SCIENT-FORK:END

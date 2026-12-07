@@ -46,6 +46,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START
 import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
@@ -591,7 +592,10 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 : gt({ context: "heading for reasoning effort levels" })`Effort`}
           </span>
           {/* SCIENT-FORK:END */}
-          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+          <span
+            className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+            {...ownDirectionProps(picker.modelLabel)}
+          >
             {picker.modelLabel}
           </span>
         </div>
