@@ -6852,23 +6852,113 @@ rl.on("line", (line) => {
         expect(yield* readEvents(catalog)).toMatchObject([
           { id: 4, result: { tools: [{ name: "ping" }] } },
         ]);
-        expect(yield* gated.spawns).toBe(1);
         expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
-
-        // A warm program nobody adopted stops when the connector's health changes.
-        yield* gate.hold;
-        yield* readJson(yield* harness.proxy(gated.connectorId, initialize(5)));
-        yield* gate.release;
+        // The adopter started the next session's program, since this one starts slowly.
         yield* eventually(
           harness.runtime.sessionDiscoveryState!("provider-session-a", gated.connectorId),
           (state) => state === "retry",
         );
         expect(yield* gated.spawns).toBe(2);
+
+        // A warm program nobody adopted stops when the connector's health changes.
         expect((yield* harness.runtime.test({ connectorId: gated.connectorId })).outcome).toBe(
           "ok",
         );
         yield* readText(yield* harness.proxy(gated.connectorId, initialize(6)));
         expect(yield* gated.spawns).toBe(4);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "keeps one ready spare of a slow local connector, so each later session starts at once",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const harness = yield* makeHarness({
+          discoveryTimeoutMs: 500,
+          startTimeoutMs: 20_000,
+          discoveryCooldownMs: 30_000,
+        });
+        const gated = yield* addGatedConnector(harness, gate, "hold");
+        const running = harness.runtime
+          .list()
+          .pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
+        const spareReady = eventually(
+          harness.runtime.sessionDiscoveryState!("slow-1", gated.connectorId),
+          (state) => state === "retry",
+        );
+        const open = Effect.fn("open")(function* (providerSessionId: string, id: number) {
+          const answer = yield* harness.forward(gated.connectorId, initialize(id), {
+            providerSessionId,
+          });
+          const [message] = yield* forwardedMessages(answer);
+          return { message, session: answer.headers["mcp-session-id"] };
+        });
+        const catalog = (providerSessionId: string, session: string | undefined, id: number) =>
+          harness
+            .forward(gated.connectorId, listTools(id), {
+              providerSessionId,
+              ...(session === undefined ? {} : { session }),
+            })
+            .pipe(Effect.flatMap(forwardedMessages));
+        const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+        const real = { result: { serverInfo: { name: "gated" } } };
+        const pinged = [{ result: { tools: [{ name: "ping" }] } }];
+
+        // Session 1 pays the slow start: the empty server now, the program for the next session.
+        expect((yield* open("slow-1", 1)).message).toMatchObject(unavailable);
+        yield* gated.setMode("ok");
+        yield* gate.release;
+        yield* spareReady;
+
+        // Session 2 takes it at once (the gate holds any new start) and starts one spare.
+        yield* gate.hold;
+        yield* gated.setMode("hold");
+        const second = yield* open("slow-2", 2);
+        expect(second.message).toMatchObject(real);
+        // regression: the next session spawned afresh and met the agent's deadline again.
+        yield* eventually(gated.spawns, (spawns) => spawns === 2);
+        yield* gate.arrived("initialize-2");
+        yield* gated.setMode("ok");
+        expect(yield* catalog("slow-2", second.session, 3)).toMatchObject(pinged);
+        expect(yield* running).toBe(2);
+
+        // A session that meets the spare still starting waits out its deadline, not a second start.
+        expect((yield* open("slow-late", 4)).message).toMatchObject(unavailable);
+        expect(yield* gated.spawns).toBe(2);
+        expect(yield* running).toBe(2);
+
+        // Session 3 also takes a ready program, and one spare again follows.
+        yield* gate.release;
+        yield* spareReady;
+        yield* gate.hold;
+        yield* gated.setMode("hold");
+        const third = yield* open("slow-3", 5);
+        expect(third.message).toMatchObject(real);
+        yield* eventually(gated.spawns, (spawns) => spawns === 3);
+        yield* gate.arrived("initialize-5");
+        yield* gated.setMode("ok");
+        expect(yield* catalog("slow-3", third.session, 6)).toMatchObject(pinged);
+        expect(yield* gated.spawns).toBe(3);
+        expect(yield* running).toBe(3);
+        // Held past a deadline, so this spare also counts as a slow start.
+        expect((yield* open("slow-late", 7)).message).toMatchObject(unavailable);
+
+        // One arriving while the spare starts takes it once ready, within its own deadline.
+        const fourth = yield* open("slow-4", 8).pipe(Effect.forkChild);
+        yield* gate.release;
+        expect((yield* Fiber.join(fourth)).message).toMatchObject(real);
+        yield* spareReady;
+        expect(yield* gated.spawns).toBe(4);
+        expect(yield* running).toBe(4);
+        expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
+
+        // A passing Test resets health, which stops the spare nobody took.
+        expect((yield* harness.runtime.test({ connectorId: gated.connectorId })).outcome).toBe(
+          "ok",
+        );
+        yield* eventually(running, (count) => count === 3);
+        expect(yield* gated.spawns).toBe(5);
       }).pipe(Effect.provide(testLayer)),
   );
 });
