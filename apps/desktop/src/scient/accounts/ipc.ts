@@ -161,6 +161,21 @@ const appWindowSender = Effect.fn("DesktopAccounts.appWindowSender")(function* (
 
 const unavailable = () => new DesktopAccountsError({});
 
+/** The session of a profile's partition, in its current generation unless one is named. */
+const profileSession = Effect.fn("DesktopAccounts.profileSession")(function* (
+  environmentId: string | undefined,
+  profileId: string,
+  generation?: number,
+) {
+  const manager = yield* PreviewManager;
+  const scope = resolvePartitionScope(
+    environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
+    profileId,
+    ...(generation === undefined ? [] : [generation]),
+  );
+  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace);
+});
+
 export const fill = Effect.fn("DesktopAccounts.fill")(function* (
   raw: unknown,
   event?: AccountsInvokeEvent,
@@ -248,12 +263,7 @@ export const signedInSites = Effect.fn("DesktopAccounts.signedInSites")(function
   if (!(yield* appWindowSender(event))) return [];
   const input = decodeSites(raw);
   if (Option.isNone(input)) return [];
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    input.value.profileId,
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace).pipe(
+  return yield* profileSession(input.value.environmentId, input.value.profileId).pipe(
     Effect.flatMap((session) =>
       Effect.tryPromise({ try: () => session.cookies.get({}), catch: unavailable }),
     ),
@@ -275,12 +285,7 @@ const visitQuietly = Effect.fn("DesktopAccounts.visitQuietly")(function* (
   if (!(yield* appWindowSender(event))) return null;
   const input = decodeQuietVisit(raw);
   if (Option.isNone(input) || !isPublicHttps(input.value.url)) return null;
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    input.value.profileId,
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace).pipe(
+  return yield* profileSession(input.value.environmentId, input.value.profileId).pipe(
     Effect.flatMap((session) =>
       Effect.tryPromise({
         try: () =>
@@ -309,12 +314,7 @@ const googleSessions = Effect.fn("DesktopAccounts.googleSessions")(function* (
   if (!(yield* appWindowSender(event))) return null;
   const input = decodeSites(raw);
   if (Option.isNone(input)) return null;
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    input.value.profileId,
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace).pipe(
+  return yield* profileSession(input.value.environmentId, input.value.profileId).pipe(
     Effect.flatMap((session) =>
       Effect.tryPromise({ try: () => readGoogleSessions(session), catch: unavailable }),
     ),
@@ -329,12 +329,7 @@ export const cookieMetadata = Effect.fn("DesktopAccounts.cookieMetadata")(functi
   if (!(yield* appWindowSender(event))) return null;
   const input = decodeSites(raw);
   if (Option.isNone(input)) return null;
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    input.value.profileId,
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace).pipe(
+  return yield* profileSession(input.value.environmentId, input.value.profileId).pipe(
     Effect.flatMap((session) =>
       Effect.tryPromise({ try: () => session.cookies.get({}), catch: unavailable }),
     ),
@@ -365,12 +360,7 @@ const signOutSite = Effect.fn("DesktopAccounts.signOutSite")(function* (
   if (!(yield* appWindowSender(event))) return false;
   const input = decodeSignOut(raw);
   if (Option.isNone(input)) return false;
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    input.value.profileId,
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace).pipe(
+  return yield* profileSession(input.value.environmentId, input.value.profileId).pipe(
     Effect.flatMap((session) =>
       Effect.tryPromise({
         try: () => removeSiteCookies(session, input.value.site),
@@ -438,19 +428,6 @@ const decodeKeptSignOut = Schema.decodeUnknownOption(
     operationId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
   }),
 );
-const profileSession = Effect.fn("DesktopAccounts.profileSession")(function* (
-  environmentId: string | undefined,
-  profileId: string,
-  generation?: number,
-) {
-  const manager = yield* PreviewManager;
-  const scope = resolvePartitionScope(
-    environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
-    profileId,
-    ...(generation === undefined ? [] : [generation]),
-  );
-  return yield* manager.getBrowserSession(scope.scope, scope.persistent, scope.namespace);
-});
 const encryption = undoEncryption;
 
 /** Sign-out with Undo: the site's cookies are kept, encrypted, for the hour, then removed. */
