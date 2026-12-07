@@ -21,6 +21,7 @@ import {
   ExtensionsError,
   type GrantScope,
   isReservedConnectorServerName,
+  matchesExtensionAddressTemplate,
   type ProjectId,
   type ProviderInstanceId,
   type VaultSecretRef,
@@ -98,6 +99,8 @@ import {
 } from "./ConnectorOAuth.ts";
 import {
   checkConnectorUrl,
+  classifyTypedAddress,
+  type ConnectorAddressClass,
   type ConnectorEgressPolicy,
   isConnectorEgressRejected,
   CONNECTOR_CONTROL_TIMEOUT_MS,
@@ -108,6 +111,7 @@ import {
   type ConnectorFetch,
   makeConnectorFetch,
   proxyFetch,
+  signInEgressPolicy,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
 import { probeConnector } from "./ConnectorProbe.ts";
@@ -136,7 +140,12 @@ import {
   isCredentialDestination,
 } from "./GitHubSourceControlCredential.ts";
 import type { SourceControlCredential } from "@t3tools/source-control-core/server/driver";
-import { curatedServerForUrl } from "../discover/curatedCatalog.ts";
+import {
+  CURATED_NAME_PREFIX,
+  CURATED_SERVERS,
+  type CuratedServer,
+  curatedServerForUrl,
+} from "../discover/curatedCatalog.ts";
 import {
   type ConnectorAuthRecord,
   type ConnectorRecord,
@@ -215,6 +224,11 @@ export interface ConnectorRuntimeOptions {
   readonly runTool?: RunTool;
   /** Stands in for the network when a registry bundle is downloaded (tests). */
   readonly bundleFetch?: ConnectorFetch;
+  /** Stands in for Scient's catalog and the public network that serves it (tests). */
+  readonly catalog?: {
+    readonly servers: ReadonlyArray<CuratedServer>;
+    readonly policy?: ConnectorEgressPolicy;
+  };
   /** Told when a change reaches a connector's lock, before it waits there (tests). */
   readonly onConnectorLock?: (connectorId: string) => void;
   /** This app's environment id, recorded in each sign-in it makes. */
@@ -476,8 +490,19 @@ class ConnectorUnavailableError extends Schema.TaggedError<ConnectorUnavailableE
 
 const isConnectorUnavailableError = Schema.is(ConnectorUnavailableError);
 
-const policyOf = (record: Pick<ConnectorRecord, "source" | "url">): ConnectorEgressPolicy =>
-  egressPolicyFor(record.url, record.source);
+/** A catalog entry's address, from Scient's own catalog; a templated one only as the user filled it. */
+const catalogAddress = (
+  servers: ReadonlyArray<CuratedServer>,
+  name: string,
+  url: string,
+): string | undefined => {
+  if (!name.startsWith(CURATED_NAME_PREFIX)) return undefined;
+  const server = servers.find((entry) => entry.id === name.slice(CURATED_NAME_PREFIX.length));
+  if (server === undefined || server.registry !== undefined || server.url === undefined)
+    return undefined;
+  if (server.address === undefined) return server.url;
+  return matchesExtensionAddressTemplate(url, server.address.urlTemplate) ? url.trim() : undefined;
+};
 
 /** Availability alone; the grant also requires the connector to be enabled. */
 const isAvailableIn = (record: ConnectorRecord, projectId: ProjectId | undefined) =>
@@ -890,6 +915,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   options: ConnectorRuntimeOptions,
 ) {
   const credentials = yield* ConnectorCredentialStore;
+  const catalogServers = options.catalog?.servers ?? CURATED_SERVERS;
+  const policyFor = (
+    url: string,
+    source: ConnectorRecord["source"],
+    addressClass: ConnectorAddressClass | undefined,
+  ): ConnectorEgressPolicy =>
+    source.type === "catalog" && options.catalog?.policy !== undefined
+      ? options.catalog.policy
+      : egressPolicyFor(url, source, addressClass);
+  const policyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
+    policyFor(record.url, record.source, record.addressClass);
+  /** That connector's own OAuth traffic: discovery, token, refresh and revocation. */
+  const signInPolicyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
+    signInEgressPolicy(policyOf(record));
   const accounts = yield* Effect.serviceOption(AccountsService);
   const github = yield* Effect.serviceOption(GitHubSourceControlCredential);
   const pluginHttp = new Map<
@@ -1226,10 +1265,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ? `GitHub refused Source Control's credential for ${record.auth.account}. Check the sign-in in Settings → Source Control.`
         : `${record.displayName} rejected the credential stored in Scient. Ask the user to update it in Scient Settings → Extensions.`;
   const revokeLater = (record: ConnectorRecord, session: ConnectorOAuthSession) =>
-    Effect.promise(() => revokeConnectorSession(session, controlFetch(policyOf(record)))).pipe(
-      Effect.forkDetach,
-      Effect.asVoid,
-    );
+    Effect.promise(() =>
+      revokeConnectorSession(session, controlFetch(signInPolicyOf(record))),
+    ).pipe(Effect.forkDetach, Effect.asVoid);
 
   const publishChange = Ref.updateAndGet(revision, (value) => value + 1).pipe(
     Effect.flatMap((next) => PubSub.publish(changes, { revision: next })),
@@ -1747,7 +1785,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           try: () =>
             refreshConnectorSession(
               session,
-              controlFetch(policyOf(record), lifetimeOf(record.connectorId)),
+              controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
               now(),
             ),
           catch: (cause) => new ConnectorUpstreamError({ cause }),
@@ -2413,6 +2451,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly url: string;
       readonly policy: ConnectorEgressPolicy;
       readonly source: ConnectorRecord["source"];
+      readonly addressClass: ConnectorAddressClass | undefined;
       readonly displayName: string;
       readonly description: string | undefined;
       readonly account: string | undefined;
@@ -2465,6 +2504,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ...(input.description === undefined ? {} : { description: input.description }),
         url: input.url,
         source: input.source,
+        ...(input.addressClass === undefined ? {} : { addressClass: input.addressClass }),
         auth,
         status: "connected",
         enabled: true,
@@ -2574,8 +2614,35 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return yield* addLocal(input, target);
     }
-    const policy = egressPolicyFor(target.url, { type: target.type });
-    const url = yield* checkUrl(target.url, policy);
+    const typedUrl =
+      target.type === "catalog"
+        ? catalogAddress(catalogServers, target.name, target.url)
+        : target.url;
+    if (typedUrl === undefined)
+      return yield* extensionsError("invalid-input", "That catalog entry has no such address.");
+    const source: ConnectorRecord["source"] =
+      target.type === "registry"
+        ? { type: "registry", name: target.name, version: target.version }
+        : target.type === "catalog"
+          ? { type: "catalog", name: target.name }
+          : { type: "url" };
+    // Only a typed address is classed, on this server and before the first request to it.
+    const addressClass: ConnectorAddressClass | undefined =
+      source.type === "url"
+        ? yield* Effect.promise(() => classifyTypedAddress(typedUrl)).pipe(
+            Effect.filterOrFail(
+              (classified): classified is ConnectorAddressClass =>
+                !isConnectorEgressRejected(classified),
+              (rejected) =>
+                extensionsError(
+                  "invalid-input",
+                  isConnectorEgressRejected(rejected) ? rejected.message : "Invalid address.",
+                ),
+            ),
+          )
+        : undefined;
+    const policy = policyFor(typedUrl, source, addressClass);
+    const url = yield* checkUrl(typedUrl, policy);
     if (
       input.credential?.type === "entered" &&
       !enteredSecrets(input.credential.strategy, input.credential.value).every(
@@ -2620,10 +2687,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return yield* connectSourceControl({
         url,
         policy,
-        source:
-          target.type === "registry"
-            ? { type: "registry", name: target.name, version: target.version }
-            : { type: "url" },
+        source,
+        addressClass,
         displayName,
         description,
         account: input.credential.account,
@@ -2772,10 +2837,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       displayName,
       ...(description === undefined ? {} : { description }),
       url,
-      source:
-        target.type === "registry"
-          ? { type: "registry", name: target.name, version: target.version }
-          : { type: "url" },
+      source,
+      ...(addressClass === undefined ? {} : { addressClass }),
       auth,
       status,
       enabled: true,
@@ -2920,7 +2983,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           serverUrl: record.url,
           callbackOrigin,
           material: entry?.material ?? emptyOAuthMaterial,
-          fetch,
+          fetch: controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
+          policy: signInPolicyOf(record),
           resourceMetadataUrl: probe.resourceMetadataUrl,
           scope: probe.scope,
         }),

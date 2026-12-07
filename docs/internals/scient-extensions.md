@@ -358,14 +358,34 @@ Synara's port-change breakage).
 All connector egress (probe, discovery, token, registration, revocation, proxy)
 uses one policy:
 
-- `https` only. The one exception is the exact loopback origin the user typed as
-  a connector address (never from the registry or a plugin); it never extends to
-  metadata, authorization-server or redirect URLs, even on another loopback port.
-- Every other host must resolve to globally routable unicast addresses, checked
-  inside the socket's DNS lookup (no rebinding window). IPv6 is allow-listed to
-  `2000::/3` minus special-use blocks; mapped and 6to4 addresses are judged by
-  their embedded IPv4 address; NAT64, ULA, link/site-local, Teredo and
-  documentation ranges are refused.
+- `https` to public hosts. The exception is the exact origin (scheme, host,
+  port) a user or agent typed as a connector address (`url` source; never the
+  registry, a plugin or the Scient catalog, which has its own strict `catalog`
+  source and target resolved from the server's catalog). Its address class is
+  pinned on the server before the first request and stored as `addressClass`:
+  `loopback` for `localhost` or a loopback literal, `private` for an RFC 1918,
+  CGNAT/Tailscale `100.64/10` or ULA literal, or for a name whose every answer
+  was private or loopback, and `public` otherwise (a mixed answer is public). A
+  typed private or loopback origin may use plain http. A record without a class
+  (added before classes) is strict, except loopback syntax, which keeps its
+  exact-origin exception.
+- Each socket lookup rechecks the answers (no rebinding window), with one
+  dispatcher per admitted origin and class and a strict one for everything
+  else: a strict connection needs all-public answers; the admitted typed host
+  needs all its answers in its class (`private` also allows loopback). Empty
+  answers are refused, so a public name never flips private and a private name
+  that starts resolving public is refused. Link-local, cloud metadata
+  (`169.254.169.254`, `fd00:ec2::254`), documentation, benchmark, multicast,
+  unspecified, broadcast and translation ranges are refused even when typed.
+  IPv6 public space is `2000::/3` minus special-use blocks; mapped and 6to4
+  addresses are judged by their embedded IPv4 address.
+- Metadata, authorization-server, token and redirect URLs a connector supplies
+  get no exception, with one exception: during a classified loopback
+  connector's own OAuth flow (discovery, authorization page, code exchange,
+  refresh, revocation) the same loopback host and scheme may use another port,
+  for a local sign-in server. MCP traffic and redirect hops never take it, and
+  the browser's authorization page passes the same address rule before it
+  opens.
 - Only unauthenticated metadata `GET`s follow redirects (each hop re-checked).
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,

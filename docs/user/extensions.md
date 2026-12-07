@@ -45,7 +45,10 @@ agents over the internet.
 
 To add a service that is not listed, choose **Add** at the top of **Extensions**, then
 **Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
-**Open**, and, optionally, enter a name. Under **Authentication**, keep **Sign in if the server asks**, or choose
+**Open**, and, optionally, enter a name. Online services use `https://`. A server on this
+computer or your local network or tailnet, such as `http://192.168.1.20:8080/mcp`, can use
+`http://` too; Scient reaches only that exact address, and only while its name still points
+inside your network. Link-local and cloud metadata addresses are never reachable. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.

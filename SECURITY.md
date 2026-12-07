@@ -124,6 +124,21 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   content or an agent below full access, which write inside a workspace without
   holding the OS account.
 
+<!-- SCIENT-FORK:START — Scient's connector and skill boundaries. -->
+
+## Scient connectors and skills
+
+- **Typed private destinations.** A connector address a user or agent types may
+  be a loopback or private (LAN, tailnet) address, reached only at that exact
+  origin and only while its addresses stay in the class pinned when it was
+  added. An agent that can already run commands reaches the same network, so
+  this is intended. It is a finding when a catalog, registry or plugin address,
+  connector-supplied metadata, or a redirect reaches a non-public address; when
+  a public name reaches one after rebinding; or when anything reaches a
+  link-local or cloud metadata address.
+
+<!-- SCIENT-FORK:END -->
+
 ## Where enforcement lives
 
 - Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)

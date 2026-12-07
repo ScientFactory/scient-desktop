@@ -63,7 +63,10 @@ export const ConnectorSource = Schema.Union([
     name: TrimmedNonEmptyString,
     version: TrimmedNonEmptyString,
   }),
+  /** An address a user or agent typed: the only source that may reach a private or local address. */
   Schema.Struct({ type: Schema.Literal("url") }),
+  /** A Scient catalog entry outside the MCP Registry, by its `scient.curated/` name. Always strict. */
+  Schema.Struct({ type: Schema.Literal("catalog"), name: TrimmedNonEmptyString }),
   Schema.Struct({ type: Schema.Literal("plugin"), pluginId: ScientPluginId }),
   /** A program Scient runs on the environment's computer (see `LocalConnectorSummary`). */
   Schema.Struct({
@@ -432,6 +435,15 @@ export const ConnectorAddInput = Schema.Struct({
       url: ConnectorUrlInput,
     }),
     Schema.Struct({ type: Schema.Literal("url"), url: ConnectorUrlInput }),
+    /**
+     * A Scient catalog entry outside the MCP Registry. The server takes its address from its own
+     * catalog; `url` is read only for an entry whose address the user fills in from its template.
+     */
+    Schema.Struct({
+      type: Schema.Literal("catalog"),
+      name: ConnectorNameInput,
+      url: ConnectorUrlInput,
+    }),
     /** A `.mcpb` or `.zip` file, or a bundle folder, as a path on the environment's computer. */
     Schema.Struct({
       type: Schema.Literal("local-bundle"),

@@ -5,12 +5,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
   checkConnectorUrl,
+  classifyAddress,
+  classifyTypedAddress,
   controlFetch,
   ConnectorEgressRejected,
+  type ConnectorResolver,
   describeEgressFailure,
   egressPolicyFor,
   isPublicAddress,
   makeConnectorFetch,
+  signInEgressPolicy,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
 
@@ -66,6 +70,12 @@ beforeAll(async () => {
     if (path === "/same-origin-redirect") {
       response.writeHead(307, { location: "/landing" });
       response.end();
+      return;
+    }
+    if (path === "/close") {
+      // A fresh connection per request, so each one runs the socket lookup again.
+      response.writeHead(200, { "content-type": "application/json", connection: "close" });
+      response.end("{}");
       return;
     }
     if (path === "/cross-origin-redirect") {
@@ -186,7 +196,7 @@ describe("connector egress policy", () => {
     expect(failure instanceof Error ? failure.cause : undefined).toBeInstanceOf(
       ConnectorEgressRejected,
     );
-    expect(describeEgressFailure(failure)).toContain("private, link-local or loopback");
+    expect(describeEgressFailure(failure)).toContain("an address this connector may not use");
   });
 });
 
@@ -233,6 +243,250 @@ describe("connector redirects", () => {
       (error: unknown) => error,
     );
     expect(crossOrigin).toBeInstanceOf(ConnectorEgressRejected);
+    expect(other.received).toEqual([]);
+  });
+});
+
+const failureOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => undefined,
+    (error: unknown) =>
+      error instanceof TypeError && error.cause !== undefined ? error.cause : error,
+  );
+
+/** Synthetic DNS: `lab.test` answers whatever the test last set. */
+const syntheticDns = () => {
+  const state = { answers: [] as ReadonlyArray<string> };
+  const resolver: ConnectorResolver = async (hostname) =>
+    hostname === "lab.test"
+      ? state.answers.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }))
+      : [];
+  return { state, resolver };
+};
+
+describe("typed private and local addresses", () => {
+  it("classifies addresses into public, private, loopback and special-use", () => {
+    const table: Record<string, ReadonlyArray<string>> = {
+      private: [
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.20",
+        "100.64.0.1",
+        "fd12:3456::1",
+        "fc00::1",
+        "::ffff:10.0.0.1",
+      ],
+      loopback: ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"],
+      special: [
+        "169.254.169.254",
+        "169.254.1.1",
+        "fe80::1",
+        "fd00:ec2::254",
+        "0.0.0.0",
+        "255.255.255.255",
+        "224.0.0.1",
+        "ff02::1",
+        "::",
+        "192.0.2.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "2001:db8::1",
+        "198.18.0.1",
+        "64:ff9b::a00:1",
+        "2002:a00:1::1",
+      ],
+      public: ["8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8"],
+    };
+    for (const [kind, addresses] of Object.entries(table)) {
+      for (const address of addresses) expect(classifyAddress(address), address).toBe(kind);
+    }
+  });
+
+  it("allows the exact typed private origin over http and https, and nothing else private", () => {
+    for (const typed of [
+      "http://192.168.1.20:8080/mcp",
+      "https://10.0.0.5/mcp",
+      "http://[fd12::5]:9000/mcp",
+    ]) {
+      const policy = egressPolicyFor(typed, { type: "url" }, "private");
+      expect(checkConnectorUrl(`${new URL(typed).origin}/other`, policy), typed).toBeInstanceOf(
+        URL,
+      );
+    }
+    const policy = egressPolicyFor("http://192.168.1.20:8080/mcp", { type: "url" }, "private");
+    for (const url of [
+      "http://192.168.1.20:8081/mcp",
+      "https://192.168.1.21/mcp",
+      "http://10.0.0.6:8080/token",
+      "http://127.0.0.1:8080/mcp",
+      "http://localhost:8080/mcp",
+    ]) {
+      expect(checkConnectorUrl(url, policy), url).toBeInstanceOf(ConnectorEgressRejected);
+    }
+    // A private class never earns another port, even while signing in.
+    expect(
+      checkConnectorUrl("http://192.168.1.20:8081/authorize", signInEgressPolicy(policy)),
+    ).toBeInstanceOf(ConnectorEgressRejected);
+  });
+
+  it("refuses link-local, metadata and other special-use addresses even when typed", async () => {
+    for (const typed of [
+      "http://169.254.169.254/mcp",
+      "http://[fe80::1]/mcp",
+      "http://[fd00:ec2::254]/mcp",
+    ]) {
+      const classified = await classifyTypedAddress(typed);
+      expect(classified, typed).toBeInstanceOf(ConnectorEgressRejected);
+      expect((classified as ConnectorEgressRejected).message).toContain(
+        "link-local or cloud metadata",
+      );
+      const legacy = checkConnectorUrl(typed, egressPolicyFor(typed, { type: "url" }));
+      expect(legacy, typed).toBeInstanceOf(ConnectorEgressRejected);
+    }
+  });
+
+  it("pins a typed name's class from every answer when it is added", async () => {
+    const { state, resolver } = syntheticDns();
+    const classify = (answers: ReadonlyArray<string>) => {
+      state.answers = answers;
+      return classifyTypedAddress("http://lab.test:8080/mcp", resolver);
+    };
+    expect(await classify(["192.168.1.20", "fd12::5"])).toBe("private");
+    // A name that resolves to loopback is not loopback syntax: exact origin only.
+    expect(await classify(["127.0.0.1"])).toBe("private");
+    expect(await classify(["192.168.1.20", "8.8.8.8"])).toBe("public");
+    expect(await classify(["8.8.8.8"])).toBe("public");
+    expect(await classify([])).toBe("public");
+    expect(await classifyTypedAddress("http://localhost:8080/mcp", resolver)).toBe("loopback");
+    expect(await classifyTypedAddress("http://[::1]:8080/mcp", resolver)).toBe("loopback");
+    expect(await classifyTypedAddress("http://10.0.0.5/mcp", resolver)).toBe("private");
+  });
+
+  it("keeps registry, plugin and catalog addresses strict, and older records to loopback syntax", () => {
+    for (const source of [
+      { type: "registry" },
+      { type: "plugin" },
+      { type: "catalog" },
+      { type: "local" },
+    ]) {
+      for (const [url, addressClass] of [
+        ["http://192.168.1.20/mcp", "private"],
+        ["http://127.0.0.1:8080/mcp", "loopback"],
+      ] as const) {
+        const policy = egressPolicyFor(url, source, addressClass);
+        expect(checkConnectorUrl(url, policy), `${source.type} ${url}`).toBeInstanceOf(
+          ConnectorEgressRejected,
+        );
+      }
+    }
+    // An older typed record has no class: a private address stays strict, loopback syntax keeps
+    // its exact origin and earns no other port.
+    expect(
+      checkConnectorUrl(
+        "http://192.168.1.20/mcp",
+        egressPolicyFor("http://192.168.1.20/mcp", { type: "url" }),
+      ),
+    ).toBeInstanceOf(ConnectorEgressRejected);
+    const legacy = egressPolicyFor("http://127.0.0.1:8080/mcp", { type: "url" });
+    expect(checkConnectorUrl("http://127.0.0.1:8080/mcp", legacy)).toBeInstanceOf(URL);
+    expect(
+      checkConnectorUrl("http://127.0.0.1:8081/authorize", signInEgressPolicy(legacy)),
+    ).toBeInstanceOf(ConnectorEgressRejected);
+    // A name stored as loopback without loopback syntax gets nothing.
+    expect(
+      checkConnectorUrl(
+        "http://lab.test/mcp",
+        egressPolicyFor("http://lab.test/mcp", { type: "url" }, "loopback"),
+      ),
+    ).toBeInstanceOf(ConnectorEgressRejected);
+  });
+
+  it("lets a typed loopback host's sign-in reach its other ports, same host and scheme only", () => {
+    const endpoint = egressPolicyFor("http://127.0.0.1:8080/mcp", { type: "url" }, "loopback");
+    const signIn = signInEgressPolicy(endpoint);
+    expect(checkConnectorUrl("http://127.0.0.1:9000/token", signIn)).toBeInstanceOf(URL);
+    for (const url of [
+      "https://127.0.0.1:9000/token",
+      "http://localhost:9000/token",
+      "http://127.0.0.2:9000/token",
+      "http://192.168.1.20:9000/token",
+    ]) {
+      expect(checkConnectorUrl(url, signIn), url).toBeInstanceOf(ConnectorEgressRejected);
+    }
+    // MCP traffic never takes the sign-in exception.
+    expect(checkConnectorUrl("http://127.0.0.1:9000/mcp", endpoint)).toBeInstanceOf(
+      ConnectorEgressRejected,
+    );
+  });
+});
+
+describe("typed address classes at the socket", () => {
+  const fetchWith = (
+    policyFor: string,
+    addressClass: "private" | "loopback" | undefined,
+    resolver: ConnectorResolver,
+  ) =>
+    makeConnectorFetch({
+      policy: egressPolicyFor(policyFor, { type: "url" }, addressClass),
+      redirect: "error",
+      timeoutMs: 5_000,
+      maxResponseBytes: 1024,
+      resolver,
+    });
+
+  it("refuses a private name once it resolves public, without contacting anyone", async () => {
+    const { state, resolver } = syntheticDns();
+    const port = new URL(typed.origin).port;
+    const fetch = fetchWith(`http://lab.test:${port}/mcp`, "private", resolver);
+    state.answers = ["127.0.0.1"];
+    expect((await fetch(`http://lab.test:${port}/close`)).status).toBe(200);
+    const reached = typed.received.length;
+    for (const answers of [["8.8.8.8"], ["127.0.0.1", "8.8.8.8"], ["169.254.169.254"], []]) {
+      state.answers = answers;
+      const failure = await failureOf(fetch(`http://lab.test:${port}/close`));
+      expect(failure, answers.join()).toBeInstanceOf(ConnectorEgressRejected);
+    }
+    expect(typed.received.length).toBe(reached);
+  });
+
+  it("never lets a public name reach a private or loopback address", async () => {
+    const { state, resolver } = syntheticDns();
+    const port = new URL(typed.origin).port;
+    const fetch = fetchWith(`https://lab.test:${port}/mcp`, undefined, resolver);
+    const reached = typed.received.length;
+    for (const answers of [["127.0.0.1"], ["192.168.1.20"], ["8.8.8.8", "127.0.0.1"]]) {
+      state.answers = answers;
+      expect(await failureOf(fetch(`https://lab.test:${port}/mcp`)), answers.join()).toBeInstanceOf(
+        ConnectorEgressRejected,
+      );
+    }
+    expect(typed.received.length).toBe(reached);
+  });
+
+  it("keeps a private name's other ports strict", async () => {
+    const { state, resolver } = syntheticDns();
+    state.answers = ["127.0.0.1"];
+    const port = new URL(typed.origin).port;
+    const otherPort = new URL(other.origin).port;
+    const fetch = fetchWith(`https://lab.test:${port}/mcp`, "private", resolver);
+    expect(await failureOf(fetch(`https://lab.test:${otherPort}/mcp`))).toBeInstanceOf(
+      ConnectorEgressRejected,
+    );
+    expect(other.received).toEqual([]);
+  });
+
+  it("reaches a typed loopback host's other port only while signing in, never by redirect", async () => {
+    const endpoint = egressPolicyFor(`${typed.origin}/mcp`, { type: "url" }, "loopback");
+    const signIn = controlFetch(signInEgressPolicy(endpoint));
+    expect((await signIn(`${other.origin}/token`)).status).toBe(200);
+    expect(other.received.map((entry) => entry.path)).toEqual(["/token"]);
+    other.received.length = 0;
+    expect(await failureOf(signIn(`${typed.origin}/cross-origin-redirect`))).toBeInstanceOf(
+      ConnectorEgressRejected,
+    );
+    expect(await failureOf(controlFetch(endpoint)(`${other.origin}/token`))).toBeInstanceOf(
+      ConnectorEgressRejected,
+    );
     expect(other.received).toEqual([]);
   });
 });

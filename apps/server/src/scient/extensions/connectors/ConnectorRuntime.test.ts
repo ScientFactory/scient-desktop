@@ -95,6 +95,7 @@ import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.t
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
 import {
   bearerChallengeError,
+  type ConnectorRuntimeOptions,
   makeConnectorRuntime,
   MAX_IN_FLIGHT_PER_CONNECTOR,
   MAX_SSE_STREAMS_PER_CONNECTOR,
@@ -666,6 +667,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly signInSessions?: ConnectorSessionsShape;
     /** Stands in for the network when a registry bundle is downloaded. */
     readonly bundleFetch?: ConnectorFetch;
+    /** Stands in for Scient's catalog and the public network that serves it. */
+    readonly catalog?: ConnectorRuntimeOptions["catalog"];
     /** Stands in for npm and uv when a copy brings in a package's code. */
     readonly runTool?: RunTool;
     /** Told when a change reaches a connector's lock. */
@@ -696,6 +699,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     stateDir: config.stateDir,
     ...(options.signInSessions === undefined ? {} : { signInSessions: options.signInSessions }),
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
+    ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
     ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
     ...(options.discoveryTimeoutMs === undefined
@@ -959,6 +963,54 @@ describe("connector probe", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("pins a typed address's class and keeps catalog entries strict", () =>
+    Effect.gen(function* () {
+      const catalogServer = {
+        id: "lab",
+        displayName: "Lab",
+        tagline: "Lab",
+        description: "Lab",
+        url: `${vendor.base}/open/mcp`,
+        categories: [],
+        websiteUrl: "https://lab.test",
+        icon: "",
+      };
+      const harness = yield* makeHarness({ catalog: { servers: [catalogServer] } });
+      const typed = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+      });
+      expect(typed.nextStep).toBe("ready");
+      const stored = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ) as { connectors: ReadonlyArray<{ addressClass?: string }> };
+      expect(stored.connectors.map((record) => record.addressClass)).toEqual(["loopback"]);
+
+      // The catalog's own address is used and checked strictly: a catalog entry never takes the
+      // exception a typed address gets, whatever URL the client sends.
+      for (const url of [`${vendor.base}/open/mcp`, "https://elsewhere.test/mcp"]) {
+        const catalog = yield* Effect.exit(
+          harness.runtime.add({ target: { type: "catalog", name: "scient.curated/lab", url } }),
+        );
+        expect(Exit.isFailure(catalog), url).toBe(true);
+      }
+      const unknown = yield* Effect.flip(
+        harness.runtime.add({
+          target: {
+            type: "catalog",
+            name: "scient.curated/missing",
+            url: `${vendor.base}/open/mcp`,
+          },
+        }),
+      );
+      expect(unknown.message).toBe("That catalog entry has no such address.");
+      const metadata = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "url", url: "http://169.254.169.254/mcp" } }),
+      );
+      expect(metadata.message).toContain("link-local or cloud metadata");
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps the name and description of the Discover entry it was added from", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -1158,19 +1210,18 @@ describe("connector OAuth sign-in", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("never follows a typed loopback connector's metadata to another loopback origin", () =>
+  it.live("lets a typed loopback connector sign in through another port on the same host", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const added = yield* harness.addSecure("/pivot/mcp");
-      // The metadata URL names another loopback port; the SDK may fall back to
-      // the connector's own origin, but the other origin is never contacted.
+      // The metadata names another port on the typed loopback host: its own sign-in server.
       yield* Effect.exit(
         harness.runtime.startSignIn({
           connectorId: added.connector.connectorId,
           callbackOrigin: CALLBACK_ORIGIN,
         }),
       );
-      expect(internalRequests).toEqual([]);
+      expect(internalRequests).toContain("GET /prm");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1440,7 +1491,8 @@ describe("connector credential isolation, equivalent encodings", () => {
 
   it("refuses a legacy short own client secret and re-registers over a legacy short DCR secret", async () => {
     const flows = new ConnectorOAuthFlows(() => 0);
-    const fetch = controlFetch(egressPolicyFor(`${vendor.base}/secure/mcp`, { type: "url" }));
+    const policy = egressPolicyFor(`${vendor.base}/secure/mcp`, { type: "url" });
+    const fetch = controlFetch(policy);
     const start = (connectorId: string, material: ConnectorOAuthMaterial) =>
       flows.start({
         connectorId,
@@ -1448,6 +1500,7 @@ describe("connector credential isolation, equivalent encodings", () => {
         callbackOrigin: CALLBACK_ORIGIN,
         material,
         fetch,
+        policy,
         resourceMetadataUrl: undefined,
         scope: undefined,
       });
@@ -4657,7 +4710,26 @@ describe("connectors agents run", () => {
     () =>
       Effect.gen(function* () {
         const accounts = fakeKeyAccounts({ hosted: true });
-        const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+        // The catalog is Scient's and public; here it stands in for both with the test vendor.
+        const catalogServer = (id: string, path: string) => ({
+          id,
+          displayName: id,
+          tagline: id,
+          description: id,
+          url: `${vendor.base}${path}`,
+          categories: [],
+          websiteUrl: "https://vendor.test",
+          icon: "",
+        });
+        const harness = yield* makeHarness({
+          catalog: {
+            servers: [
+              catalogServer("Vendor Key", "/secure/mcp"),
+              catalogServer("Vendor App", "/noprm/mcp"),
+            ],
+            policy: egressPolicyFor(vendor.base, { type: "url" }),
+          },
+        }).pipe(Effect.provide(accounts.layer));
         const key = "vendor-key-0123456789abcdef";
         vendor.validTokens.add(key);
         const hosted = (

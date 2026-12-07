@@ -18,6 +18,7 @@ import {
   worksWithCardAgents,
   validateConnectorUrl,
   validateHeaderName,
+  entryAddTarget,
   validateCuratedAddress,
   canEditSettingsServer,
   editedServerTransport,
@@ -189,10 +190,11 @@ it("validates typed server URLs and HTTP header names", () => {
   expect(validateConnectorUrl("mcp.example.com")).toBe(
     "Enter a full URL, for example https://mcp.example.com/mcp.",
   );
-  expect(validateConnectorUrl("http://mcp.example.com/mcp")).toBe(
-    "Use an https:// URL. Plain http:// is allowed only for this computer.",
+  // The environment server decides which hosts may use plain http.
+  expect(validateConnectorUrl("http://192.168.1.20:8080/mcp")).toBeNull();
+  expect(validateConnectorUrl("ftp://mcp.example.com/mcp")).toBe(
+    "Use an https:// URL, or http:// for a server on this computer or network.",
   );
-  expect(validateConnectorUrl("http://127.0.0.1:8080/mcp")).toBeNull();
   expect(validateHeaderName("")).toBe("Enter the header name.");
   expect(validateHeaderName("X API Key")).toBe("Header names use letters, digits and dashes.");
   expect(validateHeaderName("X-API-Key")).toBeNull();
@@ -270,5 +272,22 @@ describe("settings servers", () => {
     expect(
       hasStoredKey({ ...http, headers: [], oauth: { clientId: "client", clientSecret } }),
     ).toBe(true);
+  });
+});
+
+it("adds a catalog-only entry by its catalog name, never as a typed address", () => {
+  const entry = {
+    name: "scient.curated/lab",
+    version: "2026-12-07",
+    remotes: [
+      { type: "streamable-http" as const, url: "https://lab.example/mcp", requiresInput: false },
+    ],
+    categories: [],
+    installable: true,
+  };
+  expect(entryAddTarget(entry, "https://lab.example/mcp")).toEqual({
+    type: "catalog",
+    name: "scient.curated/lab",
+    url: "https://lab.example/mcp",
   });
 });

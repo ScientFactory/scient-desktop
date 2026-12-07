@@ -106,6 +106,11 @@ export const ConnectorRecord = Schema.Struct({
   description: Schema.optional(TrimmedNonEmptyString),
   url: TrimmedNonEmptyString,
   source: ConnectorSource,
+  /**
+   * A typed (`url`) address's class when it was added (see `ConnectorAddressClass`). Absent in
+   * older records: strict, except loopback syntax, which keeps its exact-origin exception.
+   */
+  addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
   auth: ConnectorAuthRecord,
   status: ConnectorStatus,
   enabled: Schema.Boolean,
