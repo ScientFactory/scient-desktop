@@ -1,6 +1,6 @@
 # T3 alignment through a7ed469c9ae
 
-Scient PR #PR_NUMBER integrates 218 official commits after `758c14b397b`. Users will notice most
+Scient PR #1252 integrates 218 official commits after `758c14b397b`. Users will notice most
 that replies can be read aloud (off until turned on), Claude Code, Codex and Antigravity can be
 installed and signed in from the Welcome page, threads open faster with older turns loading as
 you scroll up, and Cmd+Enter in an idle thread sends and moves to the next thread. T3 also cut

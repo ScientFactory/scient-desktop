@@ -936,6 +936,9 @@ it.effect(
               ),
             ),
             Effect.exit,
+            // SCIENT-FORK: Scient retries a failed project read with a short backoff, which
+            // waits on real time.
+            TestClock.withLive,
           );
           assert.isTrue(Exit.isFailure(exit));
           assert.deepEqual(emittedBeforeFailure, []);

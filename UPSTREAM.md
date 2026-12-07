@@ -733,7 +733,7 @@ allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
 `a7ed469c9ae5f81968036f5c56e0db4b30febd75` is recorded in
-[the 2026-12-07 a7ed469c9ae receipt](docs/internals/t3-upstream-sync-20261207-a7ed469c9ae.md), Scient PR #PR_NUMBER.
+[the 2026-12-07 a7ed469c9ae receipt](docs/internals/t3-upstream-sync-20261207-a7ed469c9ae.md), Scient PR #1252.
 Literal merge `f249c124876e6b710da5e5489849a6a7487759ed` retains the 218 official commits after
 `758c14b397b`, starting from owned base `3b46d489c843dbc4ef448a4d65eac196db6aba61`.
 It adds read aloud, agent setup on the Welcome page and incremental thread history.
