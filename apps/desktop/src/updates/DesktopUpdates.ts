@@ -482,6 +482,22 @@ export const make = Effect.gen(function* () {
       readonly nextAttemptAt: number;
     }>(),
   );
+  /** Records a failed background download of `version` and returns the wait before a retry. */
+  const scheduleDownloadRetry = Effect.fn("desktop.updates.scheduleDownloadRetry")(function* (
+    version: string | null,
+    failures: number,
+  ) {
+    const delay = autoDownloadRetryDelay(failures);
+    yield* Ref.set(
+      autoDownloadBackoffRef,
+      Option.some({
+        version,
+        failures,
+        nextAttemptAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(delay),
+      }),
+    );
+    return delay;
+  });
   // SCIENT-FORK:END
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
@@ -1037,15 +1053,7 @@ export const make = Effect.gen(function* () {
           Option.isSome(backoff) && backoff.value.version === version
             ? backoff.value.failures + 1
             : 1;
-        const delay = autoDownloadRetryDelay(failures);
-        yield* Ref.set(
-          autoDownloadBackoffRef,
-          Option.some({
-            version,
-            failures,
-            nextAttemptAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(delay),
-          }),
-        );
+        const delay = yield* scheduleDownloadRetry(version, failures);
         yield* logUpdaterInfo("background update download failed; retrying later", {
           version,
           failures,
@@ -1267,15 +1275,7 @@ export const make = Effect.gen(function* () {
     yield* removeUpdateInProgressMarker;
     yield* removeInstallRecord;
     if (retryDownload) {
-      yield* Ref.set(
-        autoDownloadBackoffRef,
-        Option.some({
-          version: (yield* Ref.get(updateStateRef)).availableVersion,
-          failures: 1,
-          nextAttemptAt:
-            (yield* Clock.currentTimeMillis) + Duration.toMillis(autoDownloadRetryDelay(1)),
-        }),
-      );
+      yield* scheduleDownloadRetry((yield* Ref.get(updateStateRef)).availableVersion, 1);
     }
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
