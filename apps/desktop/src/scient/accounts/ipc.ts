@@ -161,6 +161,13 @@ const appWindowSender = Effect.fn("DesktopAccounts.appWindowSender")(function* (
 
 const unavailable = () => new DesktopAccountsError({});
 
+/** A script's result, from the guest page's isolated world. */
+const inPage = (contents: Electron.WebContents, code: string) =>
+  Effect.tryPromise({
+    try: () => contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]),
+    catch: unavailable,
+  });
+
 /** The session of a profile's partition, in its current generation unless one is named. */
 const profileSession = Effect.fn("DesktopAccounts.profileSession")(function* (
   environmentId: string | undefined,
@@ -963,28 +970,18 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   const detected = (event: Electron.IpcMainEvent) => {
     void runPromise(forwardLoginForm(event).pipe(Effect.ignore)).catch(() => undefined);
   };
+  const toAppWindows = (channel: string) =>
+    void runPromise(
+      Effect.gen(function* () {
+        for (const open of yield* (yield* ElectronWindow).appWindows)
+          if (!open.webContents.isDestroyed()) open.webContents.send(channel);
+      }),
+    ).catch(() => undefined);
   // A window closing may move the background work: every window asks again.
   const ownerMayChange = (_event: unknown, window: Electron.BrowserWindow) =>
-    window.once("closed", () => {
-      void runPromise(
-        Effect.gen(function* () {
-          for (const open of yield* (yield* ElectronWindow).appWindows)
-            if (!open.webContents.isDestroyed())
-              open.webContents.send(Channels.ACCOUNTS_OWNER_CHANGED);
-        }),
-      ).catch(() => undefined);
-    });
+    window.once("closed", () => toAppWindows(Channels.ACCOUNTS_OWNER_CHANGED));
   yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      onGoogleActivity(() => {
-        void runPromise(
-          Effect.gen(function* () {
-            for (const open of yield* (yield* ElectronWindow).appWindows)
-              if (!open.webContents.isDestroyed()) open.webContents.send(Channels.GOOGLE_ACTIVITY);
-          }),
-        ).catch(() => undefined);
-      }),
-    ),
+    Effect.sync(() => onGoogleActivity(() => toAppWindows(Channels.GOOGLE_ACTIVITY))),
     (off) => Effect.sync(off),
   );
   yield* Effect.acquireRelease(
@@ -1130,13 +1127,7 @@ const readLoginForm = Effect.fn("DesktopAccounts.readLoginForm")(function* (tabI
   const identity = accountsSessionIdentity(contents.session);
   if (contents.isDestroyed() || contents.getType() !== "webview" || identity?.persistent !== true)
     return null;
-  const result = yield* Effect.tryPromise({
-    try: () =>
-      contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [
-        { code: loginFormReportScript },
-      ]),
-    catch: unavailable,
-  });
+  const result = yield* inPage(contents, loginFormReportScript);
   const report = decodeFormReport(result);
   if (Option.isNone(report) || report.value.url !== safeHttpOrigin(contents.getURL())) return null;
   return { ...report.value, pageUrl: contents.getURL(), tabId, profileId: identity.profileId };
@@ -1174,34 +1165,13 @@ const inspectSignInPage = Effect.fn("DesktopAccounts.inspectSignInPage")(functio
         url: contents.getURL(),
         ...(submitted ? { submitted } : {}),
       };
-    const result = yield* Effect.tryPromise({
-      try: () =>
-        contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [
-          { code: signInPageStateScript },
-        ]),
-      catch: unavailable,
-    });
-    const state = decodeSignInPageState(result);
+    const state = decodeSignInPageState(yield* inPage(contents, signInPageStateScript));
     if (Option.isNone(state)) return null;
-    const failed = yield* Effect.tryPromise({
-      try: () =>
-        contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [
-          { code: documentFailedScript },
-        ]),
-      catch: unavailable,
-    });
+    const failed = yield* inPage(contents, documentFailedScript);
     // A lockout or rate-limit page: a form shown again there says nothing of the password.
-    const limited = yield* Effect.tryPromise({
-      try: () =>
-        contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code: pageLimitedScript }]),
-      catch: unavailable,
-    });
+    const limited = yield* inPage(contents, pageLimitedScript);
     // Which document: an answer counts only on a page that replaced the form's own.
-    const documentId = yield* Effect.tryPromise({
-      try: () =>
-        contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code: documentIdScript }]),
-      catch: unavailable,
-    });
+    const documentId = yield* inPage(contents, documentIdScript);
     return {
       state: state.value,
       url: contents.getURL(),
@@ -1250,14 +1220,9 @@ const readPageSecrets = Effect.fn("DesktopAccounts.readPageSecrets")(function* (
       !safeHttpOrigin(contents.getURL())?.startsWith("https://")
     )
       return null;
-    const result = yield* Effect.tryPromise({
-      try: () =>
-        contents.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [
-          { code: pageSecretsScript(input.value.offer, input.value.documentId) },
-        ]),
-      catch: unavailable,
-    });
-    const read = decodePageSecrets(result);
+    const read = decodePageSecrets(
+      yield* inPage(contents, pageSecretsScript(input.value.offer, input.value.documentId)),
+    );
     // The origin the page had as it was read, which must still be the tab's: a page that moved
     // meanwhile seals nothing.
     if (Option.isNone(read)) return null;
