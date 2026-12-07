@@ -412,7 +412,7 @@ describe("Restored bin.test.ts", () => {
           );
           const aliasPath = `${workspaceRoot}-alias`;
           NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
-          // T3 #49889: a path that resolves to a project's folder finds that project.
+          // A path that resolves to a project's folder finds that project, as in T3.
           yield* runCliWithRuntime([
             "project",
             "rename",
