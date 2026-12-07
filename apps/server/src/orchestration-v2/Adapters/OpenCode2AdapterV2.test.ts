@@ -7028,6 +7028,91 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "removes a released connector before shutdown when a reopened turn is cancelled before its add",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          let reopenedReads = 0;
+          let reopenedTurn = false;
+          const readingUnderLock = yield* Deferred.make<void>();
+          // The reopened turn reads readiness to order its connectors, then again under the
+          // entry lock before its add; the second read never answers.
+          yield* setConnectors([connector("linear", "Linear")], undefined, () =>
+            reopenedTurn && ++reopenedReads === 2
+              ? Deferred.succeed(readingUnderLock, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed("ok" as const),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const removedAgain = yield* Deferred.make<void>();
+          let linearCalls = 0;
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(linear)],
+              }),
+              reply("session.update", null),
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+              reply("mcp.add", null),
+              ...turn,
+              // Unload removes T3's server, but linear's removal fails, so its release stays.
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+              out("session.get", { sessionID: SESSION }),
+              replyData("session.get", sessionInfo()),
+              ...noOpenRequests,
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(linear)],
+              }),
+              reply("session.update", null),
+              // The reopened turn claims linear and takes its entry lock, then is cancelled
+              // before its add is sent.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              // The cancelled claim hands the release back, so linear is removed without waiting
+              // for shutdown, which removes only T3's server.
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+            ],
+            {
+              beforeResponse: (path) =>
+                path.endsWith(linear) && ++linearCalls === 3
+                  ? Deferred.succeed(removedAgain, undefined)
+                  : Effect.void,
+            },
+          );
+
+          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(first))?.status, "completed");
+          yield* runtime.unloadThread!({ providerThread: thread });
+          assert.equal(linearCalls, 2);
+
+          const reopened = yield* runtime.resumeThread({
+            providerThread: thread,
+            threadId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+          reopenedTurn = true;
+          const started2 = yield* runtime.startTurn(turnInput(reopened)).pipe(Effect.forkScoped);
+          yield* Deferred.await(readingUnderLock);
+          yield* Fiber.interrupt(started2);
+          yield* Deferred.await(removedAgain);
+          assert.equal(linearCalls, 3);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("removes the rest of an unload's connectors when the session closes during it", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

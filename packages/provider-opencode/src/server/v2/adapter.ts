@@ -5201,8 +5201,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           const key = mcpEntryKey(connector);
           const ownerToken = ++nextMcpEntryOwner;
           // A release this claim supersedes stays orphaned until this add holds the entry.
-          const superseded = mcpEntryOwners.get(key);
-          mcpEntryOwners.set(key, { token: ownerToken, released: false });
+          let superseded: { readonly token: number; readonly released: boolean } | undefined;
           const isHeld = () => state.mcp.some((entry) => mcpEntryKey(entry) === key);
           const markOrphanIfUnheld = () => {
             if (!isHeld()) {
@@ -5228,20 +5227,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           // may hold, when the allowance ends; the connector then goes first on the next turn.
           const entryLock = mcpEntryLock(connector);
           const lockWaitMs = Math.max(0, allowanceDeadlineMs - (yield* nowMillis));
-          // A claim that never held the lock hands back a release it superseded, removal included.
+          // A claim that exits before its PUT is sent hands back a release it superseded, removal
+          // included; a newer release that met this lock held is removed on its behalf.
           const abandonClaim = Effect.suspend(() => {
-            if (mcpEntryOwners.get(key)?.token !== ownerToken) return Effect.void;
+            if (mcpEntryOwners.get(key)?.token !== ownerToken) return yieldToNewerClaim;
             if (superseded?.released !== true) {
               mcpEntryOwners.delete(key);
-              return Effect.void;
+              return Effect.succeed("skipped" as const);
             }
             mcpEntryOwners.set(key, superseded);
-            return scheduleReleasedRemoval(superseded.token);
+            return scheduleReleasedRemoval(superseded.token).pipe(Effect.as("skipped" as const));
           });
           const lockTimedOut = Effect.suspend(() => {
             markBudgetSkipped(connector.url);
-            if (mcpEntryOwners.get(key)?.token !== ownerToken) return yieldToNewerClaim;
-            return abandonClaim.pipe(Effect.as("skipped" as const));
+            return abandonClaim;
           });
           const underLock = Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
@@ -5266,11 +5265,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   ));
                 if (!removed) {
                   // An unchanged re-add would keep that session; the entry stays for cleanup.
-                  if (mcpEntryOwners.get(key)?.token !== ownerToken) {
-                    return yield* yieldToNewerClaim;
-                  }
-                  mcpEntryOwners.delete(key);
-                  return "skipped" as const;
+                  return yield* abandonClaim;
                 }
                 yield* mcpStateLock.withPermits(1)(
                   Effect.sync(() => {
@@ -5321,6 +5316,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                       { interrupted: true },
                     );
                     slowMcp.add(connector.url);
+                    // Unsent, the claim is abandoned like any other exit before the PUT.
+                    if (sentAtMs === undefined) return;
                     const owner = mcpEntryOwners.get(key);
                     if (owner?.token === ownerToken) {
                       mcpEntryOwners.delete(key);
@@ -5343,7 +5340,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 return outcome;
               }
               if (outcome === "skipped") {
-                mcpEntryOwners.delete(key);
+                yield* abandonClaim;
                 if (!hadOrphanBefore) orphanMcp.delete(key);
                 return outcome;
               }
@@ -5408,20 +5405,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           );
           // The permit's release is installed the moment it is claimed, even as the deadline wins.
           const lockScope = yield* Scope.make();
-          return yield* Effect.uninterruptibleMask((restoreLock) =>
-            restoreLock(
-              entryLock.takeScoped(1).pipe(
-                Scope.provide(lockScope),
-                Effect.timeoutOption(Duration.millis(lockWaitMs)),
-                Effect.onInterrupt(() => abandonClaim),
-              ),
+          return yield* Effect.uninterruptibleMask((restoreLock) => {
+            // Published under the mask: until the PUT is sent, an interruption abandons the claim.
+            superseded = mcpEntryOwners.get(key);
+            mcpEntryOwners.set(key, { token: ownerToken, released: false });
+            return restoreLock(
+              entryLock
+                .takeScoped(1)
+                .pipe(Scope.provide(lockScope), Effect.timeoutOption(Duration.millis(lockWaitMs))),
             ).pipe(
               Effect.flatMap((taken) =>
                 Option.isNone(taken) ? lockTimedOut : restoreLock(underLock),
               ),
+              Effect.onInterrupt(() => (sentAtMs === undefined ? abandonClaim : Effect.void)),
               Effect.ensuring(Scope.close(lockScope, Exit.void)),
-            ),
-          );
+            );
+          });
         });
 
         if (wanted.connectors.length > 0) {
