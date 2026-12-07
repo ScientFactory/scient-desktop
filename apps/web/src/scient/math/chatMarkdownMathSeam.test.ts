@@ -294,3 +294,21 @@ describe("math inside RTL prose", () => {
     );
   });
 });
+
+describe("math read-aloud ranges", () => {
+  it("gives each formula its own range in the message, or none", () => {
+    const markdown = "-      Formula $b^2$\n- Now equals $a^2$";
+    const html = chatHtml(markdown);
+    // A list item Words reparses has positions in the rewritten text; a range given must point at
+    // that formula's own source in the message.
+    const formulas = [
+      ...html.matchAll(
+        /data-scient-math-source="([^"]+)"( data-math-start="(\d+)" data-math-end="(\d+)")?/g,
+      ),
+    ];
+    for (const [, source, , start, end] of formulas) {
+      if (start !== undefined) expect(markdown.slice(Number(start), Number(end))).toBe(source);
+    }
+    expect(formulas).toHaveLength(2);
+  });
+});

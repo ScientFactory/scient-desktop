@@ -188,12 +188,13 @@ export function restoreScientWordsMath(
         ? written(code)
         : String(code.properties.dataScientMathSource);
     if (!mathAllowed) return text(authored);
-    // Read aloud tints the formula whose words it is saying by its message range.
+    // Read aloud tints the formula whose words it is saying by its message range; a formula Words
+    // read from a rewritten block (a list item's reparse) has positions in that text, not the reply.
     const inMessage = (offset: number) => (toOriginal ? toOriginal(offset) : offset);
     const start = code.position?.start.offset;
     const end = code.position?.end.offset;
     const range =
-      start === undefined || end === undefined
+      formula.origin !== source || start === undefined || end === undefined
         ? {}
         : { dataMathStart: inMessage(start), dataMathEnd: inMessage(end) };
     if (formula.unclosed) {

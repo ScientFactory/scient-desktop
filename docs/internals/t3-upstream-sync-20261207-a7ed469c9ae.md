@@ -66,28 +66,62 @@ again later.
   12,200 to 13,750 bytes; the compressed wire budget is unchanged.
 - **Legacy speech keys.** T3 added ElevenLabs to the speech providers. The legacy key code is
   typed to the three providers Accounts holds.
+- **Read aloud on Scient's page.** Scient's Voice & Transcription page mounts T3's read-aloud
+  section, and settings search finds it there. Scient renders a finished reply block by block, so
+  read aloud's ranges are shifted to message offsets, and Scient's formulas carry their ranges.
+- **Fork reasoning details** load from the item's own thread, as T3's inspector does.
+- **Asset responses.** Scient's stat validators (the PDF reader's If-Range) follow T3's new rule:
+  only with an mtime, never on file-preview URLs; partial responses drop them too.
+- **Handoff deliveries.** T3's rollback lets the next run deliver history again; Scient's check
+  for a rolled-back delivery now judges a delivery by the run that made it.
+- **Composer direction.** T3 rebuilds the composer state when it loads a draft; the thread's
+  text direction carries over.
+- **Smaller seams.** Feedback subjects accept `scient` commands; the sidebar toggle over the
+  collapsed rail uses T3's new inset; server packaging reads the minified bundle's source maps;
+  Antigravity runtime publication also guards T3's `localBinaryProbe.ts`.
+- **Native Codex install.** Scient still rejects managed (subscription-sharing) Codex; T3's vendor
+  install script for native Codex is taken.
 
 ## Upstream gaps found
 
 - **Host enrollment gate.** T3's server tests `hasCloudPublicConfig` without calling it, so host
   enrollment starts even without a cloud configuration. Scient calls it.
+- **Read from here in repetitive replies.** Read aloud finds a paragraph by its first and last
+  words, since paragraphs carry no source range; in a reply whose paragraphs share those words it
+  highlights the first such paragraph.
+- **Feedback tool wording.** T3's feedback tool still tells agents to name a `t3` command; Scient
+  accepts both names and leaves the wording as T3 has it.
+- **Keybinding conflicts on Linux and Windows.** T3's Ctrl+Enter "send first queued" shares keys
+  with the default sends there, so the shortcuts page flags a conflict. The overlap is intended
+  (it applies only with an empty composer).
 - **Antigravity Node.js test on developer machines.** T3's "shows a missing Node.js runtime"
   test adds `$HOME/.local/bin` to `PATH`; on a Mac with `node` there it fails.
 
 ## Independent review
 
-REVIEW
+Codex (GPT-6.1 Sol) reviewed the merge from the code: read aloud missing from Scient's Voice page,
+fork reasoning details reading the source thread, and two user docs out of step (a duplicated
+usage list; `scient connect --for`, which Scient's CLI does not offer). All four were fixed.
+Hosted CI then found about 45 failing tests that the targeted local runs had not covered; each was
+traced to its cause and fixed (see Composition). A second Codex (GPT-6.2 Sol) review of those fixes
+found a formula in a reparsed list item taking another formula's read-aloud range, and a test that
+no longer covered interrupted subagent children; both were fixed with tests.
 
 ## Live check
 
-LIVE
+Two rounds by hand in a dev app on macOS, with a local stub model and screenshots (records kept
+outside this repository). Round 1 found read aloud missing from the Voice page (fixed). Round 2:
+chat with the stub, read aloud from a reply with a system voice, the read-aloud settings and
+search, Cmd+Enter send-and-next, Ctrl+Enter send-queued, reading position across reloads and
+threads, right-to-left drafts and dark mode work. Sent prompts show math as source (T3's change).
+Not covered: Windows, Linux, mobile, real providers, and loading older turns on a long thread.
 
 ## Verification
 
 - Local, through a lane without the live profile on Node 26: typecheck of every package, lint,
   format, knip, `i18n:check`, `brand:check`, the seam check and provenance.
 - Targeted tests for hand-merged areas: the Claude adapter (377 + 96), Antigravity driver and
-  ACP support (77), the wire benchmarks.
-- Hosted CI: pending.
+  ACP support (77), the wire benchmarks, and every test file hosted CI failed on the first run.
+- Hosted CI: the first runs found the failures fixed above; the merged head passed every required check.
 
 This record describes the committed integration, not delivery or release acceptance.
