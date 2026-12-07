@@ -6372,6 +6372,149 @@ describe("Codex runtime request retirement before the turn ends", () => {
       }).pipe(Effect.scoped, Effect.provide(adapterServices)),
   );
 
+  it.effect(
+    "settles an elicitation on its wire resolution while a same-server sibling keeps running",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "codex-elicitation-ambiguous-thread";
+        const nativeTurnId = "codex-elicitation-ambiguous-turn";
+        const call = (id: string, status: "inProgress" | "completed") => ({
+          type: "mcpToolCall",
+          id,
+          server: "portal",
+          tool: "open_portal",
+          status,
+          arguments: {},
+          ...(status === "completed"
+            ? { result: { content: [{ type: "text", text: "portal request ended" }] } }
+            : {}),
+        });
+        const notify = (label: string, method: string, params: Record<string, unknown>) =>
+          ({
+            type: "emit_inbound",
+            label,
+            frame: { method, params: { threadId: nativeThreadId, ...params } },
+          }) as const;
+        const usage = {
+          totalTokens: 10,
+          inputTokens: 10,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          reasoningOutputTokens: 0,
+        };
+        const transcript = makeCodexReplayTranscript({
+          scenario: "codex-elicitation-ambiguous-wire",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Open the portal." }),
+            notify("a/started", "item/started", {
+              turnId: nativeTurnId,
+              item: call("call-a", "inProgress"),
+            }),
+            notify("b/started", "item/started", {
+              turnId: nativeTurnId,
+              item: call("call-b", "inProgress"),
+            }),
+            {
+              type: "emit_inbound",
+              label: "elicitation",
+              frame: {
+                id: 13,
+                method: "mcpServer/elicitation/request",
+                params: {
+                  mode: "url",
+                  message: "Open the portal.",
+                  serverName: "portal",
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  elicitationId: "elicit-ambiguous",
+                  url: "https://example.com/portal",
+                },
+              },
+            },
+            notify("serverRequest/resolved", "serverRequest/resolved", { requestId: 13 }),
+            notify("after-resolved", "thread/tokenUsage/updated", {
+              turnId: nativeTurnId,
+              tokenUsage: { total: usage, last: usage, modelContextWindow: 200_000 },
+            }),
+            notify("a/completed", "item/completed", {
+              turnId: nativeTurnId,
+              item: call("call-a", "completed"),
+            }),
+            notify("b/completed", "item/completed", {
+              turnId: nativeTurnId,
+              item: call("call-b", "completed"),
+            }),
+            notify("turn/completed", "turn/completed", {
+              turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+            }),
+          ],
+        });
+        const gates = {
+          "serverRequest/resolved": yield* Deferred.make<void>(),
+          "a/completed": yield* Deferred.make<void>(),
+        };
+        const harness = yield* openTrackedAdapter(transcript, (entry) =>
+          entry.label !== undefined && entry.label in gates
+            ? Deferred.await(gates[entry.label as keyof typeof gates])
+            : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("codex-elicitation-ambiguous-attempt"),
+            text: "Open the portal.",
+          }),
+        );
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) =>
+                event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending",
+            ),
+          "elicitation card",
+        );
+        const requestId = harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest.id] : [],
+        )[0]!;
+        const elicitationHandler = "mcpServer/elicitation/request";
+        assert.isFalse(harness.handlerExits.has(elicitationHandler));
+
+        yield* Deferred.succeed(gates["serverRequest/resolved"], undefined);
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) =>
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.tokenUsage?.usedTokens === usage.totalTokens,
+            ),
+          "work after the wire resolution",
+        );
+        yield* awaitUntil(
+          () => harness.handlerExits.has(elicitationHandler),
+          "elicitation handler exit",
+        );
+        const exit = harness.handlerExits.get(elicitationHandler);
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit), "handler released");
+        assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+
+        yield* Deferred.succeed(gates["a/completed"], undefined);
+        yield* awaitUntil(
+          () => harness.events.some((event) => event.type === "turn.terminal"),
+          "turn terminal",
+        );
+        assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+        // A late answer that reached Codex would be an unexpected outbound frame.
+        assert.isNull((yield* Ref.get(harness.driver.state)).failure);
+      }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+
   it.effect("cancels an open approval when an unconfirmed Stop is followed by unload", () =>
     Effect.gen(function* () {
       const nativeThreadId = "codex-unload-approval-thread";

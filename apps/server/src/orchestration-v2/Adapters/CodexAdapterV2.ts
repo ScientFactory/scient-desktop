@@ -7547,8 +7547,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             // SCIENT-FORK:START — bind in-tool MCP elicitations to currently running tool calls for mid-turn expiry.
-            // Codex names no originating call, so the card waits for every running call on its
-            // server; serverRequest/resolved settles it by wire id before then.
+            // Codex names no calling item; with several candidates only serverRequest/resolved settles it early.
             const isInToolMcpElicitation =
               payload.mode === "url" ||
               !(
