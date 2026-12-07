@@ -26,6 +26,7 @@ import {
   assertSafeIdentifier,
   atomicWriteJson,
   ensureDirectory,
+  formatJson,
   isNodeError,
 } from "./storeFiles.ts";
 import {
@@ -435,11 +436,7 @@ export async function resolveScientReviewConflict(input: {
       // Section 4's order: the snapshot first, read back, then the review that names its records.
       // Joined into what is there, so a crash before the review is written loses no entry.
       await publishScientReviewSnapshotAt(inForceSnapshot, kept);
-      await publishChecked(
-        reviewFile(root, input.reviewId),
-        `${JSON.stringify(next, null, 2)}\n`,
-        MAX_REVIEW_BYTES,
-      );
+      await publishChecked(reviewFile(root, input.reviewId), formatJson(next), MAX_REVIEW_BYTES);
     }
     await NodeFSP.rm(conflictReviewPath, { force: true });
     await removeScientReviewSnapshotAt(conflictSnapshot);

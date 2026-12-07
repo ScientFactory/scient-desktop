@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
 import { assertScientProjectDirectory } from "./projectFiles.ts";
-import { isNodeError, safeFileName } from "./storeFiles.ts";
+import { formatJson, isNodeError, safeFileName } from "./storeFiles.ts";
 
 const DISPLACED_DIRECTORY = [".scient", "library", "displaced"] as const;
 const MAX_DISPLACED_BYTES = 64 * 1024 * 1024;
@@ -268,8 +268,7 @@ async function writeVerifiedJson(
   expectedDir: FileIdentity,
   value: unknown,
 ): Promise<void> {
-  const serialized = `${JSON.stringify(value, null, 2)}
-`;
+  const serialized = formatJson(value);
   if (Buffer.byteLength(serialized, "utf8") > MAX_DISPLACED_BYTES) {
     throw new Error(`${NodePath.basename(filePath)} exceeds the safe size limit.`);
   }
