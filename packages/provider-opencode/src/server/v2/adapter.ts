@@ -1045,6 +1045,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     // OpenCode keeps running an add whose reply was lost or timed out; a DELETE sent before this
     // time could be overtaken by it.
     const mcpUnsettledUntil = new Map<string, number>();
+    // Entries whose last add met the broker's empty fallback. OpenCode keeps that connection on an
+    // unchanged re-add, so each is removed before its next add.
+    const fallbackMcp = new Set<string>();
     let nextMcpEntryOwner = 0;
     let adapterClosed = false;
     const mcpEntryKey = (entry: { readonly name: string; readonly directory: string }) =>
@@ -4781,7 +4784,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           return yield* restore(removeMcp(entry)).pipe(
             Effect.tap((removed) =>
               Effect.sync(() => {
-                if (removed) orphanMcp.delete(mcpEntryKey(entry));
+                if (!removed) return;
+                const key = mcpEntryKey(entry);
+                orphanMcp.delete(key);
+                mcpUnsettledUntil.delete(key);
+                fallbackMcp.delete(key);
               }),
             ),
             Effect.ensuring(
@@ -4823,12 +4830,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       Effect.suspend(() => {
         const key = mcpEntryKey(entry);
         return mcpEntryOwners.get(key)?.token === releaseToken && orphanMcp.has(key)
-          ? removeOrphanMcp(entry)
+          ? removeOrphanMcp(entry).pipe(
+              Effect.tap((removed) =>
+                Effect.sync(() => {
+                  if (removed && mcpEntryOwners.get(key)?.token === releaseToken) {
+                    mcpEntryOwners.delete(key);
+                  }
+                }),
+              ),
+            )
           : Effect.succeed(false);
       });
     const unsettledMillis = (entry: { readonly name: string; readonly directory: string }) =>
       Effect.map(mcpNowMillis, (now) => (mcpUnsettledUntil.get(mcpEntryKey(entry)) ?? now) - now);
-    // Detached, so neither a turn nor an unload waits for an add to settle or a 5 s DELETE.
+    // Shutdown interrupts a waiting removal, lets a sent DELETE finish, then waits out the add.
+    const mcpRemovalScope = yield* Effect.scope;
+    // Neither a turn nor an unload waits for an add to settle or a 5 s DELETE.
     const removeReleasedMcpLater = (
       entry: { readonly name: string; readonly directory: string },
       releaseToken: number,
@@ -4838,9 +4855,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           waitMs > 0 ? Effect.sleep(Duration.millis(waitMs)) : Effect.void,
         ),
         Effect.andThen(
-          mcpEntryLock(entry).withPermits(1)(removeIfStillReleased(entry, releaseToken)),
+          mcpEntryLock(entry).withPermits(1)(
+            Effect.uninterruptible(removeIfStillReleased(entry, releaseToken)),
+          ),
         ),
-        Effect.forkDetach,
+        Effect.forkIn(mcpRemovalScope),
         Effect.asVoid,
       );
     // Never waits behind a hanging add: an add holding the entry lock sees the release and
@@ -4870,17 +4889,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         Effect.flatMap((pending) => Effect.forEach(pending, Deferred.await, { discard: true })),
         // Inventory only after in-flight removals settle: a successful one left the list.
         Effect.andThen(
-          Effect.suspend(() =>
-            Effect.forEach(
-              [
-                ...[...threads.values()].flatMap((state) => [...state.mcp, ...state.userMcp]),
-                ...strandedUserMcp,
-                ...orphanMcp.values(),
-              ],
-              removeMcp,
-              { concurrency: 8, discard: true },
-            ),
-          ),
+          Effect.gen(function* () {
+            const inventory = [
+              ...[...threads.values()].flatMap((state) => [...state.mcp, ...state.userMcp]),
+              ...strandedUserMcp,
+              ...orphanMcp.values(),
+            ];
+            const waits = yield* Effect.forEach(inventory, unsettledMillis);
+            const waitMs = Math.max(0, ...waits);
+            if (waitMs > 0) yield* Effect.sleep(Duration.millis(waitMs));
+            yield* Effect.forEach(inventory, removeMcp, { concurrency: 8, discard: true });
+          }),
         ),
       ),
     );
@@ -5177,7 +5196,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               Effect.gen(function* () {
                 if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
                 const preState = yield* restore(readDiscoveryState(connector.serverName));
-                if (preState === "retry") {
+                if (
+                  (preState === "retry" || fallbackMcp.has(key)) &&
+                  (isHeld() || orphanMcp.has(key))
+                ) {
                   // OpenCode keeps the empty session it got earlier until the entry is removed.
                   const removed = yield* restore(removeOrphanMcp(connector));
                   if (removed) {
@@ -5239,8 +5261,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                     }),
                   ),
                 );
-                // Success means OpenCode finished this add and every add queued before it.
-                if (sentAtMs !== undefined && outcome === "added") {
+                // An answer means OpenCode finished this add and every add queued before it.
+                if (sentAtMs !== undefined && (outcome === "added" || outcome === "rejected")) {
                   mcpUnsettledUntil.delete(key);
                 }
                 const owner = mcpEntryOwners.get(key);
@@ -5262,10 +5284,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   return outcome;
                 }
                 const postState = yield* readDiscoveryState(connector.serverName);
-                if (postState === "cooldown") {
+                if (postState !== "ok") {
                   slowMcp.add(connector.url);
+                  fallbackMcp.add(key);
                 } else {
                   slowMcp.delete(connector.url);
+                  fallbackMcp.delete(key);
                   if (sentAtMs !== undefined) {
                     (sentHeld ? mcpReAddMillis : mcpAddMillis).set(
                       connector.url,
@@ -5312,49 +5336,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           const runSequentialBudget = Effect.gen(function* () {
             const candidates: Array<{
               readonly connector: (typeof wanted.connectors)[number];
+              readonly tier: number;
               readonly estimateMs: number;
-              readonly order: readonly [number, number];
+              readonly rank: number;
             }> = [];
             for (const connector of wanted.connectors) {
               const discovery = yield* readDiscoveryState(connector.serverName);
               // The broker answers an empty server until cooldown ends; its existing entry stays.
               if (discovery === "cooldown") continue;
-              const slow = discovery === "retry" || slowMcp.has(connector.url);
-              const measured = state.mcp.some(
-                (entry) => mcpEntryKey(entry) === mcpEntryKey(connector),
-              )
+              const held = state.mcp.some((entry) => mcpEntryKey(entry) === mcpEntryKey(connector));
+              // Recovering: the broker restarted it, or its last add failed or met the fallback.
+              const recovering = discovery === "retry" || slowMcp.has(connector.url);
+              const known = mcpAddMillis.has(connector.url) || mcpReAddMillis.has(connector.url);
+              const tier = recovering ? 2 : known ? 0 : 1;
+              const measured = held
                 ? (mcpReAddMillis.get(connector.url) ?? CONNECTOR_READD_ESTIMATE_MS)
                 : (mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);
-              const estimateMs = slow
+              const estimateMs = recovering
                 ? CONNECTOR_OPENCODE_TIMEOUT_MS
                 : Math.max(1, Math.min(measured, CONNECTOR_FIRST_ADD_ESTIMATE_MS));
               const skipped = budgetSkippedMcp.get(connector.url);
               candidates.push({
                 connector,
+                tier,
                 estimateMs,
-                order: skipped !== undefined ? [0, skipped] : slow ? [2, 0] : [1, estimateMs],
+                // Within a tier, skipped ones first, oldest skip first; then by estimate.
+                rank: skipped !== undefined ? skipped - nextBudgetSkip - 1 : estimateMs,
               });
             }
-            const ordered = candidates.toSorted(
-              ({ order: a }, { order: b }) => a[0] - b[0] || a[1] - b[1],
-            );
-            let sent = false;
-            for (const [index, { connector, estimateMs }] of ordered.entries()) {
+            // Answered connectors fill the window first, then untried ones, then recovering ones.
+            const ordered = candidates.toSorted((a, b) => a.tier - b.tier || a.rank - b.rank);
+            let sentKnown = false;
+            let sentOther = false;
+            for (const [index, { connector, tier, estimateMs }] of ordered.entries()) {
               if (!isCurrentGeneration()) break;
               const now = yield* nowMillis;
               if (now >= admissionDeadlineMs) {
                 for (const rest of ordered.slice(index)) markBudgetSkipped(rest.connector.url);
                 break;
               }
-              // The first add in a window is sent whatever its estimate, so none is shut out.
-              const first = !sent;
+              // The first known add and the first other add in a window are sent whatever their
+              // estimate, so none is shut out for good.
+              const first = tier === 0 ? !sentKnown : !sentOther;
               const fits = (at: number) =>
                 at < admissionDeadlineMs && (first || at + estimateMs <= admissionDeadlineMs);
               if (!fits(now)) {
                 markBudgetSkipped(connector.url);
                 continue;
               }
-              if ((yield* registerOneConnector(connector, fits)) !== "skipped") sent = true;
+              if ((yield* registerOneConnector(connector, fits)) === "skipped") continue;
+              if (tier === 0) sentKnown = true;
+              else sentOther = true;
             }
           });
           yield* runSequentialBudget.pipe(
