@@ -74,8 +74,10 @@ import {
 import {
   assertSafeIdentifier,
   atomicWriteJson,
+  hashFile,
   isNodeError,
   readBoundedJson,
+  replaceFileAtomically,
   snapshot,
   stableJson,
 } from "./storeFiles.ts";
@@ -216,7 +218,8 @@ const JoinPart = Schema.Struct({
 });
 type JoinPart = typeof JoinPart.Type;
 
-const sha256Of = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+const sha256Of = (value: string | Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex");
 
 /** Everything a record says, as one value: an unchanged source has the same fingerprint. */
 const fingerprintOf = (record: ScientSourceRecord) => sha256Of(stableJson(record));
@@ -394,7 +397,7 @@ async function checkedBytes(
   if (!bytes) {
     throw new Error(`The backup's file ${relative} is missing.`);
   }
-  if (listed.get(relative) !== hashOfBytes(bytes)) {
+  if (listed.get(relative) !== sha256Of(bytes)) {
     throw new Error(`The backup's file ${relative} is not the one the backup lists.`);
   }
   return bytes;
@@ -422,7 +425,7 @@ async function decisionsAsListed(other: OtherFolder): Promise<boolean> {
   for (const [relative, sha256] of other.listed ?? []) {
     if (PER_SOURCE.test(relative)) continue;
     const bytes = await fileBytes(NodePath.join(other.root, ...relative.split("/")));
-    if (!bytes || hashOfBytes(bytes) !== sha256) return false;
+    if (!bytes || sha256Of(bytes) !== sha256) return false;
   }
   return true;
 }
@@ -807,25 +810,13 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * Creates a file with these bytes only if no file has its name. The caller holds the Library's
- * lock, as every writer of these files does, so that stays true until the flushed temporary
- * file is renamed into place: a kill never leaves half a file under the final name.
+ * Writes a file with these bytes, replacing one of that name. The caller holds the Library's
+ * lock, as every writer of these files does; a flushed temporary file is renamed into place, so
+ * a kill never leaves half a file under the final name.
  */
 async function writeUnderLock(path: string, bytes: Uint8Array): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-  const temporary = `${path}.tmp-${NodeCrypto.randomUUID()}`;
-  let handle: NodeFSP.FileHandle | null = null;
-  try {
-    handle = await NodeFSP.open(temporary, "wx", 0o600);
-    await handle.writeFile(bytes);
-    await handle.sync();
-    await handle.close();
-    handle = null;
-    await NodeFSP.rename(temporary, path);
-  } finally {
-    await handle?.close();
-    await NodeFSP.rm(temporary, { force: true });
-  }
+  await replaceFileAtomically(path, bytes);
 }
 
 async function createUnderLock(path: string, bytes: Uint8Array): Promise<boolean> {
@@ -863,15 +854,6 @@ async function copyPdf(
     await NodeFSP.rm(temporary, { force: true });
   }
 }
-
-async function hashOfFile(path: string): Promise<string> {
-  const hash = NodeCrypto.createHash("sha256");
-  for await (const chunk of NodeFS.createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest("hex");
-}
-
-const hashOfBytes = (bytes: Uint8Array) =>
-  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
 /** What the other Library decided about its sources that must hold here too. */
 interface OtherDecisions {
@@ -1105,7 +1087,7 @@ async function addSource(input: {
       if (copied === "missing") missingPdfs += 1;
     }
     const now = await fileBytes(ours);
-    highlights.push({ sha256: attachment.sha256, hash: now ? hashOfBytes(now) : null });
+    highlights.push({ sha256: attachment.sha256, hash: now ? sha256Of(now) : null });
   }
   input.afterFiles?.();
   for (const { name, bytes: versionBytes } of versions) {
@@ -1597,7 +1579,7 @@ export async function undoScientLibraryJoin(input: {
   const library = scientLibraryLocation(libraryRoot);
   const highlightsNow = async (sha256: string) => {
     const now = await fileBytes(annotationPath(libraryRoot, sha256));
-    return now ? hashOfBytes(now) : null;
+    return now ? sha256Of(now) : null;
   };
   const undone = await oneAtATime(libraryRoot, async (): Promise<ScientLibraryJoinUndo> => {
     await settleStopped(libraryRoot, input.joinId, input.actor);
@@ -1895,7 +1877,7 @@ async function otherRecord(
   const bytes = await fileBytes(NodePath.join(other.root, "records", `${sourceId}.json`));
   if (!bytes) return null;
   // A backup's record must be the one its list names.
-  if (other.listed && other.listed.get(`records/${sourceId}.json`) !== hashOfBytes(bytes)) {
+  if (other.listed && other.listed.get(`records/${sourceId}.json`) !== sha256Of(bytes)) {
     return null;
   }
   try {
@@ -2204,7 +2186,7 @@ export async function takeFromScientLibraryJoin(input: {
     }
     const pdfPath = sourceAttachmentAbsolutePath(other, attachment);
     // The file must be the PDF the row named, byte for byte, not merely a PDF at its path.
-    const bytesAre = await hashOfFile(pdfPath).catch(() => null);
+    const bytesAre = await hashFile(pdfPath).catch(() => null);
     if (bytesAre !== take.sha256) return { outcome: "unavailable" };
     // The ordinary attach: checked bytes, a new version, and no highlights taken with it.
     const attached = await attachScientSourcePdf({
