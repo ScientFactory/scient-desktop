@@ -2,11 +2,7 @@
  * The agent owns sign-in credentials and storage. Forward pasted answers directly to the isolated
  * attempt process and never retain them in Scient state; its scope owns process lifetime.
  */
-import type {
-  ProviderConnectionAccount,
-  ProviderConnectionFailureReason,
-  ProviderConnectionMethod,
-} from "@t3tools/contracts";
+import type { ProviderConnectionAccount, ProviderConnectionMethod } from "@t3tools/contracts";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type * as Duration from "effect/Duration";
@@ -24,7 +20,7 @@ import type {
   ProviderConnectionActions,
   ProviderConnectionAttempt,
 } from "../../provider/ScientProviderInstanceSeams.ts";
-import { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
+import { providerConnectionActionError as connectionError } from "./ProviderConnectionActions.ts";
 
 const SCIENT_AGENT_ACCOUNT_METHOD = "scient_agent_account" satisfies ProviderConnectionMethod;
 
@@ -48,17 +44,6 @@ export interface ScientAgentSignInClient {
 }
 
 const isCommandError = Schema.is(OmpRpcCommandError);
-
-const connectionError = (
-  message: string,
-  cause?: unknown,
-  reason?: ProviderConnectionFailureReason,
-) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
 
 const SignInList = Schema.Struct({
   providers: Schema.Array(

@@ -110,3 +110,14 @@ export class ProviderConnectionActionError extends Schema.TaggedError<ProviderCo
 ) {}
 
 export const isProviderConnectionActionError = Schema.is(ProviderConnectionActionError);
+
+export const providerConnectionActionError = (
+  message: string,
+  cause?: unknown,
+  reason?: ProviderConnectionFailureReason,
+) =>
+  new ProviderConnectionActionError({
+    message,
+    ...(cause === undefined ? {} : { cause }),
+    ...(reason === undefined ? {} : { failureReason: reason }),
+  });

@@ -32,6 +32,7 @@ import {
   normalizeTerminalOutput,
   pickProcessEnvironment,
   ProviderConnectionActionError,
+  providerConnectionActionError as connectionError,
   withProviderSessionShutdown,
 } from "./ProviderConnectionActions.ts";
 
@@ -74,12 +75,6 @@ function hasControlCharacter(value: string): boolean {
     return codePoint !== undefined && (codePoint <= 31 || codePoint === 127);
   });
 }
-
-const connectionError = (message: string, cause?: unknown) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
 
 export function officialAntigravityAccountEnvironment(
   environment: NodeJS.ProcessEnv,

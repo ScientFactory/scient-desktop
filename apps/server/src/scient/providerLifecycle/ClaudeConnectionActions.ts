@@ -1,8 +1,4 @@
-import type {
-  ClaudeSettings,
-  ProviderConnectionFailureReason,
-  ProviderConnectionMethod,
-} from "@t3tools/contracts";
+import type { ClaudeSettings, ProviderConnectionMethod } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -27,6 +23,7 @@ import {
   findTerminalAuthorizationUrl,
   pickProcessEnvironment,
   ProviderConnectionActionError,
+  providerConnectionActionError as connectionError,
 } from "./ProviderConnectionActions.ts";
 
 const MAX_AUTH_OUTPUT_BYTES = 128 * 1024;
@@ -34,17 +31,6 @@ const AUTH_URL_TIMEOUT = "30 seconds";
 const AUTH_LOGIN_TIMEOUT = "10 minutes";
 const AUTH_STATUS_TIMEOUT = "15 seconds";
 const AUTHORIZATION_CODE_MAX_LENGTH = 8_192;
-const connectionError = (
-  message: string,
-  cause?: unknown,
-  reason?: ProviderConnectionFailureReason,
-) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
-
 function isClaudeAuthorizationHost(hostname: string): boolean {
   return (
     hostname === "claude.ai" ||

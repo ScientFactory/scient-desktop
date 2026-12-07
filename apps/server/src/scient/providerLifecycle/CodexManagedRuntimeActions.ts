@@ -35,7 +35,7 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
   isProviderConnectionActionError,
-  ProviderConnectionActionError,
+  providerConnectionActionError as runtimeError,
 } from "./ProviderConnectionActions.ts";
 import {
   ManagedRuntimeCatalog,
@@ -80,12 +80,6 @@ export const hasManagedCodexCodeModeHost = Effect.fn("CodexManagedRuntime.hasCod
     }).pipe(Effect.orElseSucceed(() => false));
   },
 );
-
-const runtimeError = (message: string, cause?: unknown) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
 
 function mapProgress(progress: ManagedProviderRuntimeProgress): ProviderManagedRuntimeProgress {
   const messages = {

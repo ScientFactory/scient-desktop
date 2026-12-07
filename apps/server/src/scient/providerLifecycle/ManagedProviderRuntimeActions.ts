@@ -38,19 +38,13 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   isProviderConnectionActionError,
-  ProviderConnectionActionError,
+  providerConnectionActionError as runtimeError,
 } from "./ProviderConnectionActions.ts";
 import {
   ManagedRuntimeCatalog,
   resolveManagedRuntimeCatalogCandidate,
   resolveManagedRuntimeRepairArtifact,
 } from "./ManagedRuntimeCatalog.ts";
-
-const runtimeError = (message: string, cause?: unknown) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
 
 export function detectTargetSafely(input: {
   readonly platform: NodeJS.Platform;
