@@ -8,6 +8,7 @@ import { pluginKeyHasSecretArgs, pluginKeyStdioServer } from "./PluginKeyStdioSe
 import { pluginKeyHttpServer } from "./PluginKeyHttpServers.ts";
 import { declaredPluginKeys, requiredServerKeys } from "./PluginRequiredKeys.ts";
 import { extensionIconData } from "./ExtensionIconData.ts";
+import { readOpenFileBounded } from "./LocalPluginFiles.ts";
 import type { ExtensionPluginContents } from "@t3tools/contracts";
 
 const MAX_BYTES = 256 * 1024;
@@ -40,20 +41,14 @@ async function readContainedPluginBytes(root: string, file: string): Promise<Buf
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > MAX_BYTES)
       throw new Error("The skill is not a file or exceeds 256 KB.");
-    const bytes = Buffer.alloc(MAX_BYTES + 1);
-    let total = 0;
-    while (total < bytes.length) {
-      const read = await handle.read(bytes, total, bytes.length - total, total);
-      if (!read.bytesRead) break;
-      total += read.bytesRead;
-    }
-    if (total > MAX_BYTES) throw new Error("The skill exceeds 256 KB.");
+    const bytes = await readOpenFileBounded(handle, stat.size, MAX_BYTES);
+    if (bytes.length > MAX_BYTES) throw new Error("The skill exceeds 256 KB.");
     if (
       (await NodeFSP.realpath(realFile)) !== realFile ||
       (await NodeFSP.realpath(root)) !== realRoot
     )
       throw new Error("The plugin changed while reading it.");
-    return bytes.subarray(0, total);
+    return bytes;
   } finally {
     await handle.close();
   }
