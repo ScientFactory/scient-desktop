@@ -169,7 +169,13 @@ export function WorktreeBaseBranchPicker({
         className="w-full justify-between "
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <MiddleTruncate value={label} className="flex-1 text-start" />
+        <MiddleTruncate
+          value={label}
+          className="flex-1 text-start"
+          // SCIENT-FORK:START
+          valueDirection="auto"
+          // SCIENT-FORK:END
+        />
         <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </ComboboxTrigger>
     </BranchPicker>

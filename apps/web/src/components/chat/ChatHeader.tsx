@@ -332,6 +332,9 @@ export const ChatHeader = memo(function ChatHeader({
                   value={activeProjectName ?? ""}
                   showTitle={false}
                   variant="cap-aligned"
+                  // SCIENT-FORK:START
+                  valueDirection="auto"
+                  // SCIENT-FORK:END
                 />
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>

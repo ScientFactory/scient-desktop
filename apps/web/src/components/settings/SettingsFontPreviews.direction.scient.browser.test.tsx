@@ -42,4 +42,12 @@ it("lays the code font preview out left to right in a right-to-left interface", 
     { timeout: 10_000 },
   );
   expect(getComputedStyle(host).direction).toBe("ltr");
+  const lineNumber = await vi.waitFor(() => {
+    const element = host.shadowRoot!.querySelector("[data-column-number]");
+    if (!element) throw new Error("The diff preview has no line numbers yet");
+    return element;
+  });
+  const number = lineNumber.getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  expect(number.left + number.width / 2).toBeLessThan(box.left + box.width / 2);
 });

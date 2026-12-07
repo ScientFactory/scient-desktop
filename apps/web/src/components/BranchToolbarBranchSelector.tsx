@@ -986,6 +986,9 @@ export function BranchToolbarBranchSelector({
                 variant="cap-aligned"
                 className="w-full"
                 aria-hidden
+                // SCIENT-FORK:START
+                valueDirection="auto"
+                // SCIENT-FORK:END
               />
             </ComposerContextLabel>
           </ComboboxTrigger>

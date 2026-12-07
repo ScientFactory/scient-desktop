@@ -53,6 +53,14 @@
   text-align: right;
 }
 
+/*
+ * A name shortened in the middle lays out left to right (`MiddleTruncate`); in a right-to-left line,
+ * a value shorter than its box still sits at the line's start, on the right.
+ */
+:dir(rtl) > [data-middle-truncate] {
+  justify-content: flex-end;
+}
+
 @layer base {
   :root[dir="rtl"] :is(pre, code, kbd, samp, diffs-container, .cm-editor):not([dir], body [dir] *) {
     direction: ltr;

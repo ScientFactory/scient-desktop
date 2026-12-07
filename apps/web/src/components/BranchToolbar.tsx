@@ -500,7 +500,12 @@ const RunContextSelector = memo(function RunContextSelector({
                   ) : (
                     <FolderIcon className="size-3" />
                   )}
-                  <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
+                  <MiddleTruncate
+                    value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
+                    // SCIENT-FORK:START
+                    valueDirection="auto"
+                    // SCIENT-FORK:END
+                  />
                 </span>
               </MenuRadioItem>
               <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>

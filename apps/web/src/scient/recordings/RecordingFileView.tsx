@@ -71,7 +71,7 @@ export function RecordingFileView({
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-medium">
-            <MiddleTruncate value={recordingTitle(source, title)} />
+            <MiddleTruncate value={recordingTitle(source, title)} valueDirection="auto" />
           </h1>
           <p className="truncate text-xs text-muted-foreground">
             {project.title}
