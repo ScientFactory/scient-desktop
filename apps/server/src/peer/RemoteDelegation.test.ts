@@ -2339,7 +2339,8 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (queueBehind = true
   yield* taskResult(a, delegated.taskId);
   const send = (message: string, mode?: "queue") =>
     a
-      .call("t3_thread_send", {
+      // SCIENT-FORK: upstream's t3_thread_send is Scient's scient_thread_send.
+      .call("scient_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
         message,

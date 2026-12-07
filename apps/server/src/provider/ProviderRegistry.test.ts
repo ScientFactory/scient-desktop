@@ -4573,13 +4573,17 @@ it.layer(
           ["omp", "t3code_disabled_omp_"],
           ["grok", "t3code_disabled_grok_"],
         ]);
+        // A missing Antigravity override fails resolution without spawning, so the host's PATH
+        // `agy` is never probed.
+        const unprobedRuntimePaths = new Map([["antigravity", "t3code_disabled_antigravity_"]]);
         const defaultInstances =
           ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap(
             DEFAULT_SERVER_SETTINGS,
           );
         const providerInstances = Object.fromEntries(
           Object.entries(defaultInstances).map(([instanceId, instance]) => {
-            const disabledRuntimePath = disabledRuntimePaths.get(instanceId);
+            const disabledRuntimePath =
+              disabledRuntimePaths.get(instanceId) ?? unprobedRuntimePaths.get(instanceId);
             return [
               instanceId,
               {
@@ -5620,7 +5624,7 @@ it.layer(
           gate: "SDK account",
           cliLoggedIn: true,
           defaultMessage:
-            "Claude Code is not authenticated. Run `claude auth login` and try again.",
+            "Claude Code is not signed in. Sign in to Claude Code in this provider's settings, or run `claude auth login`, then try again.",
         },
       ]),
     )(

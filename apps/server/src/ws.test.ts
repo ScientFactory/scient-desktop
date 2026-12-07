@@ -5410,7 +5410,6 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
   const scopes = [AuthOrchestrationReadScope];
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
-    Layer.fresh(layerConfigSources),
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
@@ -5434,6 +5433,9 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
+  ).pipe(
+    // SCIENT-FORK: Scient's run services read the config sources' server config and files.
+    Layer.provideMerge(Layer.fresh(layerConfigSources)),
   );
   const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();

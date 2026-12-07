@@ -580,6 +580,9 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
+      // SCIENT-FORK: Scient's document members.
+      exportDocumentPdf: () => Effect.die("Document export is outside this stream fixture."),
+      navigateDocument: () => Effect.die("Document navigation is outside this stream fixture."),
       attachViewer: (input) =>
         Effect.sync(() => {
           attachments.push(input);

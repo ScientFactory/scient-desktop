@@ -168,6 +168,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
                 executablePath: "/usr/local/bin/agy",
                 source: "path" as const,
                 version: "1.0.0",
+                harnessPath: null, // SCIENT-FORK: Scient's executables name their paired harness.
                 managedVersionDirectory: null,
               }
             : null,
@@ -276,28 +277,6 @@ describe("provider installation routing", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps native Codex installation outside managed setup", () =>
-    Effect.gen(function* () {
-      const codexId = ProviderInstanceId.make("codex");
-      const harness = yield* makeHarness({
-        instance: instance(ProviderDriverKind.make("codex"), codexId),
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: { setupMode: "existing" },
-            },
-          },
-        },
-      });
-      assert.include(
-        (yield* Effect.flip(harness.router.start({ instanceId: codexId }))).detail,
-        "not enabled in Scient",
-      );
-      assert.deepEqual(harness.calls, []);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("protects another instance's binary found through its own PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -331,7 +310,7 @@ describe("provider installation routing", () => {
     { kind: "claudeAgent", config: { binaryPath: "claude" }, expected: "vendor-start:claudeAgent" },
     { kind: "codex", config: {}, expected: "vendor-start:codex" },
     { kind: "codex", config: { setupMode: "existing" }, expected: "vendor-start:codex" },
-    { kind: "codex", config: { setupMode: "managed" }, expected: "codex-start" },
+    // SCIENT-FORK: managed Codex setup is rejected (see the deferred Codex installer test above).
     { kind: "antigravity", config: {}, expected: "vendor-start:antigravity" },
     // Settings' Update and Reinstall keep maintaining a managed runtime that is already there.
     { kind: "antigravity", config: {}, managedRuntime: true, expected: "start" },

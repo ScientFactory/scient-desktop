@@ -306,6 +306,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       latestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
       refreshLatestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
       resolve: () => resolveSelected(),
+      // SCIENT-FORK: only provider installation routing checks PATH compatibility on its own.
+      resolveCompatiblePath: () => Effect.die("Driver tests resolve PATH agy through resolve"),
       compatibility: (version) =>
         Effect.succeed(
           controls.brokenVersions.has(version)
@@ -1347,6 +1349,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
           executablePath: standalonePath,
           source: "path",
           version: "1.5.11",
+          harnessPath: null, // SCIENT-FORK: Scient's executables name their paired harness.
           managedVersionDirectory: null,
         };
         yield* h.instance.snapshot.refresh;
@@ -1388,6 +1391,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
           executablePath: standalonePath,
           source: "path",
           version: "1.5.18",
+          harnessPath: null, // SCIENT-FORK: Scient's executables name their paired harness.
           managedVersionDirectory: null,
         };
         yield* h.instance.snapshot.refresh;
@@ -1454,6 +1458,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
             executablePath: candidate,
             source: "path",
             version: "1.5.11",
+            harnessPath: null, // SCIENT-FORK: Scient's executables name their paired harness.
             managedVersionDirectory: null,
           };
           yield* h.instance.snapshot.refresh;
@@ -1480,6 +1485,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
           executablePath: wrapperPath,
           source: "path",
           version: "1.5.11",
+          harnessPath: null, // SCIENT-FORK: Scient's executables name their paired harness.
           managedVersionDirectory: null,
         };
         yield* h.instance.snapshot.refresh;

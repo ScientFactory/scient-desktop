@@ -103,7 +103,17 @@ effectIt.effect.each([false, true])(
           ),
           Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ synthesisModels })),
           Layer.provide(Layer.mock(SpeechSynthesisStreams.SpeechSynthesisStreams)({ start })),
-          Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+          Layer.provide(
+            // SCIENT-FORK: Scient's speech service adds recording members Layer.mock requires.
+            Layer.mock(SpeechService.SpeechService)({
+              openRecordingVad: async () => {
+                throw new Error("not used");
+              },
+              withRecordingWindow: async () => {
+                throw new Error("not used");
+              },
+            }),
+          ),
           Layer.provide(dependencies),
           Layer.provide(HttpServer.layerServices),
           Layer.provide(NodeServices.layer),

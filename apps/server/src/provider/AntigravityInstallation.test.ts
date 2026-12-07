@@ -1929,10 +1929,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.4.5\\n';;\n*) exit 1;;\nesac\n",
           { mode: 0o755 },
         );
+        // SCIENT-FORK: 1.4.5 serves Scient, so a 1.4.5 whose `acp --help` fails takes T3's
+        // supported-but-unverified branch instead of surfacing as incompatible.
         expect(yield* installation.resolve(undefined, { PATH: preAcpDirectory })).toMatchObject({
           source: "path",
           executablePath: preAcpExecutable,
-          version: "1.4.5",
+          version: null,
         });
 
         // Launcher shims cache per effective environment so two instances do not share one payload.

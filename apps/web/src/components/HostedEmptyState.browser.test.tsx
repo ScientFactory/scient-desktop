@@ -102,9 +102,6 @@ async function publish(environments: DiscoveredEnvironments) {
   });
 }
 
-const registeredIds = () =>
-  discovery.register.mock.calls.map(([registration]) => registration.target.environmentId);
-
 function setup() {
   discovery.cloudEnabled = false;
   discovery.localEnvironmentOff = false;
@@ -120,9 +117,8 @@ function setup() {
 }
 
 // regression: e37a7a4f71 fix(web): hosted app skips setup and recommends signing in (#19680)
-// The first added computer replaces this screen with the app, so every
-// registration has to start in the same pass, after all health checks finish.
-it("adds every linked computer only after discovery finishes checking them", async () => {
+// The connection runtime saves every linked computer (T3 #49797), so this screen adds none itself.
+it("leaves adding linked computers to the connection runtime", async () => {
   setup();
   discovery.cloudEnabled = true;
   await using screen = await render(<HostedEmptyState />);
@@ -132,11 +128,8 @@ it("adds every linked computer only after discovery finishes checking them", asy
   expect(screen.container.querySelector('a[href*="t3.codes"]')).toBeNull();
 
   await publish(linked({ [laptopId]: "checking", [desktopId]: "checking" }));
-  await publish(linked({ [laptopId]: "online", [desktopId]: "checking" }));
-  expect(discovery.register).not.toHaveBeenCalled();
-
   await publish(linked({ [laptopId]: "online", [desktopId]: "online" }));
-  expect(registeredIds().toSorted()).toEqual([desktopId, laptopId]);
+  expect(discovery.register).not.toHaveBeenCalled();
 });
 
 function withoutCloudEnvironment(): Disposable {

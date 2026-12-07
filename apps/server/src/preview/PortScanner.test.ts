@@ -1641,6 +1641,8 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
             },
           }),
           Layer.succeed(HostProcess.Platform, platform),
+          // SCIENT-FORK: listener scans consult the protected endpoint registry.
+          TestOwnedLocalEndpointsLive,
           FetchHttpClient.layer,
         ),
       ),

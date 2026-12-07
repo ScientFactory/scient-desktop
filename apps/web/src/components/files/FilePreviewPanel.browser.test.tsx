@@ -470,14 +470,16 @@ describe("source file focus", () => {
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    // SCIENT-FORK: a .ts file runs in Scient, where a line click selects code to run; a text
+    // file keeps click-to-comment.
     const file = (contents: string) => {
       state.file = {
-        relativePath: "server.ts",
+        relativePath: "server.txt",
         contents,
         byteLength: contents.length,
         truncated: false,
       };
-      return filePreview("server.ts");
+      return filePreview("server.txt");
     };
     const lineNumber = (line: number) =>
       [...document.querySelectorAll("*")]

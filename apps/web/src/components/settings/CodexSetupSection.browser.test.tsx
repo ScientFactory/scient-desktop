@@ -13,6 +13,7 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import type { ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -41,6 +42,7 @@ vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => state.canManageProviders,
   readPreparedConnection: () => null,
   useEnvironmentScope: () => state.canManageProviders,
+  usePreparedConnection: () => Option.none(),
 }));
 vi.mock("../../state/primaryEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -316,7 +318,7 @@ describe("CodexSetupSection provider-management scope", () => {
     expect(state.commands.completeProviderAuth).not.toHaveBeenCalled();
   });
 
-  it("disables both mode choices when read-only and guards their callbacks", async () => {
+  it("disables the existing-CLI choice when read-only and guards its callback", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -331,7 +333,7 @@ describe("CodexSetupSection provider-management scope", () => {
           environmentId={environmentId}
           instanceId={instanceId}
           provider={provider}
-          mode="existing"
+          mode="managed"
           enabled
           readOnly
           onModeChange={onModeChange}

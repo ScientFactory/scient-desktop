@@ -179,6 +179,9 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       userMessageId: MessageId.make(`message:${scope}`),
       rootNodeId: seededRoot,
       activeAttemptId: seededAttemptId,
+      // SCIENT-FORK: Scient runs capture their modes; a run without them restarts on a promoted steer.
+      runtimeMode: "full-access",
+      interactionMode: "default",
       status: "running",
       requestedAt: now,
       startedAt: now,

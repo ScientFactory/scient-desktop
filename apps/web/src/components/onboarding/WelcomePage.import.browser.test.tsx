@@ -407,6 +407,7 @@ it("reads no agent history until Find my projects is pressed and leaves usage ac
 it("turns usage access off for the agents when the usage box is cleared, even if allowed", async () => {
   using _now = setup();
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    environment: { platform: { os: "darwin" } },
     settings: {
       providerInstances: {
         [readyClaude.instanceId]: { driver: readyClaude.driver, usageAccess: "allowed" },

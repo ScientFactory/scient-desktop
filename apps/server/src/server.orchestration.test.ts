@@ -1331,7 +1331,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
     it.effect.each(
       (["thread", "shell"] as const).map((subscription) => ({
-        caseTitle: `replaces an over-limit V2 ${subscription} replay with a complete snapshot`,
+        caseTitle:
+          subscription === "thread"
+            ? "replaces an over-limit V2 thread replay with a complete snapshot"
+            : "replays only the changed thread after an over-limit V2 shell gap",
         subscription,
       })),
     )("$caseTitle", ({ subscription }) =>
@@ -1356,12 +1359,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           assert.equal(snapshot.projection.thread.title, "Updated 1000");
           assert.deepEqual(items.at(-1), { kind: "synchronized" });
         } else {
+          // The shell replays the current row of each changed thread past the event caps.
           const items = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
-          const snapshot = items[0];
-          assertTrue(snapshot?.kind === "snapshot");
-          assert.equal(snapshot.snapshot.snapshotSequence, stored.at(-1)!.sequence);
-          assert.equal(snapshot.snapshot.threads[0]?.title, "Updated 1000");
-          assert.deepEqual(items.at(-1), { kind: "synchronized" });
+          assert.deepEqual(
+            items.map((item) => item.kind),
+            ["thread.updated", "synchronized"],
+          );
+          const update = items[0];
+          assertTrue(update?.kind === "thread.updated");
+          assert.equal(update.sequence, stored.at(-1)!.sequence);
+          assert.equal(update.thread.title, "Updated 1000");
         }
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
@@ -1403,7 +1410,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
     it.effect.each(
       [false, true].map((oversized) => ({
-        caseTitle: `synchronizes a deleted V2 thread through authoritative ${oversized ? "snapshot" : "event"} replay`,
+        caseTitle: `synchronizes a deleted V2 thread through authoritative ${oversized ? "changed-row" : "event"} replay`,
         oversized,
       })),
     )("$caseTitle", ({ oversized }) =>
@@ -1450,25 +1457,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             ["event", "synchronized"],
           );
         }
+        // Past the event caps the shell replays the deleted thread's current row: its removal.
         const shell = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
-        if (oversized) {
-          const snapshot = shell[0];
-          assertTrue(snapshot?.kind === "snapshot");
-          assert.isFalse(
-            snapshot.snapshot.threads.some((thread) => thread.id === transferV2ThreadId),
-          );
-          assert.deepEqual(shell.at(-1), { kind: "synchronized" });
-        } else {
-          assert.isTrue(
-            shell.some(
-              (item) =>
-                item.kind === "thread.removed" &&
-                item.threadId === transferV2ThreadId &&
-                item.sequence === deleted[0]!.sequence &&
-                item.location === "active",
-            ),
-          );
-        }
+        assert.isTrue(
+          shell.some(
+            (item) =>
+              item.kind === "thread.removed" &&
+              item.threadId === transferV2ThreadId &&
+              item.sequence === deleted[0]!.sequence &&
+              item.location === "active",
+          ),
+        );
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
@@ -2816,6 +2815,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             client[WS_METHODS.vcsRefreshStatus]({ cwd: "/tmp/repo" }),
           ),
         );
+        // Without omitResult the refresh returns the full status.
+        assertTrue("isRepo" in refreshedStatus);
         assert.equal(refreshedStatus.isRepo, true);
 
         const stackedEvents = yield* Effect.scoped(
@@ -3514,6 +3515,34 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                 for (const events of transferV2StaleTodoListThreadBatches(provider)) {
                   yield* app.v2.eventSink.write({ events });
                 }
+                // The fleet's client comes back after a gap over the event replay's caps that
+                // changed one chat. It keeps its rows and replays that chat alone.
+                const longGap = yield* app.v2.events.getReplayStats({
+                  afterSequence: fleetShell.snapshotSequence,
+                  throughSequence: yield* app.v2.events.latestApplicationSequence,
+                });
+                assert.isAbove(longGap.eventCount, 1_000);
+                const longGapShellResumeHttp = yield* getTransferPath(
+                  `/api/orchestration/shell?${transferClientShellResumeQuery(fleetShell.snapshotSequence)}`,
+                );
+                yield* decodeTransferShellResumable(
+                  Buffer.from(longGapShellResumeHttp.decodedBody).toString("utf8"),
+                );
+                const longGapShellResume = { http: longGapShellResumeHttp, rows: 0 };
+                const longGapShellReplay = yield* openTransferSubscription({
+                  shell: true,
+                  afterSequence: fleetShell.snapshotSequence,
+                  httpSnapshotFallback: true,
+                  knownProjectIdentities: projectIdentities,
+                });
+                assert.deepEqual(
+                  longGapShellReplay.items.flatMap((item) =>
+                    item.kind === "synchronized"
+                      ? []
+                      : [item.kind === "thread.updated" ? item.thread.id : item.kind],
+                  ),
+                  [TRANSFER_V2_STALE_TODO_THREAD_ID],
+                );
                 const staleTodoHttp = yield* getTransferPath(
                   `/api/orchestration/threads/${TRANSFER_V2_STALE_TODO_THREAD_ID}/bounded?${TRANSFER_CLIENT_BOUNDED_QUERY}`,
                 );
@@ -3579,6 +3608,8 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                   fleetShellResume,
                   staleShellReload,
                   staleShellResume,
+                  longGapShellResume,
+                  longGapShellReplay,
                   staleTodoColdOpen,
                 } satisfies TransferBudgetRun;
               }),

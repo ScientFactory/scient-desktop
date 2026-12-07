@@ -556,6 +556,8 @@ it.effect.each([
         id: checkpointId,
         scopeId,
         status: "ready",
+        // SCIENT-FORK: rollback falls back to ordinalWithinScope when appRunOrdinal is null.
+        ordinalWithinScope: targetOrdinal,
         appRunOrdinal: targetOrdinal || null,
       },
       scope: { id: scopeId, cwd: process.cwd() },

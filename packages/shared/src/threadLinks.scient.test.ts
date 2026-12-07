@@ -35,7 +35,7 @@ describe("thread links", () => {
   it("writes slash ids escaped and resolves them only after literal lookup", () => {
     const threadId = ThreadId.make("mcp:(1)/2");
     const markdown = formatThreadLink({ environmentId: null, threadId }, "Fix [the] build\nnow");
-    expect(markdown).toBe("[Fix the build now](<t3-thread://v1/mcp%3A(1)%2F2>)");
+    expect(markdown).toBe(String.raw`[Fix \[the\] build now](<t3-thread://v1/mcp%3A(1)%2F2>)`);
     const written = parseThreadLinkHref(/\]\(<(.+)>\)$/.exec(markdown)![1]!)!;
     expect(written).toEqual({ environmentId: null, threadId: "mcp%3A(1)%2F2" });
     expect(percentDecodedThreadLinkId(written.threadId)).toBe("mcp:(1)/2");

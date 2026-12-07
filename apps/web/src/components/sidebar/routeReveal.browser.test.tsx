@@ -99,7 +99,8 @@ describe("useActiveRowReveal", () => {
     );
     const row = screen.getByText("thread-40", { exact: true }).element();
     // SCIENT-FORK: Scient's shared observer groups targets by box, so it names the box too.
-    expect(observe).toHaveBeenCalledWith(row, { box: "content-box" });
+    // The reveal starts a frame after commit, so the row is watched from then.
+    await vi.waitFor(() => expect(observe).toHaveBeenCalledWith(row, { box: "content-box" }));
 
     // A widening viewport unmounts the closed sheet before it ever opens.
     await screen.rerender(<div hidden />);
