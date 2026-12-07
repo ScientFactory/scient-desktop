@@ -22,7 +22,7 @@ import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 // contract so provider initialization cannot accidentally start a second ACP
 // server while running `grok inspect --json`.
 if (process.argv.slice(2).join(" ") === "inspect --json") {
-  process.stdout.write(`${process.env.T3_ACP_GROK_INSPECT_JSON ?? '{"skills":[]}'}\n`);
+  process.stdout.write('{"skills":[]}\n');
   process.exit(0);
 }
 
@@ -192,8 +192,6 @@ const droidInitialAutonomy = process.env.T3_ACP_DROID_AUTONOMY?.trim() || undefi
 const droidReturnsEmptyConfigResponse = process.env.T3_ACP_DROID_EMPTY_CONFIG_RESPONSE === "1";
 // Acknowledge autonomy writes without applying them (Droid keeps its own level).
 const droidAutonomyLocked = process.env.T3_ACP_DROID_AUTONOMY_LOCKED === "1";
-// Droid keeps its own ladder for a model id it knows: `minimal=low` applies Low to a Minimal write.
-const droidEffortReplacement = process.env.T3_ACP_DROID_EFFORT_REPLACEMENT?.split("=");
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
@@ -1155,10 +1153,7 @@ const program = Effect.gen(function* () {
       (request.configId === "reasoning" || request.configId === "reasoning_effort") &&
       typeof request.value === "string"
     ) {
-      currentReasoning =
-        droidEffortReplacement?.[0] === request.value
-          ? (droidEffortReplacement[1] ?? request.value)
-          : request.value;
+      currentReasoning = request.value;
     }
     if (request.configId === "context" && typeof request.value === "string") {
       currentContext = request.value;
