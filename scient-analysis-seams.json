@@ -274,6 +274,11 @@
       "purpose": "Reuse the inherited mini-player chrome for tagged browser and static-image content."
     },
     {
+      "path": "apps/web/src/components/preview/threadPreviewMiniPlayerState.ts",
+      "anchor": "Extract<PreviewMiniPlayerContent, { kind: \"browser\" }>",
+      "purpose": "Key the inherited mini-player's stream state by tagged content instead of T3's source."
+    },
+    {
       "path": "apps/web/src/components/preview/previewMiniPlayerLayout.ts",
       "anchor": "resizePreviewMiniPlayerRect",
       "purpose": "Keep generic card geometry pure and independently testable."

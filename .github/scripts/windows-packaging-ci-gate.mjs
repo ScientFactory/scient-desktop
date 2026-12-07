@@ -96,6 +96,7 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/logging.ts",
   "packages/shared/src/observability.ts",
   "packages/shared/src/relayAuth.ts",
+  "packages/shared/src/routineSpan.ts",
   "packages/shared/src/schemaJson.ts",
   "packages/shared/src/schemaYaml.ts",
   "packages/shared/src/scientDesktopIdentity.ts",

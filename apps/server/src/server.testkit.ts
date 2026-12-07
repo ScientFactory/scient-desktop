@@ -1345,6 +1345,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(
           Layer.mock(SourceControlBuiltInDrivers.SourceControlDrivers)({
             kinds: [],
+            get: () => Effect.succeed(null),
             loaded: () => [],
           }),
         ),

@@ -127,7 +127,8 @@ describe("wordsHast", () => {
     expect(wordsHtml("Caption\n![x](u)\n===")).not.toContain("<br>");
     // A raw HTML heading keeps its lines as written.
     expect(wordsHtml("<div>\n<h2>\n  Summary\n</h2>\n</div>", { breaks: true })).toBe(
-      '<div dir="ltr">\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
+      // SCIENT-FORK: Scient's direction (scient/bidi/rehypeScientBidi.ts) leaves raw HTML wrappers to inherit.
+      '<div>\n<h2 id="user-content-summary">\n  Summary\n</h2>\n</div>',
     );
     const rawHtml =
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
