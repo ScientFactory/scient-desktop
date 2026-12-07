@@ -1,5 +1,6 @@
 import { Spinner } from "~/components/ui/spinner";
 
+import { useDirection } from "@base-ui/react/direction-provider";
 import { Toast } from "@base-ui/react/toast";
 import { msg, useGT } from "gt-react";
 import {
@@ -597,6 +598,10 @@ function Toasts({ position }: { position: ToastPosition }) {
   const activeThreadRef = useActiveThreadRefFromRoute();
   const gt = useGT();
   const isTop = position.startsWith("top");
+  // "left" and "right" name the start and end edges, so right to left a "right" toast sits at the
+  // left of the window; it slides out and is swiped away toward the edge it actually sits on.
+  const direction = useDirection();
+  const onRightEdge = position.includes("right") !== (direction === "rtl");
   const visibleToasts = toasts.filter((toast) =>
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
@@ -669,10 +674,10 @@ function Toasts({ position }: { position: ToastPosition }) {
                 "data-position:data-expanded:transform-[translateX(var(--toast-swipe-movement-x))_translateY(var(--toast-calc-offset-y))]",
                 "data-[position*=top]:data-starting-style:transform-[translateY(calc(-100%-var(--toast-inset)))]",
                 "data-[position*=bottom]:data-starting-style:transform-[translateY(calc(100%+var(--toast-inset)))]",
-                "data-[position*=top]:data-[position*=right]:data-starting-style:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
+                "data-[position*=top]:data-[position*=right]:data-starting-style:transform-[translateX(calc((100%+var(--toast-inset))*var(--toast-edge-sign)))_translateY(var(--toast-calc-offset-y))]",
                 "data-ending-style:opacity-0",
                 "data-ending-style:not-data-limited:not-data-swipe-direction:transform-[translateY(calc(100%+var(--toast-inset)))]",
-                "data-[position*=top]:data-[position*=right]:data-ending-style:not-data-limited:not-data-swipe-direction:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
+                "data-[position*=top]:data-[position*=right]:data-ending-style:not-data-limited:not-data-swipe-direction:transform-[translateX(calc((100%+var(--toast-inset))*var(--toast-edge-sign)))_translateY(var(--toast-calc-offset-y))]",
                 "data-ending-style:data-[swipe-direction=left]:transform-[translateX(calc(var(--toast-swipe-movement-x)-100%-var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
                 "data-ending-style:data-[swipe-direction=right]:transform-[translateX(calc(var(--toast-swipe-movement-x)+100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
                 "data-ending-style:data-[swipe-direction=up]:transform-[translateY(calc(var(--toast-swipe-movement-y)-100%-var(--toast-inset)))]",
@@ -689,14 +694,13 @@ function Toasts({ position }: { position: ToastPosition }) {
                 {
                   "--toast-index": visibleIndex,
                   "--toast-offset-y": `${offsetY}px`,
+                  "--toast-edge-sign": onRightEdge ? 1 : -1,
                 } as CSSProperties
               }
               swipeDirection={
                 position.includes("center")
                   ? [isTop ? "up" : "down"]
-                  : position.includes("left")
-                    ? ["left", isTop ? "up" : "down"]
-                    : ["right", isTop ? "up" : "down"]
+                  : [onRightEdge ? "right" : "left", isTop ? "up" : "down"]
               }
               toast={toast}
             >

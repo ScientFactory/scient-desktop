@@ -52,6 +52,9 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+// SCIENT-FORK:START — tab sorting reads the interface direction.
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import {
   Bot,
   CircleDotIcon,
@@ -162,6 +165,9 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+// SCIENT-FORK:START
+import { horizontalScrollRoom } from "~/scient/bidi/horizontalScrollRoom";
+// SCIENT-FORK:END
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -1244,11 +1250,15 @@ function SortableTabList(props: {
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
+  // SCIENT-FORK:START — dnd-kit's sorting reads its items from left to right; right to left the
+  // first tab is the rightmost, so it gets the tabs in reverse.
+  const sortableIds = useDirection() === "rtl" ? surfaceIds.toReversed() : surfaceIds;
   const { onMove, selectedIds } = props;
   const strategy = tabSortingStrategy(
-    surfaceIds.findIndex((id) => id === selectedIds[0]),
+    sortableIds.findIndex((id) => selectedIds.includes(id)),
     selectedIds.length,
   );
+  // SCIENT-FORK:END
   // SCIENT-FORK:START
   const dragOut = useTabDragOut(props.surfaces, props.onOpenInNewWindow);
   // SCIENT-FORK:END
@@ -1277,7 +1287,8 @@ function SortableTabList(props: {
       }}
       // SCIENT-FORK:END
     >
-      <SortableContext items={surfaceIds} strategy={strategy}>
+      {/* SCIENT-FORK: sortableIds, see above */}
+      <SortableContext items={sortableIds} strategy={strategy}>
         {props.children}
       </SortableContext>
     </DndContext>
@@ -1639,10 +1650,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const updateTabScrollState = (viewport: HTMLDivElement, availableWidth: number) => {
     // The arrows take up space in the strip only while the tabs overflow.
     const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollRight =
-      hasOverflow &&
-      viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:START — right to left, scrollLeft starts at 0 and goes negative.
+    const room = horizontalScrollRoom(viewport);
+    const canScrollLeft = hasOverflow && room.left > TAB_SCROLL_EDGE_TOLERANCE;
+    const canScrollRight = hasOverflow && room.right > TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:END
     setTabScrollState((current) => {
       if (
         current.hasOverflow === hasOverflow &&
@@ -2023,7 +2035,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
 
       const previousScrollLeft = viewport.scrollLeft;
-      viewport.scrollLeft += delta;
+      // SCIENT-FORK:START — the wheel moves toward the strip's end, which is left right to left.
+      viewport.scrollLeft += viewport.matches(":dir(rtl)") ? -delta : delta;
+      // SCIENT-FORK:END
       if (viewport.scrollLeft === previousScrollLeft) return;
       event.preventDefault();
       update();
@@ -2348,6 +2362,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             <div
               className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
               role="group"
+              // SCIENT-FORK:START — "left" and "right" buttons keep their physical order and arrows.
+              dir="ltr"
+              // SCIENT-FORK:END
               data-panel-tabs-scroll=""
               aria-label={gt`Scroll panel tabs`}
             >
