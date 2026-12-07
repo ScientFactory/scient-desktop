@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   ThreadId,
@@ -14,6 +13,7 @@ import { readThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 import { accountsState } from "./accountsState";
+import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { agentMayUse, automaticSignIn, fillableAccounts, fillChoice } from "./accountsView";
 import { signInEvidence, type CookieMetadata } from "./sessionDetection";
 
@@ -126,12 +126,7 @@ export function watchAccountAutofill(
   const snapshot = async () => {
     const current = registry.get(accountsState.snapshot({ environmentId, input: {} }));
     if (AsyncResult.isSuccess(current)) return current.value;
-    const read = await runAtomCommand(
-      registry,
-      accountsState.readSnapshot,
-      { environmentId, input: { omitExternalIdentities: true } },
-      { reportFailure: false },
-    );
+    const read = await readSnapshotQuietly(registry, environmentId);
     return read._tag === "Success" ? read.value : undefined;
   };
   /**
@@ -150,12 +145,10 @@ export function watchAccountAutofill(
     for (let turn = 0; turn < OTP_REFRESHES; turn++) {
       await new Promise((settled) => setTimeout(settled, periodMs - (Date.now() % periodMs) + 500));
       if (!(await stillShows(form.tabId, form.documentId, form.url))) return;
-      const next = await runAtomCommand(
-        registry,
-        accountsState.pending,
-        { environmentId, input: { type: "code", pendingId } },
-        { reportFailure: false },
-      );
+      const next = await runQuietly(registry, accountsState.pending, environmentId, {
+        type: "code",
+        pendingId,
+      });
       if (next._tag !== "Success" || !next.value.code) return;
       if (next.value.code === last) continue;
       const typed = await bridge
@@ -205,15 +198,11 @@ export function watchAccountAutofill(
           .pageSecrets?.(form.tabId, offer, form.documentId)
           .catch(() => null);
         if (!shown) return undefined;
-        const kept = await runAtomCommand(
-          registry,
-          accountsState.pageKeep,
-          {
-            environmentId,
-            input: { offer, documentId: form.documentId, sealed: shown.sealed },
-          },
-          { reportFailure: false },
-        );
+        const kept = await runQuietly(registry, accountsState.pageKeep, environmentId, {
+          offer,
+          documentId: form.documentId,
+          sealed: shown.sealed,
+        });
         return kept._tag === "Success" && kept.value.found ? kept.value : undefined;
       };
       const kept =
@@ -271,20 +260,12 @@ export function watchAccountAutofill(
       (account.details.profileId ?? form.profileId) === form.profileId &&
       !automaticSignInOnHold(account, Date.now(), true) &&
       isLoginPlace(new URL(pageUrl));
-    const values = await runAtomCommand(
-      registry,
-      accountsState.fillValues,
-      {
-        environmentId,
-        input: {
-          accountId: account.accountId,
-          origin: form.url,
-          tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
-          ...(mayTry ? { autoSubmit: true as const } : {}),
-        },
-      },
-      { reportFailure: false },
-    );
+    const values = await runQuietly(registry, accountsState.fillValues, environmentId, {
+      accountId: account.accountId,
+      origin: form.url,
+      tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+      ...(mayTry ? { autoSubmit: true as const } : {}),
+    });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
       return;
     const { attempt, password } = values.value;
@@ -346,15 +327,11 @@ export function watchAccountAutofill(
   const sent = new Map<string, { entry: Sent; settled: Promise<void> }>();
   const register = (entry: Sent) => sent.set(entry.form.tabId, { entry, settled: answer(entry) });
   const seen = (entry: Sent, outcome: "signed-in" | "password-rejected" | "limited") =>
-    runAtomCommand(
-      registry,
-      accountsState.signInSeen,
-      {
-        environmentId,
-        input: { accountId: entry.accountId, outcome, attempt: entry.attempt },
-      },
-      { reportFailure: false },
-    );
+    runQuietly(registry, accountsState.signInSeen, environmentId, {
+      accountId: entry.accountId,
+      outcome,
+      attempt: entry.attempt,
+    });
   /** What the site's cookies say since the submit; "unknown" when a read of them failed. */
   const newSession = async (entry: Sent) => {
     const [then, now] = await Promise.all([entry.before, cookies(entry.form.profileId)]);

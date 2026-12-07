@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ACCOUNTS_PROTOCOL_2,
   BrowserProfileId,
@@ -12,6 +11,7 @@ import {
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 
 /** This client's own profiles, as it lists them; Main and private windows are no one's to name. */
 function reportedProfiles(
@@ -92,12 +92,10 @@ export function watchProfileReports(
     const key = JSON.stringify([profiles, reported]);
     if (key === sent || (profiles.length === 0 && !reported)) return;
     sent = key;
-    void runAtomCommand(
-      registry,
-      accountsState.reportProfiles,
-      { environmentId, input: { profiles, ...reported } },
-      { reportFailure: false },
-    ).catch(() => {
+    void runQuietly(registry, accountsState.reportProfiles, environmentId, {
+      profiles,
+      ...reported,
+    }).catch(() => {
       sent = "";
     });
   };
