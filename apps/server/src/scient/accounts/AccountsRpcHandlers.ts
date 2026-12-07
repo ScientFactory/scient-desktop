@@ -204,11 +204,16 @@ export const makeAccountsRpcHandlers = ({
   };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
+  const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
+    observeRpcEffect(method, effect, attributes);
+  /** For the methods that answer `{}` once they succeed. */
+  const observeEmpty = <E, R>(method: string, effect: Effect.Effect<unknown, E, R>) =>
+    observe(method, Effect.as(effect, {}));
   return WsAccountsRpcGroup.of({
     [WS_METHODS.accountsPasswordStore]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsPasswordStore, accounts.passwordStore(input), attributes),
+      observe(WS_METHODS.accountsPasswordStore, accounts.passwordStore(input)),
     [WS_METHODS.accountsSnapshot]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSnapshot,
         Effect.gen(function* () {
           yield* accounts.migrateCustomModelKeys ?? Effect.void;
@@ -255,85 +260,64 @@ export const makeAccountsRpcHandlers = ({
             Effect.flatMap(withCompatibilityManagedElsewhere),
           );
         }),
-        attributes,
       ),
     [WS_METHODS.accountsExternalIdentities]: () =>
-      observeRpcEffect(
-        WS_METHODS.accountsExternalIdentities,
-        accounts.externalIdentities,
-        attributes,
-      ),
+      observe(WS_METHODS.accountsExternalIdentities, accounts.externalIdentities),
     [WS_METHODS.accountsSubscribeChanges]: () =>
       observeRpcStream(
         WS_METHODS.accountsSubscribeChanges,
         accounts.changes.pipe(Stream.mapEffect(withSpeechConsumers)),
         attributes,
       ),
-    [WS_METHODS.accountsSave]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsSave, accounts.save(input), attributes),
+    [WS_METHODS.accountsSave]: (input) => observe(WS_METHODS.accountsSave, accounts.save(input)),
     [WS_METHODS.accountsRemove]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsRemove,
         accounts.remove(input.accountId, input.updatedAt, input.operationId),
-        attributes,
       ),
     [WS_METHODS.accountsRestore]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsRestore,
-        accounts.restore(input.accountId, input.removalId).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsRestore, accounts.restore(input.accountId, input.removalId)),
     [WS_METHODS.accountsTest]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsTest,
         checkKey(input.accountId).pipe(
           Effect.map((result) => ({ result })),
           Effect.provideService(AccountsService, accounts),
         ),
-        attributes,
       ),
-    [WS_METHODS.accountsCheck]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsCheck, check(input), attributes),
+    [WS_METHODS.accountsCheck]: (input) => observe(WS_METHODS.accountsCheck, check(input)),
     [WS_METHODS.accountsSignInSeen]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsSignInSeen,
-        accounts
-          .recordUse(
-            {
-              target: { type: "account", accountId: input.accountId },
-              action: "sign-in",
-              signInOutcome: input.outcome,
-              outcome: input.outcome === "signed-in" ? "ok" : "error",
-              // The person submitted the saved password on the site themselves.
-              byPerson: true,
-              ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
-            },
-            undefined,
-            true,
-          )
-          .pipe(Effect.as({})),
-        attributes,
+        accounts.recordUse(
+          {
+            target: { type: "account", accountId: input.accountId },
+            action: "sign-in",
+            signInOutcome: input.outcome,
+            outcome: input.outcome === "signed-in" ? "ok" : "error",
+            // The person submitted the saved password on the site themselves.
+            byPerson: true,
+            ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          },
+          undefined,
+          true,
+        ),
       ),
     [WS_METHODS.accountsGoogleSessionsSeen]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsGoogleSessionsSeen,
-        accounts.googleSessionsSeen(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
     [WS_METHODS.accountsSessionsSeen]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsSessionsSeen, accounts.sessionsSeen(input), attributes),
+      observe(WS_METHODS.accountsSessionsSeen, accounts.sessionsSeen(input)),
     [WS_METHODS.accountsKeepTyped]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsKeepTyped,
         accountAgent.pipe(
           Effect.flatMap((agent) =>
             Option.isNone(agent) ? Effect.succeed({ kept: false }) : agent.value.keepTyped(input),
           ),
         ),
-        attributes,
       ),
     [WS_METHODS.accountsSessionEnded]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionEnded,
         Effect.gen(function* () {
           const row = (yield* accounts.snapshot).accounts.find(
@@ -344,409 +328,254 @@ export const makeAccountsRpcHandlers = ({
           yield* accounts.recordCheck(input.accountId, { state: "signed-out" });
           return {};
         }),
-        attributes,
       ),
     [WS_METHODS.accountsUndoPassword]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUndoPassword,
-        accounts.undoPasswordUpdate(input.undoId),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsUndoPassword, accounts.undoPasswordUpdate(input.undoId)),
     [WS_METHODS.accountsCheckCodeSources]: () =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsCheckCodeSources,
         accounts.checkCodeSources.pipe(
           Effect.map((readable) => ({ messagesNeedAccess: !readable })),
         ),
-        attributes,
       ),
     [WS_METHODS.accountsSetCodeSources]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSetCodeSources,
         accounts.setCodeSources(input).pipe(
           Effect.andThen(input.messages ? codeSourcesReadable() : Effect.succeed(true)),
           Effect.map((readable) => ({ messagesNeedAccess: !readable })),
         ),
-        attributes,
       ),
     [WS_METHODS.accountsPaperForSource]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsPaperForSource, paperForSource(input), attributes),
+      observe(WS_METHODS.accountsPaperForSource, paperForSource(input)),
     [WS_METHODS.accountsPapersRequest]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsPapersRequest,
-        papers.request(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsPapersRequest, papers.request(input)),
     [WS_METHODS.accountsPapersContinue]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsPapersContinue,
-        papers.continue(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsPapersContinue, papers.continue(input)),
     [WS_METHODS.accountsPapersList]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsPapersList, papers.list(input), attributes),
+      observe(WS_METHODS.accountsPapersList, papers.list(input)),
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsSignInAsPerson, papers.signInAsPerson(input), attributes),
+      observe(WS_METHODS.accountsSignInAsPerson, papers.signInAsPerson(input)),
     [WS_METHODS.accountsPageKeep]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsPageKeep,
         keepFromPage(input, pageSealKey).pipe(Effect.provideService(AccountsService, accounts)),
-        attributes,
       ),
     [WS_METHODS.accountsPending]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsPending, accounts.pending(input), attributes),
+      observe(WS_METHODS.accountsPending, accounts.pending(input)),
     [WS_METHODS.accountsUniversitySignIn]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUniversitySignIn,
-        papers.signInAsPerson(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsUniversitySignIn, papers.signInAsPerson(input)),
     [WS_METHODS.accountsUniversitySignOut]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUniversitySignOut,
-        papers.universitySignOut(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsUniversitySignOut, papers.universitySignOut(input)),
     [WS_METHODS.accountsUniversityBrowse]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUniversityBrowse,
-        papers.universityBrowse(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsUniversityBrowse, papers.universityBrowse(input)),
     [WS_METHODS.accountsUniversitySearch]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUniversitySearch,
-        papers.universities(input.query),
-        attributes,
-      ),
-    [WS_METHODS.accountsPlainKeys]: () =>
-      observeRpcEffect(WS_METHODS.accountsPlainKeys, plainKeys.find(), attributes),
+      observe(WS_METHODS.accountsUniversitySearch, papers.universities(input.query)),
+    [WS_METHODS.accountsPlainKeys]: () => observe(WS_METHODS.accountsPlainKeys, plainKeys.find()),
     [WS_METHODS.accountsKeepPlainKey]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsKeepPlainKey,
-        plainKeys.keep(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsKeepPlainKey, plainKeys.keep(input)),
     [WS_METHODS.accountsLinkKey]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsLinkKey, linkKey(input).pipe(Effect.as({})), attributes),
+      observeEmpty(WS_METHODS.accountsLinkKey, linkKey(input)),
     [WS_METHODS.accountsRestoreKeptKeys]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsRestoreKeptKeys,
-        restoreKeptKeys(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsRestoreKeptKeys, restoreKeptKeys(input)),
     [WS_METHODS.accountsUnlinkKey]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsUnlinkKey,
-        accounts.setKeyLink(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsUnlinkKey, accounts.setKeyLink(input)),
     [WS_METHODS.accountsSetControls]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsSetControls,
-        accounts.setControls(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsSetControls, accounts.setControls(input)),
     [WS_METHODS.accountsSetAgentAccess]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsSetAgentAccess,
-        accounts.setAgentAccess(input.enabled).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsSetAgentAccess, accounts.setAgentAccess(input.enabled)),
     [WS_METHODS.accountsSetRenewAutomatically]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsSetRenewAutomatically,
-        accounts.setRenewAutomatically(input.enabled).pipe(Effect.as({})),
-        attributes,
+        accounts.setRenewAutomatically(input.enabled),
       ),
     [WS_METHODS.accountsProfileUpdate]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfileUpdate,
-        accounts.updateProfile(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsProfileUpdate, accounts.updateProfile(input)),
     [WS_METHODS.accountsProfileRemove]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfileRemove,
-        accounts.removeProfile(input.profileId).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsProfileRemove, accounts.removeProfile(input.profileId)),
     [WS_METHODS.accountsProfilesClaim]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfilesClaim,
-        accounts.claimProfileStore(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsProfilesClaim, accounts.claimProfileStore(input)),
     [WS_METHODS.accountsProfilesStoreDone]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfilesStoreDone,
-        accounts.profileStoreDone(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsProfilesStoreDone, accounts.profileStoreDone(input)),
     [WS_METHODS.accountsProfilesUndo]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsProfilesUndo,
         accounts.undoProfileOperation(input.operationId, undefined),
-        attributes,
       ),
     [WS_METHODS.accountsProfilesOperate]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsProfilesOperate,
         accounts.operateProfile(input, undefined, openTabsIn(input.profileId)),
-        attributes,
       ),
     [WS_METHODS.accountsProfilesReport]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsProfilesReport,
-        accounts
-          .reportProfiles(
-            input.profiles,
-            input.computer && input.sources
-              ? { computer: input.computer, sources: input.sources }
-              : undefined,
-          )
-          .pipe(Effect.as({})),
-        attributes,
+        accounts.reportProfiles(
+          input.profiles,
+          input.computer && input.sources
+            ? { computer: input.computer, sources: input.sources }
+            : undefined,
+        ),
       ),
     [WS_METHODS.accountsMainFilled]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsMainFilled,
-        accounts.mainFilled(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsMainFilled, accounts.mainFilled(input)),
     [WS_METHODS.accountsProfileSignedOut]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsProfileSignedOut,
         accounts
           .profileSignedOut(input.profileId, input.site)
           .pipe(Effect.map((revision) => ({ revision }))),
-        attributes,
       ),
     [WS_METHODS.accountsMainWithdrawn]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsMainWithdrawn,
         accounts.mainWithdrawn(input.sites).pipe(Effect.map((revision) => ({ revision }))),
-        attributes,
       ),
     [WS_METHODS.accountsProfileResend]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsProfileResend,
         accounts
           .profileResend(input.profileId, input.operationId)
           .pipe(Effect.map((revision) => ({ revision }))),
-        attributes,
       ),
     [WS_METHODS.accountsProfileSendLog]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfileSendLog,
-        accounts.profileSendLog(input.profileId),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsProfileSendLog, accounts.profileSendLog(input.profileId)),
     [WS_METHODS.accountsProfileShared]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsProfileShared,
-        accounts.profileShared(input.profileId, input.share).pipe(Effect.as({})),
-        attributes,
+        accounts.profileShared(input.profileId, input.share),
       ),
     [WS_METHODS.accountsProfilesUnshared]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsProfilesUnshared,
-        accounts
-          .profilesUnshared(input.environmentId, input.forgetKey === true)
-          .pipe(Effect.as({})),
-        attributes,
+        accounts.profilesUnshared(input.environmentId, input.forgetKey === true),
       ),
     [WS_METHODS.accountsSessionsBind]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsBind,
         withCaller(caller, (remote, session) => remote.bind(session, input)),
-        attributes,
       ),
     [WS_METHODS.accountsSessionsForget]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsForget,
         withRemoteSessions((remote) => remote.forgetSender(input.source)),
-        attributes,
       ),
     [WS_METHODS.accountsSenderKey]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSenderKey,
         accounts
           .senderKey(input.environmentId)
           .pipe(Effect.map((key) => (key === undefined ? {} : { key: Redacted.make(key) }))),
-        attributes,
       ),
     [WS_METHODS.accountsKeepSenderKey]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsKeepSenderKey,
-        accounts.keepSenderKey(input.environmentId, Redacted.value(input.key)).pipe(Effect.as({})),
-        attributes,
+        accounts.keepSenderKey(input.environmentId, Redacted.value(input.key)),
       ),
     [WS_METHODS.accountsSessionsReceive]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsReceive,
         withCaller(caller, (remote, session) => remote.receive(session, input)),
-        attributes,
       ),
     [WS_METHODS.accountsSessionsApplied]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsApplied,
         withCaller(caller, (remote, session) => remote.applied(session, input)),
-        attributes,
       ),
     [WS_METHODS.accountsSessionsWithdraw]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsWithdraw,
         withCaller(caller, (remote, session) => remote.withdraw(session, input)),
-        attributes,
       ),
     [WS_METHODS.accountsSessionsList]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsList,
         withRemoteSessions((remote) => remote.list(input.profileId)),
-        attributes,
       ),
     [WS_METHODS.accountsSessionsSignOutLocal]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsSignOutLocal,
         withRemoteSessions((remote) => remote.signOutLocal(input.profileId, input.site)),
-        attributes,
       ),
     [WS_METHODS.accountsMainBackfilled]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsMainBackfilled,
-        accounts.mainBackfilled(input.profileIds).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsMainBackfilled, accounts.mainBackfilled(input.profileIds)),
     [WS_METHODS.accountsProfileRetire]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsProfileRetire,
-        accounts
-          .retireProfile(input.profileId, "undo" in input ? "undo" : { name: input.name })
-          .pipe(Effect.as({})),
-        attributes,
+        accounts.retireProfile(input.profileId, "undo" in input ? "undo" : { name: input.name }),
       ),
     [WS_METHODS.accountsMainFolded]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsMainFolded,
-        accounts.mainFolded(input.profiles).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsMainFolded, accounts.mainFolded(input.profiles)),
     [WS_METHODS.accountsSessionsQualify]: () =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsSessionsQualify,
         withRemoteSessions((remote) => remote.qualify()),
-        attributes,
       ),
     [WS_METHODS.accountsProfileChoose]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsProfileChoose,
-        accounts.chooseProfile(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsProfileChoose, accounts.chooseProfile(input)),
     [WS_METHODS.accountsHandoffShow]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsHandoffShow,
-        accounts.showHandoff(input.handoffId).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsHandoffShow, accounts.showHandoff(input.handoffId)),
     [WS_METHODS.accountsHandoffCancel]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsHandoffCancel,
-        accounts.cancelHandoff(input.handoffId).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsHandoffCancel, accounts.cancelHandoff(input.handoffId)),
     [WS_METHODS.accountsNeedsYouDismiss]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsNeedsYouDismiss,
-        accounts.clearNeedsYou(input.needId).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsNeedsYouDismiss, accounts.clearNeedsYou(input.needId)),
     [WS_METHODS.accountsHandoffInsertCode]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsHandoffInsertCode,
-        accounts.insertHandoffCode(input.handoffId, input.codeId).pipe(Effect.as({})),
-        attributes,
+        accounts.insertHandoffCode(input.handoffId, input.codeId),
       ),
     [WS_METHODS.accountsHandoffUseSaved]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsHandoffUseSaved,
-        accounts.useSavedInHandoff(input.handoffId, input.revision).pipe(Effect.as({})),
-        attributes,
+        accounts.useSavedInHandoff(input.handoffId, input.revision),
       ),
     [WS_METHODS.accountsApprovalRespond]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsApprovalRespond,
-        accounts.respondApproval(input.approvalId, input.decision).pipe(Effect.as({})),
-        attributes,
+        accounts.respondApproval(input.approvalId, input.decision),
       ),
     [WS_METHODS.accountsActivity]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsActivity,
         accounts.activity({
           ...(input.target ? { target: input.target } : {}),
           ...(input.limit ? { limit: input.limit } : {}),
         }),
-        attributes,
       ),
     [WS_METHODS.accountsKeychainCandidates]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsKeychainCandidates,
-        accounts.keychainCandidates(input.query),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsKeychainCandidates, accounts.keychainCandidates(input.query)),
     [WS_METHODS.accountsOnePasswordConnect]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsOnePasswordConnect,
-        accounts.connectOnePassword(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsOnePasswordConnect, accounts.connectOnePassword(input)),
     [WS_METHODS.accountsOnePasswordDisconnect]: () =>
-      observeRpcEffect(
-        WS_METHODS.accountsOnePasswordDisconnect,
-        accounts.disconnectOnePassword,
-        attributes,
-      ),
+      observe(WS_METHODS.accountsOnePasswordDisconnect, accounts.disconnectOnePassword),
     [WS_METHODS.accountsImportPasswords]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsImportPasswords,
-        accounts.importPasswords(input),
-        attributes,
-      ),
+      observe(WS_METHODS.accountsImportPasswords, accounts.importPasswords(input)),
     [WS_METHODS.accountsMatchSignIn]: (input) =>
-      observeRpcEffect(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input), attributes),
+      observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.accountsNeverAsk,
-        accounts.neverAsk(input).pipe(Effect.as({})),
-        attributes,
-      ),
+      observeEmpty(WS_METHODS.accountsNeverAsk, accounts.neverAsk(input)),
     [WS_METHODS.accountsReveal]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsReveal,
         accounts.reveal(input.accountId, input.field, input.version),
-        attributes,
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsUsePassword,
-        accounts.usePassword(input.accountId, input.version).pipe(Effect.as({})),
-        attributes,
+        accounts.usePassword(input.accountId, input.version),
       ),
     [WS_METHODS.accountsRemovePasswordVersion]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsRemovePasswordVersion,
         accounts.removePasswordVersion(input.accountId, input.version),
-        attributes,
       ),
     [WS_METHODS.accountsRestorePasswordVersion]: (input) =>
-      observeRpcEffect(
+      observeEmpty(
         WS_METHODS.accountsRestorePasswordVersion,
-        accounts.restorePasswordVersion(input.undoId).pipe(Effect.as({})),
-        attributes,
+        accounts.restorePasswordVersion(input.undoId),
       ),
     [WS_METHODS.accountsFillValues]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.accountsFillValues,
         (input.tab && tabShows
           ? tabShows(input.tab, input.origin)
@@ -763,7 +592,6 @@ export const makeAccountsRpcHandlers = ({
             ),
           ),
         ),
-        attributes,
       ),
   });
 };
