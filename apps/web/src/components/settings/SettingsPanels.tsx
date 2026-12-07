@@ -44,6 +44,7 @@ import {
 import { AboutVersionTitle as CopyableVersionTitle } from "./AboutVersionTitle";
 // SCIENT-FORK:END
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 // SCIENT-FORK: Scient keeps running in the background.
 import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
@@ -2493,6 +2494,7 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        <MobileAppSettingsRow />
         {/* SCIENT-FORK:START — opens the version list of the What's new window. */}
         <SettingsRow
           title={gt`Release history`}
