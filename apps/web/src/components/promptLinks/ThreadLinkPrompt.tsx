@@ -1,8 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { withoutPromptLinkParams } from "@t3tools/shared/promptLinks";
-// SCIENT-FORK:START — registered app identity and local draft-link policy.
-import { parseScientThreadLinkPrompt as parseThreadLinkPrompt } from "@t3tools/shared/scientPromptLinks";
-// SCIENT-FORK:END
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect } from "react";
