@@ -328,6 +328,7 @@ describe("Scient's Oh My Pi extension", () => {
         readonly url: string;
         readonly body: McpRequest & { readonly params?: { readonly name?: string } };
         readonly authorization: string | null;
+        readonly labKey: string | null;
       }> = [];
       vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
         const url = String(input);
@@ -338,6 +339,7 @@ describe("Scient's Oh My Pi extension", () => {
           url,
           body,
           authorization: new Headers(init?.headers).get("authorization"),
+          labKey: new Headers(init?.headers).get("x-lab-key"),
         });
         const catalog =
           catalogs[url] ?? (url === SESSION.endpoint ? ["scient_fixture"] : undefined);
@@ -894,6 +896,121 @@ describe("Scient's Oh My Pi extension", () => {
       expect(requests.filter(({ body }) => body.method === "initialize")).toHaveLength(3);
       expect((await child.tools.get("github__search")!.execute("call-1", {})).content).toEqual([
         { type: "text", text: `${GITHUB} ran search` },
+      ]);
+    });
+  });
+
+  describe("settings servers", () => {
+    const LAB = "http://10.0.4.20:8000/mcp";
+    const GITHUB = "http://127.0.0.1/mcp/connectors/connector-github";
+
+    it("reaches a URL server with its own headers, never the session's bearer", async () => {
+      const requests: Array<{ url: string; authorization: string | null; labKey: string | null }> =
+        [];
+      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        requests.push({
+          url,
+          authorization: headers.get("authorization"),
+          labKey: headers.get("x-lab-key"),
+        });
+        const body = JSON.parse(String(init?.body)) as McpRequest & {
+          readonly params?: { readonly name?: string };
+        };
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        const name = url === LAB ? "search" : url === GITHUB ? "issues" : "scient_fixture";
+        const result =
+          body.method === "initialize"
+            ? { protocolVersion: "2025-06-18" }
+            : body.method === "tools/list"
+              ? { tools: [{ name, inputSchema: { type: "object" } }] }
+              : { content: [{ type: "text", text: `${url} ran ${body.params?.name}` }] };
+        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+      });
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }],
+          settingsServers: [
+            { type: "http", serverName: "lab", url: LAB, headers: { "X-Lab-Key": "lab-secret" } },
+          ],
+        },
+      );
+      expect(extension.source).not.toContain("lab-secret");
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )(host.api);
+
+      expect([...host.tools.keys()]).toEqual(["scient_fixture", "github__issues", "lab__search"]);
+      expect((await host.tools.get("lab__search")!.execute("call-1", {})).content).toEqual([
+        { type: "text", text: `${LAB} ran search` },
+      ]);
+      const lab = requests.filter(({ url }) => url === LAB);
+      expect(lab.length).toBeGreaterThan(0);
+      expect(
+        lab.every(({ authorization, labKey }) => authorization === null && labKey === "lab-secret"),
+      ).toBe(true);
+      expect(
+        requests
+          .filter(({ url }) => url !== LAB)
+          .every(
+            ({ authorization, labKey }) =>
+              authorization === SESSION.authorization && labKey === null,
+          ),
+      ).toBe(true);
+    });
+
+    it("starts a command server with its arguments and variables, and calls its tools", async () => {
+      stubMcp();
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-omp-stdio-"));
+      roots.push(root);
+      const script = NodePath.join(root, "server.mjs");
+      NodeFS.writeFileSync(
+        script,
+        [
+          'import { createInterface } from "node:readline";',
+          "const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');",
+          "createInterface({ input: process.stdin }).on('line', (line) => {",
+          "  const { id, method, params } = JSON.parse(line);",
+          "  if (id === undefined) return;",
+          "  if (method === 'initialize')",
+          "    return send({ jsonrpc: '2.0', id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} } } });",
+          "  if (method === 'tools/list') {",
+          // A server may ask something of the client first; the client must answer, not hang.
+          "    send({ jsonrpc: '2.0', id: 'server-ping', method: 'ping' });",
+          "    return send({ jsonrpc: '2.0', id, result: { tools: [{ name: 'whoami', inputSchema: { type: 'object' } }] } });",
+          "  }",
+          "  const text = [process.env.LAB_KEY, ...process.argv.slice(2)].join(' ');",
+          "  send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } });",
+          "});",
+        ].join("\n"),
+      );
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: [
+            {
+              type: "stdio",
+              serverName: "papers",
+              command: process.execPath,
+              args: [script, "my lab"],
+              env: { LAB_KEY: "lab-secret" },
+            },
+          ],
+        },
+      );
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )(host.api);
+
+      expect([...host.tools.keys()]).toEqual(["scient_fixture", "papers__whoami"]);
+      expect((await host.tools.get("papers__whoami")!.execute("call-1", {})).content).toEqual([
+        { type: "text", text: "lab-secret my lab" },
       ]);
     });
   });

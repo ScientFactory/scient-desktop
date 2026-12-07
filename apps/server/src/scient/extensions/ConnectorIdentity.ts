@@ -2,6 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { ProviderDriverKind, ResolvedMcpServer } from "@t3tools/contracts";
+import {
+  isAcpSettingsDriver,
+  settingsServerReachesDriver,
+} from "@t3tools/shared/settingsServerDelivery";
 
 import type { ConnectorRecord } from "./connectors/ConnectorStateStore.ts";
 
@@ -35,30 +39,22 @@ export function normalizeHttpEndpoint(rawUrl: string): string | undefined {
 const normalizeCwd = (cwd: string | null | undefined): string =>
   cwd === undefined || cwd === null ? "" : cwd.trim().replaceAll("\\", "/").replace(/\/+$/u, "");
 
-const ACP_DRIVERS = new Set<string>(["acpRegistry", "antigravity", "droid", "fx", "grok", "kiro"]);
-const FULL_SETTINGS_MCP_DRIVERS = new Set<string>(["claudeAgent", "codex", "cursor", "opencode"]);
-
 export function isAcpDriver(driver: ProviderDriverKind): boolean {
-  return ACP_DRIVERS.has(driver);
+  return isAcpSettingsDriver(driver);
 }
 
 /**
  * Filter settings MCP servers to only those the target driver can actually consume.
- * A settings server a provider cannot use (e.g. HTTP on a stdio-only ACP agent, or any
- * Scient-injected settings server on Scient Agent / Pi / Muse) must never suppress a connector.
+ * A settings server a provider cannot use (e.g. HTTP on a stdio-only ACP agent, or one with
+ * sign-in settings on an agent whose Scient extension cannot sign in) must never suppress a
+ * connector.
  */
 export function settingsMcpServersSupportedByDriver(
   driver: ProviderDriverKind,
   servers: ReadonlyArray<ResolvedMcpServer>,
   options?: { readonly acpSupportsHttp?: boolean },
 ): ReadonlyArray<ResolvedMcpServer> {
-  if (FULL_SETTINGS_MCP_DRIVERS.has(driver)) return servers;
-  if (ACP_DRIVERS.has(driver)) {
-    return options?.acpSupportsHttp === true
-      ? servers
-      : servers.filter((server) => server.transport.type === "stdio");
-  }
-  return [];
+  return servers.filter((server) => settingsServerReachesDriver(driver, server.transport, options));
 }
 
 /**

@@ -46,7 +46,7 @@ import {
   providerAvailable,
   providerExtensionAudience,
   showsKind,
-  takesSettingsServers,
+  takesSettingsServer,
   worksWithOptions,
 } from "./extensionsView";
 import { useInstalledEntries } from "./installedEntries";
@@ -210,13 +210,15 @@ function YoursTable({
           entry={curated.find((entry) => entry.installedConnectorId === connector.connectorId)}
         />
       )),
-    ...(selected === null ||
-    providers.some(
-      (provider) => provider.instanceId === selected && takesSettingsServers(provider.driver),
-    )
-      ? Object.entries(settingsServers)
-      : []
-    )
+    ...Object.entries(settingsServers)
+      .filter(
+        ([, server]) =>
+          selected === null ||
+          providers.some(
+            (provider) =>
+              provider.instanceId === selected && takesSettingsServer(provider.driver, server),
+          ),
+      )
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, server]) => (
         <SettingsServerItem

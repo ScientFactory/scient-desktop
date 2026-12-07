@@ -124,7 +124,9 @@ describe("ConnectorSessionDelivery.make", () => {
       const delivery = yield* ConnectorSessionDelivery.make;
       for (const [driver, reserves] of [
         ["codex", true],
-        ["scient", false],
+        // A same-name settings server wins on Scient Agent too, which now receives it.
+        ["scient", true],
+        ["pi", false],
       ] as const) {
         const result = yield* delivery.plan({
           driver: ProviderDriverKind.make(driver),

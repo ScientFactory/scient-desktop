@@ -225,6 +225,7 @@ describe("ConnectorIdentity", () => {
       makeSettingsHttp("https://mcp.example.com/v1"),
       makeSettingsStdio("npx", ["-y", "fixture"]),
     ];
+    const signIn = makeSettingsHttp("https://mail.example.com/mcp", [], { clientId: "client" });
     expect(
       settingsMcpServersSupportedByDriver(ProviderDriverKind.make("codex"), servers),
     ).toHaveLength(2);
@@ -241,9 +242,12 @@ describe("ConnectorIdentity", () => {
         acpSupportsHttp: true,
       }),
     ).toHaveLength(2);
-    expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("scient"), servers)).toEqual(
-      [],
-    );
+    // Scient Agent's extension sends headers and starts commands, but cannot sign in.
+    for (const driver of ["scient", "omp"]) {
+      expect(
+        settingsMcpServersSupportedByDriver(ProviderDriverKind.make(driver), [...servers, signIn]),
+      ).toEqual(servers);
+    }
     expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("pi"), servers)).toEqual([]);
     expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("muse"), servers)).toEqual(
       [],

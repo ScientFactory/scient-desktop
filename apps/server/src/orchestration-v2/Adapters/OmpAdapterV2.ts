@@ -84,7 +84,11 @@ import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtim
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompCommandDecision } from "../../provider/omp/OmpCommandPolicy.ts";
 import { writeOmpExtensionFiles } from "../../provider/omp/OmpExtensionBootstrap.ts";
-import { ompScientExtensionSource } from "../../provider/omp/OmpScientExtension.ts";
+import {
+  ompScientExtensionSource,
+  ompSettingsServerSecrets,
+  ompSettingsServers,
+} from "../../provider/omp/OmpScientExtension.ts";
 import { buildOmpScientGuidance } from "../../provider/omp/OmpScientGuidance.ts";
 import {
   OMP_SUBAGENT_TRANSCRIPT_START,
@@ -282,7 +286,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
     open: Effect.fn("OmpAdapterV2.open")(function* (input, onUpdate) {
       const mcp =
         input.configureMcp === false ? undefined : yield* mcpSessions.read(input.threadId);
-      let redaction = makeOmpRedaction(options.environment, [mcp?.authorizationHeader]);
+      const settingsServers = mcp?.tools?.servers ?? [];
+      const reachedSettingsServers = ompSettingsServers(target.driverKind, settingsServers);
+      const secrets = [mcp?.authorizationHeader, ...ompSettingsServerSecrets(settingsServers)];
+      let redaction = makeOmpRedaction(options.environment, secrets);
       const safeFailure = (cause: unknown) => {
         const failure = nativeSessionFailure(cause);
         return new NativeSessionOperationError({
@@ -405,6 +412,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     url,
                   })),
                 }),
+            ...(reachedSettingsServers.length === 0
+              ? {}
+              : { settingsServers: reachedSettingsServers }),
           },
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -445,7 +455,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             env: withAgentDeviceEnvironment(options.environment, mcp),
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
-            secrets: [mcp?.authorizationHeader],
+            secrets,
             ...(options.nativeEventLogger
               ? {
                   onFrame: ({ direction, frame }: OmpRpcFrameTrace) =>
