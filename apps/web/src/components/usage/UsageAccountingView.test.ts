@@ -9,11 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { UsageAccountingView } from "./UsageAccountingView";
-import {
-  aggregateAccounting,
-  buildAccountingTrend,
-  groupPiUsage,
-} from "./usageAccountingPresentation";
+import { aggregateAccounting, buildAccountingTrend } from "./usageAccountingPresentation";
 
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
@@ -153,11 +149,6 @@ describe("usage accounting aggregation", () => {
     const result = aggregateAccounting([summaryWithPi]);
     expect(result.state).toBe("unconfigured");
     expect(result.totals.totalTokens).toBe(0);
-    expect(result.pi[0]).toMatchObject({
-      connectionName: "Personal OpenRouter",
-      modelName: "GLM",
-      cost: 0.0011,
-    });
 
     const markup = renderToStaticMarkup(
       createElement(UsageAccountingView, {
@@ -210,56 +201,5 @@ describe("usage accounting aggregation", () => {
       group: "key",
     });
     expect(byKey.series[0]).toMatchObject({ label: "Scient", values: [100, 100] });
-  });
-
-  it("groups pi rows while retaining friendly labels", () => {
-    const rows = groupPiUsage([
-      {
-        day: UsageDay.make("2026-09-20"),
-        connectionId: "connection-a",
-        connectionName: "Personal OpenRouter",
-        provider: "openrouter",
-        model: "z-ai/glm",
-        modelName: "GLM",
-        totals: {
-          uncachedInputTokens: 100,
-          cachedInputTokens: 0,
-          cacheCreationTokens: 0,
-          outputTokens: 20,
-          reasoningTokens: 5,
-        },
-        estimatedCostUsd: 0.001,
-        records: 1,
-        sessions: 1,
-        generations: 1,
-      },
-      {
-        day: UsageDay.make("2026-09-21"),
-        connectionId: "connection-a",
-        connectionName: "Personal OpenRouter",
-        provider: "openrouter",
-        model: "z-ai/glm",
-        modelName: "GLM",
-        totals: {
-          uncachedInputTokens: 50,
-          cachedInputTokens: 10,
-          cacheCreationTokens: 0,
-          outputTokens: 10,
-          reasoningTokens: 2,
-        },
-        estimatedCostUsd: 0.002,
-        records: 2,
-        sessions: 1,
-        generations: 2,
-      },
-    ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      connectionName: "Personal OpenRouter",
-      modelName: "GLM",
-      cost: 0.003,
-      records: 3,
-      totals: { uncachedInputTokens: 150, cachedInputTokens: 10, outputTokens: 30 },
-    });
   });
 });
