@@ -986,20 +986,26 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
         yield* Clock.currentTimeMillis,
       );
       return {
-        artifact: stored.artifact,
-        path: filePath,
-        fileName: stored.fileName,
-        title: stored.title,
-        revision: {
-          size: Number(info.value.size),
-          mtimeMs: Option.match(info.value.mtime, {
-            onNone: () => null,
-            onSome: (mtime) => mtime.getTime(),
-          }),
+        stored,
+        document: {
+          artifact: stored.artifact,
+          path: filePath,
+          fileName: stored.fileName,
+          title: stored.title,
+          revision: {
+            size: Number(info.value.size),
+            mtimeMs: Option.match(info.value.mtime, {
+              onNone: () => null,
+              onSome: (mtime) => mtime.getTime(),
+            }),
+          },
         },
       };
     },
   );
+
+  const resolveRevision = (input: RevisionLocator) =>
+    resolveRevisionUnlocked(input).pipe(Effect.map(({ document }) => document));
 
   const revisionExists = Effect.fn("GeneratedDocumentStore.revisionExists")(function* (
     input: RevisionLocator,
@@ -1027,8 +1033,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
         // The short scope closes the gap between verification and the durable
         // lease write without holding the global store lock while hashing a PDF.
         yield* retainRevision(input);
-        const document = yield* resolveRevisionUnlocked(input);
-        const storedRevision = yield* readRevision(input.artifactId, input.revisionId);
+        const { document, stored: storedRevision } = yield* resolveRevisionUnlocked(input);
         return yield* lock.withPermit(
           Effect.gen(function* () {
             const nowEpochMs = yield* Clock.currentTimeMillis;
@@ -1330,7 +1335,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     failProduction,
     abandonProduction,
     getDescriptor,
-    resolveRevision: resolveRevisionUnlocked,
+    resolveRevision,
     revisionExists,
     resolveRevisionForAsset,
     retainRevision,
