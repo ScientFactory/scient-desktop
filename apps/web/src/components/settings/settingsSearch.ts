@@ -2168,6 +2168,8 @@ export function settingsForThisPlatform(
     "speech-models",
     "speech-hardware",
     "speech-dictionary",
+    // SCIENT-FORK: Scient's Voice & Transcription page also holds T3's read-aloud section.
+    "read-aloud",
   ]);
   return items.filter(
     (item) =>

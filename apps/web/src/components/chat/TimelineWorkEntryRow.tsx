@@ -306,7 +306,9 @@ function ReasoningTraceEntry({
     fetches && projected !== undefined
       ? {
           environmentId: ctx.activeThreadEnvironmentId,
-          threadId: projected.sourceThreadId,
+          // SCIENT-FORK: the item's own thread, which for a fork's shared history is the fork
+          // that serves its preserved version.
+          threadId: projected.item.threadId,
           itemId: projected.sourceItemId,
           revision: turnItemDetailRevision(projected.item),
         }
