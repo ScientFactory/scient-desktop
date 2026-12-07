@@ -2090,6 +2090,60 @@ function operationPath(directory: string, operationId: string): string {
   return NodePath.join(directory, `${operationId}.json`);
 }
 
+function writeSourceImportOperation(
+  paths: SourceStorePaths,
+  operationId: string,
+  operation: ScientSourceImportOperation,
+): Promise<void> {
+  return atomicWriteJson(
+    operationPath(paths.operations, operationId),
+    operation,
+    MAX_OPERATION_BYTES,
+  );
+}
+
+/** An operation's intake; one written before intakes were recorded takes its adapter's. */
+function sourceImportIntake(operation: {
+  readonly adapter?: ScientSourceImportOperation["adapter"];
+  readonly intake?: ScientSourceImportOperation["intake"];
+}): ScientSourceImportOperation["intake"] {
+  return operation.intake ?? (operation.adapter === "local-files" ? "local-pdf" : "zotero");
+}
+
+function importAlreadyRunningMessage(paths: SourceStorePaths): string {
+  return paths.owner.kind === "library"
+    ? "Another source import is already running in the Library."
+    : "Another source import is already running for this project.";
+}
+
+function sourceImportReceipt(
+  paths: SourceStorePaths,
+  operationId: string,
+  finished: ScientSourceImportOperation,
+  outcome: ScientSourceImportReceipt["outcome"],
+): ScientSourceImportReceipt {
+  const keysIn = (state: ScientSourceImportOperation["items"][number]["state"]) =>
+    finished.items.flatMap((item) => (item.state === state ? [item.itemKey] : []));
+  return {
+    formatVersion: finished.formatVersion,
+    operationId,
+    ...storeOwnerField(paths),
+    outcome,
+    finishedAt: finished.updatedAt,
+    importedSourceIds: importedSourceIdsOf(finished),
+    skippedItemKeys: keysIn("skipped"),
+    failedItemKeys: keysIn("failed"),
+    unprocessedItemKeys: keysIn("pending"),
+    ...(finished.run ? { runId: finished.run.runId } : {}),
+  };
+}
+
+function importedSourceIdsOf(operation: ScientSourceImportOperation): Array<string> {
+  return operation.items.flatMap((item) =>
+    item.state === "imported" && item.sourceId ? [item.sourceId] : [],
+  );
+}
+
 export async function readSourceImportOperation(
   root: ScientSourceStoreLocation,
   operationId: string,
@@ -2150,7 +2204,7 @@ export async function endSourceImportRun(
     if (!operation) throw new Error("The source import operation was not found.");
     if (!operation.run || operation.run.remaining === 0) return operation;
     const ended = { ...operation, run: { ...operation.run, remaining: 0 } };
-    await atomicWriteJson(operationPath(paths.operations, operationId), ended, MAX_OPERATION_BYTES);
+    await writeSourceImportOperation(paths, operationId, ended);
     return ended;
   });
 }
@@ -2252,9 +2306,7 @@ async function importSummary(
     operationId,
     finishedAt: finished.finishedAt,
     outcome: finished.outcome,
-    importedSourceIds: operation.items.flatMap((item) =>
-      item.state === "imported" && item.sourceId ? [item.sourceId] : [],
-    ),
+    importedSourceIds: importedSourceIdsOf(operation),
     failed: operation.items.filter((item) => item.state === "failed").length,
     by: operation.actor,
     intake: operation.intake,
@@ -2315,7 +2367,7 @@ async function readSourceImportOperationFromPaths(
     ...persisted,
     adapter: persisted.adapter ?? "zotero",
     actor: persisted.actor ?? "user",
-    intake: persisted.intake ?? (persisted.adapter === "local-files" ? "local-pdf" : "zotero"),
+    intake: sourceImportIntake(persisted),
   };
   if (!operationBelongsToStore(paths, operation)) {
     throw new Error(storeOwnerMessage(paths, "The source import operation"));
@@ -2630,21 +2682,14 @@ export async function createSourceImportOperation(input: {
         existing.zoteroGroupId !== input.zoteroGroupId ||
         existing.pinInstanceId !== input.pinInstanceId ||
         existing.actor !== (input.actor ?? "user") ||
-        existing.intake !==
-          (input.intake ?? (input.adapter === "local-files" ? "local-pdf" : "zotero"))
+        existing.intake !== sourceImportIntake(input)
       ) {
         throw new Error("This operation ID was already used for another import selection.");
       }
       return existing;
     }
     const active = await findActiveOperation(paths, "write");
-    if (active) {
-      throw new Error(
-        paths.owner.kind === "library"
-          ? "Another source import is already running in the Library."
-          : "Another source import is already running for this project.",
-      );
-    }
+    if (active) throw new Error(importAlreadyRunningMessage(paths));
     // Nothing else runs: the pointer named a settled import written alone, or a scan found none.
     await writeActiveOperationPointer(paths, { operationId: input.operationId, alone: true });
     const now = new Date().toISOString();
@@ -2654,7 +2699,7 @@ export async function createSourceImportOperation(input: {
       ...storeOwnerField(paths),
       adapter: input.adapter,
       actor: input.actor ?? "user",
-      intake: input.intake ?? (input.adapter === "local-files" ? "local-pdf" : "zotero"),
+      intake: sourceImportIntake(input),
       state: "running",
       createdAt: now,
       updatedAt: now,
@@ -2672,11 +2717,7 @@ export async function createSourceImportOperation(input: {
         : {}),
       ...(input.run ? { run: input.run } : {}),
     };
-    await atomicWriteJson(
-      operationPath(paths.operations, input.operationId),
-      operation,
-      MAX_OPERATION_BYTES,
-    );
+    await writeSourceImportOperation(paths, input.operationId, operation);
     return operation;
   });
 }
@@ -2693,29 +2734,9 @@ async function finishOperationIfSettled(
     state: "completed",
     updatedAt: new Date().toISOString(),
   };
-  const receipt: ScientSourceImportReceipt = {
-    formatVersion: completed.formatVersion,
-    operationId: completed.operationId,
-    ...storeOwnerField(paths),
-    outcome: "completed",
-    finishedAt: completed.updatedAt,
-    importedSourceIds: completed.items.flatMap((item) =>
-      item.state === "imported" && item.sourceId ? [item.sourceId] : [],
-    ),
-    skippedItemKeys: completed.items.flatMap((item) =>
-      item.state === "skipped" ? [item.itemKey] : [],
-    ),
-    failedItemKeys: completed.items.flatMap((item) =>
-      item.state === "failed" ? [item.itemKey] : [],
-    ),
-    unprocessedItemKeys: [],
-    ...(completed.run ? { runId: completed.run.runId } : {}),
-  };
-  await atomicWriteJson(
-    operationPath(paths.operations, completed.operationId),
-    completed,
-    MAX_OPERATION_BYTES,
-  );
+  // Nothing is pending here, so the receipt has no unprocessed items.
+  const receipt = sourceImportReceipt(paths, completed.operationId, completed, "completed");
+  await writeSourceImportOperation(paths, completed.operationId, completed);
   await atomicWriteJson(
     operationPath(paths.receipts, completed.operationId),
     receipt,
@@ -2771,11 +2792,7 @@ export async function updateSourceImportOperationItem(input: {
           : item,
       ),
     };
-    await atomicWriteJson(
-      operationPath(paths.operations, input.operationId),
-      updated,
-      MAX_OPERATION_BYTES,
-    );
+    await writeSourceImportOperation(paths, input.operationId, updated);
     return finishOperationIfSettled(paths, updated);
   });
 }
@@ -2793,11 +2810,7 @@ export async function retryFailedSourceImportOperationItems(
   return withStoreLock(paths, "active-operation", async () => {
     const { operation: active, alone } = await findActiveOperationWithHint(paths, "write");
     if (active && active.operationId !== operationId) {
-      throw new Error(
-        paths.owner.kind === "library"
-          ? "Another source import is already running in the Library."
-          : "Another source import is already running for this project.",
-      );
+      throw new Error(importAlreadyRunningMessage(paths));
     }
     return withStoreLock(paths, operationId, async () => {
       const operation = await readSourceImportOperationFromPaths(paths, operationId);
@@ -2825,11 +2838,7 @@ export async function retryFailedSourceImportOperationItems(
         ),
       };
       await writeActiveOperationPointer(paths, { operationId, alone });
-      await atomicWriteJson(
-        operationPath(paths.operations, operationId),
-        updated,
-        MAX_OPERATION_BYTES,
-      );
+      await writeSourceImportOperation(paths, operationId, updated);
       return updated;
     });
   });
@@ -2855,31 +2864,8 @@ export async function cancelSourceImportOperation(
         ? { run: { ...operation.run, remaining: operation.run.remaining + unreached } }
         : {}),
     };
-    const receipt: ScientSourceImportReceipt = {
-      formatVersion: operation.formatVersion,
-      operationId,
-      ...storeOwnerField(paths),
-      outcome: "cancelled",
-      finishedAt: now,
-      importedSourceIds: operation.items.flatMap((item) =>
-        item.state === "imported" && item.sourceId ? [item.sourceId] : [],
-      ),
-      skippedItemKeys: operation.items.flatMap((item) =>
-        item.state === "skipped" ? [item.itemKey] : [],
-      ),
-      failedItemKeys: operation.items.flatMap((item) =>
-        item.state === "failed" ? [item.itemKey] : [],
-      ),
-      unprocessedItemKeys: operation.items.flatMap((item) =>
-        item.state === "pending" ? [item.itemKey] : [],
-      ),
-      ...(operation.run ? { runId: operation.run.runId } : {}),
-    };
-    await atomicWriteJson(
-      operationPath(paths.operations, operationId),
-      cancelled,
-      MAX_OPERATION_BYTES,
-    );
+    const receipt = sourceImportReceipt(paths, operationId, cancelled, "cancelled");
+    await writeSourceImportOperation(paths, operationId, cancelled);
     await atomicWriteJson(operationPath(paths.receipts, operationId), receipt, MAX_OPERATION_BYTES);
     clearOperationCaches(paths, operationId);
     return cancelled;
