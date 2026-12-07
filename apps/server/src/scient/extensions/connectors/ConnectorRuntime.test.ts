@@ -802,12 +802,16 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       readonly token?: string | null;
       readonly session?: string;
       readonly body?: string | ReadableStream<Uint8Array>;
+      readonly contentLength?: number;
     } = {},
   ) =>
     send(
       new Request(`http://scient.test/mcp/connectors/${connectorId}`, {
         method: init.method ?? "POST",
         headers: {
+          ...(init.contentLength === undefined
+            ? {}
+            : { "content-length": String(init.contentLength) }),
           ...(init.token === null ? {} : { authorization: `Bearer ${init.token ?? AGENT_TOKEN}` }),
           ...(init.session === undefined ? {} : { "mcp-session-id": init.session }),
           "content-type": "application/json",
@@ -1696,20 +1700,41 @@ describe("connector proxy", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("rejects a request body over 4 MiB even without a content length", () =>
+  // SCIENT-FORK: owner Decision 7 (2026-12-07): 8 MiB bodies, as in T3.
+  it.live("passes bodies up to exactly 8 MiB and refuses one byte more, declared or not", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
-      const chunk = new Uint8Array(1024 * 1024).fill(32);
-      const body = new ReadableStream<Uint8Array>({
+      const MiB = 1024 * 1024;
+      const callOf = (bytes: number) => {
+        const shell = (pad: string) =>
+          `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"${pad}"}}}`;
+        return shell(" ".repeat(bytes - shell("").length));
+      };
+      for (const size of [7 * MiB, 8 * MiB]) {
+        const body = callOf(size);
+        expect(Buffer.byteLength(body)).toBe(size);
+        const response = yield* harness.request(connectorId, { body, contentLength: size });
+        expect(yield* readJson(response), `${size}`).toMatchObject({ id: 1, result: {} });
+      }
+
+      const over = callOf(8 * MiB + 1);
+      const chunked = new ReadableStream<Uint8Array>({
         start(controller) {
-          for (let index = 0; index < 5; index += 1) controller.enqueue(chunk);
+          const bytes = new TextEncoder().encode(over);
+          for (let at = 0; at < bytes.length; at += MiB)
+            controller.enqueue(bytes.slice(at, at + MiB));
           controller.close();
         },
       });
       const before = vendor.upstream.length;
-      const response = yield* harness.request(connectorId, { body });
-      expect(response.status).toBe(413);
+      for (const response of [
+        yield* harness.request(connectorId, { body: chunked }),
+        yield* harness.request(connectorId, { body: over, contentLength: 8 * MiB + 1 }),
+      ]) {
+        expect(response.status).toBe(413);
+        expect(yield* readText(response)).toContain("limited to 8 MiB");
+      }
       expect(vendor.upstream).toHaveLength(before);
     }).pipe(Effect.provide(testLayer)),
   );

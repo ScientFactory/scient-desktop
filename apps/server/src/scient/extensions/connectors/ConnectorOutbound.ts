@@ -11,7 +11,8 @@ import * as NodeNet from "node:net";
 import * as Schema from "effect/Schema";
 import type * as Undici from "undici";
 
-export const CONNECTOR_MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+// SCIENT-FORK: owner Decision 7 (2026-12-07): T3's 8 MiB request bodies.
+export const CONNECTOR_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const CONNECTOR_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 const CONNECTOR_PROXY_TIMEOUT_MS = 5 * 60_000;
 /** Probe, discovery, token and revocation requests. */
