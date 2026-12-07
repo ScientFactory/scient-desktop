@@ -32,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
@@ -95,6 +96,7 @@ import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.t
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
 import {
   bearerChallengeError,
+  type ConnectorRuntimeOptions,
   makeConnectorRuntime,
   MAX_IN_FLIGHT_PER_CONNECTOR,
   MAX_SSE_STREAMS_PER_CONNECTOR,
@@ -679,6 +681,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly testTimeoutMs?: number;
     readonly sessionCleanupTimeoutMs?: number;
     readonly startTimeoutMs?: number;
+    readonly spareDemandWindowMs?: number;
+    readonly onStartSettled?: ConnectorRuntimeOptions["onStartSettled"];
   } = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -709,6 +713,10 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       ? {}
       : { sessionCleanupTimeoutMs: options.sessionCleanupTimeoutMs }),
     ...(options.startTimeoutMs === undefined ? {} : { startTimeoutMs: options.startTimeoutMs }),
+    ...(options.spareDemandWindowMs === undefined
+      ? {}
+      : { spareDemandWindowMs: options.spareDemandWindowMs }),
+    ...(options.onStartSettled === undefined ? {} : { onStartSettled: options.onStartSettled }),
   }).pipe(
     Effect.provideService(
       ConnectorCredentialStore.ConnectorCredentialStore,
@@ -6068,31 +6076,49 @@ const childGate = Effect.fn("childGate")(function* () {
   };
 });
 
-/** A local connector whose answers pass the gate unless its mode file says `ok`. */
+type GateMode = "ok" | "arrive" | "hold" | "hold-init";
+
+/**
+ * A local connector whose answers pass the gate unless its mode file says `ok` (`hold-init` holds
+ * only initialize, like a program slow to start). Each process logs its pid when it spawns and
+ * when it receives `notifications/initialized`; `notifyOnStart` logs to the client first.
+ */
 const addGatedConnector = Effect.fn("addGatedConnector")(function* (
   harness: Harness,
   gate: { readonly base: string },
-  mode: "ok" | "arrive" | "hold",
+  mode: GateMode,
+  options: { readonly notifyOnStart?: boolean } = {},
 ) {
   const folder = NodePath.join(harness.config.stateDir, "..");
   const script = NodePath.join(folder, "gated.mjs");
   const modeFile = NodePath.join(folder, "gated-mode.txt");
   const spawnLog = NodePath.join(folder, "gated-spawns.txt");
+  const initializedLog = NodePath.join(folder, "gated-initialized.txt");
   yield* Effect.promise(async () => {
     await NodeFSP.writeFile(modeFile, mode);
     await NodeFSP.writeFile(spawnLog, "");
+    await NodeFSP.writeFile(initializedLog, "");
     await NodeFSP.writeFile(
       script,
       `
 import * as fs from "node:fs";
 import * as readline from "node:readline";
-fs.appendFileSync(${JSON.stringify(spawnLog)}, "spawn\\n");
+fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + "\\n");
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   const msg = JSON.parse(line);
-  if (msg.id === undefined) return;
-  const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+  if (msg.id === undefined) {
+    if (msg.method === "notifications/initialized") {
+      fs.appendFileSync(${JSON.stringify(initializedLog)}, process.pid + "\\n");
+    }
+    return;
+  }
+  if (${options.notifyOnStart === true} && msg.method === "initialize") {
+    send({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "warming up" } });
+  }
+  const set = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+  const mode = set === "hold-init" ? (msg.method === "initialize" ? "hold" : "ok") : set;
   if (mode !== "ok") {
     await fetch(${JSON.stringify(gate.base)} + "/" + mode + "?name=" + msg.method + "-" + msg.id);
     if (mode === "arrive") return;
@@ -6113,13 +6139,43 @@ rl.on("line", async (line) => {
   harness.delivered.add(added.connector.connectorId);
   return {
     connectorId: added.connector.connectorId,
-    setMode: (next: "ok" | "arrive" | "hold") =>
-      Effect.promise(() => NodeFSP.writeFile(modeFile, next)),
+    setMode: (next: GateMode) => Effect.promise(() => NodeFSP.writeFile(modeFile, next)),
     spawns: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
       Effect.map((log) => log.split("\n").filter(Boolean).length),
     ),
+    pids: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
+      Effect.map((log) => log.split("\n").filter(Boolean).map(Number)),
+    ),
+    initializedBy: Effect.promise(() => NodeFSP.readFile(initializedLog, "utf8")).pipe(
+      Effect.map((log) => log.split("\n").filter(Boolean).map(Number)),
+    ),
   };
 });
+
+/**
+ * Starts that outlived their agent, signalled by the runtime as they turn warm, fail or stop, so a
+ * test waits for the transition itself instead of polling state.
+ */
+const startSignals = () => {
+  const seen: Array<string> = [];
+  const waiting: Array<{ readonly outcome: string; readonly resolve: () => void }> = [];
+  return {
+    hook: (event: { readonly outcome: string }) => {
+      const index = waiting.findIndex((entry) => entry.outcome === event.outcome);
+      if (index >= 0) waiting.splice(index, 1)[0]!.resolve();
+      else seen.push(event.outcome);
+    },
+    next: (outcome: "warm" | "failed" | "stopped") =>
+      Effect.promise(() => {
+        const index = seen.indexOf(outcome);
+        if (index >= 0) {
+          seen.splice(index, 1);
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => waiting.push({ outcome, resolve }));
+      }).pipe(Effect.timeout("5 seconds")),
+  };
+};
 
 /** The JSON-RPC messages of a runtime answer, sent as JSON or as SSE events. */
 const forwardedMessages = (response: { readonly body: Stream.Stream<Uint8Array> }) =>
@@ -6212,7 +6268,8 @@ rl.on("line", (line) => {
           yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
         ).toBe("cooldown");
 
-        // While that start runs on, another initialize is answered at once WITHOUT a second child.
+        // While that start runs on, a second session moments later gets one start of its own (a
+        // client may open two per chat); a third waits for those instead: never a third child.
         const secondRes = yield* harness.proxy(connectorId, initialize(2), {
           token: OTHER_AGENT_TOKEN,
         });
@@ -6221,14 +6278,21 @@ rl.on("line", (line) => {
           id: 2,
           result: { serverInfo: { name: "scient-connector-unavailable", version: "1" } },
         });
+        const thirdRes = yield* harness.proxy(connectorId, initialize(22), {
+          token: OTHER_AGENT_TOKEN,
+        });
+        expect(yield* readJson(thirdRes)).toMatchObject({
+          id: 22,
+          result: { serverInfo: { name: "scient-connector-unavailable", version: "1" } },
+        });
         const spawnsDuringCooldown = (yield* Effect.promise(() =>
           NodeFSP.readFile(spawnLog, "utf8"),
         ))
           .trim()
           .split("\n")
           .filter(Boolean);
-        expect(spawnsDuringCooldown).toHaveLength(1);
-        expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(1);
+        expect(spawnsDuringCooldown).toHaveLength(2);
+        expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(2);
 
         // Past the start bound the child is broken: stopped, recorded, and cooled down.
         yield* eventually(
@@ -6807,6 +6871,8 @@ rl.on("line", (line) => {
           discoveryTimeoutMs: 150,
           startTimeoutMs: 20_000,
           discoveryCooldownMs: 30_000,
+          // One session per chat, chats apart: the spare target stays one.
+          spareDemandWindowMs: 0,
         });
         const gated = yield* addGatedConnector(harness, gate, "hold");
 
@@ -6820,7 +6886,7 @@ rl.on("line", (line) => {
             instructions: expect.stringContaining("timed out while starting"),
           },
         });
-        // Meanwhile another session gets the empty server at once, not a second start.
+        // Meanwhile another session gets the empty server, not a second start.
         expect(
           yield* readJson(
             yield* harness.proxy(gated.connectorId, initialize(2), { token: OTHER_AGENT_TOKEN }),
@@ -6854,11 +6920,7 @@ rl.on("line", (line) => {
         ]);
         expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
         // The adopter started the next session's program, since this one starts slowly.
-        yield* eventually(
-          harness.runtime.sessionDiscoveryState!("provider-session-a", gated.connectorId),
-          (state) => state === "retry",
-        );
-        expect(yield* gated.spawns).toBe(2);
+        yield* eventually(gated.spawns, (spawns) => spawns === 2);
 
         // A warm program nobody adopted stops when the connector's health changes.
         expect((yield* harness.runtime.test({ connectorId: gated.connectorId })).outcome).toBe(
@@ -6878,6 +6940,8 @@ rl.on("line", (line) => {
           discoveryTimeoutMs: 500,
           startTimeoutMs: 20_000,
           discoveryCooldownMs: 30_000,
+          // One session per chat, chats apart: the spare target stays one.
+          spareDemandWindowMs: 0,
         });
         const gated = yield* addGatedConnector(harness, gate, "hold");
         const running = harness.runtime
@@ -7236,6 +7300,355 @@ describe("bounded discovery ownership", () => {
       });
       expect(vendor.state.initializes).toBe(before + 1);
       yield* Fiber.join(probe);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("bounded discovery: clients, handshakes and start ownership", () => {
+  const settings = { discoveryTimeoutMs: 300, startTimeoutMs: 20_000, discoveryCooldownMs: 30_000 };
+  const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+  const real = { result: { serverInfo: { name: "gated" } } };
+  const pinged = [{ result: { tools: [{ name: "ping" }] } }];
+  const opener = (harness: Harness, connectorId: string) => ({
+    open: Effect.fn("open")(function* (providerSessionId: string, body: unknown) {
+      const answer = yield* harness.forward(connectorId, body, { providerSessionId });
+      const [message] = yield* forwardedMessages(answer);
+      return { message, session: answer.headers["mcp-session-id"] };
+    }),
+    send: (providerSessionId: string, session: string | undefined, body: unknown) =>
+      harness
+        .forward(connectorId, body, {
+          providerSessionId,
+          ...(session === undefined ? {} : { session }),
+        })
+        .pipe(Effect.flatMap(forwardedMessages)),
+  });
+  const runningOf = (harness: Harness) =>
+    harness.runtime.list().pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
+
+  it.live(
+    "serves both sessions of a two-session client from warm programs from its second chat on",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const signals = startSignals();
+        const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+        const gated = yield* addGatedConnector(harness, gate, "hold-init");
+        const { open, send } = opener(harness, gated.connectorId);
+
+        // Chat 1 pays the slow start for both of its sessions: two starts, both kept going.
+        expect((yield* open("codex-1", initialize(11))).message).toMatchObject(unavailable);
+        expect((yield* open("codex-1", initialize(12))).message).toMatchObject(unavailable);
+        // regression: the second session waited on the first one's start, so chats kept one program.
+        yield* eventually(gated.spawns, (spawns) => spawns === 2);
+        yield* gate.release;
+        yield* signals.next("warm");
+        yield* signals.next("warm");
+
+        for (const chat of [2, 3]) {
+          yield* gate.hold;
+          const a = yield* open(`codex-${chat}`, initialize(chat * 10 + 1));
+          const b = yield* open(`codex-${chat}`, initialize(chat * 10 + 2));
+          expect(a.message).toMatchObject(real);
+          expect(b.message).toMatchObject(real);
+          expect(yield* send(`codex-${chat}`, a.session, listTools(1))).toMatchObject(pinged);
+          expect(yield* send(`codex-${chat}`, b.session, listTools(2))).toMatchObject(pinged);
+          // Each adoption refills one spare, never more than two per handshake.
+          yield* gate.arrived(`initialize-${chat * 10 + 1}`).pipe(Effect.timeout("5 seconds"));
+          yield* gate.arrived(`initialize-${chat * 10 + 2}`).pipe(Effect.timeout("5 seconds"));
+          expect(yield* gated.spawns).toBe(chat * 2);
+          expect(yield* runningOf(harness)).toBe(2 * (chat - 1) + 2);
+          // A third session meanwhile waits out its deadline on those two: no third start.
+          expect((yield* open(`late-${chat}`, initialize(chat * 10 + 3))).message).toMatchObject(
+            unavailable,
+          );
+          expect(yield* gated.spawns).toBe(chat * 2);
+          yield* gate.release;
+          yield* signals.next("warm");
+          yield* signals.next("warm");
+        }
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("does not hand over a warm program the host has already stopped", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = opener(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+
+      // The warm program dies without the broker hearing of it (host eviction, crash).
+      const [pid] = yield* gated.pids;
+      process.kill(pid!, "SIGKILL");
+      yield* eventually(runningOf(harness), (count) => count === 0);
+
+      // regression: the cached initialize was answered, then the first catalog came back empty.
+      const fresh = yield* open("second", initialize(2));
+      expect(fresh.message).toMatchObject(real);
+      expect(yield* send("second", fresh.session, listTools(3))).toMatchObject(pinged);
+      expect(yield* gated.spawns).toBe(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "sends a warm program's `notifications/initialized` once, not again for its adopter",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const signals = startSignals();
+        const harness = yield* makeHarness({
+          ...settings,
+          spareDemandWindowMs: 0,
+          onStartSettled: signals.hook,
+        });
+        const gated = yield* addGatedConnector(harness, gate, "hold-init");
+        const { open, send } = opener(harness, gated.connectorId);
+        expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+        yield* gate.release;
+        yield* signals.next("warm");
+        const [pid] = yield* gated.pids;
+
+        const adopted = yield* open("second", initialize(2));
+        expect(adopted.message).toMatchObject(real);
+        const noted = yield* harness.forward(
+          gated.connectorId,
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { providerSessionId: "second", session: adopted.session! },
+        );
+        expect(noted.status).toBe(202);
+        expect(yield* send("second", adopted.session, listTools(3))).toMatchObject(pinged);
+        // regression: the program heard initialized from the broker and again from its adopter.
+        expect((yield* gated.initializedBy).filter((sender) => sender === pid)).toHaveLength(1);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps one handshake's slow-start policy when another handshake starts fast", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        spareDemandWindowMs: 0,
+        onStartSettled: signals.hook,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open } = opener(harness, gated.connectorId);
+      expect((yield* open("slow-a", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+
+      // A client with another protocol starts at once.
+      const fastB = yield* open("fast-b", {
+        ...initialize(2),
+        params: { ...initialize(2).params, protocolVersion: "2025-06-18" },
+      });
+      expect(fastB.message).toMatchObject(real);
+      expect(yield* gated.spawns).toBe(2);
+
+      // regression: B's fast start cleared A's slowness, so A's adopter started no spare.
+      yield* gate.hold;
+      expect((yield* open("slow-a-again", initialize(3))).message).toMatchObject(real);
+      yield* eventually(gated.spawns, (spawns) => spawns === 3);
+      yield* gate.arrived("initialize-3");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("hands a start on when the program logs before it answers initialize", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        spareDemandWindowMs: 0,
+        onStartSettled: signals.hook,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init", { notifyOnStart: true });
+      const { open, send } = opener(harness, gated.connectorId);
+
+      // The log notification commits the stream; the deadline then ends it with the empty server.
+      const first = yield* harness.forward(gated.connectorId, initialize(1), {
+        providerSessionId: "first",
+      });
+      expect(yield* forwardedMessages(first)).toMatchObject([
+        { method: "notifications/message" },
+        { id: 1, ...unavailable },
+      ]);
+      // regression: the broker stopped the program at the deadline and cooled the connector down.
+      yield* gate.release;
+      yield* signals.next("warm");
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
+
+      yield* gate.hold;
+      const next = yield* open("second", initialize(2));
+      expect(next.message).toMatchObject(real);
+      expect(yield* send("second", next.session, listTools(3))).toMatchObject(pinged);
+      expect(yield* gated.spawns).toBe(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops a program whose initialize was cancelled before the broker published it", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const harness = yield* makeHarness(settings);
+      const gated = yield* addGatedConnector(harness, gate, "arrive");
+      const opening = yield* harness
+        .forward(gated.connectorId, initialize(1), { providerSessionId: "cancelled" })
+        .pipe(Effect.forkChild);
+      yield* gate.arrived("initialize-1");
+      expect(yield* runningOf(harness)).toBe(1);
+      yield* Fiber.interrupt(opening);
+      // regression: the permit was freed and the program kept running with no owner.
+      yield* eventually(runningOf(harness), (count) => count === 0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  /** A remote MCP server whose behavior each test sets. */
+  const scriptedVendor = Effect.fn("scriptedVendor")(function* () {
+    const state = {
+      issueSession: true,
+      initializeHeadersAfterMs: 0,
+      stallInitializeBody: false,
+      listDelayMs: 0,
+      lists: 0,
+      initializes: 0,
+      deleted: [] as Array<string>,
+    };
+    const open: Array<NodeHttp.ServerResponse> = [];
+    /** The server's own latency, run by a fiber that lives as long as the test. */
+    const delayed = yield* Queue.unbounded<{ readonly ms: number; readonly run: () => void }>();
+    yield* Queue.take(delayed).pipe(
+      Effect.flatMap((job) =>
+        Effect.sleep(job.ms).pipe(Effect.andThen(Effect.sync(job.run)), Effect.forkScoped),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+    const later = (ms: number, run: () => void) => {
+      Queue.offerUnsafe(delayed, { ms, run });
+    };
+    const server = NodeHttp.createServer((req, res) => {
+      const chunks: Array<Buffer> = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        open.push(res);
+        if (req.method === "DELETE") {
+          state.deleted.push(String(req.headers["mcp-session-id"]));
+          res.writeHead(204).end();
+          return;
+        }
+        if (req.method !== "POST") {
+          res.writeHead(405).end();
+          return;
+        }
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          readonly id?: unknown;
+          readonly method?: string;
+        };
+        const reply = (result: unknown, headers: Record<string, string> = {}) => {
+          res.writeHead(200, { "content-type": "application/json", ...headers });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result }));
+        };
+        if (parsed.method === "initialize") {
+          state.initializes += 1;
+          const headers: Record<string, string> = state.issueSession
+            ? { "mcp-session-id": `vendor-session-${state.initializes}` }
+            : {};
+          later(state.initializeHeadersAfterMs, () => {
+            if (state.stallInitializeBody) {
+              res.writeHead(200, { "content-type": "application/json", ...headers });
+              res.flushHeaders();
+              return;
+            }
+            reply(
+              {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: {} },
+                serverInfo: { name: "scripted", version: "1" },
+              },
+              headers,
+            );
+          });
+          return;
+        }
+        if (parsed.method === "tools/list") {
+          state.lists += 1;
+          later(state.listDelayMs, () =>
+            reply({ tools: [{ name: "search", inputSchema: { type: "object" } }] }),
+          );
+          return;
+        }
+        res.writeHead(202).end();
+      });
+    });
+    const base = yield* Effect.promise(() => listen(server));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        for (const res of open) if (!res.writableEnded) res.end();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }),
+    );
+    return { base, state };
+  });
+
+  it.live("serves a sessionless server's loaded catalog in full however slowly it refreshes", () =>
+    Effect.gen(function* () {
+      const vendor = yield* scriptedVendor();
+      vendor.state.issueSession = false;
+      const harness = yield* makeHarness({ ...settings, discoveryTimeoutMs: 150 });
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/mcp` },
+        displayName: "Sessionless",
+      });
+      const connectorId = added.connector.connectorId;
+      harness.delivered.add(connectorId);
+      const { open, send } = opener(harness, connectorId);
+      const search = [{ result: { tools: [{ name: "search" }] } }];
+
+      expect((yield* open("stateless", initialize(1))).message).toMatchObject({
+        result: { serverInfo: { name: "scripted" } },
+      });
+      expect(yield* send("stateless", undefined, listTools(2))).toMatchObject(search);
+      vendor.state.listDelayMs = 500;
+      // regression: with no session to mark it loaded, the refresh met the startup deadline.
+      expect(yield* send("stateless", undefined, listTools(3))).toMatchObject(search);
+
+      // A new initialize starts discovery over, and its first catalog is bounded again.
+      yield* open("stateless", initialize(4));
+      expect(yield* send("stateless", undefined, listTools(5))).toMatchObject([
+        { result: { tools: [] } },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("closes a vendor session whose late headers came before a body that never ended", () =>
+    Effect.gen(function* () {
+      const vendor = yield* scriptedVendor();
+      const harness = yield* makeHarness({
+        discoveryTimeoutMs: 150,
+        startTimeoutMs: 600,
+        discoveryCooldownMs: 30_000,
+      });
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/mcp` },
+        displayName: "Stalling",
+      });
+      const connectorId = added.connector.connectorId;
+      harness.delivered.add(connectorId);
+      vendor.state.initializeHeadersAfterMs = 300;
+      vendor.state.stallInitializeBody = true;
+      const { open } = opener(harness, connectorId);
+      expect((yield* open("stalled", initialize(1))).message).toMatchObject(unavailable);
+      const stalled = `vendor-session-${vendor.state.initializes}`;
+      // regression: the session id arrived with the headers, but only the body read recorded it.
+      yield* eventually(
+        Effect.sync(() => vendor.state.deleted),
+        (deleted) => deleted.includes(stalled),
+      );
     }).pipe(Effect.provide(testLayer)),
   );
 });
