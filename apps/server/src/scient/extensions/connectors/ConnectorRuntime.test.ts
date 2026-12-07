@@ -6335,6 +6335,10 @@ rl.on("line", (line) => {
               }, 180);
               return;
             }
+            if (req.method === "DELETE") {
+              res.writeHead(204).end();
+              return;
+            }
             const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
               id?: unknown;
               method?: string;
