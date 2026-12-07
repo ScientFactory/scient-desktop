@@ -324,4 +324,27 @@ describe("tab drag, right to left", () => {
     expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "pull-requests");
   });
 });
+
+// The window's panel controls sit at its end edge, past the window buttons there (macOS keeps them
+// on the left). The tab strip keeps the same room for the controls in both directions.
+it("leaves room for the panel controls past the window buttons, right to left", async () => {
+  const endPadding = async (direction: "ltr" | "rtl") => {
+    document.documentElement.dir = direction;
+    await using screen = await render(panel(DIFF_SURFACE));
+    const strip = getComputedStyle(screen.container.querySelector("[data-right-panel-tabbar]")!);
+    return parseFloat(direction === "rtl" ? strip.paddingLeft : strip.paddingRight);
+  };
+  const root = document.documentElement.style;
+  root.setProperty("--workspace-controls-left", "90px");
+  try {
+    const leftToRight = await endPadding("ltr");
+    const rightToLeft = await endPadding("rtl");
+    // Left to right the controls stand 0.75rem from the edge; right to left, 90px.
+    const inset = parseFloat(getComputedStyle(document.body).fontSize) * 0.75;
+    expect(rightToLeft).toBeCloseTo(leftToRight - inset + 90, 0);
+  } finally {
+    root.removeProperty("--workspace-controls-left");
+    document.documentElement.removeAttribute("dir");
+  }
+});
 // SCIENT-FORK:END

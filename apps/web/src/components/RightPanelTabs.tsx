@@ -2096,12 +2096,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "scient-reading-ui flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 ps-2",
-          props.mode === "inline" && !props.layoutControls ? "pe-28" : "pe-3",
+          // SCIENT-FORK: the controls' room counts from the window's end edge, past its buttons.
+          props.mode === "inline" && !props.layoutControls
+            ? "pe-(--workspace-panel-controls-room)"
+            : "pe-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar &&
             (props.layoutControls
-              ? "wco:pr-(--workspace-native-controls-inset)"
-              : "wco:pr-(--workspace-native-controls-inset-wide)"),
+              ? "window-controls-end:pe-(--workspace-native-controls-inset)"
+              : "window-controls-end:pe-(--workspace-native-controls-inset-wide)"),
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
           // SCIENT-FORK:START — a grey tab strip; the open tab rests on its lower edge
           props.onAddNewTab && "bg-sidebar ps-0",
@@ -2420,7 +2423,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[var(--workspace-controls-top)] end-[var(--workspace-controls-end)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>

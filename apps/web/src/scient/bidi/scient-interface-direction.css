@@ -4,6 +4,36 @@
  * direction it was given: conversation and document content choose their own direction
  * (scient-bidi.css). A left-to-right interface is not affected.
  */
+/*
+ * Window-edge insets in reading order. `--workspace-controls-left` and `-right` measure what the
+ * operating system's window buttons take on each physical edge; `data-window-controls-side` on the
+ * root says which edge holds them. Title bar controls are placed from the start and end edges: the
+ * sidebar toggle at the start, the panel controls at the end, so they swap sides with the layout
+ * and still clear the window buttons, wherever the system puts them.
+ */
+:root {
+  --workspace-controls-start: var(--workspace-controls-left);
+  --workspace-controls-end: var(--workspace-controls-right);
+  /* Room a tab strip at the end edge leaves for the panel controls standing there. */
+  --workspace-panel-controls-room: calc(var(--workspace-controls-end) + 6.25rem);
+}
+
+:root[dir="rtl"] {
+  --workspace-controls-start: var(--workspace-controls-right);
+  --workspace-controls-end: var(--workspace-controls-left);
+  --workspace-controls-left-min: 0.75rem;
+  --workspace-controls-right-min: var(--workspace-controls-start-inset);
+}
+
+/* Page headers at the end edge pad past the window buttons when those stand there. */
+:root:not([dir="rtl"])[data-window-controls-side="right"] {
+  --workspace-native-controls-inset: var(--workspace-native-controls-right);
+}
+
+:root[dir="rtl"][data-window-controls-side="left"] {
+  --workspace-native-controls-inset: var(--workspace-native-controls-left);
+}
+
 @layer base {
   :root[dir="rtl"] :is(pre, code, kbd, samp, diffs-container):not([dir], body [dir] *) {
     direction: ltr;

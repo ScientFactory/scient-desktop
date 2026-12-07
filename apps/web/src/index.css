@@ -27,6 +27,8 @@
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
+/* The window's own buttons stand at the end edge of the reading direction (see scient-interface-direction.css). */
+@custom-variant window-controls-end (&:is(:root:not([dir="rtl"])[data-window-controls-side="right"] *, :root[dir="rtl"][data-window-controls-side="left"] *));
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
@@ -150,11 +152,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
   /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
-  --workspace-controls-left-inset: calc(
+  --workspace-controls-start-inset: calc(
     var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
   );
-  --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  /* Least distance from each physical edge: the start edge centers the sidebar toggle, the end edge
+     keeps a plain margin. scient-interface-direction.css swaps them right to left. */
+  --workspace-controls-left-min: var(--workspace-controls-start-inset);
+  --workspace-controls-right-min: 0.75rem;
+  /* Width the window's own buttons take on each physical edge, gap included; 0 on an edge without them. */
+  --workspace-native-controls-left: 0px;
+  --workspace-native-controls-right: 0px;
+  --workspace-native-controls-gap: 0.75rem;
+  --workspace-controls-left: max(
+    var(--workspace-native-controls-left),
+    calc(env(safe-area-inset-left) + var(--workspace-controls-left-min))
+  );
+  --workspace-controls-right: max(
+    var(--workspace-native-controls-right),
+    calc(env(safe-area-inset-right) + var(--workspace-controls-right-min))
+  );
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --workspace-topbar-content-padding: calc(var(--workspace-topbar-height) + 1.5rem);
@@ -193,12 +209,26 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
-  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+}
+
+/* The overlay's free area tells how much each edge's buttons take; an edge without buttons adds no gap. */
+:root.electron-macos {
+  /* macOS's free area already ends a margin past the buttons. */
+  --workspace-native-controls-gap: 0px;
+}
+
+:root[data-window-controls-side] {
+  --workspace-native-controls-left: calc(
+    env(titlebar-area-x, 0px) +
+      clamp(0px, env(titlebar-area-x, 0px) * 1000, var(--workspace-native-controls-gap))
   );
-  --workspace-native-controls-inset: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+  --workspace-native-controls-right: calc(
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) +
+      clamp(
+        0px,
+        (100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)) * 1000,
+        var(--workspace-native-controls-gap)
+      )
   );
 }
 
