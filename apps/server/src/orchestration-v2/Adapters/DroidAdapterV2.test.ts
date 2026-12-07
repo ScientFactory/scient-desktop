@@ -481,54 +481,18 @@ it.layer(testLayer, { excludeTestServices: true })("DroidAdapterV2", (it) => {
       }),
     ),
   );
-  it.effect("accepts for the session with allow-once when Droid offers no allow-always", () =>
+  it.effect("delivers capability-scoped Scient awareness in the native Droid system prompt", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const h = yield* harness(false, false, false, undefined, {
-          body: `async function onPrompt(message) {
-        await request("session/request_permission", {
-          toolCall: { toolCallId: "edit", title: "Edit file", kind: "edit", status: "pending" },
-          options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, {optionId: "no", name: "Decline", kind: "reject_once"}],
-        });
-        reply(message, {stopReason: "end_turn"});
-      }`,
-        });
-        yield* h.send(1, "approval-required");
-        const approval = yield* h.approval;
-        yield* h.runtime.respondToRuntimeRequest({
-          requestId: approval.id,
-          decision: "acceptForSession",
-        });
-        assert.equal((yield* h.terminal).status, "completed");
-        assert.deepEqual(
-          (yield* h.readLog!())
-            .filter((message) => message.result?.outcome)
-            .map((message) => message.result?.outcome),
-          [{ outcome: "selected", optionId: "once" }],
-        );
-        assert.lengthOf(terminals(h), 1);
-      }),
-    ),
-  );
-  it.effect.each(
-    [false, true].map((granted) => ({
-      caseTitle: `delivers capability-scoped Scient awareness in native Droid system prompt with grants ${granted}`,
-      granted,
-    })),
-  )("$caseTitle", ({ granted }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const capabilities = granted
-          ? new Set<McpCapability>(["preview", "documents:build", "skills:read"])
-          : undefined;
+        const capabilities = new Set<McpCapability>(["preview", "documents:build", "skills:read"]);
         const h = yield* harness(false, false, false, capabilities);
         yield* h.send(1, "approval-required");
         assert.equal((yield* h.terminal).status, "completed");
         const args = h.arguments();
-        const prompt = args[args.indexOf("--append-system-prompt") + 1];
-        assert.equal((prompt ?? "").includes("preview_status"), granted);
-        assert.equal((prompt ?? "").includes("scient_pdf_build"), granted);
-        assert.notInclude(prompt ?? "", "device_list");
+        const prompt = args[args.indexOf("--append-system-prompt") + 1] ?? "";
+        assert.include(prompt, "preview_status");
+        assert.include(prompt, "scient_pdf_build");
+        assert.notInclude(prompt, "device_list");
       }),
     ),
   );

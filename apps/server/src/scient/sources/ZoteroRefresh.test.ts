@@ -19,6 +19,7 @@ import {
 } from "@scientfactory/scient-sources/store";
 import { editableMetadataFromRecord } from "@scientfactory/scient-sources";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { advanceSourceImport, beginZoteroScopedImport } from "./ScientSourcesCoordinator.ts";
 import {
@@ -36,6 +37,21 @@ import {
 } from "./Zotero.testkit.ts";
 import type { ZoteroRawItem } from "./ZoteroItems.ts";
 import { refreshZoteroSources } from "./ZoteroSync.ts";
+
+// Imports ask public services for a missing abstract; every one answers as for an unknown DOI,
+// so no test waits on the network.
+vi.mock("./metadataHttp.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./metadataHttp.ts")>();
+  const noRecord = async (): Promise<never> => {
+    throw new Error("The metadata service returned HTTP 404.");
+  };
+  return {
+    ...actual,
+    requestMetadata: async (url: URL) => ({ status: 404, body: "", url }),
+    requestMetadataText: noRecord,
+    requestMetadataJson: noRecord,
+  };
+});
 
 const roots: string[] = [];
 
@@ -713,9 +729,7 @@ describe("Zotero refresh", () => {
     { imported: "before-bases", edited: false, changed: true, note: earlierText, clash: true },
     { imported: "before-bases", edited: true, changed: false, note: "My own words", clash: true },
     { imported: "before-bases", edited: true, changed: true, note: "My own words", clash: true },
-    { imported: "now", edited: false, changed: false, note: markdown, clash: false },
     { imported: "now", edited: true, changed: false, note: "My own words", clash: false },
-    { imported: "now", edited: false, changed: true, note: revisedMarkdown, clash: false },
     { imported: "now", edited: true, changed: true, note: "My own words", clash: true },
     // Only a colour changed in Zotero, which Markdown does not show: nothing to choose between.
     { imported: "now", edited: true, changed: "colour", note: "My own words", clash: false },

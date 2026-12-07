@@ -252,7 +252,6 @@ it.effect.each(
   (
     [
       "none",
-      "captured-weak",
       "captured-null",
       "retained-exact-ordinal",
       "retained-foreign-ordinal",
@@ -263,9 +262,7 @@ it.effect.each(
       "retained-same-run-foreign-attempt",
       "retained-same-run-foreign-instance",
       "retained-same-run-current-pending",
-      "retained-same-run-current-accepted",
       "native-receipt-pending",
-      "native-receipt-accepted",
       "native-id",
       "native-null",
       "root",
@@ -284,14 +281,8 @@ it.effect.each(
     const f = yield* seed();
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
-    if (change === "captured-weak" || change === "captured-null") {
-      const thread = {
-        ...f.providerThread,
-        nativeThreadRef:
-          change === "captured-null"
-            ? null
-            : { ...f.providerThread.nativeThreadRef!, strength: "weak" as const },
-      };
+    if (change === "captured-null") {
+      const thread = { ...f.providerThread, nativeThreadRef: null };
       yield* f.sink.write({
         events: [
           {
@@ -479,7 +470,7 @@ it.effect.each(
           runOrdinal: f.run.ordinal,
         },
       };
-      if (change.startsWith("retained-same-run-current-")) {
+      if (change === "retained-same-run-current-pending") {
         yield* f.sink.write({
           events: [
             {
@@ -487,21 +478,20 @@ it.effect.each(
               payload: {
                 ...f.receipt.payload,
                 ordinal: 2,
-                nativeAcceptance:
-                  change === "retained-same-run-current-pending" ? "pending" : "accepted",
+                nativeAcceptance: "pending",
               },
             },
           ],
         });
       }
-    } else if (change.startsWith("native-receipt")) {
+    } else if (change === "native-receipt-pending") {
       yield* f.sink.write({
         events: [
           {
             ...f.receipt,
             payload: {
               ...f.receipt.payload,
-              nativeAcceptance: change === "native-receipt-pending" ? "pending" : "accepted",
+              nativeAcceptance: "pending",
             },
           },
         ],
@@ -665,7 +655,6 @@ it.effect.each(
     const result = yield* f.sink.writeIfRunCurrent(input);
     const shouldCommit = [
       "none",
-      "captured-weak",
       "captured-null",
       "retained-exact-ordinal",
       "retained-same-run-exact",

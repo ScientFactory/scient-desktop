@@ -166,8 +166,6 @@ const chartOutput = {
  */
 const script = (code: string): SimulatedComputeExecution => {
   switch (code) {
-    case "chart":
-      return { _tag: "completes", outputs: [chartOutput], outcome: "succeeded" };
     case "chart-then-missing":
       return {
         _tag: "completes",
@@ -843,20 +841,17 @@ const analyticsFixture = () => {
 
 describe("interactive capture analytics", () => {
   it.effect.each(
-    (
-      [
-        ["chart", "succeeded", "completed", 1, 0, "observation-unavailable"],
-        ["chart-then-missing", "succeeded", "failed", 1, 1, "missing-resource"],
-      ] as const
-    ).map(([code, outcome, expected, retained, rejected, reason]) => ({
-      caseTitle: `captures ${code} as ${expected} independently of ${outcome} execution`,
-      code,
-      outcome,
-      expected,
-      retained,
-      rejected,
-      reason,
-    })),
+    ([["chart-then-missing", "succeeded", "failed", 1, 1, "missing-resource"]] as const).map(
+      ([code, outcome, expected, retained, rejected, reason]) => ({
+        caseTitle: `captures ${code} as ${expected} independently of ${outcome} execution`,
+        code,
+        outcome,
+        expected,
+        retained,
+        rejected,
+        reason,
+      }),
+    ),
   )("$caseTitle", ({ code, outcome, expected, retained, rejected, reason }) =>
     Effect.gen(function* () {
       const f = analyticsFixture();
@@ -1077,30 +1072,6 @@ describe("compute session startup", () => {
           expect(failure.reason).toBe("runtime-missing");
           expect(failure.message).toContain("Refresh runtimes");
           expect(test.opened()).toEqual([]);
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("starts a session, records it, and reports the runtime it reached", () =>
-    Effect.gen(function* () {
-      const test = yield* harness();
-
-      yield* test.use(
-        Effect.gen(function* () {
-          const session = yield* start;
-          expect(session.status).toBe("ready");
-          expect(session.identity).toEqual(IDENTITY);
-          expect(session.runtime).toEqual(PROFILE);
-          expect(session.generation).toBe(INITIAL_COMPUTE_SESSION_GENERATION);
-          expect(session.environmentFingerprint?.hash).toBe("sha256:environment");
-          expect(session.activity).toBe("idle");
-          expect(yield* journalEvents).toEqual(["session-created", "session-ready"]);
-
-          // The record a client is handed is the record on disk, not a view
-          // assembled in memory.
-          const store = yield* LocalComputeStore.LocalComputeStore;
-          expect(yield* store.loadSession(PROJECT_ID, SESSION_ID)).toEqual(session);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

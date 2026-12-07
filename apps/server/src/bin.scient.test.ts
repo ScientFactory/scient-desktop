@@ -10,7 +10,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EnvironmentHttpApi, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
@@ -191,22 +191,17 @@ describe("Restored bin.test.ts", () => {
         const storedProjects = yield* (yield* ProjectStore.ProjectStoreV2).list({
           includeDeleted: true,
         });
-        const shell = yield* (yield* ProjectionStore.ProjectionStoreV2).getShellSnapshot();
         return {
           ...projects,
           projects: storedProjects.map(({ projectId, ...project }) => ({
             ...project,
             id: projectId,
           })),
-          threads: shell.threads,
         };
       }).pipe(Effect.provide(makeProjectPersistenceLayer(config)));
     });
 
-  const makeProjectLookupFixture = Effect.fn("makeProjectLookupFixture")(function* (
-    withThread: boolean,
-    removeWorkspace: boolean,
-  ) {
+  const makeProjectLookupFixture = Effect.fn("makeProjectLookupFixture")(function* () {
     const baseDir = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "t3-cli-project-lookup-state-"),
     );
@@ -222,30 +217,6 @@ describe("Restored bin.test.ts", () => {
       (candidate) => candidate.workspaceRoot === workspaceRoot,
     )!;
     assert.isDefined(project);
-    if (withThread) {
-      const config = yield* makeCliTestServerConfig(baseDir);
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("cmd-project-lookup-thread"),
-          threadId: ThreadId.make("thread-project-lookup"),
-          projectId: project.id,
-          title: "Project lookup test",
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
-          interactionMode: "default",
-          runtimeMode: "approval-required",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "server",
-        });
-      }).pipe(Effect.provide(makeProjectPersistenceLayer(config)));
-    }
-    if (removeWorkspace) {
-      NodeFS.renameSync(workspaceRoot, `${workspaceRoot}-removed`);
-      assert.isFalse(NodeFS.existsSync(workspaceRoot));
-    }
     return { baseDir, workspaceRoot, project };
   });
 
@@ -254,44 +225,9 @@ describe("Restored bin.test.ts", () => {
     (it) => {
       // regression: 9cb40178a5 fix(cli): resolve projects with missing workspace directories (#9885)
 
-      it.effect("requires force for child threads, then removes by ID", () =>
-        Effect.gen(function* () {
-          const { baseDir, project } = yield* makeProjectLookupFixture(true, true);
-          const error = yield* runCliWithRuntime([
-            "project",
-            "remove",
-            project.id,
-            "--base-dir",
-            baseDir,
-          ]).pipe(Effect.flip);
-          assert.instanceOf(error, ProjectService.ProjectNotEmptyError);
-          const retained = yield* readPersistedSnapshot(baseDir);
-          assert.isNull(
-            retained.projects.find((candidate) => candidate.id === project.id)!.deletedAt,
-          );
-          assert.isDefined(
-            retained.threads.find((thread) => thread.id === "thread-project-lookup"),
-          );
-          yield* runCliWithRuntime([
-            "project",
-            "remove",
-            project.id,
-            "--force",
-            "--base-dir",
-            baseDir,
-          ]);
-          const after = yield* readPersistedSnapshot(baseDir);
-          assert.isNotNull(
-            after.projects.find((candidate) => candidate.id === project.id)!.deletedAt,
-          );
-          assert.isUndefined(after.threads.find((thread) => thread.id === "thread-project-lookup"));
-        }),
-      );
-      // regression: 9cb40178a5 fix(cli): resolve projects with missing workspace directories (#9885)
-
       it.effect("preserves normalized paths and distinct symlink project entries", () =>
         Effect.gen(function* () {
-          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture(false, false);
+          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
           const normalizedInput = `${workspaceRoot}${NodePath.sep}.`;
           yield* runCliWithRuntime([
             "project",
@@ -430,158 +366,73 @@ describe("Restored bin.test.ts", () => {
     );
     // regression: 499f1463d5 Split server CLI into focused submodules (#2545)
 
-    it.effect("executes auth pairing subcommands and redacts secrets from list output", () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "t3-cli-auth-pairing-test-"),
-        );
+    it.effect(
+      "executes auth pairing and session subcommands and redacts secrets from list output",
+      () =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-auth-test-"));
 
-        const createdOutput = yield* captureStdout(
-          runCli(["auth", "pairing", "create", "--base-dir", baseDir, "--json"]),
-        );
-        const created = JSON.parse(createdOutput.output) as {
-          readonly id: string;
-          readonly credential: string;
-        };
-        const listedOutput = yield* captureStdout(
-          runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
-        );
-        const listed = JSON.parse(listedOutput.output) as ReadonlyArray<{
-          readonly id: string;
-          readonly credential?: string;
-        }>;
+          const createdOutput = yield* captureStdout(
+            runCli(["auth", "pairing", "create", "--base-dir", baseDir, "--json"]),
+          );
+          const created = JSON.parse(createdOutput.output) as {
+            readonly id: string;
+            readonly credential: string;
+          };
+          const listedPairingOutput = yield* captureStdout(
+            runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
+          );
+          const listedPairing = JSON.parse(listedPairingOutput.output) as ReadonlyArray<{
+            readonly id: string;
+            readonly credential?: string;
+          }>;
 
-        assert.equal(typeof created.id, "string");
-        assert.equal(typeof created.credential, "string");
-        assert.equal(created.credential.length > 0, true);
-        assert.equal(listed.length, 1);
-        assert.equal(listed[0]?.id, created.id);
-        assert.equal("credential" in (listed[0] ?? {}), false);
-      }),
-    );
-    // regression: 499f1463d5 Split server CLI into focused submodules (#2545)
+          assert.isTrue(created.credential.length > 0);
+          assert.equal(listedPairing.length, 1);
+          assert.equal(listedPairing[0]?.id, created.id);
+          assert.equal("credential" in (listedPairing[0] ?? {}), false);
 
-    it.effect("executes auth session subcommands and redacts secrets from list output", () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "t3-cli-auth-session-test-"),
-        );
+          const issuedOutput = yield* captureStdout(
+            runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
+          );
+          const issued = JSON.parse(issuedOutput.output) as {
+            readonly sessionId: string;
+            readonly token: string;
+            readonly scopes: ReadonlyArray<string>;
+          };
+          const listedSessionOutput = yield* captureStdout(
+            runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
+          );
+          const listedSession = JSON.parse(listedSessionOutput.output) as ReadonlyArray<{
+            readonly sessionId: string;
+            readonly token?: string;
+            readonly scopes: ReadonlyArray<string>;
+          }>;
 
-        const issuedOutput = yield* captureStdout(
-          runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
-        );
-        const issued = JSON.parse(issuedOutput.output) as {
-          readonly sessionId: string;
-          readonly token: string;
-          readonly scopes: ReadonlyArray<string>;
-        };
-        const listedOutput = yield* captureStdout(
-          runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
-        );
-        const listed = JSON.parse(listedOutput.output) as ReadonlyArray<{
-          readonly sessionId: string;
-          readonly token?: string;
-          readonly scopes: ReadonlyArray<string>;
-        }>;
-
-        assert.equal(typeof issued.sessionId, "string");
-        assert.equal(typeof issued.token, "string");
-        assert.deepEqual(issued.scopes, [
-          "orchestration:read",
-          "orchestration:operate",
-          "settings:write",
-          "providers:manage",
-          "environment:maintain",
-          "preview:operate",
-          "diagnostics:read",
-          "terminal:read",
-          "terminal:operate",
-          "source-control:write",
-          "filesystem:read",
-          "filesystem:write",
-          "relay:read",
-          "access:read",
-          "access:write",
-          "relay:write",
-        ]);
-        assert.equal(listed.length, 1);
-        assert.equal(listed[0]?.sessionId, issued.sessionId);
-        assert.deepEqual(listed[0]?.scopes, [
-          "orchestration:read",
-          "orchestration:operate",
-          "settings:write",
-          "providers:manage",
-          "environment:maintain",
-          "preview:operate",
-          "diagnostics:read",
-          "terminal:read",
-          "terminal:operate",
-          "source-control:write",
-          "filesystem:read",
-          "filesystem:write",
-          "relay:read",
-          "access:read",
-          "access:write",
-          "relay:write",
-        ]);
-        assert.equal("token" in (listed[0] ?? {}), false);
-      }).pipe(Effect.provide(DisconnectedLauncherChildLayer)),
-    );
-    // regression: 499f1463d5 Split server CLI into focused submodules (#2545)
-
-    it.effect("adds, renames, and removes projects offline through the orchestration engine", () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "t3-cli-projects-offline-test-"),
-        );
-        const workspaceRoot = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "t3-cli-projects-workspace-"),
-        );
-
-        yield* runCliWithRuntime([
-          "project",
-          "add",
-          workspaceRoot,
-          "--title",
-          "Alpha",
-          "--base-dir",
-          baseDir,
-        ]);
-        const afterAdd = yield* readPersistedSnapshot(baseDir);
-        const addedProject = afterAdd.projects.find(
-          (project) => project.workspaceRoot === workspaceRoot && project.deletedAt === null,
-        );
-        assert.isTrue(addedProject !== undefined);
-        assert.equal(addedProject?.title, "Alpha");
-
-        yield* runCliWithRuntime([
-          "project",
-          "rename",
-          workspaceRoot,
-          "Beta",
-          "--base-dir",
-          baseDir,
-        ]);
-        const afterRename = yield* readPersistedSnapshot(baseDir);
-        const renamedProject = afterRename.projects.find(
-          (project) => project.id === addedProject?.id,
-        );
-        assert.equal(renamedProject?.title, "Beta");
-        assert.equal(renamedProject?.deletedAt, null);
-
-        yield* runCliWithRuntime([
-          "project",
-          "remove",
-          addedProject?.id ?? "",
-          "--base-dir",
-          baseDir,
-        ]);
-        const afterRemove = yield* readPersistedSnapshot(baseDir);
-        const removedProject = afterRemove.projects.find(
-          (project) => project.id === addedProject?.id,
-        );
-        assert.isTrue((removedProject?.deletedAt ?? null) !== null);
-      }),
+          assert.isTrue(issued.token.length > 0);
+          assert.deepEqual(issued.scopes, [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "source-control:write",
+            "filesystem:read",
+            "filesystem:write",
+            "relay:read",
+            "access:read",
+            "access:write",
+            "relay:write",
+          ]);
+          assert.equal(listedSession.length, 1);
+          assert.equal(listedSession[0]?.sessionId, issued.sessionId);
+          assert.deepEqual(listedSession[0]?.scopes, issued.scopes);
+          assert.equal("token" in (listedSession[0] ?? {}), false);
+        }).pipe(Effect.provide(DisconnectedLauncherChildLayer)),
     );
     // regression: 499f1463d5 Split server CLI into focused submodules (#2545)
 

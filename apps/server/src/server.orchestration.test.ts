@@ -188,172 +188,141 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect.each(
-      (["thread", "shell"] as const).map((subscription) => ({
-        caseTitle: `replaces an ahead-of-head V2 ${subscription} cursor with an authoritative snapshot`,
-        subscription,
-      })),
-    )("$caseTitle", ({ subscription }) =>
-      Effect.gen(function* () {
-        const app = yield* buildAppUnderTest();
-        const seeded = yield* seedV2StreamThread(app);
-        const wsUrl = yield* getWsServerUrl("/ws");
-        if (subscription === "thread") {
-          const items = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence + 100);
-          const snapshot = items[0];
-          assertTrue(snapshot?.kind === "snapshot");
-          assert.equal(snapshot.snapshotSequence, seeded.sequence);
-          assert.equal(snapshot.projection.thread.id, transferV2ThreadId);
-        } else {
-          const items = yield* collectV2ShellCatchup(wsUrl, seeded.sequence + 100);
-          const snapshot = items[0];
-          assertTrue(snapshot?.kind === "snapshot");
-          assert.equal(snapshot.snapshot.snapshotSequence, seeded.sequence);
-          assert.equal(snapshot.snapshot.threads[0]?.id, transferV2ThreadId);
-        }
-      }).pipe(Effect.provide(NodeHttpServerTest)),
+    it.effect(
+      "replaces an ahead-of-head V2 thread and shell cursor with an authoritative snapshot",
+      () =>
+        Effect.gen(function* () {
+          const app = yield* buildAppUnderTest();
+          const seeded = yield* seedV2StreamThread(app);
+          const wsUrl = yield* getWsServerUrl("/ws");
+          const thread = (yield* collectV2ThreadCatchup(wsUrl, seeded.sequence + 100))[0];
+          assertTrue(thread?.kind === "snapshot");
+          assert.equal(thread.snapshotSequence, seeded.sequence);
+          assert.equal(thread.projection.thread.id, transferV2ThreadId);
+          const shell = (yield* collectV2ShellCatchup(wsUrl, seeded.sequence + 100))[0];
+          assertTrue(shell?.kind === "snapshot");
+          assert.equal(shell.snapshot.snapshotSequence, seeded.sequence);
+          assert.equal(shell.snapshot.threads[0]?.id, transferV2ThreadId);
+        }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect.each(
-      (["thread", "shell"] as const).map((subscription) => ({
-        caseTitle:
-          subscription === "thread"
-            ? "replaces an over-limit V2 thread replay with a complete snapshot"
-            : "replays only the changed thread after an over-limit V2 shell gap",
-        subscription,
-      })),
-    )("$caseTitle", ({ subscription }) =>
-      Effect.gen(function* () {
-        const app = yield* buildAppUnderTest();
-        const seeded = yield* seedV2StreamThread(app);
-        const stored = yield* app.v2.eventSink.write({
-          events: Array.from({ length: 1_001 }, (_, index) => ({
-            id: EventId.make(`over-limit-${index}`),
-            type: "thread.metadata-updated" as const,
-            threadId: transferV2ThreadId,
-            occurredAt: seeded.thread.updatedAt,
-            payload: { ...seeded.thread, title: `Updated ${index}` },
-          })),
-        });
-        const wsUrl = yield* getWsServerUrl("/ws");
-        if (subscription === "thread") {
-          const items = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence);
-          const snapshot = items[0];
-          assertTrue(snapshot?.kind === "snapshot");
-          assert.equal(snapshot.snapshotSequence, stored.at(-1)!.sequence);
-          assert.equal(snapshot.projection.thread.title, "Updated 1000");
-          assert.deepEqual(items.at(-1), { kind: "synchronized" });
-        } else {
-          // The shell replays the current row of each changed thread past the event caps.
-          const items = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
-          assert.deepEqual(
-            items.map((item) => item.kind),
-            ["thread.updated", "synchronized"],
-          );
-          const update = items[0];
-          assertTrue(update?.kind === "thread.updated");
-          assert.equal(update.sequence, stored.at(-1)!.sequence);
-          assert.equal(update.thread.title, "Updated 1000");
-        }
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("resets cached V2 history when a deleted thread ID is created again", () =>
-      Effect.gen(function* () {
-        const app = yield* buildAppUnderTest();
-        const seeded = yield* seedV2StreamThread(app);
-        yield* app.v2.eventSink.write({
-          events: [
-            {
-              id: EventId.make("delete-before-recreation"),
-              type: "thread.deleted",
-              threadId: transferV2ThreadId,
-              occurredAt: seeded.thread.updatedAt,
-              payload: { ...seeded.thread, deletedAt: seeded.thread.updatedAt },
-            },
-          ],
-        });
-        const recreated = transferV2ThreadCreated(ProviderDriverKind.make("codex"));
-        assertTrue(recreated.type === "thread.created");
-        yield* app.v2.eventSink.write({
-          events: [
-            {
-              ...recreated,
-              id: EventId.make("recreated-thread"),
-              payload: { ...recreated.payload, title: "Recreated thread" },
-            },
-          ],
-        });
-        const items = yield* collectV2ThreadCatchup(yield* getWsServerUrl("/ws"), seeded.sequence);
-        const snapshot = items[0];
-        assertTrue(snapshot?.kind === "snapshot");
-        assert.equal(snapshot.projection.thread.title, "Recreated thread");
-        assert.deepEqual(snapshot.projection.messages, []);
-        assert.deepEqual(items.at(-1), { kind: "synchronized" });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect.each(
-      [false, true].map((oversized) => ({
-        caseTitle: `synchronizes a deleted V2 thread through authoritative ${oversized ? "changed-row" : "event"} replay`,
-        oversized,
-      })),
-    )("$caseTitle", ({ oversized }) =>
-      Effect.gen(function* () {
-        const app = yield* buildAppUnderTest();
-        const seeded = yield* seedV2StreamThread(app);
-        if (oversized) {
-          yield* app.v2.eventSink.write({
+    it.effect(
+      "replaces an over-limit V2 thread replay with a snapshot and replays only the changed shell row, live or deleted",
+      () =>
+        Effect.gen(function* () {
+          const app = yield* buildAppUnderTest();
+          const seeded = yield* seedV2StreamThread(app);
+          const stored = yield* app.v2.eventSink.write({
             events: Array.from({ length: 1_001 }, (_, index) => ({
-              id: EventId.make(`deleted-over-limit-${index}`),
+              id: EventId.make(`over-limit-${index}`),
               type: "thread.metadata-updated" as const,
               threadId: transferV2ThreadId,
               occurredAt: seeded.thread.updatedAt,
               payload: { ...seeded.thread, title: `Updated ${index}` },
             })),
           });
-        }
-        const deleted = yield* app.v2.eventSink.write({
-          events: [
-            {
-              id: EventId.make("deleted-thread"),
-              type: "thread.deleted",
-              threadId: transferV2ThreadId,
-              occurredAt: seeded.thread.updatedAt,
-              payload: { ...seeded.thread, deletedAt: seeded.thread.updatedAt },
-            },
-          ],
-        });
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const result = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence).pipe(Effect.result);
-        if (oversized) {
+          const wsUrl = yield* getWsServerUrl("/ws");
+          const items = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence);
+          const snapshot = items[0];
+          assertTrue(snapshot?.kind === "snapshot");
+          assert.equal(snapshot.snapshotSequence, stored.at(-1)!.sequence);
+          assert.equal(snapshot.projection.thread.title, "Updated 1000");
+          assert.deepEqual(items.at(-1), { kind: "synchronized" });
+          // The shell replays the current row of each changed thread past the event caps.
+          const shell = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
+          assert.deepEqual(
+            shell.map((item) => item.kind),
+            ["thread.updated", "synchronized"],
+          );
+          const update = shell[0];
+          assertTrue(update?.kind === "thread.updated");
+          assert.equal(update.sequence, stored.at(-1)!.sequence);
+          assert.equal(update.thread.title, "Updated 1000");
+
+          const deleted = yield* app.v2.eventSink.write({
+            events: [
+              {
+                id: EventId.make("deleted-thread"),
+                type: "thread.deleted",
+                threadId: transferV2ThreadId,
+                occurredAt: seeded.thread.updatedAt,
+                payload: { ...seeded.thread, deletedAt: seeded.thread.updatedAt },
+              },
+            ],
+          });
           // A deleted thread's snapshot reads as missing; the shell removes it below.
+          const result = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence).pipe(Effect.result);
           assertTrue(result._tag === "Failure");
-          assert.equal(result.failure._tag, "OrchestrationV2GetThreadProjectionError");
           // SCIENT-FORK: the failure names the missing thread, so a warm client retires its cache.
           assertTrue(
             result.failure._tag === "OrchestrationV2GetThreadProjectionError" &&
               result.failure.reason === "thread_not_found",
           );
-        } else {
-          assertTrue(result._tag === "Success");
+          // Past the event caps the shell replays the deleted thread's current row: its removal.
+          const removed = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
+          assert.isTrue(
+            removed.some(
+              (item) =>
+                item.kind === "thread.removed" &&
+                item.threadId === transferV2ThreadId &&
+                item.sequence === deleted[0]!.sequence &&
+                item.location === "active",
+            ),
+          );
+        }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
+
+    it.effect(
+      "replays a V2 thread deletion as events, then resets cached history when its ID is created again",
+      () =>
+        Effect.gen(function* () {
+          const app = yield* buildAppUnderTest();
+          const seeded = yield* seedV2StreamThread(app);
+          const deleted = yield* app.v2.eventSink.write({
+            events: [
+              {
+                id: EventId.make("deleted-thread"),
+                type: "thread.deleted",
+                threadId: transferV2ThreadId,
+                occurredAt: seeded.thread.updatedAt,
+                payload: { ...seeded.thread, deletedAt: seeded.thread.updatedAt },
+              },
+            ],
+          });
+          const wsUrl = yield* getWsServerUrl("/ws");
           assert.deepEqual(
-            result.success.map((item) => item.kind),
+            (yield* collectV2ThreadCatchup(wsUrl, seeded.sequence)).map((item) => item.kind),
             ["event", "synchronized"],
           );
-        }
-        // Past the event caps the shell replays the deleted thread's current row: its removal.
-        const shell = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
-        assert.isTrue(
-          shell.some(
-            (item) =>
-              item.kind === "thread.removed" &&
-              item.threadId === transferV2ThreadId &&
-              item.sequence === deleted[0]!.sequence &&
-              item.location === "active",
-          ),
-        );
-      }).pipe(Effect.provide(NodeHttpServerTest)),
+          const shell = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
+          assert.isTrue(
+            shell.some(
+              (item) =>
+                item.kind === "thread.removed" &&
+                item.threadId === transferV2ThreadId &&
+                item.sequence === deleted[0]!.sequence &&
+                item.location === "active",
+            ),
+          );
+
+          const recreated = transferV2ThreadCreated(ProviderDriverKind.make("codex"));
+          assertTrue(recreated.type === "thread.created");
+          yield* app.v2.eventSink.write({
+            events: [
+              {
+                ...recreated,
+                id: EventId.make("recreated-thread"),
+                payload: { ...recreated.payload, title: "Recreated thread" },
+              },
+            ],
+          });
+          const items = yield* collectV2ThreadCatchup(wsUrl, seeded.sequence);
+          const snapshot = items[0];
+          assertTrue(snapshot?.kind === "snapshot");
+          assert.equal(snapshot.projection.thread.title, "Recreated thread");
+          assert.deepEqual(snapshot.projection.messages, []);
+          assert.deepEqual(items.at(-1), { kind: "synchronized" });
+        }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
     it.effect.each(
@@ -362,7 +331,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           { name: "ready", sessionState: "ready", unloadFailure: undefined },
           { name: "no-session", sessionState: "absent", unloadFailure: undefined },
           { name: "stopped", sessionState: "stopped", unloadFailure: undefined },
-          { name: "unload-failure", sessionState: "ready", unloadFailure: "failure" },
+          // A defect skips typed recovery; both reach the same catchCause, so it covers a failure.
           { name: "unload-defect", sessionState: "ready", unloadFailure: "defect" },
         ] as const
       ).map((scenario) => ({

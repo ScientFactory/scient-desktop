@@ -146,43 +146,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("issues authenticated one-time pairing credentials for additional clients", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
+    it.effect(
+      "issues single-use pairing credentials only to signed-in sessions, while the desktop bootstrap stays reusable",
+      () =>
+        Effect.gen(function* () {
+          yield* buildAppUnderTest();
 
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: yield* getAuthenticatedSessionCookieHeader(),
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const body = (yield* response.json) as {
-          readonly credential: string;
-          readonly expiresAt: string;
-        };
+          const unauthenticated = yield* HttpClient.post("/api/auth/pairing-token", {
+            body: yield* HttpBody.json({}),
+          });
+          assert.equal(unauthenticated.status, 401);
 
-        assert.equal(response.status, 200);
-        assert.equal(typeof body.credential, "string");
-        assert.isTrue(body.credential.length > 0);
-        assert.equal(typeof body.expiresAt, "string");
+          const response = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: {
+              cookie: yield* getAuthenticatedSessionCookieHeader(),
+            },
+            body: yield* HttpBody.json({}),
+          });
+          const body = (yield* response.json) as {
+            readonly credential: string;
+            readonly expiresAt: string;
+          };
+          assert.equal(response.status, 200);
+          assert.isTrue(body.credential.length > 0);
+          assert.equal(typeof body.expiresAt, "string");
 
-        const bootstrapResult = yield* bootstrapBrowserSession(body.credential);
-        assert.equal(bootstrapResult.response.status, 200);
+          const bootstrapResult = yield* bootstrapBrowserSession(body.credential);
+          assert.equal(bootstrapResult.response.status, 200);
+          const reusedResult = yield* bootstrapBrowserSession(body.credential);
+          assert.equal(reusedResult.response.status, 401);
 
-        const reusedResult = yield* bootstrapBrowserSession(body.credential);
-        assert.equal(reusedResult.response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("rejects unauthenticated pairing credential requests", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          body: yield* HttpBody.json({}),
-        });
-        assert.equal(response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
+          // The desktop-bootstrap grant is delivered over trusted IPC at backend
+          // launch and must stay claimable after a renderer refresh.
+          assert.equal((yield* bootstrapBrowserSession()).response.status, 200);
+          assert.equal((yield* bootstrapBrowserSession()).response.status, 200);
+        }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
     it.effect(
@@ -360,48 +358,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("lists and revokes pairing links for access management sessions", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: {
-            host: "0.0.0.0",
-          },
-        });
-
-        const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
-        const createdResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: ownerCookie,
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const createdBody = (yield* createdResponse.json) as {
-          readonly id: string;
-          readonly credential: string;
-        };
-
-        const { pairingLinks: listedLinks } = yield* readAuthAccessSnapshot({
-          cookie: ownerCookie,
-        });
-
-        const revokeResponse = yield* HttpClient.post("/api/auth/pairing-links/revoke", {
-          headers: {
-            cookie: ownerCookie,
-            "content-type": "application/json",
-          },
-          body: HttpBody.text(jsonRequestBody({ id: createdBody.id }), "application/json"),
-        });
-        const revokedBootstrap = yield* bootstrapBrowserSession(createdBody.credential);
-
-        assert.equal(createdResponse.status, 200);
-        assert.isTrue(listedLinks.some((entry) => entry.id === createdBody.id));
-        assert.equal(revokeResponse.status, 200);
-        assert.equal(revokedBootstrap.response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
     it.effect(
-      "lists paired clients and revokes other sessions while keeping the administrator",
+      "revokes pairing links, and other client sessions while keeping the administrator",
       () =>
         Effect.gen(function* () {
           yield* buildAppUnderTest({
@@ -411,6 +369,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           });
 
           const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
+          const linkResponse = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: { cookie: ownerCookie },
+            body: yield* HttpBody.json({}),
+          });
+          assert.equal(linkResponse.status, 200);
+          const link = (yield* linkResponse.json) as {
+            readonly id: string;
+            readonly credential: string;
+          };
+          const { pairingLinks } = yield* readAuthAccessSnapshot({ cookie: ownerCookie });
+          assert.isTrue(pairingLinks.some((entry) => entry.id === link.id));
+          const revokeLinkResponse = yield* HttpClient.post("/api/auth/pairing-links/revoke", {
+            headers: {
+              cookie: ownerCookie,
+              "content-type": "application/json",
+            },
+            body: HttpBody.text(jsonRequestBody({ id: link.id }), "application/json"),
+          });
+          assert.equal(revokeLinkResponse.status, 200);
+          assert.equal((yield* bootstrapBrowserSession(link.credential)).response.status, 401);
+
           const pairingTokenUrl = yield* getHttpServerUrl("/api/auth/pairing-token");
           const ownerPairingResponse = yield* fetchEffect(pairingTokenUrl, {
             method: "POST",
@@ -496,25 +475,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     );
 
     // SCIENT-FORK:START — Library mutations recheck the operate grant at the server.
-    it.effect("rejects adding sources by identifier from a read-only session", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-        const reader = yield* exchangeAccessToken(defaultDesktopBootstrapToken, {
-          scope: "orchestration:read",
-        });
-        assert.equal(reader.response.status, 200);
-        const response = yield* HttpClient.post("/api/scient/sources/identifiers/add", {
-          headers: { authorization: `Bearer ${reader.body.access_token ?? ""}` },
-          body: yield* HttpBody.json({ root: "/synthetic/project", entries: ["10.1000/abc.123"] }),
-        });
-        assert.deepInclude(yield* response.json, {
-          code: "insufficient_scope",
-          requiredScope: "orchestration:operate",
-        });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("serves the personal note only to a session that may change the Library", () =>
+    it.effect("keeps Library changes and the personal note to sessions that may operate", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest({ scientSourcesBackend: "library" });
         const fileSystem = yield* FileSystem.FileSystem;
@@ -582,36 +543,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const asReader = yield* post("/api/scient/sources/detail", readOnly, { root, sourceId });
         assert.equal(asReader.title, "A moved study");
         assert.notInclude(JSON.stringify(asReader), "MY-OWN-NOTE");
-        assert.deepInclude(
-          yield* post("/api/scient/sources/personal-note/update", readOnly, {
-            root,
-            sourceId,
-            expectedRevision: 2,
-            note: null,
-          }),
-          { code: "insufficient_scope", requiredScope: "orchestration:operate" },
-        );
+        for (const [path, body] of [
+          [
+            "/api/scient/sources/personal-note/update",
+            { root, sourceId, expectedRevision: 2, note: null },
+          ],
+          ["/api/scient/sources/identifiers/add", { root, entries: ["10.1000/abc.123"] }],
+        ] as const) {
+          assert.deepInclude(
+            yield* post(path, readOnly, body),
+            { code: "insufficient_scope", requiredScope: "orchestration:operate" },
+            path,
+          );
+        }
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
     // SCIENT-FORK:END
 
-    it.effect("allows reusing the desktop bootstrap credential", () =>
-      Effect.gen(function* () {
-        // The desktop-bootstrap grant is delivered over trusted IPC at
-        // backend launch and needs to stay claimable after a renderer
-        // refresh, so it's intentionally reusable (unlike user-facing
-        // one-time pairing credentials).
-        yield* buildAppUnderTest();
-
-        const first = yield* bootstrapBrowserSession();
-        const second = yield* bootstrapBrowserSession();
-
-        assert.equal(first.response.status, 200);
-        assert.equal(second.response.status, 200);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("accepts websocket rpc handshake with a bootstrapped browser session cookie", () =>
+    it.effect("accepts the WebSocket session from a cookie but not from the query string", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest();
 
@@ -620,10 +569,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         assert.equal(bootstrapResponse.status, 200);
         assert.isDefined(cookie);
 
-        const wsUrl = appendSessionCookieToWsUrl(
-          yield* getWsServerUrl("/ws", { authenticated: false }),
-          cookie?.split(";")[0] ?? "",
+        const unauthenticatedWsUrl = yield* getWsServerUrl("/ws", { authenticated: false });
+        const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
+        const queryError = yield* Effect.flip(
+          Effect.scoped(
+            withWsRpcClient(
+              `${unauthenticatedWsUrl}&token=${encodeURIComponent(sessionToken)}`,
+              (client) => client[WS_METHODS.serverGetConfig]({}),
+            ),
+          ),
         );
+        assert.equal(queryError._tag, "RpcClientError");
+        assertInclude(String(queryError), "SocketOpenError");
+
+        const wsUrl = appendSessionCookieToWsUrl(unauthenticatedWsUrl, cookie?.split(";")[0] ?? "");
         const response = yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) => client[WS_METHODS.serverGetConfig]({})),
         );
@@ -775,27 +734,5 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     );
 
     // SCIENT-FORK:END
-
-    it.effect(
-      "rejects websocket rpc handshake when a session token is only provided via query string",
-      () =>
-        Effect.gen(function* () {
-          yield* buildAppUnderTest();
-
-          const { cookie } = yield* bootstrapBrowserSession();
-          assert.isDefined(cookie);
-          const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
-          const wsUrl = `${yield* getWsServerUrl("/ws", { authenticated: false })}&token=${encodeURIComponent(sessionToken)}`;
-
-          const error = yield* Effect.flip(
-            Effect.scoped(
-              withWsRpcClient(wsUrl, (client) => client[WS_METHODS.serverGetConfig]({})),
-            ),
-          );
-
-          assert.equal(error._tag, "RpcClientError");
-          assertInclude(String(error), "SocketOpenError");
-        }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
   },
 );

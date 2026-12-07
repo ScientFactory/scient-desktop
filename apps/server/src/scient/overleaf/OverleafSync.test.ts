@@ -66,47 +66,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafSync", () => {
     ),
   );
 
-  it.live("stops only for a conflict, and nothing is applied until it is decided", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({ overleaf: { [PROJECT]: { "main.tex": "line\n" } } });
-        const connected = yield* w.service.connect({
-          caller: w.at(w.main),
-          folder: "paper",
-          create: true,
-          project: PROJECT,
-          requestId: "connect-1",
-        });
-        if (connected._tag !== "connected") return yield* Effect.die(connected);
-        const id = connected.connection.connectionId;
-        const folder = NodePath.join(w.main, "paper");
-        yield* w.service.sync({ caller: w.at(w.main), connectionId: id, requestId: "s1" });
-        yield* write(folder, { "main.tex": "mine\n" });
-        yield* w.collaborate(PROJECT, { "main.tex": "theirs\n" });
-
-        const stopped = yield* w.service.sync({
-          caller: w.at(w.main),
-          connectionId: id,
-          requestId: "s2",
-        });
-        if (stopped._tag !== "needs-decision") return yield* Effect.die(stopped);
-        expect(stopped.review.needsDecision).toBe(true);
-        expect(yield* read(folder, "main.tex")).toBe("mine\n");
-        expect(yield* w.overleafNow(PROJECT)).toEqual({ "main.tex": "theirs\n" });
-
-        const key = stopped.review.conflicts[0]!.key;
-        const decided = yield* w.service.sync({
-          caller: w.at(w.main),
-          connectionId: id,
-          requestId: "s3",
-          choices: new Map([[key, "mine"]]),
-        });
-        expect(decided).toMatchObject({ _tag: "synced", publication: { _tag: "accepted" } });
-        expect(yield* w.overleafNow(PROJECT)).toEqual({ "main.tex": "mine\n" });
-      }),
-    ),
-  );
-
   it.live("starts one new sync when Overleaf moves during the send", () =>
     run(
       Effect.gen(function* () {

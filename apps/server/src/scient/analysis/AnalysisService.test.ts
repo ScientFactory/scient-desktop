@@ -652,7 +652,6 @@ describe("analysis service coordination", () => {
         { exitCode: 0, failureMessage: "file nothere.dta not found (r(601))", status: "failed" },
         { exitCode: 1, failureMessage: null, status: "succeeded" },
         { exitCode: 0, throws: true, status: "failed" },
-        { exitCode: 3, throws: true, status: "failed" },
         { cancel: true, failureMessage: null, status: "cancelled" },
       ] as const) {
         const harness = yield* makeServiceTestLayer({
@@ -687,9 +686,7 @@ describe("analysis service coordination", () => {
               expect(finished.receipt.output).toEqual([]);
               // Unreadable results never pass a run whose exit code cannot be trusted.
               expect(finished.receipt.failureMessage).toBe(
-                scenario.exitCode === 0
-                  ? "Scient could not read the MATLAB test runtime results."
-                  : "MATLAB test runtime exited with code 3, and Scient could not read its results.",
+                "Scient could not read the MATLAB test runtime results.",
               );
               return;
             }

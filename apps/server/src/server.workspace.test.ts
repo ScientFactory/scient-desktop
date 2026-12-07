@@ -52,526 +52,544 @@ import {
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "server router seam: workspace",
   (it) => {
-    it.effect.skipIf(!symlinksSupported)("preserves structured workspace rpc failures", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const workspaceDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-ws-workspace-errors-",
-        });
-        const outsideDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-ws-workspace-errors-outside-",
-        });
-        const outsideFile = path.join(outsideDir, "outside.txt");
-        yield* fs.writeFileString(outsideFile, "outside\n");
-        yield* fs.symlink(outsideFile, path.join(workspaceDir, "linked-outside.txt"));
-        yield* fs.symlink(
-          path.join(workspaceDir, "missing-referent.txt"),
-          path.join(workspaceDir, "dangling.txt"),
-        );
+    // These cases only touch their own temporary folders, so they share one app.
+    it.layer(Layer.effectDiscard(buildAppUnderTest()).pipe(Layer.provideMerge(NodeHttpServerTest)))(
+      "default app",
+      (it) => {
+        it.effect.skipIf(!symlinksSupported)("preserves structured workspace rpc failures", () =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const workspaceDir = yield* fs.makeTempDirectoryScoped({
+              prefix: "t3-ws-workspace-errors-",
+            });
+            const outsideDir = yield* fs.makeTempDirectoryScoped({
+              prefix: "t3-ws-workspace-errors-outside-",
+            });
+            const outsideFile = path.join(outsideDir, "outside.txt");
+            yield* fs.writeFileString(outsideFile, "outside\n");
+            yield* fs.symlink(outsideFile, path.join(workspaceDir, "linked-outside.txt"));
+            yield* fs.symlink(
+              path.join(workspaceDir, "missing-referent.txt"),
+              path.join(workspaceDir, "dangling.txt"),
+            );
 
-        yield* buildAppUnderTest();
-
-        const invalidWorkspace = path.join(workspaceDir, "missing-workspace");
-        const missingBrowseParent = path.join(workspaceDir, "missing-browse");
-        const sensitiveQuery = "authorization: Bearer secret-token";
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const results = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            Effect.all({
-              search: client[WS_METHODS.projectsSearchEntries]({
-                cwd: invalidWorkspace,
-                query: sensitiveQuery,
-                limit: 10,
-              }).pipe(Effect.result),
-              list: client[WS_METHODS.projectsListEntries]({ cwd: invalidWorkspace }).pipe(
-                Effect.result,
-              ),
-              directory: client[WS_METHODS.projectsListDirectory]({
-                cwd: invalidWorkspace,
-                relativeDirectory: "",
-                view: "ordinary",
-              }).pipe(Effect.result),
-              read: client[WS_METHODS.projectsReadFile]({
-                cwd: workspaceDir,
-                relativePath: "missing.txt",
-              }).pipe(Effect.result),
-              missingRootRead: client[WS_METHODS.projectsReadFile]({
-                cwd: invalidWorkspace,
-                relativePath: "missing.txt",
-              }).pipe(Effect.result),
-              nonDirectoryRootRead: client[WS_METHODS.projectsReadFile]({
-                cwd: outsideFile,
-                relativePath: "missing.txt",
-              }).pipe(Effect.result),
-              linkedRead: client[WS_METHODS.projectsReadFile]({
-                cwd: workspaceDir,
-                relativePath: "linked-outside.txt",
-              }).pipe(Effect.result),
-              danglingRead: client[WS_METHODS.projectsReadFile]({
-                cwd: workspaceDir,
-                relativePath: "dangling.txt",
-              }).pipe(Effect.result),
-              browse: client[WS_METHODS.filesystemBrowse]({
-                cwd: workspaceDir,
-                partialPath: "./missing-browse/child",
-              }).pipe(Effect.result),
-            }),
-          ),
-        );
-
-        if (
-          results.search._tag !== "Failure" ||
-          results.search.failure._tag !== "ProjectSearchEntriesError"
-        ) {
-          assert.fail("Expected a ProjectSearchEntriesError");
-        }
-        const searchError = results.search.failure;
-        assert.equal(
-          searchError.message,
-          `Failed to search workspace entries in '${invalidWorkspace}'.`,
-        );
-        assert.equal(searchError.cwd, invalidWorkspace);
-        assert.equal(searchError.queryLength, sensitiveQuery.length);
-        assert.notProperty(searchError, "query");
-        assert.notInclude(searchError.message, "Bearer");
-        assert.notInclude(searchError.message, "secret-token");
-        assert.equal(searchError.limit, 10);
-        assert.equal(searchError.failure, "workspace_root_not_found");
-        assert.equal(searchError.normalizedCwd, invalidWorkspace);
-        assert.isDefined(searchError.cause);
-
-        if (
-          results.list._tag !== "Failure" ||
-          results.list.failure._tag !== "ProjectListEntriesError"
-        ) {
-          assert.fail("Expected a ProjectListEntriesError");
-        }
-        const listError = results.list.failure;
-        assert.equal(
-          listError.message,
-          `Failed to list workspace entries in '${invalidWorkspace}'.`,
-        );
-        assert.equal(listError.cwd, invalidWorkspace);
-        assert.equal(listError.failure, "workspace_root_not_found");
-        assert.equal(listError.normalizedCwd, invalidWorkspace);
-        assert.isDefined(listError.cause);
-
-        if (
-          results.directory._tag !== "Failure" ||
-          results.directory.failure._tag !== "ProjectListDirectoryError"
-        ) {
-          assert.fail("Expected a ProjectListDirectoryError");
-        }
-        const directoryError = results.directory.failure;
-        assert.equal(
-          directoryError.message,
-          `Failed to list workspace directory '' in '${invalidWorkspace}'.`,
-        );
-        assert.equal(directoryError.failure, "workspace_root_not_found");
-        assert.equal(directoryError.resolvedPath, invalidWorkspace);
-        assert.isDefined(directoryError.cause);
-
-        if (
-          results.read._tag !== "Failure" ||
-          results.read.failure._tag !== "ProjectReadFileError"
-        ) {
-          assert.fail("Expected a ProjectReadFileError");
-        }
-        const readError = results.read.failure;
-        assert.equal(
-          readError.message,
-          `Failed to read workspace file 'missing.txt' in '${workspaceDir}'.`,
-        );
-        assert.equal(readError.cwd, workspaceDir);
-        assert.equal(readError.relativePath, "missing.txt");
-        assert.equal(readError.failure, "operation_failed");
-        assert.equal(readError.reason, "not_found");
-        assert.equal(readError.currentMissing, true);
-        assert.isDefined(readError.cause);
-
-        if (
-          results.danglingRead._tag !== "Failure" ||
-          results.danglingRead.failure._tag !== "ProjectReadFileError"
-        ) {
-          assert.fail("Expected a typed dangling-referent read failure");
-        }
-        assert.equal(results.danglingRead.failure.cwd, workspaceDir);
-        assert.equal(results.danglingRead.failure.relativePath, "dangling.txt");
-        assert.equal(results.danglingRead.failure.reason, "not_found");
-        assert.isUndefined(results.danglingRead.failure.currentMissing);
-
-        if (
-          results.missingRootRead._tag !== "Failure" ||
-          results.missingRootRead.failure._tag !== "ProjectReadFileError"
-        ) {
-          assert.fail("Expected a typed missing-root read failure");
-        }
-        assert.equal(results.missingRootRead.failure.failure, "operation_failed");
-        assert.equal(results.missingRootRead.failure.operation, "realpath-workspace-root");
-        assert.equal(results.missingRootRead.failure.operationPath, invalidWorkspace);
-        assert.equal(results.missingRootRead.failure.reason, "not_found");
-        assert.equal(results.missingRootRead.failure.osErrorCode, "ENOENT");
-        assert.isUndefined(results.missingRootRead.failure.currentMissing);
-        assert.isDefined(results.missingRootRead.failure.cause);
-
-        if (
-          results.nonDirectoryRootRead._tag !== "Failure" ||
-          results.nonDirectoryRootRead.failure._tag !== "ProjectReadFileError"
-        ) {
-          assert.fail("Expected a typed non-directory-root read failure");
-        }
-        assert.equal(results.nonDirectoryRootRead.failure.failure, "operation_failed");
-        assert.equal(results.nonDirectoryRootRead.failure.operation, "stat");
-        assert.equal(results.nonDirectoryRootRead.failure.operationPath, outsideFile);
-        assert.equal(results.nonDirectoryRootRead.failure.osErrorCode, "ENOTDIR");
-        assert.isUndefined(results.nonDirectoryRootRead.failure.currentMissing);
-        assert.isDefined(results.nonDirectoryRootRead.failure.cause);
-
-        // A symlink leading out of the project is viewable, never editable.
-        if (results.linkedRead._tag !== "Success") {
-          assert.fail("Expected the symlinked outside file to be readable");
-        }
-        assert.equal(results.linkedRead.success.relativePath, "linked-outside.txt");
-        assert.equal(results.linkedRead.success.contents, "outside\n");
-        assert.equal(results.linkedRead.success.readOnly, true);
-
-        if (
-          results.browse._tag !== "Failure" ||
-          results.browse.failure._tag !== "FilesystemBrowseError"
-        ) {
-          assert.fail("Expected a FilesystemBrowseError");
-        }
-        const browseError = results.browse.failure;
-        assert.equal(
-          browseError.message,
-          `Failed to browse filesystem path './missing-browse/child' from '${workspaceDir}'.`,
-        );
-        assert.equal(browseError.cwd, workspaceDir);
-        assert.equal(browseError.partialPath, "./missing-browse/child");
-        assert.equal(browseError.failure, "read_directory_failed");
-        assert.equal(browseError.parentPath, missingBrowseParent);
-        assert.isDefined(browseError.cause);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect.skipIf(!symlinksSupported)(
-      "opens the file a chat link means over the wire, wherever it lives",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const baseDir = yield* fs.realPath(
-            yield* fs.makeTempDirectoryScoped({ prefix: "t3-ws-file-links-" }),
-          );
-          const workspaceDir = path.join(baseDir, "workspace");
-          const outsideDir = path.join(baseDir, "outside");
-          yield* fs.makeDirectory(path.join(workspaceDir, "reports/2026"), { recursive: true });
-          yield* fs.makeDirectory(path.join(workspaceDir, "data"), { recursive: true });
-          yield* fs.makeDirectory(outsideDir, { recursive: true });
-          yield* fs.writeFileString(path.join(workspaceDir, "reports/2026/summary.md"), "inside\n");
-          yield* fs.writeFileString(path.join(outsideDir, "notes.md"), "outside\n");
-          yield* fs.symlink(
-            path.join(outsideDir, "notes.md"),
-            path.join(workspaceDir, "data/shared-notes.md"),
-          );
-
-          yield* buildAppUnderTest();
-
-          const wsUrl = yield* getWsServerUrl("/ws");
-          const link = (linkPath: string) => ({
-            workspaceRoot: EnvironmentFilePath.make(workspaceDir),
-            path: EnvironmentFilePath.make(linkPath),
-          });
-          const results = yield* Effect.scoped(
-            withWsRpcClient(wsUrl, (client) =>
-              Effect.all({
-                outside: client[WS_METHODS.filesystemResolveFileLink](link("../outside/notes.md")),
-                wrongFolder: client[WS_METHODS.filesystemResolveFileLink](link("2026/summary.md")),
-                symlinkOnly: client[WS_METHODS.filesystemResolveFileLink](link("shared-notes.md")),
-                nothing: client[WS_METHODS.filesystemResolveFileLink](link("reports/none.md")),
-                // The outside file reads the same through every spelling.
-                readClimbing: client[WS_METHODS.projectsReadFile]({
-                  cwd: workspaceDir,
-                  relativePath: "../outside/notes.md",
-                }),
-                readSymlink: client[WS_METHODS.projectsReadFile]({
-                  cwd: workspaceDir,
-                  relativePath: "data/shared-notes.md",
-                }),
-                // Writing through the same spellings is still refused.
-                writeClimbing: client[WS_METHODS.projectsWriteFile]({
-                  cwd: workspaceDir,
-                  relativePath: "../outside/notes.md",
-                  contents: "overwritten\n",
-                }).pipe(Effect.result),
-                writeSymlink: client[WS_METHODS.projectsWriteFile]({
-                  cwd: workspaceDir,
-                  relativePath: "data/shared-notes.md",
-                  contents: "overwritten\n",
-                }).pipe(Effect.result),
-              }),
-            ),
-          );
-
-          const filePath = EnvironmentFilePath.make;
-          assert.deepEqual(results.outside, {
-            _tag: "literal",
-            path: filePath(path.join(outsideDir, "notes.md")),
-          });
-          assert.deepEqual(results.wrongFolder, {
-            _tag: "recovered",
-            path: filePath("reports/2026/summary.md"),
-            missingPath: filePath(path.join(workspaceDir, "2026/summary.md")),
-          });
-          assert.deepEqual(results.symlinkOnly, {
-            _tag: "recovered",
-            path: filePath("data/shared-notes.md"),
-            missingPath: filePath(path.join(workspaceDir, "shared-notes.md")),
-          });
-          assert.equal(results.nothing._tag, "none");
-          for (const read of [results.readClimbing, results.readSymlink]) {
-            assert.equal(read.contents, "outside\n");
-            assert.equal(read.readOnly, true);
-          }
-          assert.equal(results.readClimbing.revision, results.readSymlink.revision);
-          assert.equal(results.writeClimbing._tag, "Failure");
-          assert.equal(results.writeSymlink._tag, "Failure");
-          assert.equal(yield* fs.readFileString(path.join(outsideDir, "notes.md")), "outside\n");
-        }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect(
-      "preserves websocket file mutation ownership, file history, and recovery refusal",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const workspaceDir = yield* fs.makeTempDirectoryScoped({
-            prefix: "t3-ws-project-write-",
-          });
-
-          yield* buildAppUnderTest();
-
-          const wsUrl = yield* getWsServerUrl("/ws");
-          yield* Effect.scoped(
-            withWsRpcClient(wsUrl, (client) =>
-              Effect.gen(function* () {
-                const input = {
-                  cwd: workspaceDir,
-                  relativePath: "nested/created.txt",
-                  contents: "written-by-rpc",
-                  createOnly: true as const,
-                  mutationId: "rpc-create",
-                };
-                const created = yield* client[WS_METHODS.projectsWriteFile](input);
-                assert.equal(created.mutationId, input.mutationId);
-                assert.deepEqual(yield* client[WS_METHODS.projectsWriteFile](input), created);
-                const conflict = yield* client[WS_METHODS.projectsWriteFile]({
-                  ...input,
-                  contents: "must-not-publish",
-                }).pipe(Effect.flip);
-                assert.equal(conflict._tag, "ProjectWriteFileError");
-                if (conflict._tag !== "ProjectWriteFileError")
-                  return assert.fail("Expected mutation intent failure");
-                assert.equal(conflict.failure, "mutation_intent_conflict");
-                assert.equal(conflict.mutationId, input.mutationId);
-                assert.equal(
-                  yield* fs.readFileString(path.join(workspaceDir, input.relativePath)),
-                  input.contents,
-                );
-
-                const updated = yield* client[WS_METHODS.projectsWriteFile]({
-                  cwd: input.cwd,
-                  relativePath: input.relativePath,
-                  contents: "updated-by-rpc",
-                  expectedRevision: created.revision,
-                  mutationId: "rpc-update",
-                });
-                const history = yield* client[WS_METHODS.projectsListFileVersions](input);
-                const retained = history.versions.find(
-                  (version) => version.revision === created.revision,
-                );
-                assert.isDefined(retained);
-                if (!retained) return assert.fail("Expected the replaced revision in the history");
-                assert.isNull(history.attention);
-                const discarded = yield* client[WS_METHODS.projectsDiscardFileVersion]({
-                  ...input,
-                  versionId: retained.versionId,
-                });
-                assert.equal(discarded.versionId, retained.versionId);
-                const afterDiscard = yield* client[WS_METHODS.projectsListFileVersions](input);
-                assert.isFalse(
-                  afterDiscard.versions.some((version) => version.versionId === retained.versionId),
-                );
-                assert.isNull(afterDiscard.attention);
-
-                for (const currentRevision of [updated.revision, null]) {
-                  const refused = yield* client[WS_METHODS.projectsResolveFileMutation]({
-                    ...input,
-                    recoveryId: "no-durable-attention",
-                    currentRevision,
-                    choice: "accept-current",
-                  }).pipe(Effect.flip);
-                  assert.equal(refused._tag, "ProjectWriteFileError");
-                  if (refused._tag !== "ProjectWriteFileError")
-                    return assert.fail("Expected typed recovery refusal");
-                  // Without the native helper there are no older records to resolve at all.
-                  assert.include(
-                    ["mutation_intent_conflict", "mutation_unavailable"],
-                    refused.failure,
-                  );
-                  assert.equal(refused.cwd, input.cwd);
-                  assert.equal(refused.relativePath, input.relativePath);
-                  assert.equal(refused.recoveryId, "no-durable-attention");
-                  assert.isUndefined(refused.currentRevision);
-                }
-                assert.equal(
-                  yield* fs.readFileString(path.join(workspaceDir, input.relativePath)),
-                  "updated-by-rpc",
-                );
-
-                const renameInput = {
-                  cwd: input.cwd,
-                  relativePath: input.relativePath,
-                  destinationRelativePath: "nested/renamed.txt",
-                  expectedRevision: updated.revision,
-                  mutationId: "rpc-rename",
-                };
-                const renamed = yield* client[WS_METHODS.projectsRenameFile](renameInput);
-                assert.equal(renamed.mutationId, renameInput.mutationId);
-                assert.deepEqual(
-                  yield* client[WS_METHODS.projectsRenameFile](renameInput),
-                  renamed,
-                );
-                assert.isFalse(yield* fs.exists(path.join(workspaceDir, input.relativePath)));
-                const absentRefused = yield* client[WS_METHODS.projectsResolveFileMutation]({
-                  cwd: input.cwd,
-                  relativePath: input.relativePath,
-                  recoveryId: "no-durable-attention",
-                  currentRevision: null,
-                  choice: "accept-current",
-                }).pipe(Effect.flip);
-                assert.equal(absentRefused._tag, "ProjectWriteFileError");
-                if (absentRefused._tag !== "ProjectWriteFileError")
-                  return assert.fail("Expected typed absent-path refusal");
-                assert.include(
-                  ["mutation_intent_conflict", "mutation_unavailable"],
-                  absentRefused.failure,
-                );
-                assert.isUndefined(absentRefused.currentRevision);
-                assert.isFalse(yield* fs.exists(path.join(workspaceDir, input.relativePath)));
-                assert.equal(
-                  yield* fs.readFileString(
-                    path.join(workspaceDir, renameInput.destinationRelativePath),
+            const invalidWorkspace = path.join(workspaceDir, "missing-workspace");
+            const missingBrowseParent = path.join(workspaceDir, "missing-browse");
+            const sensitiveQuery = "authorization: Bearer secret-token";
+            const wsUrl = yield* getWsServerUrl("/ws");
+            const results = yield* Effect.scoped(
+              withWsRpcClient(wsUrl, (client) =>
+                Effect.all({
+                  search: client[WS_METHODS.projectsSearchEntries]({
+                    cwd: invalidWorkspace,
+                    query: sensitiveQuery,
+                    limit: 10,
+                  }).pipe(Effect.result),
+                  list: client[WS_METHODS.projectsListEntries]({ cwd: invalidWorkspace }).pipe(
+                    Effect.result,
                   ),
-                  "updated-by-rpc",
-                );
-                const deleteInput = {
-                  cwd: input.cwd,
-                  relativePath: renameInput.destinationRelativePath,
-                  expectedRevision: renamed.revision,
-                  mutationId: "rpc-delete",
-                };
-                const deleted = yield* client[WS_METHODS.projectsDeleteFile](deleteInput);
-                assert.equal(deleted.mutationId, deleteInput.mutationId);
-                assert.deepEqual(
-                  yield* client[WS_METHODS.projectsDeleteFile](deleteInput),
-                  deleted,
-                );
-                assert.isFalse(yield* fs.exists(path.join(workspaceDir, deleteInput.relativePath)));
-              }),
-            ),
-          );
-        }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
+                  directory: client[WS_METHODS.projectsListDirectory]({
+                    cwd: invalidWorkspace,
+                    relativeDirectory: "",
+                    view: "ordinary",
+                  }).pipe(Effect.result),
+                  read: client[WS_METHODS.projectsReadFile]({
+                    cwd: workspaceDir,
+                    relativePath: "missing.txt",
+                  }).pipe(Effect.result),
+                  missingRootRead: client[WS_METHODS.projectsReadFile]({
+                    cwd: invalidWorkspace,
+                    relativePath: "missing.txt",
+                  }).pipe(Effect.result),
+                  nonDirectoryRootRead: client[WS_METHODS.projectsReadFile]({
+                    cwd: outsideFile,
+                    relativePath: "missing.txt",
+                  }).pipe(Effect.result),
+                  linkedRead: client[WS_METHODS.projectsReadFile]({
+                    cwd: workspaceDir,
+                    relativePath: "linked-outside.txt",
+                  }).pipe(Effect.result),
+                  danglingRead: client[WS_METHODS.projectsReadFile]({
+                    cwd: workspaceDir,
+                    relativePath: "dangling.txt",
+                  }).pipe(Effect.result),
+                  browse: client[WS_METHODS.filesystemBrowse]({
+                    cwd: workspaceDir,
+                    partialPath: "./missing-browse/child",
+                  }).pipe(Effect.result),
+                }),
+              ),
+            );
 
-    it.effect("rejects generic Files writes to owner-managed project paths", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const workspaceDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "scient-ws-project-managed-write-",
-        });
-        const projectFile = path.join(workspaceDir, ".scient", "project.json");
-        const aliasFile = path.join(workspaceDir, "managed-alias.json");
-        const sourcesDirectory = path.join(workspaceDir, ".scient", "sources");
-        const sourcesAlias = path.join(workspaceDir, "managed-directory-alias");
-        yield* fs.makeDirectory(path.dirname(projectFile), { recursive: true });
-        yield* fs.makeDirectory(sourcesDirectory, { recursive: true });
-        yield* fs.writeFileString(projectFile, '{"id":"original"}\n');
-        yield* fs.symlink(projectFile, aliasFile);
-        yield* fs.symlink(sourcesDirectory, sourcesAlias);
+            if (
+              results.search._tag !== "Failure" ||
+              results.search.failure._tag !== "ProjectSearchEntriesError"
+            ) {
+              assert.fail("Expected a ProjectSearchEntriesError");
+            }
+            const searchError = results.search.failure;
+            assert.equal(
+              searchError.message,
+              `Failed to search workspace entries in '${invalidWorkspace}'.`,
+            );
+            assert.equal(searchError.cwd, invalidWorkspace);
+            assert.equal(searchError.queryLength, sensitiveQuery.length);
+            assert.notProperty(searchError, "query");
+            assert.notInclude(searchError.message, "Bearer");
+            assert.notInclude(searchError.message, "secret-token");
+            assert.equal(searchError.limit, 10);
+            assert.equal(searchError.failure, "workspace_root_not_found");
+            assert.equal(searchError.normalizedCwd, invalidWorkspace);
+            assert.isDefined(searchError.cause);
 
-        yield* buildAppUnderTest();
+            if (
+              results.list._tag !== "Failure" ||
+              results.list.failure._tag !== "ProjectListEntriesError"
+            ) {
+              assert.fail("Expected a ProjectListEntriesError");
+            }
+            const listError = results.list.failure;
+            assert.equal(
+              listError.message,
+              `Failed to list workspace entries in '${invalidWorkspace}'.`,
+            );
+            assert.equal(listError.cwd, invalidWorkspace);
+            assert.equal(listError.failure, "workspace_root_not_found");
+            assert.equal(listError.normalizedCwd, invalidWorkspace);
+            assert.isDefined(listError.cause);
 
-        const wsUrl = yield* getWsServerUrl("/ws");
-        const result = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[WS_METHODS.projectsWriteFile]({
-              cwd: workspaceDir,
-              relativePath: ".scient/project.json",
-              contents: '{"id":"changed"}\n',
+            if (
+              results.directory._tag !== "Failure" ||
+              results.directory.failure._tag !== "ProjectListDirectoryError"
+            ) {
+              assert.fail("Expected a ProjectListDirectoryError");
+            }
+            const directoryError = results.directory.failure;
+            assert.equal(
+              directoryError.message,
+              `Failed to list workspace directory '' in '${invalidWorkspace}'.`,
+            );
+            assert.equal(directoryError.failure, "workspace_root_not_found");
+            assert.equal(directoryError.resolvedPath, invalidWorkspace);
+            assert.isDefined(directoryError.cause);
+
+            if (
+              results.read._tag !== "Failure" ||
+              results.read.failure._tag !== "ProjectReadFileError"
+            ) {
+              assert.fail("Expected a ProjectReadFileError");
+            }
+            const readError = results.read.failure;
+            assert.equal(
+              readError.message,
+              `Failed to read workspace file 'missing.txt' in '${workspaceDir}'.`,
+            );
+            assert.equal(readError.cwd, workspaceDir);
+            assert.equal(readError.relativePath, "missing.txt");
+            assert.equal(readError.failure, "operation_failed");
+            assert.equal(readError.reason, "not_found");
+            assert.equal(readError.currentMissing, true);
+            assert.isDefined(readError.cause);
+
+            if (
+              results.danglingRead._tag !== "Failure" ||
+              results.danglingRead.failure._tag !== "ProjectReadFileError"
+            ) {
+              assert.fail("Expected a typed dangling-referent read failure");
+            }
+            assert.equal(results.danglingRead.failure.cwd, workspaceDir);
+            assert.equal(results.danglingRead.failure.relativePath, "dangling.txt");
+            assert.equal(results.danglingRead.failure.reason, "not_found");
+            assert.isUndefined(results.danglingRead.failure.currentMissing);
+
+            if (
+              results.missingRootRead._tag !== "Failure" ||
+              results.missingRootRead.failure._tag !== "ProjectReadFileError"
+            ) {
+              assert.fail("Expected a typed missing-root read failure");
+            }
+            assert.equal(results.missingRootRead.failure.failure, "operation_failed");
+            assert.equal(results.missingRootRead.failure.operation, "realpath-workspace-root");
+            assert.equal(results.missingRootRead.failure.operationPath, invalidWorkspace);
+            assert.equal(results.missingRootRead.failure.reason, "not_found");
+            assert.equal(results.missingRootRead.failure.osErrorCode, "ENOENT");
+            assert.isUndefined(results.missingRootRead.failure.currentMissing);
+            assert.isDefined(results.missingRootRead.failure.cause);
+
+            if (
+              results.nonDirectoryRootRead._tag !== "Failure" ||
+              results.nonDirectoryRootRead.failure._tag !== "ProjectReadFileError"
+            ) {
+              assert.fail("Expected a typed non-directory-root read failure");
+            }
+            assert.equal(results.nonDirectoryRootRead.failure.failure, "operation_failed");
+            assert.equal(results.nonDirectoryRootRead.failure.operation, "stat");
+            assert.equal(results.nonDirectoryRootRead.failure.operationPath, outsideFile);
+            assert.equal(results.nonDirectoryRootRead.failure.osErrorCode, "ENOTDIR");
+            assert.isUndefined(results.nonDirectoryRootRead.failure.currentMissing);
+            assert.isDefined(results.nonDirectoryRootRead.failure.cause);
+
+            // A symlink leading out of the project is viewable, never editable.
+            if (results.linkedRead._tag !== "Success") {
+              assert.fail("Expected the symlinked outside file to be readable");
+            }
+            assert.equal(results.linkedRead.success.relativePath, "linked-outside.txt");
+            assert.equal(results.linkedRead.success.contents, "outside\n");
+            assert.equal(results.linkedRead.success.readOnly, true);
+
+            if (
+              results.browse._tag !== "Failure" ||
+              results.browse.failure._tag !== "FilesystemBrowseError"
+            ) {
+              assert.fail("Expected a FilesystemBrowseError");
+            }
+            const browseError = results.browse.failure;
+            assert.equal(
+              browseError.message,
+              `Failed to browse filesystem path './missing-browse/child' from '${workspaceDir}'.`,
+            );
+            assert.equal(browseError.cwd, workspaceDir);
+            assert.equal(browseError.partialPath, "./missing-browse/child");
+            assert.equal(browseError.failure, "read_directory_failed");
+            assert.equal(browseError.parentPath, missingBrowseParent);
+            assert.isDefined(browseError.cause);
+          }),
+        );
+
+        it.effect.skipIf(!symlinksSupported)(
+          "opens the file a chat link means over the wire, wherever it lives",
+          () =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const baseDir = yield* fs.realPath(
+                yield* fs.makeTempDirectoryScoped({ prefix: "t3-ws-file-links-" }),
+              );
+              const workspaceDir = path.join(baseDir, "workspace");
+              const outsideDir = path.join(baseDir, "outside");
+              yield* fs.makeDirectory(path.join(workspaceDir, "reports/2026"), { recursive: true });
+              yield* fs.makeDirectory(path.join(workspaceDir, "data"), { recursive: true });
+              yield* fs.makeDirectory(outsideDir, { recursive: true });
+              yield* fs.writeFileString(
+                path.join(workspaceDir, "reports/2026/summary.md"),
+                "inside\n",
+              );
+              yield* fs.writeFileString(path.join(outsideDir, "notes.md"), "outside\n");
+              yield* fs.symlink(
+                path.join(outsideDir, "notes.md"),
+                path.join(workspaceDir, "data/shared-notes.md"),
+              );
+
+              const wsUrl = yield* getWsServerUrl("/ws");
+              const link = (linkPath: string) => ({
+                workspaceRoot: EnvironmentFilePath.make(workspaceDir),
+                path: EnvironmentFilePath.make(linkPath),
+              });
+              const results = yield* Effect.scoped(
+                withWsRpcClient(wsUrl, (client) =>
+                  Effect.all({
+                    outside: client[WS_METHODS.filesystemResolveFileLink](
+                      link("../outside/notes.md"),
+                    ),
+                    wrongFolder: client[WS_METHODS.filesystemResolveFileLink](
+                      link("2026/summary.md"),
+                    ),
+                    symlinkOnly: client[WS_METHODS.filesystemResolveFileLink](
+                      link("shared-notes.md"),
+                    ),
+                    nothing: client[WS_METHODS.filesystemResolveFileLink](link("reports/none.md")),
+                    // The outside file reads the same through every spelling.
+                    readClimbing: client[WS_METHODS.projectsReadFile]({
+                      cwd: workspaceDir,
+                      relativePath: "../outside/notes.md",
+                    }),
+                    readSymlink: client[WS_METHODS.projectsReadFile]({
+                      cwd: workspaceDir,
+                      relativePath: "data/shared-notes.md",
+                    }),
+                    // Writing through the same spellings is still refused.
+                    writeClimbing: client[WS_METHODS.projectsWriteFile]({
+                      cwd: workspaceDir,
+                      relativePath: "../outside/notes.md",
+                      contents: "overwritten\n",
+                    }).pipe(Effect.result),
+                    writeSymlink: client[WS_METHODS.projectsWriteFile]({
+                      cwd: workspaceDir,
+                      relativePath: "data/shared-notes.md",
+                      contents: "overwritten\n",
+                    }).pipe(Effect.result),
+                  }),
+                ),
+              );
+
+              const filePath = EnvironmentFilePath.make;
+              assert.deepEqual(results.outside, {
+                _tag: "literal",
+                path: filePath(path.join(outsideDir, "notes.md")),
+              });
+              assert.deepEqual(results.wrongFolder, {
+                _tag: "recovered",
+                path: filePath("reports/2026/summary.md"),
+                missingPath: filePath(path.join(workspaceDir, "2026/summary.md")),
+              });
+              assert.deepEqual(results.symlinkOnly, {
+                _tag: "recovered",
+                path: filePath("data/shared-notes.md"),
+                missingPath: filePath(path.join(workspaceDir, "shared-notes.md")),
+              });
+              assert.equal(results.nothing._tag, "none");
+              for (const read of [results.readClimbing, results.readSymlink]) {
+                assert.equal(read.contents, "outside\n");
+                assert.equal(read.readOnly, true);
+              }
+              assert.equal(results.readClimbing.revision, results.readSymlink.revision);
+              assert.equal(results.writeClimbing._tag, "Failure");
+              assert.equal(results.writeSymlink._tag, "Failure");
+              assert.equal(
+                yield* fs.readFileString(path.join(outsideDir, "notes.md")),
+                "outside\n",
+              );
             }),
-          ).pipe(Effect.result),
         );
 
-        if (result._tag !== "Failure" || result.failure._tag !== "ProjectWriteFileError") {
-          assert.fail("Expected a ProjectWriteFileError");
-        }
-        assert.equal(result.failure.failure, "read_only_in_files");
-        assert.equal(
-          result.failure.message,
-          "Workspace file '.scient/project.json' is read-only in Files.",
-        );
-        assert.equal(yield* fs.readFileString(projectFile), '{"id":"original"}\n');
+        it.effect(
+          "preserves websocket file mutation ownership, file history, and recovery refusal",
+          () =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const workspaceDir = yield* fs.makeTempDirectoryScoped({
+                prefix: "t3-ws-project-write-",
+              });
 
-        const aliasRead = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[WS_METHODS.projectsReadFile]({
-              cwd: workspaceDir,
-              relativePath: "managed-alias.json",
-            }),
-          ),
-        );
-        const aliasWrite = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[WS_METHODS.projectsWriteFile]({
-              cwd: workspaceDir,
-              relativePath: "managed-alias.json",
-              contents: '{"id":"changed-through-alias"}\n',
-              expectedRevision: aliasRead.revision,
-            }),
-          ).pipe(Effect.result),
-        );
-        if (aliasWrite._tag !== "Failure" || aliasWrite.failure._tag !== "ProjectWriteFileError") {
-          assert.fail("Expected a ProjectWriteFileError for a symlink path");
-        }
-        assert.equal(aliasWrite.failure.failure, "read_only_in_files");
-        assert.equal(yield* fs.readFileString(projectFile), '{"id":"original"}\n');
+              const wsUrl = yield* getWsServerUrl("/ws");
+              yield* Effect.scoped(
+                withWsRpcClient(wsUrl, (client) =>
+                  Effect.gen(function* () {
+                    const input = {
+                      cwd: workspaceDir,
+                      relativePath: "nested/created.txt",
+                      contents: "written-by-rpc",
+                      createOnly: true as const,
+                      mutationId: "rpc-create",
+                    };
+                    const created = yield* client[WS_METHODS.projectsWriteFile](input);
+                    assert.equal(created.mutationId, input.mutationId);
+                    assert.deepEqual(yield* client[WS_METHODS.projectsWriteFile](input), created);
+                    const conflict = yield* client[WS_METHODS.projectsWriteFile]({
+                      ...input,
+                      contents: "must-not-publish",
+                    }).pipe(Effect.flip);
+                    assert.equal(conflict._tag, "ProjectWriteFileError");
+                    if (conflict._tag !== "ProjectWriteFileError")
+                      return assert.fail("Expected mutation intent failure");
+                    assert.equal(conflict.failure, "mutation_intent_conflict");
+                    assert.equal(conflict.mutationId, input.mutationId);
+                    assert.equal(
+                      yield* fs.readFileString(path.join(workspaceDir, input.relativePath)),
+                      input.contents,
+                    );
 
-        const aliasCreate = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[WS_METHODS.projectsWriteFile]({
-              cwd: workspaceDir,
-              relativePath: "managed-directory-alias/created.json",
-              contents: "{}\n",
+                    const updated = yield* client[WS_METHODS.projectsWriteFile]({
+                      cwd: input.cwd,
+                      relativePath: input.relativePath,
+                      contents: "updated-by-rpc",
+                      expectedRevision: created.revision,
+                      mutationId: "rpc-update",
+                    });
+                    const history = yield* client[WS_METHODS.projectsListFileVersions](input);
+                    const retained = history.versions.find(
+                      (version) => version.revision === created.revision,
+                    );
+                    assert.isDefined(retained);
+                    if (!retained)
+                      return assert.fail("Expected the replaced revision in the history");
+                    assert.isNull(history.attention);
+                    const discarded = yield* client[WS_METHODS.projectsDiscardFileVersion]({
+                      ...input,
+                      versionId: retained.versionId,
+                    });
+                    assert.equal(discarded.versionId, retained.versionId);
+                    const afterDiscard = yield* client[WS_METHODS.projectsListFileVersions](input);
+                    assert.isFalse(
+                      afterDiscard.versions.some(
+                        (version) => version.versionId === retained.versionId,
+                      ),
+                    );
+                    assert.isNull(afterDiscard.attention);
+
+                    for (const currentRevision of [updated.revision, null]) {
+                      const refused = yield* client[WS_METHODS.projectsResolveFileMutation]({
+                        ...input,
+                        recoveryId: "no-durable-attention",
+                        currentRevision,
+                        choice: "accept-current",
+                      }).pipe(Effect.flip);
+                      assert.equal(refused._tag, "ProjectWriteFileError");
+                      if (refused._tag !== "ProjectWriteFileError")
+                        return assert.fail("Expected typed recovery refusal");
+                      // Without the native helper there are no older records to resolve at all.
+                      assert.include(
+                        ["mutation_intent_conflict", "mutation_unavailable"],
+                        refused.failure,
+                      );
+                      assert.equal(refused.cwd, input.cwd);
+                      assert.equal(refused.relativePath, input.relativePath);
+                      assert.equal(refused.recoveryId, "no-durable-attention");
+                      assert.isUndefined(refused.currentRevision);
+                    }
+                    assert.equal(
+                      yield* fs.readFileString(path.join(workspaceDir, input.relativePath)),
+                      "updated-by-rpc",
+                    );
+
+                    const renameInput = {
+                      cwd: input.cwd,
+                      relativePath: input.relativePath,
+                      destinationRelativePath: "nested/renamed.txt",
+                      expectedRevision: updated.revision,
+                      mutationId: "rpc-rename",
+                    };
+                    const renamed = yield* client[WS_METHODS.projectsRenameFile](renameInput);
+                    assert.equal(renamed.mutationId, renameInput.mutationId);
+                    assert.deepEqual(
+                      yield* client[WS_METHODS.projectsRenameFile](renameInput),
+                      renamed,
+                    );
+                    assert.isFalse(yield* fs.exists(path.join(workspaceDir, input.relativePath)));
+                    const absentRefused = yield* client[WS_METHODS.projectsResolveFileMutation]({
+                      cwd: input.cwd,
+                      relativePath: input.relativePath,
+                      recoveryId: "no-durable-attention",
+                      currentRevision: null,
+                      choice: "accept-current",
+                    }).pipe(Effect.flip);
+                    assert.equal(absentRefused._tag, "ProjectWriteFileError");
+                    if (absentRefused._tag !== "ProjectWriteFileError")
+                      return assert.fail("Expected typed absent-path refusal");
+                    assert.include(
+                      ["mutation_intent_conflict", "mutation_unavailable"],
+                      absentRefused.failure,
+                    );
+                    assert.isUndefined(absentRefused.currentRevision);
+                    assert.isFalse(yield* fs.exists(path.join(workspaceDir, input.relativePath)));
+                    assert.equal(
+                      yield* fs.readFileString(
+                        path.join(workspaceDir, renameInput.destinationRelativePath),
+                      ),
+                      "updated-by-rpc",
+                    );
+                    const deleteInput = {
+                      cwd: input.cwd,
+                      relativePath: renameInput.destinationRelativePath,
+                      expectedRevision: renamed.revision,
+                      mutationId: "rpc-delete",
+                    };
+                    const deleted = yield* client[WS_METHODS.projectsDeleteFile](deleteInput);
+                    assert.equal(deleted.mutationId, deleteInput.mutationId);
+                    assert.deepEqual(
+                      yield* client[WS_METHODS.projectsDeleteFile](deleteInput),
+                      deleted,
+                    );
+                    assert.isFalse(
+                      yield* fs.exists(path.join(workspaceDir, deleteInput.relativePath)),
+                    );
+                  }),
+                ),
+              );
             }),
-          ).pipe(Effect.result),
         );
-        if (
-          aliasCreate._tag !== "Failure" ||
-          aliasCreate.failure._tag !== "ProjectWriteFileError"
-        ) {
-          assert.fail("Expected a ProjectWriteFileError for a symlinked directory");
-        }
-        assert.equal(aliasCreate.failure.failure, "read_only_in_files");
-        assert.isTrue(
-          Option.isNone(
-            yield* fs.stat(path.join(sourcesDirectory, "created.json")).pipe(Effect.option),
-          ),
+
+        it.effect("rejects generic Files writes to owner-managed project paths", () =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const workspaceDir = yield* fs.makeTempDirectoryScoped({
+              prefix: "scient-ws-project-managed-write-",
+            });
+            const projectFile = path.join(workspaceDir, ".scient", "project.json");
+            const aliasFile = path.join(workspaceDir, "managed-alias.json");
+            const sourcesDirectory = path.join(workspaceDir, ".scient", "sources");
+            const sourcesAlias = path.join(workspaceDir, "managed-directory-alias");
+            yield* fs.makeDirectory(path.dirname(projectFile), { recursive: true });
+            yield* fs.makeDirectory(sourcesDirectory, { recursive: true });
+            yield* fs.writeFileString(projectFile, '{"id":"original"}\n');
+            yield* fs.symlink(projectFile, aliasFile);
+            yield* fs.symlink(sourcesDirectory, sourcesAlias);
+
+            const wsUrl = yield* getWsServerUrl("/ws");
+            const result = yield* Effect.scoped(
+              withWsRpcClient(wsUrl, (client) =>
+                client[WS_METHODS.projectsWriteFile]({
+                  cwd: workspaceDir,
+                  relativePath: ".scient/project.json",
+                  contents: '{"id":"changed"}\n',
+                }),
+              ).pipe(Effect.result),
+            );
+
+            if (result._tag !== "Failure" || result.failure._tag !== "ProjectWriteFileError") {
+              assert.fail("Expected a ProjectWriteFileError");
+            }
+            assert.equal(result.failure.failure, "read_only_in_files");
+            assert.equal(
+              result.failure.message,
+              "Workspace file '.scient/project.json' is read-only in Files.",
+            );
+            assert.equal(yield* fs.readFileString(projectFile), '{"id":"original"}\n');
+
+            const aliasRead = yield* Effect.scoped(
+              withWsRpcClient(wsUrl, (client) =>
+                client[WS_METHODS.projectsReadFile]({
+                  cwd: workspaceDir,
+                  relativePath: "managed-alias.json",
+                }),
+              ),
+            );
+            const aliasWrite = yield* Effect.scoped(
+              withWsRpcClient(wsUrl, (client) =>
+                client[WS_METHODS.projectsWriteFile]({
+                  cwd: workspaceDir,
+                  relativePath: "managed-alias.json",
+                  contents: '{"id":"changed-through-alias"}\n',
+                  expectedRevision: aliasRead.revision,
+                }),
+              ).pipe(Effect.result),
+            );
+            if (
+              aliasWrite._tag !== "Failure" ||
+              aliasWrite.failure._tag !== "ProjectWriteFileError"
+            ) {
+              assert.fail("Expected a ProjectWriteFileError for a symlink path");
+            }
+            assert.equal(aliasWrite.failure.failure, "read_only_in_files");
+            assert.equal(yield* fs.readFileString(projectFile), '{"id":"original"}\n');
+
+            const aliasCreate = yield* Effect.scoped(
+              withWsRpcClient(wsUrl, (client) =>
+                client[WS_METHODS.projectsWriteFile]({
+                  cwd: workspaceDir,
+                  relativePath: "managed-directory-alias/created.json",
+                  contents: "{}\n",
+                }),
+              ).pipe(Effect.result),
+            );
+            if (
+              aliasCreate._tag !== "Failure" ||
+              aliasCreate.failure._tag !== "ProjectWriteFileError"
+            ) {
+              assert.fail("Expected a ProjectWriteFileError for a symlinked directory");
+            }
+            assert.equal(aliasCreate.failure.failure, "read_only_in_files");
+            assert.isTrue(
+              Option.isNone(
+                yield* fs.stat(path.join(sourcesDirectory, "created.json")).pipe(Effect.option),
+              ),
+            );
+          }),
         );
-      }).pipe(Effect.provide(NodeHttpServerTest)),
+      },
     );
 
     const scientRpcHarness = {

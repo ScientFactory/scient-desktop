@@ -20,40 +20,32 @@ import {
 } from "./OverleafSync.testkit.ts";
 
 describe.skipIf(!hasPrivateFoldersAndIdentity)("a link and its folder", () => {
-  it.live("never deletes everything on Overleaf because a folder was emptied", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: { [PROJECT]: { "main.tex": "A", "refs.bib": "B" } },
-        });
-        const id = yield* linked(w);
-        const folder = NodePath.join(w.main, "paper");
-        for (const name of ["main.tex", "refs.bib"])
-          yield* Effect.promise(() => NodeFSP.rm(NodePath.join(folder, name)));
-        expect(
-          yield* w.service.sync({ caller: w.at(w.main), connectionId: id, requestId: "s2" }),
-        ).toMatchObject({ _tag: "refused", refusal: { reason: "would-empty-overleaf" } });
-        expect(yield* w.overleafNow(PROJECT)).toEqual({ "main.tex": "A", "refs.bib": "B" });
-      }),
-    ),
-  );
-
-  it.live("isn't fooled by a stray file left in an emptied folder", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: { [PROJECT]: { "main.tex": "A", "refs.bib": "B" } },
-        });
-        const id = yield* linked(w);
-        const folder = NodePath.join(w.main, "paper");
-        for (const name of ["main.tex", "refs.bib"])
-          yield* Effect.promise(() => NodeFSP.rm(NodePath.join(folder, name)));
-        yield* write(folder, { "desktop.ini": "[.ShellClassInfo]" });
-        expect(
-          yield* w.service.sync({ caller: w.at(w.main), connectionId: id, requestId: "s2" }),
-        ).toMatchObject({ _tag: "refused", refusal: { reason: "would-empty-overleaf" } });
-        expect(yield* w.overleafNow(PROJECT)).toEqual({ "main.tex": "A", "refs.bib": "B" });
-      }),
-    ),
+  it.live(
+    "never deletes everything on Overleaf because a folder was emptied, stray file or not",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const w = yield* world({
+            overleaf: { [PROJECT]: { "main.tex": "A", "refs.bib": "B" } },
+          });
+          const id = yield* linked(w);
+          const folder = NodePath.join(w.main, "paper");
+          for (const name of ["main.tex", "refs.bib"])
+            yield* Effect.promise(() => NodeFSP.rm(NodePath.join(folder, name)));
+          const sync = (requestId: string) =>
+            w.service.sync({ caller: w.at(w.main), connectionId: id, requestId });
+          expect(yield* sync("s2")).toMatchObject({
+            _tag: "refused",
+            refusal: { reason: "would-empty-overleaf" },
+          });
+          // A stray file left in the emptied folder doesn't fool it.
+          yield* write(folder, { "desktop.ini": "[.ShellClassInfo]" });
+          expect(yield* sync("s3")).toMatchObject({
+            _tag: "refused",
+            refusal: { reason: "would-empty-overleaf" },
+          });
+          expect(yield* w.overleafNow(PROJECT)).toEqual({ "main.tex": "A", "refs.bib": "B" });
+        }),
+      ),
   );
 });

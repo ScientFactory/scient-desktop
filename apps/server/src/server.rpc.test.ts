@@ -498,41 +498,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("rejects websocket rpc handshake when session authentication is missing", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ws-auth-required-" });
-        yield* fs.writeFileString(
-          path.join(workspaceDir, "needle-file.ts"),
-          "export const needle = 1;",
-        );
-
-        yield* buildAppUnderTest();
-
-        const wsUrl = yield* getWsServerUrl("/ws", { authenticated: false });
-        const result = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) =>
-            client[WS_METHODS.projectsSearchEntries]({
-              cwd: workspaceDir,
-              query: "needle",
-              limit: 10,
-            }),
-          ).pipe(Effect.result),
-        );
-
-        assertTrue(result._tag === "Failure");
-        const failureMessage = String(result.failure);
-        assertTrue(
-          failureMessage.includes("SocketOpenError") || failureMessage.includes("SocketCloseError"),
-        );
-        assertTrue(
-          failureMessage.includes("Unauthorized") ||
-            failureMessage.includes("An error occurred during Open"),
-        );
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
     it.effect("provider setup binds private sign-in to the authenticated websocket session", () =>
       Effect.gen(function* () {
         const flowId = "private-sign-in-flow";

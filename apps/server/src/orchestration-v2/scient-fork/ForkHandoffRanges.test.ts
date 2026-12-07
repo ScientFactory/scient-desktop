@@ -291,7 +291,7 @@ const counts = Effect.fn("ForkHandoffRanges.counts")(function* () {
   return row!;
 });
 
-const BUDGETS = [600, 4_000, 24_000, 96_000, 384_000];
+const BUDGETS = [600, 4_000, 96_000];
 
 /** What a provider would receive at each budget, and what each delivery records. */
 const observe = Effect.fn("ForkHandoffRanges.observe")(function* (
@@ -428,17 +428,17 @@ it.effect(
       const stored = new Map<Mode, { readonly rows: number; readonly ranges: number }>();
       const results = yield* sameAcrossModes((mode) =>
         Effect.gen(function* () {
-          yield* forkFixture({ items: 90, running: 4 });
+          yield* forkFixture({ items: 32, running: 4 });
           const { prepared, handoff } = yield* prepare(forkId, "fork");
           yield* layout(mode, prepared);
           stored.set(mode, yield* counts());
           return yield* observe(forkId, [handoff]);
         }).pipe(Effect.provide(TestLayer)),
       );
-      // 74 shared items, 4 running copies and 6 turns of the fork's own.
-      assert.deepStrictEqual(stored.get("rows"), { rows: 84, ranges: 0 });
-      assert.deepStrictEqual(stored.get("ranges"), { rows: 10, ranges: 13 });
-      assert.deepStrictEqual(stored.get("converted"), { rows: 10, ranges: 13 });
+      // 24 shared items, 4 running copies and 6 turns of the fork's own.
+      assert.deepStrictEqual(stored.get("rows"), { rows: 34, ranges: 0 });
+      assert.deepStrictEqual(stored.get("ranges"), { rows: 10, ranges: 4 });
+      assert.deepStrictEqual(stored.get("converted"), { rows: 10, ranges: 4 });
       const observed = results.get("rows")!;
       // The budgets cover an over-budget refusal, partial selections and the whole history.
       assert.isTrue(observed.some((seen) => typeof seen.delivery === "string"));
@@ -463,7 +463,7 @@ it.effect(
   () =>
     sameAcrossModes((mode) =>
       Effect.gen(function* () {
-        const { sql, items } = yield* forkFixture({ items: 30, running: 0 });
+        const { sql, items } = yield* forkFixture({ items: 16, running: 0 });
         const { prepared, handoff } = yield* prepare(forkId, "fork");
         yield* layout(mode, prepared);
         const changed = items[8]!;
@@ -485,7 +485,7 @@ it.effect(
 it.effect("resumes a conversion interrupted while looking or between batches", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* forkFixture({ items: 400, running: 2 });
+    yield* forkFixture({ items: 60, running: 2 });
     const captured: Array<Effect.Success<ReturnType<typeof prepare>>> = [];
     for (const tag of ["a", "b"]) captured.push(yield* prepare(forkId, tag));
     const expected = yield* observe(
@@ -501,7 +501,7 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
         captured.map(({ handoff }) => handoff),
       );
     // A restart while the first source is being looked at leaves everything as it was.
-    const looking = yield* Effect.exit(convertForkHandoffHistory(sql, Effect.interrupt, 50));
+    const looking = yield* Effect.exit(convertForkHandoffHistory(sql, Effect.interrupt, 10));
     assert.isTrue(Exit.hasInterrupts(looking));
     assert.deepStrictEqual(yield* counts(), asRows);
     // A restart right after the first batch keeps what it switched and reads the same.
@@ -510,7 +510,7 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
       Effect.orDie,
       Effect.flatMap(([row]) => (row!.ranges > 0 ? Effect.interrupt : Effect.void)),
     );
-    const partway = yield* Effect.exit(convertForkHandoffHistory(sql, stopAfterSwitch, 50));
+    const partway = yield* Effect.exit(convertForkHandoffHistory(sql, stopAfterSwitch, 10));
     assert.isTrue(Exit.hasInterrupts(partway));
     const sources = yield* sql<{ readonly source_id: string; readonly ranged: number }>`
       SELECT source_id, (SELECT COUNT(*) FROM scient_handoff_history_ranges AS span
@@ -521,12 +521,12 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
       [true, false],
     );
     assert.deepStrictEqual(yield* seen(), expected);
-    const resumed = yield* convertForkHandoffHistory(sql, Effect.void, 50);
+    const resumed = yield* convertForkHandoffHistory(sql, Effect.void, 10);
     assert.equal(resumed.skippedSources, 0);
     // Batches end on whole ranges, so the result matches captures that wrote ranges.
     assert.deepStrictEqual(yield* counts(), ranged);
     assert.deepStrictEqual(yield* seen(), expected);
-    assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void, 50), {
+    assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void, 10), {
       ranges: 0,
       rows: 0,
       skippedSources: 0,

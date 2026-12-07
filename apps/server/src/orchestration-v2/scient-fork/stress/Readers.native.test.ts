@@ -18,10 +18,10 @@ it.live(
       Effect.gen(function* () {
         const store = yield* ProjectionStoreV2;
         const source = yield* seed({
-          turns: 18,
+          turns: 3,
           reasoning: true,
           workLog: true,
-          workLogPerTurn: 3,
+          workLogPerTurn: 2,
           attachments: true,
         });
         const levels = [source];

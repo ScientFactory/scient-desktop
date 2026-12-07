@@ -159,12 +159,10 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier review cases", 
       );
     });
 
-    const modelCases = (
-      ["none", "source-edit", "destination-edit", "destination-delete"] as const
-    ).map((action) => ({ point: "after-step" as const, action }));
-    it.live.each(modelCases)(
-      "agrees with the grouped base model after $point and $action",
-      ({ point, action }) => {
+    // No later edit, or one to the source, is WorkspaceApplier.model.test.ts's checker cases.
+    it.live.each(["destination-edit", "destination-delete"] as const)(
+      "agrees with the grouped base model after a crash at after-step and a %s",
+      (action) => {
         let crash = true;
         return fixture(
           async (h) => {
@@ -174,30 +172,26 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier review cases", 
             const p = plan(before, after, renames);
             await put(h.cwd, before);
             await expect(h.apply("model", p)).rejects.toBeTruthy();
-            if (action === "source-edit") await put(h.cwd, { "old.tex": "late local" });
             if (action === "destination-edit") await put(h.cwd, { "new.tex": "late local" });
-            if (action === "destination-delete")
-              await NodeFSP.unlink(NodePath.join(h.cwd, "new.tex"));
+            else await NodeFSP.unlink(NodePath.join(h.cwd, "new.tex"));
             await h.restart();
             const actual = await h.apply("model");
             const expected = advanceBase({
               before: p.base,
               remote: p.remote,
               renames,
-              undonePaths: action === "none" ? [] : ["old.tex", "new.tex"],
+              undonePaths: ["old.tex", "new.tex"],
             });
             expect([...actual.base]).toEqual([...expected]);
-            expect(actual.outcome).toBe(action === "none" ? "complete" : "attention");
-            if (action !== "none") expect(actual.interrupted).toHaveLength(1);
-            if (action === "source-edit") expect(await read(h.cwd, "old.tex")).toBe("late local");
+            expect(actual.outcome).toBe("attention");
+            expect(actual.interrupted).toHaveLength(1);
             if (action === "destination-edit")
               expect(await read(h.cwd, "new.tex")).toBe("late local");
-            if (action === "destination-delete")
-              expect(await read(h.cwd, "old.tex")).toBe("captured local");
+            else expect(await read(h.cwd, "old.tex")).toBe("captured local");
           },
           {
             at: async (at, name) => {
-              if (at === point && name === "new.tex" && crash) {
+              if (at === "after-step" && name === "new.tex" && crash) {
                 crash = false;
                 throw new Error("crash");
               }
@@ -749,12 +743,8 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier review cases", 
       }),
     );
 
-    it.live("handles nested folder replacement and a rename into a blocked subtree", () =>
+    it.live("handles a rename into a blocked subtree", () =>
       fixture(async (h) => {
-        await put(h.cwd, { "notes/sub/a.tex": "A" });
-        expect(
-          (await h.apply("nested", plan({ "notes/sub/a.tex": "A" }, { notes: "B" }))).outcome,
-        ).toBe("complete");
         await put(h.cwd, { a: "A", b: "B" });
         const result = await h.apply(
           "blocked-rename",

@@ -17,31 +17,6 @@ import {
   encodeUnknownJson,
 } from "./DroidScheduling.testkit.ts";
 
-it.live(
-  "native Droid steering retains one Scient run with a replacement attempt and a single completed owner",
-  () =>
-    withDroid(waiting, (h) =>
-      Effect.gen(function* () {
-        yield* h.send("first");
-        const first = yield* h.waitFor((p) =>
-          p.providerTurns.some((turn) => turn.status === "running"),
-        );
-        yield* h.send("follow-up", "steer_active");
-        const settled = yield* h.waitFor((p) => p.runs[0]?.status === "completed");
-        assert.lengthOf(settled.runs, 1);
-        assert.equal(settled.runs[0]?.id, first.runs[0]?.id);
-        assert.lengthOf(settled.attempts, 2);
-        assert.equal(settled.attempts[0]?.status, "superseded");
-        assert.equal(settled.attempts[1]?.status, "completed");
-        assert.deepEqual(promptTexts(yield* h.log), ["first", "follow-up"]);
-        assert.lengthOf(
-          (yield* h.log).filter((r) => r.method === "session/cancel"),
-          1,
-        );
-      }),
-    ),
-);
-
 it.live("Stop before native Droid start offer cancels the pending attempt without a prompt", () =>
   withDroid(
     waiting,

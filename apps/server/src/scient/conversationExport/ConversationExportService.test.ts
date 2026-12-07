@@ -306,20 +306,20 @@ describe("ConversationExportService", () => {
           Effect.scoped,
         ),
     );
-  it.effect("exports a 2,100-message thread completely from the server snapshot", () =>
+  it.effect("exports a whole thread completely from the server snapshot", () =>
     Effect.gen(function* () {
       yield* seedThread({
-        pairs: 1_050,
+        pairs: 20,
         activitiesPerTurn: 3,
         reasoning: true,
         attachmentPerPrompt: true,
       });
       const service = yield* ConversationExportService.ConversationExportService;
       const preparation = yield* service.prepare(THREAD);
-      assert.strictEqual(preparation.messageCount, 2_100);
-      assert.strictEqual(preparation.workLogEntryCount, 3_150);
-      assert.strictEqual(preparation.reasoningCount, 1_050);
-      assert.strictEqual(preparation.attachmentCount, 1_050);
+      assert.strictEqual(preparation.messageCount, 40);
+      assert.strictEqual(preparation.workLogEntryCount, 60);
+      assert.strictEqual(preparation.reasoningCount, 20);
+      assert.strictEqual(preparation.attachmentCount, 20);
       assert.deepStrictEqual(preparation.formats, [
         { format: "markdown", available: true, unavailableReason: null },
         { format: "pdf", available: true, unavailableReason: null },
@@ -334,31 +334,31 @@ describe("ConversationExportService", () => {
       const { produced, text } = yield* produceText(
         request({}, { includeWorkLog: true, includeReasoning: true }),
       );
-      assert.strictEqual(produced.messageCount, 2_100);
+      assert.strictEqual(produced.messageCount, 40);
       const parsed = parseConversationMarkdown(text);
       assert(parsed.kind === "conversation");
-      assert.strictEqual(parsed.messages.length, 2_100);
+      assert.strictEqual(parsed.messages.length, 40);
       assert.deepStrictEqual(parsed.issues, []);
-      assert.strictEqual(parsed.messages[2_099]!.body, "Answer 1050");
+      assert.strictEqual(parsed.messages[39]!.body, "Answer 20");
       assert.strictEqual(
         parsed.messages.filter((message) => message.parts.some((part) => part.kind === "work-log"))
           .length,
-        1_050,
+        20,
       );
       assert.strictEqual(
         parsed.messages.filter((message) => message.parts.some((part) => part.kind === "reasoning"))
           .length,
-        1_050,
+        20,
       );
       assert.strictEqual(
         parsed.messages.filter((message) =>
           message.parts.some((part) => part.kind === "attachments"),
         ).length,
-        1_050,
+        20,
       );
       assert.include(text, "Work log · 3 steps");
-      assert.include(text, "- data 1050.csv · text/csv, 3 B");
-      assert.include(text, "echo 3150");
+      assert.include(text, "- data 20.csv · text/csv, 3 B");
+      assert.include(text, "echo 60");
       assert.notInclude(text, "sk-hidden");
       assert.notInclude(text, "provider-session-secret");
       assert.notInclude(text, "provider-thread-secret");

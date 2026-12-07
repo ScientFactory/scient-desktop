@@ -328,41 +328,30 @@ it.layer(layer, { excludeTestServices: true })("native Grok model selection", (i
         }),
       ),
   );
-  it.effect.each(
-    [false, true].map((granted) => ({
-      caseTitle: `delivers capability-scoped Scient awareness through native Grok rules with grants ${granted}`,
-      granted,
-    })),
-  )("$caseTitle", ({ granted }) =>
+  it.effect("delivers capability-scoped Scient awareness through native Grok rules", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const capabilities = granted
-          ? new Set<McpCapability>(["documents:build", "compute", "skills:read"])
-          : undefined;
+        const capabilities = new Set<McpCapability>(["documents:build", "compute", "skills:read"]);
         const h = yield* harness("1", { model: "default" }, {}, capabilities);
         yield* h.send;
         const args = h.arguments();
-        const rules = args[args.indexOf("--rules") + 1];
-        assert.equal((rules ?? "").includes("scient_pdf_build"), granted);
-        assert.equal((rules ?? "").includes("scient_skill_load"), granted);
-        assert.notInclude(rules ?? "", "preview_status");
-        assert.notInclude(rules ?? "", "device_list");
+        const rules = args[args.indexOf("--rules") + 1] ?? "";
+        assert.include(rules, "scient_pdf_build");
+        assert.include(rules, "scient_skill_load");
+        assert.notInclude(rules, "preview_status");
+        assert.notInclude(rules, "device_list");
         const launches = h.requests().filter((request) => request.method === "session/new");
         assert.lengthOf(launches, 1);
         const servers = yield* decodeMcpServers(launches[0]?.params?.mcpServers);
-        if (granted) {
-          assert.lengthOf(servers, 1);
-          assert.equal(servers[0]?.name, "scient");
-          // Grok generation 1 uses ACP's untagged stdio representation.
-          assert.isUndefined(servers[0]?.type);
-          assert.deepEqual(servers[0]?.env, [
-            { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
-            { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer synthetic-grok-awareness" },
-          ]);
-        } else {
-          assert.deepEqual(servers, []);
-        }
+        assert.lengthOf(servers, 1);
+        assert.equal(servers[0]?.name, "scient");
+        // Grok generation 1 uses ACP's untagged stdio representation.
+        assert.isUndefined(servers[0]?.type);
+        assert.deepEqual(servers[0]?.env, [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
+          { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer synthetic-grok-awareness" },
+        ]);
         assert.lengthOf(
           h.requests().filter((request) => request.method === "session/prompt"),
           1,

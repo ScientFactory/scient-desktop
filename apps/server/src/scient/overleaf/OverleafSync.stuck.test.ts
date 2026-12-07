@@ -20,43 +20,38 @@ import {
 } from "./OverleafSync.testkit.ts";
 
 describe.skipIf(!hasPrivateFoldersAndIdentity)("a link never traps anyone", () => {
-  it.live("keeps working when the project is removed and added again on the same folder", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world();
-        const id = yield* linked(w);
-        // What the binding store does for the same physical folder under a new project.
-        w.bindings.set(w.main, {
-          bindingId: "binding-main",
-          hostProjectId: "project-readded",
-          generation: 2,
-        });
-        expect(yield* w.service.list(w.at(w.main))).toMatchObject([{ connectionId: id }]);
-        expect(yield* w.service.status({ caller: w.at(w.main), connectionId: id })).toMatchObject({
-          availability: "ready",
-        });
-        expect(
-          yield* w.service.sync({ caller: w.at(w.main), connectionId: id, requestId: "s2" }),
-        ).toMatchObject({ _tag: "synced" });
-      }),
-    ),
-  );
-
-  it.live("can always be unlinked after the project changed", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world();
-        const id = yield* linked(w);
-        w.bindings.set(w.main, {
-          bindingId: "binding-main",
-          hostProjectId: "project-readded",
-          generation: 2,
-        });
-        expect(
-          yield* w.service.disconnect({ caller: w.at(w.main), connectionId: id, requestId: "d1" }),
-        ).toMatchObject({ _tag: "done", connection: { state: "archived" } });
-      }),
-    ),
+  it.live(
+    "keeps working, and unlinks, when the project is removed and re-added on its folder",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const w = yield* world();
+          const id = yield* linked(w);
+          // What the binding store does for the same physical folder under a new project.
+          w.bindings.set(w.main, {
+            bindingId: "binding-main",
+            hostProjectId: "project-readded",
+            generation: 2,
+          });
+          expect(yield* w.service.list(w.at(w.main))).toMatchObject([{ connectionId: id }]);
+          expect(yield* w.service.status({ caller: w.at(w.main), connectionId: id })).toMatchObject(
+            {
+              availability: "ready",
+            },
+          );
+          expect(
+            yield* w.service.sync({ caller: w.at(w.main), connectionId: id, requestId: "s2" }),
+          ).toMatchObject({ _tag: "synced" });
+          // And it can always be unlinked after the project changed.
+          expect(
+            yield* w.service.disconnect({
+              caller: w.at(w.main),
+              connectionId: id,
+              requestId: "d1",
+            }),
+          ).toMatchObject({ _tag: "done", connection: { state: "archived" } });
+        }),
+      ),
   );
 
   it.live("says when Overleaf holds changes, by asking Overleaf", () =>

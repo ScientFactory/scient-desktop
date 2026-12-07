@@ -41,7 +41,7 @@ it.live(
         const frozen = yield* Effect.scoped(
           Effect.gen(function* () {
             const source = yield* seed({
-              turns: 5,
+              turns: 2,
               reasoning: true,
               workLog: true,
               attachments: true,

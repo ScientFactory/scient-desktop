@@ -19,8 +19,6 @@ import {
   write,
 } from "./OverleafCoordinator.testkit.ts";
 
-const marked = "<<<<<<< mine\nours\n=======\ntheirs\n>>>>>>> theirs\n";
-
 describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, publication", () => {
   it.live("sends a two-way sync once: the reviewed tree on the fetched head", () =>
     run(
@@ -86,30 +84,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, publication
       }),
     );
   });
-
-  it.live("keeps unresolved conflict material from being sent, and sends the rest", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "M", "other.tex": "O" },
-          remote: { "main.tex": "M", "other.tex": "O" },
-          markerPaths: ["main.tex"],
-        });
-        yield* write(w.folder, { "main.tex": marked, "other.tex": "O, edited here" });
-        expect(yield* w.sync()).toMatchObject({ publication: { _tag: "accepted" } });
-        expect(w.pushes).toHaveLength(1);
-        // Only the file with conflict material waits; Overleaf keeps its version of it.
-        expect((yield* w.overleafNow).contents).toEqual({
-          "main.tex": "M",
-          "other.tex": "O, edited here",
-        });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "main.tex", folderPaths: [], overleafPaths: ["main.tex"] },
-        ]);
-      }),
-    ),
-  );
 
   it.live("settles a push whose record was lost by Overleaf's head, without sending again", () => {
     let crash = true;

@@ -278,123 +278,85 @@ const runNativeConversation = Effect.fnUntraced(function* (
   expect(terminal[0]).toMatchObject({ type: "turn.terminal", status: "completed" });
 }, Effect.scoped);
 
-it.effect("starts every Droid process with the agent environment contract", () =>
-  Effect.gen(function* () {
-    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-droid-spawn-env-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
-    );
-    vi.stubEnv("SCIENT_SPAWN_CANARY", "server-internal");
-    vi.stubEnv("T3CODE_OTLP_HEADERS", "authorization=Bearer otlp-canary");
-    vi.stubEnv("ELECTRON_RUN_AS_NODE", "1");
-    vi.stubEnv("NO_PROXY", "corp.internal");
-    vi.stubEnv("no_proxy", undefined);
-    vi.stubEnv("FACTORY_API_KEY", undefined);
-    // Droid's settings folder, read for its organization policy: never the real one.
-    vi.stubEnv("FACTORY_HOME_OVERRIDE", directory);
-    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-    const instanceId = ProviderInstanceId.make("droid_env");
-    const instance = yield* DroidDriver.create({
-      instanceId,
-      displayName: undefined,
-      environment: [{ name: "DROID_INSTANCE_SETTING", value: "configured", sensitive: false }],
-      enabled: true,
-      config: decodeDroidSettings({ enabled: true, binaryPath: makeRecordingDroid(directory) }),
-    });
+// One run over every spawn path checks both the environment contract and that no
+// process receives a custom-model key.
+it.effect(
+  "starts every Droid process with the agent environment contract and no custom-model key",
+  () =>
+    Effect.gen(function* () {
+      const directory = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "scient-droid-spawn-env-"),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+      );
+      vi.stubEnv("SCIENT_SPAWN_CANARY", "server-internal");
+      vi.stubEnv("T3CODE_OTLP_HEADERS", "authorization=Bearer otlp-canary");
+      vi.stubEnv("ELECTRON_RUN_AS_NODE", "1");
+      vi.stubEnv("NO_PROXY", "corp.internal");
+      vi.stubEnv("no_proxy", undefined);
+      vi.stubEnv("FACTORY_API_KEY", undefined);
+      // Droid's settings folder, read for its organization policy: never the real one.
+      vi.stubEnv("FACTORY_HOME_OVERRIDE", directory);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      const instanceId = ProviderInstanceId.make("droid_env");
+      const instance = yield* DroidDriver.create({
+        instanceId,
+        displayName: undefined,
+        environment: [{ name: "DROID_INSTANCE_SETTING", value: "configured", sensitive: false }],
+        enabled: true,
+        config: decodeDroidSettings({ enabled: true, binaryPath: makeRecordingDroid(directory) }),
+      }).pipe(Effect.provide(canaryConnectionLayer(instanceId)));
 
-    // Status (version and ACP probe) and native skills discovery.
-    yield* instance.snapshot.refresh;
-    // Background text generation, the path the custom-model Test action uses.
-    yield* instance.textGeneration
-      .generateThreadTitle({
-        cwd: directory,
-        message: "Title this",
-        modelSelection: createModelSelection(instanceId, "custom:Ox-Alpha-0"),
-      })
-      .pipe(Effect.exit);
-    // A conversation session.
-    const threadId = ThreadId.make("droid-spawn-env");
-    yield* runNativeConversation(instance, directory, threadId);
-    // Assisted sign-in, offered when no Factory API key is configured.
-    expect(instance.connectionActions).toBeDefined();
-    yield* Effect.scoped(
-      instance
-        .connectionActions!.start("droid_device_pairing")
-        .pipe(Effect.timeout("5 seconds"), Effect.exit),
-    );
+      // Status (version and ACP probe) and native skills discovery.
+      yield* instance.snapshot.refresh;
+      // Background text generation, the path the custom-model Test action uses.
+      yield* instance.textGeneration
+        .generateThreadTitle({
+          cwd: directory,
+          message: "Title this",
+          modelSelection: createModelSelection(instanceId, "custom:Ox-Alpha-0"),
+        })
+        .pipe(Effect.exit);
+      // A conversation session.
+      const threadId = ThreadId.make("droid-spawn-env");
+      yield* runNativeConversation(instance, directory, threadId);
+      // Assisted sign-in, offered when no Factory API key is configured.
+      expect(instance.connectionActions).toBeDefined();
+      yield* Effect.scoped(
+        instance
+          .connectionActions!.start("droid_device_pairing")
+          .pipe(Effect.timeout("5 seconds"), Effect.exit),
+      );
 
-    const spawns = readSpawns(directory);
-    const kinds = spawns.map(({ args }) =>
-      args[0] === "--version" ? "version" : args.includes("acp") ? "acp" : "sdk",
-    );
-    expect(kinds.filter((kind) => kind === "version").length).toBeGreaterThanOrEqual(1);
-    // Status probe, text generation, the session and sign-in.
-    expect(kinds.filter((kind) => kind === "acp").length).toBeGreaterThanOrEqual(4);
-    // Native skills discovery through Factory's SDK transport.
-    expect(kinds).toContain("sdk");
-    for (const { args, env } of spawns) {
-      const label = args.join(" ");
-      expect(env, label).not.toHaveProperty("SCIENT_SPAWN_CANARY");
-      expect(env, label).not.toHaveProperty("T3CODE_OTLP_HEADERS");
-      expect(env, label).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
-      expect(env.DROID_INSTANCE_SETTING, label).toBe("configured");
-      expect(env.NO_PROXY, label).toBe("corp.internal,127.0.0.1,localhost,::1");
-      expect(env.no_proxy, label).toBe(env.NO_PROXY);
-      expect(env.FACTORY_DROID_AUTO_UPDATE_ENABLED, label).toBe("false");
-    }
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
-);
-
-it.effect("gives no Droid process a custom-model key, on any spawn path", () =>
-  Effect.gen(function* () {
-    const directory = NodeFS.mkdtempSync(
-      NodePath.join(NodeOS.tmpdir(), "scient-droid-key-canary-"),
-    );
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
-    );
-    vi.stubEnv("FACTORY_API_KEY", undefined);
-    // Droid's settings folder, read for its organization policy: never the real one.
-    vi.stubEnv("FACTORY_HOME_OVERRIDE", directory);
-    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-    const instanceId = ProviderInstanceId.make("droid_key_canary");
-    const instance = yield* DroidDriver.create({
-      instanceId,
-      displayName: undefined,
-      environment: [],
-      enabled: true,
-      config: decodeDroidSettings({ enabled: true, binaryPath: makeRecordingDroid(directory) }),
-    }).pipe(Effect.provide(canaryConnectionLayer(instanceId)));
-
-    yield* instance.snapshot.refresh;
-    yield* instance.textGeneration
-      .generateThreadTitle({
-        cwd: directory,
-        message: "Title this",
-        modelSelection: createModelSelection(instanceId, "custom:Ox-Alpha-0"),
-      })
-      .pipe(Effect.exit);
-    const threadId = ThreadId.make("droid-key-canary");
-    yield* runNativeConversation(instance, directory, threadId);
-    yield* Effect.scoped(
-      instance
-        .connectionActions!.start("droid_device_pairing")
-        .pipe(Effect.timeout("5 seconds"), Effect.exit),
-    );
-
-    const spawns = readSpawns(directory);
-    const overlays = spawns.flatMap(({ overlay }) => (overlay === undefined ? [] : [overlay]));
-    // The connection was loaded: its model reached Droid through a broker route.
-    expect(overlays.length).toBeGreaterThanOrEqual(3);
-    for (const overlay of overlays) {
-      expect(overlay).toContain('"model":"upstream/canary"');
-      expect(overlay).toContain('"apiKey":"scient-cap-');
-    }
-    for (const { args, env, overlay } of spawns) {
-      const label = args.join(" ");
-      expect(label).not.toContain(KEY_CANARY);
-      expect(Object.values(env).join("\n"), label).not.toContain(KEY_CANARY);
-      expect(overlay ?? "", label).not.toContain(KEY_CANARY);
-    }
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+      const spawns = readSpawns(directory);
+      const kinds = spawns.map(({ args }) =>
+        args[0] === "--version" ? "version" : args.includes("acp") ? "acp" : "sdk",
+      );
+      expect(kinds.filter((kind) => kind === "version").length).toBeGreaterThanOrEqual(1);
+      // Status probe, text generation, the session and sign-in.
+      expect(kinds.filter((kind) => kind === "acp").length).toBeGreaterThanOrEqual(4);
+      // Native skills discovery through Factory's SDK transport.
+      expect(kinds).toContain("sdk");
+      const overlays = spawns.flatMap(({ overlay }) => (overlay === undefined ? [] : [overlay]));
+      // The connection was loaded: its model reached Droid through a broker route.
+      expect(overlays.length).toBeGreaterThanOrEqual(3);
+      for (const overlay of overlays) {
+        expect(overlay).toContain('"model":"upstream/canary"');
+        expect(overlay).toContain('"apiKey":"scient-cap-');
+      }
+      for (const { args, env, overlay } of spawns) {
+        const label = args.join(" ");
+        expect(env, label).not.toHaveProperty("SCIENT_SPAWN_CANARY");
+        expect(env, label).not.toHaveProperty("T3CODE_OTLP_HEADERS");
+        expect(env, label).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
+        expect(env.DROID_INSTANCE_SETTING, label).toBe("configured");
+        expect(env.NO_PROXY, label).toBe("corp.internal,127.0.0.1,localhost,::1");
+        expect(env.no_proxy, label).toBe(env.NO_PROXY);
+        expect(env.FACTORY_DROID_AUTO_UPDATE_ENABLED, label).toBe("false");
+        expect(label).not.toContain(KEY_CANARY);
+        expect(Object.values(env).join("\n"), label).not.toContain(KEY_CANARY);
+        expect(overlay ?? "", label).not.toContain(KEY_CANARY);
+      }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
