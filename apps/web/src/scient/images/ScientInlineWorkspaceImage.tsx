@@ -10,7 +10,7 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetImageDimensions, ScopedThreadRef } from "@t3tools/contracts";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -29,6 +29,7 @@ import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import {
+  VisualCardActionButton,
   VisualCardDetails,
   VisualCardToolbar,
   VisualCardMenuPopup,
@@ -109,38 +110,6 @@ export function ScientPendingWorkspaceImage(props: {
         </span>
       </ScientTooltip>
     </span>
-  );
-}
-
-function ImageActionButton({
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  readonly children: ReactNode;
-  readonly disabled?: boolean | undefined;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
   );
 }
 
@@ -627,9 +596,9 @@ export function ScientInlineWorkspaceImage(props: {
         ) : (
           <VisualCardToolbar className="absolute top-1 right-1 z-10" label={gt`Image actions`}>
             {loaded ? (
-              <ImageActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
+              <VisualCardActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />
-              </ImageActionButton>
+              </VisualCardActionButton>
             ) : null}
             <InlineImageActionsMenu
               copiedKind={actionNotice?.copiedKind}

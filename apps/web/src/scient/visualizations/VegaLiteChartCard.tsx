@@ -11,7 +11,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -25,6 +25,7 @@ import {
 } from "../presentation/RichFenceSourceActions";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import {
+  VisualCardActionButton,
   VisualCardDetails,
   VisualCardToolbar,
   VisualCardToolbarMenuItems,
@@ -90,38 +91,6 @@ function parseSource(
         cause instanceof Error ? cause : new Error(m(msg("Unable to parse the Vega-Lite source."))),
     };
   }
-}
-
-function ChartActionButton({
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  readonly children: ReactNode;
-  readonly disabled?: boolean | undefined;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-  );
 }
 
 export function VegaLiteChartCard({
@@ -301,7 +270,7 @@ export function VegaLiteChartCard({
             </span>
           </ScientTooltip>
         ) : null}
-        <ChartActionButton
+        <VisualCardActionButton
           disabled={!ready || activeAction != null}
           label={gt`Reset chart interaction`}
           onClick={() =>
@@ -314,16 +283,16 @@ export function VegaLiteChartCard({
           }
         >
           <RotateCcwIcon className="size-3.5" />
-        </ChartActionButton>
+        </VisualCardActionButton>
         <VisualCardToolbar label={gt`Chart actions`}>
           {ready ? (
-            <ChartActionButton
+            <VisualCardActionButton
               disabled={activeAction != null}
               label={gt`Expand interactive chart`}
               onClick={handleExpand}
             >
               <Maximize2Icon className="size-3" strokeWidth={1.5} />
-            </ChartActionButton>
+            </VisualCardActionButton>
           ) : null}
 
           <Menu>

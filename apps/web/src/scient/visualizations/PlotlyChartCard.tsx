@@ -10,7 +10,7 @@ import {
   ImageIcon,
 } from "lucide-react";
 import { T, msg, useGT, useLocale } from "gt-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 
@@ -23,6 +23,7 @@ import {
   createRichFenceContextMenu,
 } from "../presentation/RichFenceSourceActions";
 import {
+  VisualCardActionButton,
   VisualCardDetails,
   VisualCardToolbar,
   VisualCardToolbarMenuItems,
@@ -108,38 +109,6 @@ function chartSource(source: string, locale: string) {
     figureTitle: parsed == null ? null : plotlyFigureTitle(parsed.figure),
     description: parsed == null ? null : plotlyFigureDescription(parsed.figure),
   };
-}
-
-function ChartActionButton({
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  readonly children: ReactNode;
-  readonly disabled?: boolean | undefined;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-  );
 }
 
 export function PlotlyChartCard({
@@ -353,13 +322,13 @@ export function PlotlyChartCard({
         ) : null}
         <VisualCardToolbar label={gt`Plotly actions`}>
           {ready ? (
-            <ChartActionButton
+            <VisualCardActionButton
               disabled={activeAction != null}
               label={gt`Expand interactive figure`}
               onClick={handleExpand}
             >
               <Maximize2Icon className="size-3" strokeWidth={1.5} />
-            </ChartActionButton>
+            </VisualCardActionButton>
           ) : null}
 
           <Menu>

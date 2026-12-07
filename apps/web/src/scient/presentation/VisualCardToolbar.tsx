@@ -13,6 +13,7 @@ import {
   type RefObject,
 } from "react";
 
+import { Button } from "~/components/ui/button";
 import { MenuItem, MenuPopup, MenuSeparator } from "~/components/ui/menu";
 import { CompactCommandGroup } from "~/components/ui/compact-command-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -192,6 +193,39 @@ export function VisualCardToolbar(props: {
         {props.children}
       </ToolbarRoot>
     </ToolbarPositionContext.Provider>
+  );
+}
+
+/** An icon button whose label is also its tooltip. */
+export function VisualCardActionButton({
+  children,
+  disabled,
+  label,
+  onClick,
+}: {
+  readonly children: ReactNode;
+  readonly disabled?: boolean | undefined;
+  readonly label: string;
+  readonly onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+            size="icon-xs"
+            type="button"
+            variant="ghost"
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
