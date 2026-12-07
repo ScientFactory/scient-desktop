@@ -1424,6 +1424,17 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
 `;
   const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
   const staleIds = ["a thread of an unrelated process", "an unrelated process"] as const;
+  // SCIENT-FORK:START — a free port per launch; see prepare.
+  const staleFreeLoopbackPort = Effect.callback<number>((resume) => {
+    const server = NodeNet.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() =>
+        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
+      );
+    });
+  });
+  // SCIENT-FORK:END
 
   const isRunning = (pid: number) =>
     Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`/proc/${pid}/stat`)).pipe(
@@ -1472,6 +1483,13 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
         ),
       );
       assert.isTrue(Number.isInteger(tid));
+      // SCIENT-FORK:START — the remote Scient home is ~/.scient-next. The launch otherwise starts
+      // from port 3773, which another test process can take between the pick and the listen; the
+      // readiness check then answers from that process and the test talks to a server not its own.
+      const stateDir = `${home}/.scient-next/ssh-launch/${yield* remoteStateKey(target)}`;
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(`${stateDir}/port`, `${yield* staleFreeLoopbackPort}\n`);
+      // SCIENT-FORK:END
       return {
         fs,
         home,
@@ -1480,8 +1498,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
         holderPort,
         sshAsLocalShell,
         staleId: staleId === "an unrelated process" ? holder.pid : tid,
-        // SCIENT-FORK: the remote Scient home is ~/.scient-next.
-        stateDir: `${home}/.scient-next/ssh-launch/${yield* remoteStateKey(target)}`,
+        stateDir,
       };
     });
 
