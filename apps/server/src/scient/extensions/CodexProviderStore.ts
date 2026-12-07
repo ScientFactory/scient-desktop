@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -107,7 +108,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   const lifetime = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const stateLock = yield* Semaphore.make(1);
-  const detailLocks = new Map<string, Semaphore.Semaphore>();
+  const detailLocks = yield* KeyedLock.make<string>();
   const changes = yield* Effect.acquireRelease(PubSub.unbounded<void>(), PubSub.shutdown);
   const connection = yield* Ref.make<
     { readonly client: Client; readonly scope: Scope.Closeable } | undefined
@@ -381,12 +382,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       item.plugin.enabled,
       item.plugin.installed,
     ]);
-    let detailLock = detailLocks.get(versionKey);
-    if (!detailLock) {
-      detailLock = Semaphore.makeUnsafe(1);
-      detailLocks.set(versionKey, detailLock);
-    }
-    return yield* detailLock.withPermits(1)(
+    return yield* detailLocks.withLock(
+      versionKey,
       Effect.gen(function* () {
         const cached = generation.get(versionKey);
         if (cached) return cached;
