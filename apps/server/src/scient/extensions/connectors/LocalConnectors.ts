@@ -233,8 +233,6 @@ const NO_CREDENTIALS = credentialSet([]);
 /** How a start went that the check reports: what it ran without. */
 export interface CheckedStart extends LocalStart {
   readonly missing: ReadonlyArray<string>;
-  /** Names the key values this start used, for judging its copy by its own keys later. */
-  readonly keyStamp?: string;
 }
 
 export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (options: {
@@ -289,7 +287,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   const authorizationKey = (connectorId: string, projectId: ProjectId | undefined) =>
     `${connectorId}\u0000${projectId ?? ""}`;
   /** Each start's key values under an opaque stamp its copy carries; the values stay here. */
-  const startedWith = new Map<string, string>();
+  const startedWith = new Map<
+    string,
+    { readonly entry: string; readonly projectId: ProjectId | undefined; readonly values: string }
+  >();
   const MAX_STARTED_WITH = 1_024;
   let startSequence = 0;
 
@@ -941,6 +942,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       mode: { readonly checking?: boolean } = {},
     ): Effect.fn.Return<CheckedStart, LocalLaunchError, FileSystem.FileSystem | Path.Path> {
       const local = record.local!;
+      // Read before any key: a change made while this start runs leaves it at the older revision,
+      // so its copy is checked against Accounts again on its first request.
+      const revision = yield* revisionOf;
       const manifest = yield* manifestOf(local.directory).pipe(
         Effect.mapError(
           (error) => new LocalLaunchError({ message: `${record.displayName}: ${error.message}` }),
@@ -1101,12 +1105,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const joined = values.join("\u0000");
       const before = authorized.get(entry);
       authorized.set(entry, {
-        revision: yield* revisionOf,
+        revision,
         values: joined,
         mixed: before !== undefined && (before.mixed || before.values !== joined),
       });
       const keyStamp = `start-${++startSequence}`;
-      startedWith.set(keyStamp, joined);
+      startedWith.set(keyStamp, { entry, projectId: location?.projectId, values: joined });
       for (const [oldest] of startedWith) {
         if (startedWith.size <= MAX_STARTED_WITH) break;
         startedWith.delete(oldest);
@@ -1322,16 +1326,15 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     ) {
       return true;
     }
-    const key = authorizationKey(record.connectorId, location?.projectId);
+    // A stamped copy is judged where it started, whichever request asks.
+    const stamped = held === undefined || held === "latest" ? undefined : startedWith.get(held);
+    const projectId = stamped === undefined ? location?.projectId : stamped.projectId;
+    const key = stamped?.entry ?? authorizationKey(record.connectorId, location?.projectId);
     const previous = authorized.get(key);
     if (previous === undefined) return true;
-    const own =
-      held === "latest" ? previous.values : held === undefined ? undefined : startedWith.get(held);
-    // Older copies may hold a key the newest start replaced: restart them all.
-    if (own === undefined && previous.mixed) {
-      authorized.delete(key);
-      return false;
-    }
+    const own = held === "latest" ? previous.values : stamped?.values;
+    // A copy of unknown keys, while copies started with other keys may run, may hold a replaced key.
+    if (own === undefined && previous.mixed) return false;
     const judged = own ?? previous.values;
     const revision = yield* revisionOf;
     if (revision !== undefined && previous.revision === revision && judged === previous.values) {
@@ -1346,7 +1349,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           connectorId: record.connectorId,
           accountId: signInAccount,
           site,
-          projectId: location?.projectId,
+          projectId,
         }));
       if (!allowed) return false;
     }
@@ -1364,7 +1367,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             connectorId: record.connectorId,
             connector: record.displayName,
             key: name,
-            ...(location === undefined ? {} : { projectId: location.projectId }),
+            ...(projectId === undefined ? {} : { projectId }),
           },
           { auditAllowed: false },
         )

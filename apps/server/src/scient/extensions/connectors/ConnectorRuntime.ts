@@ -246,13 +246,13 @@ export interface ConnectorRuntimeOptions {
   readonly discoveryCacheTtlMs?: number;
   /** Told when a local program starts, answers, fails or stops (tests). */
   readonly onLocalEvent?: (event: {
-    readonly type: "started" | "ready" | "failed" | "stopped";
+    readonly type: "started" | "ready" | "failed" | "stopped" | "tools-changed";
     readonly connectorId: string;
   }) => void;
   /** Told when a start its agent stopped waiting for is warm or over (tests). */
   readonly onStartSettled?: (event: {
     readonly connectorId: string;
-    readonly outcome: "warm" | "failed" | "stopped";
+    readonly outcome: "warm" | "failed" | "stopped" | "claimed";
   }) => void;
 }
 
@@ -389,13 +389,13 @@ const isCompleteCatalog = (catalog: string): boolean => {
 /** What a program sent that the broker acts on, read from one parsed JSON-RPC message. */
 type ObservedMessage =
   | { readonly kind: "server-request"; readonly idText: string }
-  | { readonly kind: "list-changed" }
   | { readonly kind: "other" };
 const observedMessageOf = (data: string): ObservedMessage => {
   const message = singleMessageOf(data);
   if (message === undefined || typeof message.method !== "string") return { kind: "other" };
-  if ("id" in message) return { kind: "server-request", idText: JSON.stringify(message.id) };
-  return message.method === LIST_CHANGED ? { kind: "list-changed" } : { kind: "other" };
+  return "id" in message
+    ? { kind: "server-request", idText: JSON.stringify(message.id) }
+    : { kind: "other" };
 };
 
 /** Same place: project, worktree and scheduled task (a run of unknown kind included). */
@@ -1192,16 +1192,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         epoch: catalogEpoch(record.connectorId),
       })),
     );
-  /** Which keys each running local copy started with, by its session, to judge it by its own. */
-  const copyKeys = new Map<
-    string,
-    {
-      readonly connectorId: string;
-      readonly projectId: string | undefined;
-      readonly keyStamp: string;
-    }
-  >();
-  const MAX_COPY_KEYS = 1_024;
   /** Whether the connector here is still what the stamp says: config, health, catalog and keys. */
   const stampHolds = Effect.fn("ConnectorRuntime.stampHolds")(function* (
     stamp: DiscoveryStamp,
@@ -1254,9 +1244,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     stamp: DiscoveryStamp,
     initializeReply: string,
     catalog: string,
+    /** The program that said it: its own keys must still be the current ones. */
+    program: string,
   ) {
+    const copy = localHost.copies(record.connectorId).find((running) => running.id === program);
     // A later page's cursor belongs to the program that issued it, so only a whole catalog serves.
-    if (!isCompleteCatalog(catalog) || !(yield* stampHolds(stamp, record, location))) {
+    if (
+      !isCompleteCatalog(catalog) ||
+      copy === undefined ||
+      !(yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) ||
+      !(yield* stampHolds(stamp, record, location))
+    ) {
       discoveryCache.delete(key);
       return false;
     }
@@ -1361,33 +1359,55 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    */
   const registrationOutcomes = new Map<
     string,
-    { readonly session: string | undefined; readonly outcome: "real" | "fallback" }
+    {
+      readonly session: string | undefined;
+      /** The initialize that opened it, numbered as it arrived: a later one supersedes it. */
+      readonly sequence: number;
+      readonly outcome: "real" | "fallback";
+    }
   >();
+  let registrationSequence = 0;
   const noteRegistration = (
     providerSessionId: string,
     connectorId: string,
     session: string | undefined,
     outcome: "real" | "fallback",
-    opened: boolean,
+    opened: number | undefined,
   ) => {
     const key = sessionDiscoveryKey(providerSessionId, connectorId);
     const latest = registrationOutcomes.get(key);
     if (
-      !opened &&
-      latest?.session !== undefined &&
-      session !== undefined &&
-      latest.session !== session
+      opened !== undefined
+        ? latest !== undefined && latest.sequence > opened
+        : latest?.session !== undefined && session !== undefined && latest.session !== session
     ) {
       return;
     }
     registrationOutcomes.delete(key);
     registrationOutcomes.set(key, {
-      session: opened ? session : (latest?.session ?? session),
+      session: opened !== undefined ? session : (latest?.session ?? session),
+      sequence: opened ?? latest?.sequence ?? 0,
       outcome,
     });
     for (const [oldest] of registrationOutcomes) {
       if (registrationOutcomes.size <= MAX_SESSION_DISCOVERY_ENTRIES) break;
       registrationOutcomes.delete(oldest);
+    }
+  };
+  /** Where each session to a local program was opened; detached sessions keep their own. */
+  const bindingLocations = new Map<string, ConnectorForwardRequest["location"]>();
+  const MAX_BINDING_LOCATIONS = 4_096;
+  const rememberBindingLocation = (
+    record: ConnectorRecord,
+    proxySessionId: string,
+    location: ConnectorForwardRequest["location"],
+  ) => {
+    if (record.local === undefined) return;
+    bindingLocations.delete(proxySessionId);
+    bindingLocations.set(proxySessionId, location);
+    for (const [oldest] of bindingLocations) {
+      if (bindingLocations.size <= MAX_BINDING_LOCATIONS) break;
+      bindingLocations.delete(oldest);
     }
   };
   /** Requests from the server each upstream session still waits on a client to answer. */
@@ -1691,6 +1711,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           )
         : Option.none();
   const localHost = yield* makeLocalConnectorHost({
+    // Every notification a program sends passes here once, idle spares' included.
+    onNotification: (connectorId, method) => {
+      if (method !== LIST_CHANGED) return;
+      noteListChanged(connectorId);
+      options.onLocalEvent?.({ type: "tools-changed", connectorId });
+    },
     onEvent: (event) => {
       if (event.type !== "stderr") options.onLocalEvent?.(event);
       switch (event.type) {
@@ -1851,63 +1877,53 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   ) {
     // A key turned off, removed or changed in Accounts stops the copies holding it; the agent's
     // next request starts a fresh one, which asks Accounts again. Each copy is judged by the keys
-    // it started with, so one started with the current keys runs on.
+    // its process started with, so one started with the current keys runs on.
     const reason = `${record.displayName} restarted because its key or sign-in changed in Accounts.`;
+    const copyOf = (sessionId: string) =>
+      localHost.copies(record.connectorId).find((copy) => copy.id === sessionId);
+    const holdsCurrentKeys = (copy: { readonly keyStamp: string | undefined }) =>
+      localConnectors.stillAuthorized(record, location, copy.keyStamp);
+    /** Stops each other copy whose own keys no longer hold; a copy of unknown keys answers alone. */
     const stopStaleCopies = Effect.fn("ConnectorRuntime.stopStaleCopies")(function* (
-      except: string | undefined,
+      except: string,
     ) {
-      for (const [sessionId, copy] of copyKeys) {
-        if (
-          sessionId === except ||
-          copy.connectorId !== record.connectorId ||
-          copy.projectId !== location?.projectId
-        ) {
-          continue;
-        }
-        if (yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) continue;
-        copyKeys.delete(sessionId);
-        yield* localHost.stopSession(record.connectorId, sessionId, reason).pipe(Effect.ignore);
+      for (const copy of localHost.copies(record.connectorId)) {
+        if (copy.id === except || copy.keyStamp === undefined) continue;
+        if (yield* holdsCurrentKeys(copy)) continue;
+        yield* stopLocalSession(record, copy.id, reason);
       }
     });
-    const held = request.sessionId === undefined ? undefined : copyKeys.get(request.sessionId);
-    if (
-      request.sessionId !== undefined &&
-      !(yield* localConnectors.stillAuthorized(record, location, held?.keyStamp))
-    ) {
+    // A copy that is already gone answers for itself; nothing to judge or clean up for it.
+    const target = request.sessionId === undefined ? undefined : copyOf(request.sessionId);
+    if (target !== undefined && !(yield* holdsCurrentKeys(target))) {
       forgetDiscovery(record.connectorId);
-      if (held === undefined) yield* localHost.stop(record.connectorId, reason);
-      else yield* stopStaleCopies(undefined);
+      yield* stopLocalSession(record, target.id, reason);
+      yield* stopStaleCopies(target.id);
       // A sign-in that was turned off or removed leaves no session behind.
       if (record.local?.signIn !== undefined && Option.isSome(signInSessions))
         yield* signInSessions.value.remove(record.connectorId);
     }
-    let keyStamp: string | undefined;
-    const response = yield* localHost.exchange(
+    const send = localHost.exchange(
       { connectorId: record.connectorId, displayName: record.displayName },
       request,
-      localConnectors.start(record, record.serverName, location).pipe(
-        Effect.tap((prepared) =>
-          Effect.sync(() => {
-            keyStamp = prepared.keyStamp;
-          }),
-        ),
-      ),
+      localConnectors.start(record, record.serverName, location),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
     );
-    const issued = request.sessionId === undefined ? response.headers.get("mcp-session-id") : null;
-    if (issued !== null && keyStamp !== undefined) {
-      copyKeys.set(issued, {
-        connectorId: record.connectorId,
-        projectId: location?.projectId,
-        keyStamp,
-      });
-      for (const [oldest] of copyKeys) {
-        if (copyKeys.size <= MAX_COPY_KEYS) break;
-        copyKeys.delete(oldest);
-      }
-      // A copy started with new keys: the ones still holding the replaced keys stop now.
-      yield* stopStaleCopies(issued);
+    let response = yield* send;
+    const issuedFrom = (answer: Response) =>
+      request.sessionId === undefined ? answer.headers.get("mcp-session-id") : null;
+    let issued = issuedFrom(response);
+    // Accounts changed while it started: before anything it says goes out, a copy holding the
+    // keys it replaced is discarded, and the start runs once more with the current ones.
+    const stale = issued === null ? undefined : copyOf(issued);
+    if (issued !== null && stale !== undefined && !(yield* holdsCurrentKeys(stale))) {
+      void response.body?.cancel().catch(() => undefined);
+      yield* stopLocalSession(record, issued, reason);
+      forgetDiscovery(record.connectorId);
+      response = yield* send;
+      issued = issuedFrom(response);
     }
+    if (issued !== null) yield* stopStaleCopies(issued);
     return {
       type: "response",
       response,
@@ -1957,18 +1973,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       : Effect.sync(() => {
           initializeReplies.delete(sessionId);
           unansweredServerRequests.delete(sessionId);
-          copyKeys.delete(sessionId);
         }).pipe(
           Effect.andThen(localHost.stopSession(record.connectorId, sessionId, reason)),
           Effect.ignore,
         );
 
-  /** A request from a program with no client yet is declined; a change of tools is noted. */
+  /** A request from a program with no client yet is declined. */
   const observeClientless =
-    (record: ConnectorRecord, answer: (message: string) => Effect.Effect<SendOutcome>) =>
+    (answer: (message: string) => Effect.Effect<SendOutcome>) =>
     (seen: ObservedMessage): Effect.Effect<void> => {
-      if (seen.kind === "list-changed")
-        return Effect.sync(() => noteListChanged(record.connectorId));
       if (seen.kind !== "server-request") return Effect.void;
       return answer(
         `{"jsonrpc":"2.0","id":${seen.idText},"error":{"code":-32601,"message":"No client is connected yet."}}`,
@@ -2004,7 +2017,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         { method: "POST", sessionId, body, signal: exchange.signal, ...(spare ? { spare } : {}) },
         location,
       );
-    const observe = observeClientless(record, (message) =>
+    const observe = observeClientless((message) =>
       post(owner.upstreamSessionId, encoder.encode(message)),
     );
     const replyTo = (
@@ -2107,6 +2120,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           stamp,
           ready.initializeReply,
           ready.catalog,
+          ready.upstreamSessionId,
         ));
       if (ready === undefined || !published) {
         backgroundStarts.delete(spare);
@@ -2166,23 +2180,38 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const claimable = startsFor(detached.startKey).filter((start) => start.claimed !== true);
     const candidate = claimable.find((start) => start.warm !== undefined) ?? claimable[0];
     if (candidate !== undefined) {
+      // The claim comes with its release: an attach that stops waiting leaves the spare free.
       candidate.claimed = true;
-      if (candidate.warm === undefined) yield* Deferred.await(candidate.changed);
-      const warm = candidate.warm;
-      if (warm !== undefined && backgroundStarts.has(candidate)) {
+      options.onStartSettled?.({ connectorId: record.connectorId, outcome: "claimed" });
+      const ready = yield* (
+        candidate.warm === undefined
+          ? Deferred.await(candidate.changed).pipe(Effect.map(() => candidate.warm))
+          : Effect.succeed(candidate.warm)
+      ).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            candidate.claimed = false;
+          }),
+        ),
+      );
+      if (ready !== undefined && backgroundStarts.has(candidate)) {
+        // The attach owns the program before anything else can be interrupted.
         backgroundStarts.delete(candidate);
-        const alive = yield* localSessionAlive(
-          record,
-          detached.location,
-          warm.upstreamSessionId,
-          true,
-        );
-        candidate.adopted = alive;
+        candidate.adopted = true;
+        held.upstreamSessionId = ready.upstreamSessionId;
         candidate.fiber?.interruptUnsafe();
-        if (alive) {
-          held.upstreamSessionId = warm.upstreamSessionId;
-          program = warm;
+        if (yield* localSessionAlive(record, detached.location, ready.upstreamSessionId, true)) {
+          program = ready;
+        } else {
+          held.upstreamSessionId = undefined;
+          yield* stopLocalSession(
+            record,
+            ready.upstreamSessionId,
+            `${record.displayName} stopped.`,
+          );
         }
+      } else {
+        candidate.claimed = false;
       }
     }
     if (program === undefined) {
@@ -2213,6 +2242,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         stamp,
         program.initializeReply,
         program.catalog,
+        program.upstreamSessionId,
       );
     }
     if (
@@ -4578,13 +4608,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               record.connectorId,
               proxySessionId,
               "fallback",
-              false,
+              undefined,
             );
           }
           return connectorUnavailableResponse(request, binding.reason);
         }
         upstreamSessionId = binding.upstreamSessionId;
         catalogLoaded = binding.catalogLoaded;
+        // A local session belongs to where it was opened (a scheduled run is elsewhere): from
+        // anywhere else it is gone, and its program with it, so the client opens a new one.
+        const openedAt = bindingLocations.get(proxySessionId);
+        if (openedAt !== undefined && !sameLocation(openedAt, request.location)) {
+          bindingLocations.delete(proxySessionId);
+          sessions.drop(proxySessionId);
+          yield* stopLocalSession(record, upstreamSessionId, `${record.displayName} was closed.`);
+          yield* recordToolCall("error", { failureClass: "session_gone" });
+          return sessionNotFound;
+        }
+        if (request.method === "DELETE") bindingLocations.delete(proxySessionId);
       }
 
       // A session answered from the cache: served here until a request needs its program.
@@ -4641,7 +4682,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           if (asked.kind === "catalog" && cached !== undefined) {
             sessions.markCatalogLoaded(proxySessionId);
             markSessionDiscoveryOk(providerSessionId, record.connectorId);
-            noteRegistration(providerSessionId, record.connectorId, proxySessionId, "real", false);
+            noteRegistration(
+              providerSessionId,
+              record.connectorId,
+              proxySessionId,
+              "real",
+              undefined,
+            );
             const finish = discoveryFinisher(discoveryRequestOf(request.body), {
               displayName: record.displayName,
             });
@@ -4669,6 +4716,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
 
       const discovery = request.method === "POST" ? discoveryRequestOf(request.body) : undefined;
+      const opening = discovery?.method === "initialize" ? ++registrationSequence : undefined;
       // One provider session can serve many chats (Codex shares one), so the chat is part of who asks.
       const callerKey = `${providerSessionId}\u0000${request.scope.thread?.threadId ?? ""}`;
       // A sessionless server's catalog counts as loaded from its first genuine answer until the
@@ -4688,6 +4736,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : undefined;
       const cooldownKey = discoveryCooldownKey(record, request.location);
       const encoder = new TextEncoder();
+      /** Discovery here meets the empty server: this registration's outcome too. */
+      const markDiscoveryFallback = () => {
+        markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+        noteRegistration(
+          providerSessionId,
+          record.connectorId,
+          proxySessionId,
+          "fallback",
+          opening,
+        );
+      };
       const discoveryFallbackJson = (message: string) => {
         const answer = unavailableDiscoveryAnswer(boundedDiscovery, message);
         return answer !== undefined && "json" in answer
@@ -4711,7 +4770,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record.connectorId,
           responseHeaders["mcp-session-id"] ?? proxySessionId,
           "fallback",
-          issueSyntheticSession,
+          issueSyntheticSession ? opening : undefined,
         );
         return {
           status: 200,
@@ -4766,6 +4825,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               ready.stamp,
               ready.warm.initializeReply,
               ready.warm.catalog,
+              ready.warm.upstreamSessionId,
             );
             cached = yield* cachedDiscovery(startKey, record, request.location);
           }
@@ -4791,7 +4851,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         const document = initializeReplyFor(cached.initializeReply, boundedDiscovery.idToken);
         const protocol = negotiatedProtocolOf(cached.initializeReply);
         const bound = sessions.bind(record.connectorId, providerSessionId, placeholder);
-        noteRegistration(providerSessionId, record.connectorId, bound, "real", true);
+        noteRegistration(providerSessionId, record.connectorId, bound, "real", opening);
         return {
           status: 200,
           headers: {
@@ -4818,7 +4878,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           if (pool.length === 0 || pool.some((start) => start.warm !== undefined)) break;
           const remaining = agentDeadlineAt - now();
           if (boundedDiscovery.method !== "initialize" || remaining <= 0) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
             return discoveryFallbackResponse(
               `${record.displayName} is still starting.`,
               boundedDiscovery.method === "initialize",
@@ -4841,7 +4901,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             activeCooldown.probe.holder !== callerKey &&
             now() < activeCooldown.probe.until;
           if (now() < activeCooldown.expiresAt || otherProbe) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
             return discoveryFallbackResponse(
               activeCooldown.message,
               boundedDiscovery.method === "initialize",
@@ -5081,7 +5141,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               source,
               reply,
               startRedaction(outcome),
-              observeClientless(record, (message) => sendStartStep(sessionId, undefined, message)),
+              observeClientless((message) => sendStartStep(sessionId, undefined, message)),
             );
           });
 
@@ -5185,6 +5245,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 start.stamp,
                 initializeReply,
                 catalog,
+                upstream,
               ));
             if (!published || !isCurrent()) {
               backgroundStarts.delete(start);
@@ -5302,10 +5363,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 record.connectorId,
                 timeoutInput.boundProxySessionId ?? proxySessionId,
                 "fallback",
-                method === "initialize",
+                method === "initialize" ? opening : undefined,
               );
             }
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
             return {
               message,
               handedOff,
@@ -5412,7 +5473,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
           yield* recordToolCall("error", { failureClass: outcome.type });
           if (boundedDiscovery !== undefined && outcome.type !== "rejected") {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
           }
           // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
           // session hears it fail; a connector that is gone or a failed transport meets the empty
@@ -5445,7 +5506,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           sessions.drop(proxySessionId);
           // A startup catalog whose program is gone is worth another start.
           if (boundedDiscovery !== undefined) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
           }
           return yield* settle(yield* sessionGone(record, request));
         }
@@ -5482,7 +5543,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             return yield* settle(credentialRefusal(request, scopeMessage));
           }
           if (boundedDiscovery !== undefined) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+            markDiscoveryFallback();
           }
           return yield* settle(refusal(request, message, 502, "connector_error"));
         }
@@ -5522,7 +5583,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             document?: string,
           ) {
             if (!genuineResult) {
-              markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
+              markDiscoveryFallback();
               return;
             }
             noteRegistration(
@@ -5530,7 +5591,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               record.connectorId,
               boundedDiscovery.method === "initialize" ? headers["mcp-session-id"] : proxySessionId,
               "real",
-              boundedDiscovery.method === "initialize",
+              boundedDiscovery.method === "initialize" ? opening : undefined,
             );
             if (
               boundedDiscovery.method === "initialize" &&
@@ -5568,6 +5629,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             if (issuedSessionId === null) return undefined;
             const bound = sessions.bind(record.connectorId, providerSessionId, issuedSessionId);
             headers["mcp-session-id"] = bound;
+            rememberBindingLocation(record, bound, request.location);
             return bound;
           };
 
@@ -5688,7 +5750,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const askedSession = issuedSessionId ?? upstreamSessionId;
           const observeLive = (data: string) => {
             const seen = observedMessageOf(data);
-            if (seen.kind === "list-changed") noteListChanged(record.connectorId);
             if (seen.kind !== "server-request" || askedSession === undefined) return;
             const asked = seen.idText;
             let pending = unansweredServerRequests.get(askedSession);
@@ -5706,7 +5767,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             askedSession !== undefined &&
             (unansweredServerRequests.get(askedSession)?.size ?? 0) > 0;
           // After the client is gone, the start declines what the program asks.
-          const observeForStart = observeClientless(record, (message) =>
+          const observeForStart = observeClientless((message) =>
             sendStartStep(askedSession, undefined, message),
           );
           while (true) {
@@ -6014,36 +6075,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           } satisfies ConnectorForwardResponse;
         }
 
-        // A program that says its tools changed retires what the cache would tell new sessions.
-        // Only an event stream carries notifications; each event is read as one message.
-        const watchListChanged = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) => {
-          if (record.local === undefined || !streamed) return stream;
-          const watcher = makeSseParser(MAX_SSE_EVENT_BYTES);
-          let watching = true;
-          const sink: SseSink = {
-            onEvent: (event) => {
-              const data = event.data?.join("\n");
-              if (data !== undefined && observedMessageOf(data).kind === "list-changed") {
-                noteListChanged(record.connectorId);
-              }
-              return true;
-            },
-            onComment: () => {},
-          };
-          return stream.pipe(
-            Stream.tap((chunk) =>
-              Effect.sync(() => {
-                if (watching && watcher.push(chunk, sink) !== "continue") watching = false;
-              }),
-            ),
-          );
-        };
         if (issuedSessionId !== null) {
-          headers["mcp-session-id"] = sessions.bind(
-            record.connectorId,
-            providerSessionId,
-            issuedSessionId,
-          );
+          const bound = sessions.bind(record.connectorId, providerSessionId, issuedSessionId);
+          headers["mcp-session-id"] = bound;
+          rememberBindingLocation(record, bound, request.location);
         }
         return {
           status: response.status,
@@ -6064,7 +6099,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     }),
                   ),
                   Stream.ignore,
-                  watchListChanged,
                   // The permit and the upstream exchange live as long as the body.
                   Stream.ensuring(release),
                 ),
@@ -6626,8 +6660,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
       }
       if (entry === undefined) return "ok" as const;
+      // At a known place, only that place's starts and cooldown speak, not where it was before.
+      const startingKeys =
+        here === undefined
+          ? entry.startKeys
+          : entry.startKeys.filter((key) => key.startsWith(`${here}\u0001`));
       // Starting with nothing ready yet: skip it this time.
-      if (entry.startKeys.some((key) => startsFor(key).length > 0)) return "cooldown" as const;
+      if (startingKeys.some((key) => startsFor(key).length > 0)) return "cooldown" as const;
+      if (here !== undefined && entry.cooldownKey !== here) return "retry" as const;
       return activeAt(entry.cooldownKey) ? ("cooldown" as const) : ("retry" as const);
     }),
     sessionRegistrationOutcome: Effect.fn("ConnectorRuntime.sessionRegistrationOutcome")(function* (

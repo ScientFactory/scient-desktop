@@ -3772,8 +3772,11 @@ const readEvents = (response: Response) =>
 /** Accounts with API-key accounts kept in memory, as local connectors use them. */
 const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
+  const off = new Set<string>();
   let next = 0;
   let revision = 0;
+  /** A change Accounts makes while the next key read is under way (it returns the old value). */
+  let duringNextRead: (() => void) | undefined;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -3813,10 +3816,20 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
         keys.delete(accountId);
         return { removalId: "synthetic-removal" };
       }),
+    setControls: (input) =>
+      Effect.sync(() => {
+        if (input.target.type !== "account") return;
+        revision += 1;
+        if (input.access === "off") off.add(input.target.accountId);
+        else if (input.access !== undefined) off.delete(input.target.accountId);
+      }),
     resolveBound: (ref, consumer) =>
       Effect.suspend(() => {
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
-        const key = keys.get(accountId);
+        const key = off.has(accountId) ? undefined : keys.get(accountId);
+        const change = duringNextRead;
+        duringNextRead = undefined;
+        change?.();
         const allowed =
           consumer.kind === "local-connector" ||
           (options.hosted === true && consumer.kind === "connector");
@@ -3827,7 +3840,20 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
           : Effect.succeed(Redacted.make(key.value));
       }),
   });
-  return { keys, layer };
+  return {
+    keys,
+    layer,
+    /** Replaces (or, with undefined, removes) the key as the next read of it is under way. */
+    changeDuringNextRead: (value: string | undefined) => {
+      duringNextRead = () => {
+        revision += 1;
+        const [accountId] = [...keys.keys()];
+        if (accountId === undefined) return;
+        if (value === undefined) keys.delete(accountId);
+        else keys.set(accountId, { ...keys.get(accountId)!, value });
+      };
+    },
+  };
 };
 
 describe("local connectors", () => {
@@ -6112,6 +6138,7 @@ fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + "\\n");
 const variantOf = () => fs.readFileSync(${JSON.stringify(variantFile)}, "utf8").trim();
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 const answers = new Map();
+let announcing = false;
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   const msg = JSON.parse(line);
@@ -6142,6 +6169,22 @@ rl.on("line", async (line) => {
     const protocolVersion = variant === "protocol" ? "2025-06-18" : "2025-11-25";
     send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "gated", version: "1" } } });
   } else if (msg.method === "tools/list") {
+    if (variant === "list-error") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "listing failed" } });
+      return;
+    }
+    if (variant === "pid-tool") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping_" + process.pid, inputSchema: { type: "object" } }] } });
+      return;
+    }
+    if (variant === "announce-idle" && msg.id === "scient-start" && !announcing) {
+      announcing = true;
+      const trigger = setInterval(() => {
+        if (fs.readFileSync(${JSON.stringify(variantFile)}, "utf8").trim() !== "announce-now") return;
+        clearInterval(trigger);
+        send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+      }, 20);
+    }
     if ((variant === "ask-roots" && msg.id !== "scient-start") || variant === "ask-roots-start") {
       const answered = new Promise((resolve) => answers.set("roots-1", resolve));
       send({ jsonrpc: "2.0", id: "roots-1", method: "roots/list" });
@@ -6190,7 +6233,11 @@ rl.on("line", async (line) => {
         | "ask-roots-start"
         | "paged"
         | "announce-init"
-        | "mention",
+        | "mention"
+        | "list-error"
+        | "pid-tool"
+        | "announce-idle"
+        | "announce-now",
     ) => Effect.promise(() => NodeFSP.writeFile(variantFile, next)),
     spawns: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
       Effect.map((log) => log.split("\n").filter(Boolean).length),
@@ -6221,8 +6268,9 @@ const startSignals = () => {
     /** The host's own milestone for a program that ended, read as `exited`. */
     local: (event: { readonly type: string }) => {
       if (event.type === "stopped") hook({ outcome: "exited" });
+      if (event.type === "tools-changed") hook({ outcome: "tools-changed" });
     },
-    next: (outcome: "warm" | "failed" | "stopped" | "exited") =>
+    next: (outcome: "warm" | "failed" | "stopped" | "claimed" | "exited" | "tools-changed") =>
       Effect.promise((signal) => {
         const index = seen.indexOf(outcome);
         if (index >= 0) {
@@ -8215,15 +8263,20 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
         { result: { tools: [{ name: keyHash("key-B") }] } },
       ]);
 
-      // A key switched off: no chat is told either key's tools.
+      // The key switched Off in Accounts: a chat that completes discovery lists neither key's tools.
       yield* AccountsService.pipe(
-        Effect.flatMap((service) => service.remove(AccountId.make([...accounts.keys.keys()][0]!))),
+        Effect.flatMap((service) =>
+          service.setControls({
+            target: { type: "account", accountId: AccountId.make([...accounts.keys.keys()][0]!) },
+            access: "off",
+          }),
+        ),
         Effect.provide(accounts.layer),
       );
-      const off = yield* harness.forward(keyed.connectorId, initialize(7), {
-        providerSessionId: "off",
-      });
-      expect(JSON.stringify(yield* forwardedMessages(off))).not.toContain("keyed_");
+      const off = yield* open("off", initialize(7));
+      const listedOff = JSON.stringify(yield* send("off", off.session, listTools(8)));
+      expect(listedOff).not.toContain(keyHash("key-A"));
+      expect(listedOff).not.toContain(keyHash("key-B"));
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -8283,6 +8336,15 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
           yield* harness.proxy(keyed.connectorId, listTools(5), { session: sessionA }),
         ),
       ).not.toContain(keyHash("key-A"));
+      // regression: that late request to the old copy stopped every copy, the new one too.
+      expect(
+        yield* readEvents(
+          yield* harness.proxy(keyed.connectorId, listTools(6), {
+            token: OTHER_AGENT_TOKEN,
+            session: sessionB,
+          }),
+        ),
+      ).toMatchObject([{ result: { tools: [{ name: keyHash("key-B") }] } }]);
       expect(yield* keyed.pids).toHaveLength(2);
     }).pipe(Effect.provide(testLayer)),
   );
@@ -8576,6 +8638,225 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
       // regression: the words in a log line retired the cache, as if the tools had changed.
       yield* gate.hold;
       expect((yield* open("later", initialize(4))).message).toMatchObject(real);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("bounded discovery: binding scope, key snapshots, outcomes and handoffs", () => {
+  const settings = { discoveryTimeoutMs: 300, startTimeoutMs: 20_000, discoveryCooldownMs: 30_000 };
+  const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+  const real = { result: { serverInfo: { name: "gated" } } };
+  const client = (harness: Harness, connectorId: string) => ({
+    open: Effect.fn("open")(function* (providerSessionId: string, body: unknown) {
+      const answer = yield* harness.forward(connectorId, body, { providerSessionId });
+      const [message] = yield* forwardedMessages(answer);
+      return { message, session: answer.headers["mcp-session-id"] };
+    }),
+    send: (providerSessionId: string, session: string | undefined, body: unknown) =>
+      harness
+        .forward(connectorId, body, {
+          providerSessionId,
+          ...(session === undefined ? {} : { session }),
+        })
+        .pipe(Effect.flatMap(forwardedMessages)),
+  });
+  const scheduledRun = {
+    runs: [{ id: "run-1", ordinal: 1, status: "running", userMessageId: "message-1" }],
+    messages: [{ id: "message-1", scheduledTaskId: "task-1" }],
+  };
+
+  it.live(
+    "finds a session gone when its chat's run turns scheduled, opened directly or attached",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const signals = startSignals();
+        let records: () => Effect.Effect<unknown, string> = () =>
+          Effect.succeed({ runs: [], messages: [] });
+        const harness = yield* makeHarness({
+          ...settings,
+          onStartSettled: signals.hook,
+          onLocalEvent: signals.local,
+          threadRecords: () => records(),
+        });
+        const gated = yield* addGatedConnector(harness, gate, "ok");
+        yield* gated.setVariant("pid-tool");
+        const listOn = (session: string, id: number) =>
+          harness.proxy(gated.connectorId, listTools(id), { session });
+
+        // An interactive turn opens a session straight to its own program.
+        const direct = yield* harness.proxy(gated.connectorId, initialize(1));
+        const session = direct.headers.get("mcp-session-id")!;
+        yield* readEvents(direct);
+        const [interactivePid] = yield* gated.pids;
+        expect(yield* readEvents(yield* listOn(session, 2))).toMatchObject([
+          { result: { tools: [{ name: `ping_${interactivePid}` }] } },
+        ]);
+
+        // regression: the same chat's scheduled turn reached the interactive program.
+        records = () => Effect.succeed(scheduledRun);
+        expect((yield* listOn(session, 3)).status).toBe(404);
+        yield* signals.next("exited");
+        expect(isRunning(interactivePid!)).toBe(false);
+        // There it opens a session to a program of its own.
+        const there = yield* harness.proxy(gated.connectorId, initialize(4));
+        const scheduledSession = there.headers.get("mcp-session-id")!;
+        yield* readEvents(there);
+        const [, scheduledPid] = yield* gated.pids;
+        expect(yield* readEvents(yield* listOn(scheduledSession, 5))).toMatchObject([
+          { result: { tools: [{ name: `ping_${scheduledPid}` }] } },
+        ]);
+
+        // A cached session that already took a program is held to its place the same way.
+        records = () => Effect.succeed({ runs: [], messages: [] });
+        yield* gated.setVariant("");
+        yield* gated.setMode("hold-init");
+        expect(
+          yield* readJson(yield* harness.proxy(gated.connectorId, initialize(6))),
+        ).toMatchObject(unavailable);
+        yield* gate.release;
+        yield* signals.next("warm");
+        const cached = yield* harness.proxy(gated.connectorId, initialize(7));
+        const attached = cached.headers.get("mcp-session-id")!;
+        expect(yield* readJson(cached)).toMatchObject(real);
+        expect(
+          yield* readEvents(
+            yield* harness.proxy(gated.connectorId, callPing(8), { session: attached }),
+          ),
+        ).toMatchObject([{ result: { content: [{ text: expect.stringContaining("pong") }] } }]);
+        records = () => Effect.succeed(scheduledRun);
+        expect(
+          (yield* harness.proxy(gated.connectorId, callPing(9), { session: attached })).status,
+        ).toBe(404);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "starts again with the current key when Accounts changes the key as a start reads it",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const accounts = fakeKeyAccounts();
+        const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+        const keyed = yield* addKeyedGatedBundle(harness, gate, "ok");
+        // The key changes to B just as this start reads A.
+        accounts.changeDuringNextRead("key-B");
+        const opened = yield* harness.proxy(keyed.connectorId, initialize(1));
+        const session = opened.headers.get("mcp-session-id")!;
+        yield* readEvents(opened);
+        // regression: the copy holding A was labelled current and listed A's tools.
+        expect(
+          yield* readEvents(yield* harness.proxy(keyed.connectorId, listTools(2), { session })),
+        ).toMatchObject([{ result: { tools: [{ name: keyHash("key-B") }] } }]);
+        // Only the copy started with B runs.
+        expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(1);
+
+        // Switched off as the next start reads it: its chat is not told the old key's tools.
+        accounts.changeDuringNextRead(undefined);
+        const off = yield* harness.proxy(keyed.connectorId, initialize(3), {
+          token: OTHER_AGENT_TOKEN,
+        });
+        const offSession = off.headers.get("mcp-session-id") ?? undefined;
+        yield* readText(off);
+        const listed =
+          offSession === undefined
+            ? ""
+            : yield* readText(
+                yield* harness.proxy(keyed.connectorId, listTools(4), {
+                  token: OTHER_AGENT_TOKEN,
+                  session: offSession,
+                }),
+              );
+        expect(listed).not.toContain(keyHash("key-B"));
+        expect(listed).not.toContain(keyHash("key-A"));
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "reports a first catalog that failed as the empty fallback, then a recovered one as real",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* childGate();
+        const harness = yield* makeHarness(settings);
+        const gated = yield* addGatedConnector(harness, gate, "ok");
+        const { open, send } = client(harness, gated.connectorId);
+        const outcome = () =>
+          harness.runtime.sessionRegistrationOutcome!("credential", gated.connectorId);
+        yield* gated.setVariant("list-error");
+        const failing = yield* open("credential", initialize(1));
+        expect(failing.message).toMatchObject(real);
+        expect(yield* outcome()).toBe("real");
+        // regression: the error became an empty catalog, and the outcome stayed real.
+        expect(yield* send("credential", failing.session, listTools(2))).toMatchObject([
+          { result: { tools: [] } },
+        ]);
+        expect(yield* outcome()).toBe("fallback");
+        yield* gated.setVariant("");
+        const recovered = yield* open("credential", initialize(3));
+        expect(yield* send("credential", recovered.session, listTools(4))).toMatchObject([
+          { result: { tools: [{ name: "ping" }] } },
+        ]);
+        expect(yield* outcome()).toBe("real");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("frees a starting spare a cancelled call had claimed, for the next call to take", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      // A call takes the ready program, and its spare starts (held).
+      const taking = yield* open("taking", initialize(2));
+      yield* send("taking", taking.session, callPing(3));
+      yield* signals.next("claimed");
+      yield* gate.arrived("initialize-2");
+      const [, sparePid] = yield* gated.pids;
+      // Another call claims that spare while it starts, then gives up.
+      const leaving = yield* open("leaving", initialize(4));
+      const waiting = yield* send("leaving", leaving.session, callPing(5)).pipe(Effect.forkChild);
+      yield* signals.next("claimed");
+      yield* Fiber.interrupt(waiting);
+      yield* gate.release;
+      yield* signals.next("warm");
+      // regression: the spare stayed claimed, so the next call started a program of its own.
+      const next = yield* open("next", initialize(6));
+      expect(yield* send("next", next.session, callPing(7))).toMatchObject([
+        { result: { content: [{ text: `pong ${sparePid}` }] } },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("forgets a cached catalog when an idle ready program says its tools changed", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      yield* gated.setVariant("announce-idle");
+      const { open } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      // Published and idle, with no stream open, it announces new tools.
+      yield* gated.setVariant("announce-now");
+      yield* signals.next("tools-changed");
+      // regression: the announcement sat in the host's backlog and the old catalog kept serving.
+      expect((yield* open("later", initialize(2))).message).toMatchObject(unavailable);
     }).pipe(Effect.provide(testLayer)),
   );
 });

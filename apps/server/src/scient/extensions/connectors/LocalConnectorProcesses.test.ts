@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs small stdio programs from a scratch folder.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
@@ -461,9 +463,41 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 describe("local host places", () => {
   /** A host for the site program, whose starts can be held until several are being prepared. */
-  const placesHost = Effect.fn("placesHost")(function* () {
+  const placesHost = Effect.fn("placesHost")(function* (
+    options: { readonly slowExit?: boolean } = {},
+  ) {
     const root = yield* scratch;
+    if (options.slowExit === true) {
+      // Told to stop, it says so and exits only once the test lets it.
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(root, "server.mjs"),
+          `${SITE_SERVER}
+import { existsSync, writeFileSync } from "node:fs";
+process.on("SIGTERM", () => {
+  writeFileSync(process.env.EXIT_FILE + ".asked", "");
+  setInterval(() => { if (existsSync(process.env.EXIT_FILE)) process.exit(0); }, 10);
+});
+`,
+        ),
+      );
+    }
     const host = yield* makeLocalConnectorHost({ onEvent: () => Effect.void });
+    /** Done when a program was told to stop: it marks it in its folder. */
+    const terminating = Effect.promise(
+      () =>
+        new Promise<void>((resolve) => {
+          const watcher = NodeFS.watch(root, (_event, name) => {
+            if (name !== "exit.asked") return;
+            watcher.close();
+            resolve();
+          });
+          if (NodeFS.existsSync(NodePath.join(root, "exit.asked"))) {
+            watcher.close();
+            resolve();
+          }
+        }),
+    );
     const identity = { connectorId: "con_places", displayName: "Places" };
     let holding = 0;
     let preparing = 0;
@@ -484,6 +518,7 @@ describe("local host places", () => {
             SESSION_FILE: NodePath.join(root, "session"),
             STARTS_FILE: NodePath.join(root, "starts"),
             WRITES_FILE: NodePath.join(root, "writes"),
+            EXIT_FILE: NodePath.join(root, "exit"),
           },
         },
         credentials: credentialSet([]),
@@ -516,6 +551,8 @@ describe("local host places", () => {
       post,
       open,
       alive,
+      terminating,
+      letExit: Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, "exit"), "")),
       holdNext: (count: number) => {
         holding = count;
       },
@@ -567,5 +604,30 @@ describe("local host places", () => {
       yield* places.open();
       expect(yield* places.alive(claimed)).toBe(true);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.live(
+    "keeps the place it frees for the start that asked, while the stopped program exits",
+    () =>
+      Effect.gen(function* () {
+        const places = yield* placesHost({ slowExit: true });
+        const chats: Array<string> = [];
+        for (let chat = 0; chat < 8; chat += 1) chats.push(yield* places.open());
+        // A chat's start at the limit stops the oldest chat, which takes its time to exit.
+        const starting = yield* places.open().pipe(Effect.forkChild);
+        yield* places.terminating;
+        // regression: a spare took the place while it was being freed, and the start then stopped
+        // another chat.
+        const spare = yield* places.post(
+          undefined,
+          { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+          { spare: true },
+        );
+        expect(spare.headers.get("mcp-session-id")).toBeNull();
+        yield* places.letExit;
+        yield* Fiber.join(starting);
+        for (const chat of chats.slice(1)) expect(yield* places.alive(chat)).toBe(true);
+        expect(places.host.running(places.identity.connectorId)).toBe(8);
+      }).pipe(Effect.provide(layer)),
   );
 });

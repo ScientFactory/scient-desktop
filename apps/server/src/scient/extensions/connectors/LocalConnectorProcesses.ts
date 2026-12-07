@@ -56,6 +56,8 @@ export interface LocalStart {
   readonly signInGeneration?: number;
   /** Everything it holds now, tokens minted since it started included, read at each redaction. */
   readonly liveCredentials?: () => CredentialSet;
+  /** Names the key values it was started with, for judging this copy by its own keys. */
+  readonly keyStamp?: string;
 }
 
 /**
@@ -116,6 +118,8 @@ interface Session {
   stopping: boolean;
   /** Started ahead and not used by a chat yet. */
   spare: boolean;
+  /** The keys its current process started with (see `LocalStart.keyStamp`). */
+  keyStamp: string | undefined;
   stderr: string;
   readonly start: Effect.Effect<LocalStart, LocalLaunchError>;
   readonly signIn: LocalSignInHandler | undefined;
@@ -262,6 +266,8 @@ const channelStream = (
 
 export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(function* (options: {
   readonly onEvent: (event: LocalConnectorEvent) => Effect.Effect<void>;
+  /** Told of each notification a program sends, once, whether or not a stream carries it. */
+  readonly onNotification?: (connectorId: string, method: string) => void;
   /** How long other running calls may finish before a new sign-in swaps the process. */
   readonly inFlightGraceMs?: number;
 }) {
@@ -309,6 +315,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       return first ? { type: "ready" } : { type: "none" };
     }
     if (isHostRequest(message)) return { type: "host", message };
+    if (!("id" in message) && typeof message.method === "string") {
+      options.onNotification?.(session.identity.connectorId, message.method);
+    }
     deliver(session, message, undefined);
     return { type: "none" };
   };
@@ -479,6 +488,20 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   /** Places held by starts still being prepared, so two starts never both take the last one. */
   const reserved = new Map<string, number>();
   let reservedTotal = 0;
+  /** Holds one place now; the returned release gives it back once. */
+  const hold = (connectorId: string) => {
+    reserved.set(connectorId, (reserved.get(connectorId) ?? 0) + 1);
+    reservedTotal += 1;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      reservedTotal -= 1;
+      const left = (reserved.get(connectorId) ?? 1) - 1;
+      if (left > 0) reserved.set(connectorId, left);
+      else reserved.delete(connectorId);
+    };
+  };
 
   /**
    * Holds a place for one start: checking and holding happen together. To find one it stops an
@@ -498,19 +521,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           : all.length + reservedTotal >= MAX_LOCAL_SESSIONS
             ? all
             : undefined;
-      if (full === undefined) {
-        reserved.set(connectorId, (reserved.get(connectorId) ?? 0) + 1);
-        reservedTotal += 1;
-        let held = true;
-        return () => {
-          if (!held) return;
-          held = false;
-          reservedTotal -= 1;
-          const left = (reserved.get(connectorId) ?? 1) - 1;
-          if (left > 0) reserved.set(connectorId, left);
-          else reserved.delete(connectorId);
-        };
-      }
+      if (full === undefined) return hold(connectorId);
       if (spare) return undefined;
       const evict = full
         .filter((session) => !session.stopping && session.posts.size === 0)
@@ -518,7 +529,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           (a, b) => Number(b.spare) - Number(a.spare) || a.lastActivity - b.lastActivity,
         )[0];
       if (evict === undefined) return undefined;
-      yield* stopSession(evict, "Stopped to make room for another chat.");
+      // The place it frees is this start's from now, so no start takes it during its teardown.
+      const release = hold(connectorId);
+      yield* stopSession(evict, "Stopped to make room for another chat.").pipe(
+        Effect.onInterrupt(() => Effect.sync(release)),
+      );
+      return release;
     }
   });
 
@@ -600,6 +616,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       process,
       credentials: prepared.credentials,
       live: prepared.liveCredentials,
+      keyStamp: prepared.keyStamp,
       posts: new Set(),
       get: undefined,
       backlog: [],
@@ -685,6 +702,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     session.process = next.process;
     session.credentials = prepared.credentials;
     session.live = prepared.liveCredentials;
+    session.keyStamp = prepared.keyStamp;
     session.signInGeneration = prepared.signInGeneration;
     session.stderr = "";
     yield* Scope.close(previous, Exit.void);
@@ -961,7 +979,13 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     ),
   );
 
-  return { exchange, stop, stopSession: stopOneSession, sweepIdle, running: countFor };
+  /** The running copies of a connector and the keys each started with; none once it stops. */
+  const copies = (connectorId: string) =>
+    [...sessions.values()]
+      .filter((session) => session.identity.connectorId === connectorId && !session.stopping)
+      .map((session) => ({ id: session.id, keyStamp: session.keyStamp }));
+
+  return { exchange, stop, stopSession: stopOneSession, sweepIdle, running: countFor, copies };
 });
 
 export type LocalConnectorHost = Effect.Success<ReturnType<typeof makeLocalConnectorHost>>;
