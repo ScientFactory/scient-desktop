@@ -246,6 +246,63 @@ describe("ExtensionsReceiptIndicator", () => {
     expect(document.querySelector('[data-native-sign-in="linear"]')).not.toBeNull();
     expect(document.querySelector('[data-native-sign-in="plugin:design:figma"]')).not.toBeNull();
   });
+
+  it("does not list a connector that needs attention as delivered", async () => {
+    setup();
+    const observedAt = IsoDateTime.make("2026-12-07T00:00:00.000Z");
+    state.receipt = receipt({
+      delivered: [
+        entry("linear0001", "Linear", "linear"),
+        entry("stress0001", "Stress hang", "stress"),
+      ],
+      skipped: [],
+    });
+    state.mcpStatus = {
+      threadId,
+      revision: NonNegativeInt.make(1),
+      providerInstanceId: ProviderInstanceId.make("opencode"),
+      providerThreadId: ProviderThreadId.make("pt-1"),
+      sessionActive: true,
+      servers: [
+        {
+          id: "managed:con_linear0001",
+          name: "linear",
+          displayName: "Linear",
+          source: "managed",
+          managedId: "con_linear0001",
+          status: "ready",
+          observedAt,
+          sessionActive: true,
+        },
+        {
+          id: "managed:con_stress0001",
+          name: "stress",
+          displayName: "Stress hang",
+          source: "managed",
+          managedId: "con_stress0001",
+          status: "unreachable",
+          action: "retry",
+          detail: "Stress hang timed out while starting.",
+          observedAt,
+          sessionActive: true,
+        },
+      ],
+    };
+    await using screen = await render(
+      <ExtensionsReceiptIndicator environmentId={environmentId} threadId={threadId} />,
+    );
+    const trigger = screen.container.querySelector<HTMLButtonElement>("[data-extensions-receipt]")!;
+    expect(trigger.getAttribute("aria-label")).toBe(
+      "Connected services: 1 ready, 1 need attention",
+    );
+    await userEvent.click(trigger);
+    expect(document.querySelector('[aria-label="Needs attention"]')?.textContent).toContain(
+      "Stress hang",
+    );
+    const delivered = document.querySelector('[aria-label="Delivered"]')?.textContent;
+    expect(delivered).toContain("Linear");
+    expect(delivered).not.toContain("Stress hang");
+  });
 });
 
 describe("RequestedMcpSignInAction", () => {

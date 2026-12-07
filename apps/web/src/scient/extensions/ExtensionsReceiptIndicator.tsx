@@ -192,15 +192,17 @@ export function ExtensionsReceiptIndicator({
       !ambientIssues.includes(server),
   );
   const issueCount = prominentIssues.length;
-  // A skipped connector already listed as needing attention is not repeated below.
+  // A connector already listed as needing attention is not repeated as delivered or skipped.
   const attentionIds = new Set(prominentIssues.flatMap((server) => server.managedId ?? []));
+  const deliveredEntries =
+    receipt?.delivered.filter((entry) => !attentionIds.has(entry.connectorId)) ?? [];
   const skippedEntries =
     receipt?.skipped.filter(({ entry }) => !attentionIds.has(entry.connectorId)) ?? [];
   const liveManaged = liveServers.some((server) => server.source === "managed");
   // Live health when the thread has it; the delivery receipt otherwise.
   const connectedCount =
     liveServers.filter((server) => server.status === "ready").length +
-    (liveManaged ? 0 : delivered);
+    (liveManaged ? 0 : deliveredEntries.length);
 
   const ariaLabel =
     issueCount > 0
@@ -260,13 +262,13 @@ export function ExtensionsReceiptIndicator({
               <h3 className="text-muted-foreground">
                 <T>Delivered to this session</T>
               </h3>
-              {delivered === 0 ? (
+              {deliveredEntries.length === 0 ? (
                 <p className="text-muted-foreground">
                   <T>None</T>
                 </p>
               ) : (
                 <ul className="grid gap-1">
-                  {receipt.delivered.map((entry) => (
+                  {deliveredEntries.map((entry) => (
                     <li
                       key={entry.connectorId}
                       className="flex items-baseline justify-between gap-3"
