@@ -629,6 +629,9 @@ export class ConversationImporterError extends Schema.TaggedError<ConversationIm
   }
 }
 
+export const importerError = (reason: ConversationImporterError["reason"], detail: string) =>
+  new ConversationImporterError({ reason, detail });
+
 export class ConversationImportSettleError extends Schema.TaggedError<ConversationImportSettleError>()(
   "ConversationImportSettleError",
   {
