@@ -1,4 +1,4 @@
-import { requiredServerKeys } from "./PluginRequiredKeys.ts";
+import { objectRecord, requiredServerKeys } from "./PluginRequiredKeys.ts";
 
 export interface PluginKeyHttpServer {
   readonly name: string;
@@ -6,14 +6,10 @@ export interface PluginKeyHttpServer {
   readonly headers: Readonly<Record<string, string>>;
   readonly envNames: ReadonlyArray<string>;
 }
-const record = (input: unknown): Readonly<Record<string, unknown>> | undefined =>
-  input !== null && typeof input === "object" && !Array.isArray(input)
-    ? Object.fromEntries(Object.entries(input))
-    : undefined;
 
 export function pluginKeyHttpServer(name: string, input: unknown): PluginKeyHttpServer | undefined {
   if (!name.trim() || name.length > 200) return undefined;
-  const server = record(input);
+  const server = objectRecord(input);
   if (
     !server ||
     server.command !== undefined ||
@@ -25,7 +21,7 @@ export function pluginKeyHttpServer(name: string, input: unknown): PluginKeyHttp
   const url = URL.parse(server.url);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.hash)
     return undefined;
-  const configured = record(server.headers);
+  const configured = objectRecord(server.headers);
   if (!configured || Object.keys(configured).length > 50) return undefined;
   const headers: Record<string, string> = {};
   const envNames = new Set<string>();
