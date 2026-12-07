@@ -1036,6 +1036,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     // a first add in a thread, and a re-add of a server the thread already holds.
     const mcpAddMillis = new Map<string, number>();
     const mcpReAddMillis = new Map<string, number>();
+    // First adds the broker answered without a warm program: a warm add's time says nothing of a
+    // cold start, so a connector that is not warm is known only by one of these.
+    const mcpColdAddMillis = new Map<string, number>();
     // Connectors left out for lack of window, in skip order; they go first on the next turn.
     const budgetSkippedMcp = new Map<string, number>();
     let nextBudgetSkip = 0;
@@ -5197,6 +5200,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         const registerOneConnector = Effect.fnUntraced(function* (
           connector: (typeof wanted.connectors)[number],
           fits: (nowMs: number) => boolean,
+          warm: boolean,
         ) {
           const key = mcpEntryKey(connector);
           const ownerToken = ++nextMcpEntryOwner;
@@ -5365,10 +5369,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 slowMcp.delete(connector.url);
                 fallbackMcp.delete(key);
                 if (sentAtMs !== undefined) {
-                  (sentHeld ? mcpReAddMillis : mcpAddMillis).set(
-                    connector.url,
-                    (yield* nowMillis) - sentAtMs,
-                  );
+                  const spentMs = (yield* nowMillis) - sentAtMs;
+                  (sentHeld ? mcpReAddMillis : mcpAddMillis).set(connector.url, spentMs);
+                  if (!sentHeld && !warm) mcpColdAddMillis.set(connector.url, spentMs);
                 }
               }
               const active = yield* mcpStateLock.withPermits(1)(
@@ -5445,11 +5448,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               const warm = discovery === "warm" || (fallback && discovery === "ok");
               // Recovering: the broker restarted it, or its last add failed or met the fallback.
               const recovering = !warm && (discovery === "retry" || slowMcp.has(connector.url));
-              const known = mcpAddMillis.has(connector.url) || mcpReAddMillis.has(connector.url);
+              // Unheld and not warm, the broker starts it: only a cold add's time is known.
+              const firstAddMillis = warm ? mcpAddMillis : mcpColdAddMillis;
+              const known = held
+                ? mcpAddMillis.has(connector.url) || mcpReAddMillis.has(connector.url)
+                : firstAddMillis.has(connector.url);
               const tier = warm || (known && !recovering) ? 0 : recovering ? 1 : 2;
               const measured = held
                 ? (mcpReAddMillis.get(connector.url) ?? CONNECTOR_READD_ESTIMATE_MS)
-                : (mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);
+                : (firstAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);
               const estimateMs = recovering
                 ? CONNECTOR_OPENCODE_TIMEOUT_MS
                 : Math.max(1, Math.min(measured, CONNECTOR_FIRST_ADD_ESTIMATE_MS));
@@ -5464,7 +5471,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               });
             }
             // Answered and warm connectors fill the window first, then recovering ones, then
-            // untried ones.
+            // untried ones, among them a cold one whose cold start was never timed.
             const ordered = candidates.toSorted((a, b) => a.tier - b.tier || a.rank - b.rank);
             let windowMs = admissionDeadlineMs;
             let sentKnown = false;
@@ -5487,12 +5494,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               }
               let sentAtMs: number | undefined;
               let borrowed = false;
-              const outcome = yield* registerOneConnector(connector, (at) => {
-                if (!fits(at)) return false;
-                sentAtMs = at;
-                borrowed = !inWindow(at);
-                return true;
-              });
+              const outcome = yield* registerOneConnector(
+                connector,
+                (at) => {
+                  if (!fits(at)) return false;
+                  sentAtMs = at;
+                  borrowed = !inWindow(at);
+                  return true;
+                },
+                warm,
+              );
               if (outcome === "skipped") continue;
               if (tier === 0) sentKnown = true;
               // Only an add sent past the window spends the slot.

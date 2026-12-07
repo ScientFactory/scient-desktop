@@ -5079,6 +5079,90 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
 
     it.effect(
+      "sends every known-fast connector before slow ones that went cold, in a new thread",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const slow = ["paged", "keyed"];
+          const fast = ["alpha", "beta", "gamma", "kv"];
+          const names = [...slow, ...fast];
+          // The slow ones were warm in the first thread, so their quick adds came from a warm
+          // program; by the next thread they are cold and each add takes 3.5 s. The fast ones
+          // start quickly even cold.
+          let cold = false;
+          yield* setConnectors(
+            names.map((name) => connector(name, name)),
+            undefined,
+            (connectorId) =>
+              Effect.succeed(
+                !cold && slow.includes(connectorId.replace("connector-", "")) ? "warm" : "ok",
+              ),
+            () => Effect.succeed("real"),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const clock = yield* makeAddClock((name) => (cold && slow.includes(name) ? 3_500 : 100));
+          const permissions = [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+          ];
+          const { runtime, thread } = yield* resumed(
+            [
+              ...permissions,
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              ...names.flatMap(addTimedConnector),
+              ...turn,
+              ...removeServers([server, ...names.map(connectorServer)]),
+              out("session.get", { sessionID: SESSION }),
+              replyData("session.get", sessionInfo()),
+              ...noOpenRequests,
+              ...shellRecovery245,
+              ...permissions,
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              ...[...fast, ...slow].flatMap(addTimedConnector),
+              out("session.instructions.entry.put", {
+                sessionID: SESSION,
+                key: "t3-code",
+                value: "<any>",
+              }),
+              reply("session.instructions.entry.put", null),
+              ...turn,
+              ...removeServers([server, ...[...fast, ...slow].map(connectorServer)]),
+            ],
+            {
+              version: "2.4.5",
+              shellRecovery: shellRecovery245,
+              beforeResponse: clock.beforeResponse,
+            },
+          );
+
+          const first = yield* clock.runTurn(runtime, thread);
+          assert.deepEqual(first.sent, ["t3", ...names]);
+          clock.timing = false;
+          yield* runtime.unloadThread!({ providerThread: thread });
+
+          const reopened = yield* runtime.resumeThread({
+            providerThread: thread,
+            threadId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+          cold = true;
+          clock.timing = true;
+          // Listed first, the cold slow ones would fill the window: the fast ones go first.
+          const second = yield* clock.runTurn(runtime, reopened);
+          assert.deepEqual(second.sent, ["t3", ...fast, ...slow]);
+          assert.isAtMost(second.promptAfterMs, 9_000);
+          clock.timing = false;
+          yield* runtime.unloadThread!({ providerThread: reopened });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
       "reconnects a connector in the next thread after its first add met the broker's fallback",
       () =>
         Effect.gen(function* () {
