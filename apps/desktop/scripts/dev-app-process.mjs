@@ -104,7 +104,7 @@ function inspectChildProcesses(parentPid, { spawnSync = NodeChildProcess.spawnSy
   });
 }
 
-function inspectProcesses({ spawnSync = NodeChildProcess.spawnSync } = {}) {
+export function inspectProcesses({ spawnSync = NodeChildProcess.spawnSync } = {}) {
   const result = spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
   if (result.status !== 0) return [];
   return result.stdout.split(/\r?\n/u).flatMap((line) => {
@@ -159,9 +159,11 @@ function pollUntilPublished(find, published, { timeoutMs, intervalMs, setTimer }
   });
 }
 
+// Each check lists every process (tens of milliseconds of blocking `ps` on a
+// busy Mac), so it polls less often than the cheap PID-file wait below.
 export function waitForOwnedDevelopmentChildProcess(
   input,
-  { timeoutMs = 30_000, intervalMs = 25, setTimer = setTimeout } = {},
+  { timeoutMs = 30_000, intervalMs = 100, setTimer = setTimeout } = {},
 ) {
   return pollUntilPublished(() => findOwnedDevelopmentChildProcess(input), "its owned backend", {
     timeoutMs,
