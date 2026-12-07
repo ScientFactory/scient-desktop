@@ -560,40 +560,27 @@ export const LatexMathField = forwardRef<
           const custom = getKeyboardPreferences().preferences.customMath?.find(
             (entry) => entry.id === id,
           );
-          if (custom) {
-            math.insert(
-              mathTextFormattingInput(
-                custom.latex.replaceAll("${selection}", "#0").replaceAll("${cursor}", "#?"),
-                initialMacros.current,
-              ),
-              {
-                format: "latex",
-                insertionMode: "replaceSelection",
-                selectionMode: "placeholder",
-                focus: true,
-              },
-            );
-            enterMathArgument(math);
-            return true;
-          }
-          const command = mathCommand(id);
-          if (!command) return false;
-          math.insert(
-            mathTextFormattingInput(
-              command.template
-                .replaceAll("@", math.selectionIsCollapsed ? "#?" : "#0")
-                .replaceAll("|", "#?"),
-              initialMacros.current,
-            ),
-            {
+          const insertTemplate = (template: string) => {
+            math.insert(mathTextFormattingInput(template, initialMacros.current), {
               format: "latex",
               insertionMode: "replaceSelection",
               selectionMode: "placeholder",
               focus: true,
-            },
+            });
+            enterMathArgument(math);
+            return true;
+          };
+          if (custom)
+            return insertTemplate(
+              custom.latex.replaceAll("${selection}", "#0").replaceAll("${cursor}", "#?"),
+            );
+          const command = mathCommand(id);
+          if (!command) return false;
+          return insertTemplate(
+            command.template
+              .replaceAll("@", math.selectionIsCollapsed ? "#?" : "#0")
+              .replaceAll("|", "#?"),
           );
-          enterMathArgument(math);
-          return true;
         },
       });
       const publication = createEditorBackgroundTask(180);
