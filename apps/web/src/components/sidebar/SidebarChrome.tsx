@@ -250,6 +250,9 @@ function SidebarBrand({
         onBackdrop ? "sidebar-brand-on-stage" : "text-foreground",
       )}
       data-stage-variant={stageVariant ?? undefined}
+      // SCIENT-FORK:START — a mark keeps its order right to left.
+      data-brand-lockup=""
+      // SCIENT-FORK:END
       to="/"
     >
       <ScientSymbol className="size-4" />
@@ -269,7 +272,7 @@ function SidebarBrand({
 
 function SidebarBrandMark({ onBackdrop: _onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
+    <span className="inline-flex min-w-0 items-center gap-1.5" data-brand-lockup="">
       <ScientSymbol className="size-4" />
       <span className="text-base font-semibold tracking-tight">{APP_BASE_NAME}</span>
     </span>

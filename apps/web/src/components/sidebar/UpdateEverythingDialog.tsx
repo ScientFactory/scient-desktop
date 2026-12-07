@@ -254,7 +254,7 @@ function UpdateEverythingDialogContent({
             ) : null}
             {skipped.length > 0 ? (
               <Collapsible>
-                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
+                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90 rtl:data-panel-open:[&_svg]:scale-x-100">
                   <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
                   {gt`${plural(
                     { count: skipped.length },

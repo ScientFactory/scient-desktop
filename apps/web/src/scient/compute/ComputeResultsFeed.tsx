@@ -218,7 +218,7 @@ function ComputeHistoryEntry(props: {
             </ScientTooltip>
           ) : null}
           <ChevronRight
-            className="invisible col-start-4 size-3.5 text-muted-foreground group-hover/history-row:visible group-focus-within/history-row:visible group-data-open/history-row:visible group-data-open/history-row:rotate-90"
+            className="invisible col-start-4 size-3.5 text-muted-foreground group-hover/history-row:visible group-focus-within/history-row:visible group-data-open/history-row:visible group-data-open/history-row:rotate-90 rtl:-scale-x-100 rtl:group-data-open/history-row:scale-x-100"
             aria-hidden
           />
         </CollapsibleTrigger>

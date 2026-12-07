@@ -329,7 +329,7 @@ export function ExtensionsReceiptIndicator({
                 </T>
                 <ChevronRightIcon
                   aria-hidden
-                  className="size-3 shrink-0 transition-transform group-data-[panel-open]:rotate-90"
+                  className="size-3 shrink-0 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
                 />
               </CollapsibleTrigger>
               <CollapsiblePanel>

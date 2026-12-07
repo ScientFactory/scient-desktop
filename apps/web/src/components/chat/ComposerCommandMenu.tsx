@@ -473,7 +473,12 @@ function SkillSourceBadge(props: {
   const Icon = SKILL_SOURCE_ICON_BY_KIND[props.kind];
   const labels = SKILL_SOURCE_LABEL_BY_KIND[props.kind];
   return (
-    <Badge className="ms-auto" variant="secondary">
+    <Badge
+      className="ms-auto"
+      variant="secondary"
+      // SCIENT-FORK: the Scient symbol and name form a mark, which keeps its order.
+      data-brand-lockup={props.showScientSymbol ? "" : undefined}
+    >
       {props.showScientSymbol ? (
         <ScientSymbol className="size-3.5 sm:size-3" weight="strong" />
       ) : (

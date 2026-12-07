@@ -1484,7 +1484,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   <T>Permissions</T>
                   <ChevronRightIcon
                     aria-hidden
-                    className="size-3 text-muted-foreground group-open:rotate-90"
+                    className="size-3 text-muted-foreground group-open:rotate-90 rtl:-scale-x-100 rtl:group-open:scale-x-100"
                   />
                 </summary>
                 <SessionPermissions

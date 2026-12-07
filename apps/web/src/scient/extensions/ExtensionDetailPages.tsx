@@ -401,7 +401,7 @@ function DetailGroupRow({ group }: { readonly group: DetailGroup }) {
           {group.rows.length}
           <ChevronRightIcon
             aria-hidden
-            className="size-4 transition-transform group-data-[panel-open]:rotate-90"
+            className="size-4 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
           />
         </span>
       </CollapsibleTrigger>

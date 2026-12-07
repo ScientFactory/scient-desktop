@@ -866,7 +866,7 @@ export function BrowserImportDialog({
                           }
                           description={null}
                           action={
-                            <ChevronRightIcon className="size-4 text-muted-foreground in-data-panel-open:rotate-90" />
+                            <ChevronRightIcon className="size-4 text-muted-foreground in-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:in-data-panel-open:scale-x-100" />
                           }
                         />
                       }

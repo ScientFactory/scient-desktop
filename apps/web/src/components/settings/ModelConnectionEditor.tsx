@@ -736,7 +736,7 @@ export function ModelConnectionEditor({
                 }}
               >
                 <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-md py-1 pe-2 text-sm/4 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
-                  <ChevronRightIcon className="size-4 text-icon-muted transition-transform duration-200 group-data-panel-open:rotate-90" />
+                  <ChevronRightIcon className="size-4 text-icon-muted transition-transform duration-200 group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100" />
                   <T context="advanced settings section">Advanced</T>
                 </CollapsibleTrigger>
                 <CollapsiblePanel keepMounted>

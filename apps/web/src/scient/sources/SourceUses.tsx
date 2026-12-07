@@ -148,7 +148,7 @@ function SourceUsesResult(props: {
               <Collapsible>
                 <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-start text-sm hover:bg-accent">
                   <ChevronRightIcon
-                    className="size-3.5 shrink-0 text-muted-foreground in-data-panel-open:rotate-90"
+                    className="size-3.5 shrink-0 text-muted-foreground in-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:in-data-panel-open:scale-x-100"
                     aria-hidden
                   />
                   <span className="min-w-0 flex-1 truncate">{path}</span>
@@ -181,7 +181,10 @@ function SourceUsesResult(props: {
       {uses.skipped.length > 0 ? (
         <Collapsible>
           <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ChevronRightIcon className="size-3 in-data-panel-open:rotate-90" aria-hidden />
+            <ChevronRightIcon
+              className="size-3 in-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:in-data-panel-open:scale-x-100"
+              aria-hidden
+            />
             <T context="noun, more information">Details</T>
           </CollapsibleTrigger>
           <CollapsiblePanel animate={false}>

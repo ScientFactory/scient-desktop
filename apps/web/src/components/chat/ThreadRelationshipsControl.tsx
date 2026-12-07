@@ -221,7 +221,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             className={cn(
               THREAD_DETAILS_PANEL_CHEVRON_CLASS,
               "transition-transform",
-              !expanded && "-rotate-90",
+              !expanded && "-rotate-90 rtl:rotate-90",
             )}
           />
         </ThreadDetailsControl>

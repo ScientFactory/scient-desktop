@@ -195,7 +195,7 @@ export function GuideStop({
                         <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 data-panel-open:flex-wrap px-3 py-2 text-start text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                           <ChevronRightIcon
                             aria-hidden
-                            className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90"
+                            className="size-3.5 shrink-0 text-muted-foreground group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100"
                           />
                           <FileIcon
                             aria-hidden

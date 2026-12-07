@@ -10,3 +10,63 @@
     unicode-bidi: isolate;
   }
 }
+
+/*
+ * Icons that point along the reading direction (forward, back, open a submenu, a side panel, go to
+ * or open elsewhere) turn around in a right-to-left interface. Media controls and the Enter key
+ * keep their shape. An icon that also rotates (a disclosure chevron turning to point down)
+ * is left alone here: mirroring before its rotation would point it up, so such icons mirror
+ * themselves with `rtl:` classes where they are drawn. As for code, an icon under an explicit
+ * `dir` follows the content around it, which sets its own direction.
+ */
+@layer base {
+  :root[dir="rtl"]
+    :is(
+      .lucide-chevron-right,
+      .lucide-chevron-left,
+      .lucide-chevrons-right,
+      .lucide-chevrons-left,
+      .lucide-arrow-right,
+      .lucide-arrow-left,
+      .lucide-arrow-right-to-line,
+      .lucide-arrow-left-to-line,
+      .lucide-move-right,
+      .lucide-move-left,
+      .lucide-panel-left,
+      .lucide-panel-left-open,
+      .lucide-panel-left-close,
+      .lucide-panel-right,
+      .lucide-panel-right-open,
+      .lucide-panel-right-close,
+      .lucide-undo,
+      .lucide-undo-2,
+      .lucide-redo,
+      .lucide-redo-2,
+      .lucide-log-in,
+      .lucide-log-out,
+      .lucide-reply,
+      .lucide-forward,
+      .lucide-arrow-up-right,
+      .lucide-arrow-up-left,
+      .lucide-external-link,
+      .lucide-square-arrow-out-up-right
+    ):not([class*="rotate-"], body [dir] *) {
+    scale: -1 1;
+  }
+}
+
+/*
+ * The fork mark is a split turned on its side: its stem starts the line and its branches point
+ * on. Turned the other way in a right-to-left interface, it branches toward the left. This sits in
+ * the utilities layer so it outranks the `rotate-90` utility.
+ */
+@layer utilities {
+  :root[dir="rtl"] .lucide-split.rotate-90:not(body [dir] *) {
+    rotate: -90deg;
+  }
+}
+
+/* A brand lockup (the Scient symbol, then the name) is a mark: it keeps its order right to left. */
+:root[dir="rtl"] [data-brand-lockup] {
+  flex-direction: row-reverse;
+}

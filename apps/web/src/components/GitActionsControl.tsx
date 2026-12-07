@@ -845,7 +845,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <ChevronDownIcon
                   className={cn(
                     "size-3.5 transition-transform",
-                    publishAdvancedOpen ? "" : "-rotate-90",
+                    publishAdvancedOpen ? "" : "-rotate-90 rtl:rotate-90",
                   )}
                 />
                 <T context="publish dialog section of advanced options">Advanced</T>
@@ -1818,6 +1818,7 @@ function CheckoutGitActionsControl({
               ) : null}
               <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
                 <span
+                  dir="ltr"
                   className={
                     changesTotals.insertions
                       ? "text-diff-addition-foreground"
@@ -1827,6 +1828,7 @@ function CheckoutGitActionsControl({
                   +{formatDiffCount(changesTotals.insertions)}
                 </span>
                 <span
+                  dir="ltr"
                   className={
                     changesTotals.deletions
                       ? "text-diff-deletion-foreground"
@@ -1997,11 +1999,11 @@ function CheckoutGitActionsControl({
                                       </span>
                                     ) : (
                                       <>
-                                        <span className="text-diff-addition">
+                                        <span dir="ltr" className="text-diff-addition">
                                           +{formatDiffCount(file.insertions)}
                                         </span>
                                         <span className="text-muted-foreground"> / </span>
-                                        <span className="text-diff-deletion">
+                                        <span dir="ltr" className="text-diff-deletion">
                                           -{formatDiffCount(file.deletions)}
                                         </span>
                                       </>
@@ -2015,11 +2017,11 @@ function CheckoutGitActionsControl({
                       </ScrollArea>
                     </div>
                     <div className="flex justify-end font-mono">
-                      <span className="text-diff-addition">
+                      <span dir="ltr" className="text-diff-addition">
                         +{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.insertions, 0))}
                       </span>
                       <span className="text-muted-foreground"> / </span>
-                      <span className="text-diff-deletion">
+                      <span dir="ltr" className="text-diff-deletion">
                         -{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.deletions, 0))}
                       </span>
                     </div>

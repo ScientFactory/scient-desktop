@@ -517,7 +517,7 @@ export function EditableCustomModelsContent({
                           <CollapsibleTrigger className="group inline-flex items-center gap-1">
                             <ChevronRightIcon
                               aria-hidden="true"
-                              className="size-3 group-data-panel-open:rotate-90"
+                              className="size-3 group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100"
                             />
                             <T>Model limits</T>
                           </CollapsibleTrigger>

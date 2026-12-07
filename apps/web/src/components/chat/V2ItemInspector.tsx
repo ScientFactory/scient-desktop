@@ -465,10 +465,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             <div className="flex items-center gap-2">
               {showFileChangeCounts ? (
                 <span>
-                  <span className="text-diff-addition">
+                  <span dir="ltr" className="text-diff-addition">
                     +{formatDiffCount(item.additions ?? 0)}
                   </span>{" "}
-                  <span className="text-diff-deletion">
+                  <span dir="ltr" className="text-diff-deletion">
                     -{formatDiffCount(item.deletions ?? 0)}
                   </span>
                 </span>

@@ -122,7 +122,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           aria-hidden
           className={cn(
             "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
+            collapsed && "-rotate-90 rtl:rotate-90",
           )}
         />
       </button>

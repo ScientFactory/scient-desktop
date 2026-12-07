@@ -312,7 +312,7 @@ function PluginContentsView({
                           </span>
                           <ChevronRightIcon
                             aria-hidden
-                            className="ms-auto size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90"
+                            className="ms-auto size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
                           />
                         </CollapsibleTrigger>
                         <CollapsiblePanel>
