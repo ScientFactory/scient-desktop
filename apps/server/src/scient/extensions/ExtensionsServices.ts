@@ -240,6 +240,11 @@ export interface ConnectorRuntimeShape {
   readonly sessionDiscoveryState?: (
     providerSessionId: string,
     connectorId: string,
+    /** A session that has not connected yet: its place and agent, to match a cached discovery. */
+    hint?: {
+      readonly location: ConnectorForwardRequest["location"];
+      readonly providerInstanceId?: string;
+    },
   ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {

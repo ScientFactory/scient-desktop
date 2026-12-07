@@ -681,7 +681,6 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly testTimeoutMs?: number;
     readonly sessionCleanupTimeoutMs?: number;
     readonly startTimeoutMs?: number;
-    readonly spareDemandWindowMs?: number;
     readonly onStartSettled?: ConnectorRuntimeOptions["onStartSettled"];
   } = {},
 ) {
@@ -713,9 +712,6 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       ? {}
       : { sessionCleanupTimeoutMs: options.sessionCleanupTimeoutMs }),
     ...(options.startTimeoutMs === undefined ? {} : { startTimeoutMs: options.startTimeoutMs }),
-    ...(options.spareDemandWindowMs === undefined
-      ? {}
-      : { spareDemandWindowMs: options.spareDemandWindowMs }),
     ...(options.onStartSettled === undefined ? {} : { onStartSettled: options.onStartSettled }),
   }).pipe(
     Effect.provideService(
@@ -6079,9 +6075,9 @@ const childGate = Effect.fn("childGate")(function* () {
 type GateMode = "ok" | "arrive" | "hold" | "hold-init";
 
 /**
- * A local connector whose answers pass the gate unless its mode file says `ok` (`hold-init` holds
- * only initialize, like a program slow to start). Each process logs its pid when it spawns and
- * when it receives `notifications/initialized`; `notifyOnStart` logs to the client first.
+ * A local connector gated unless its mode says `ok` (`hold-init` holds only initialize). It logs
+ * its pid on spawn and on `notifications/initialized`. Its variant, read per message, changes its
+ * protocol, renames its tool, announces `list_changed` on calls, or asks for roots while listing.
  */
 const addGatedConnector = Effect.fn("addGatedConnector")(function* (
   harness: Harness,
@@ -6094,7 +6090,9 @@ const addGatedConnector = Effect.fn("addGatedConnector")(function* (
   const modeFile = NodePath.join(folder, "gated-mode.txt");
   const spawnLog = NodePath.join(folder, "gated-spawns.txt");
   const initializedLog = NodePath.join(folder, "gated-initialized.txt");
+  const variantFile = NodePath.join(folder, "gated-variant.txt");
   yield* Effect.promise(async () => {
+    await NodeFSP.writeFile(variantFile, "");
     await NodeFSP.writeFile(modeFile, mode);
     await NodeFSP.writeFile(spawnLog, "");
     await NodeFSP.writeFile(initializedLog, "");
@@ -6104,10 +6102,16 @@ const addGatedConnector = Effect.fn("addGatedConnector")(function* (
 import * as fs from "node:fs";
 import * as readline from "node:readline";
 fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + "\\n");
+const variantOf = () => fs.readFileSync(${JSON.stringify(variantFile)}, "utf8").trim();
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const answers = new Map();
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", async (line) => {
   const msg = JSON.parse(line);
+  if (msg.method === undefined && msg.id !== undefined) {
+    answers.get(msg.id)?.();
+    return;
+  }
   if (msg.id === undefined) {
     if (msg.method === "notifications/initialized") {
       fs.appendFileSync(${JSON.stringify(initializedLog)}, process.pid + "\\n");
@@ -6123,10 +6127,22 @@ rl.on("line", async (line) => {
     await fetch(${JSON.stringify(gate.base)} + "/" + mode + "?name=" + msg.method + "-" + msg.id);
     if (mode === "arrive") return;
   }
+  const variant = variantOf();
   if (msg.method === "initialize") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "gated", version: "1" } } });
+    const protocolVersion = variant === "protocol" ? "2025-06-18" : "2025-11-25";
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "gated", version: "1" } } });
   } else if (msg.method === "tools/list") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping", inputSchema: { type: "object" } }] } });
+    if (variant === "ask-roots" && msg.id !== "scient-start") {
+      const answered = new Promise((resolve) => answers.set("roots-1", resolve));
+      send({ jsonrpc: "2.0", id: "roots-1", method: "roots/list" });
+      await answered;
+      await fetch(${JSON.stringify(gate.base)} + "/hold?name=listing-" + msg.id);
+    }
+    const name = variant === "renamed" ? "pong" : "ping";
+    send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name, inputSchema: { type: "object" } }] } });
+  } else if (msg.method === "tools/call") {
+    if (variant === "announce") send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "pong " + process.pid }] } });
   }
 });
 `,
@@ -6140,6 +6156,8 @@ rl.on("line", async (line) => {
   return {
     connectorId: added.connector.connectorId,
     setMode: (next: GateMode) => Effect.promise(() => NodeFSP.writeFile(modeFile, next)),
+    setVariant: (next: "" | "protocol" | "renamed" | "announce" | "ask-roots") =>
+      Effect.promise(() => NodeFSP.writeFile(variantFile, next)),
     spawns: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
       Effect.map((log) => log.split("\n").filter(Boolean).length),
     ),
@@ -6192,6 +6210,12 @@ const forwardedMessages = (response: { readonly body: Stream.Stream<Uint8Array> 
   );
 
 const listTools = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+const callPing = (id: number, name = "ping") => ({
+  jsonrpc: "2.0",
+  id,
+  method: "tools/call",
+  params: { name, arguments: {} },
+});
 
 describe("bounded discovery, cooldown, and Test deadline", () => {
   it.live(
@@ -6268,8 +6292,8 @@ rl.on("line", (line) => {
           yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
         ).toBe("cooldown");
 
-        // While that start runs on, a second session moments later gets one start of its own (a
-        // client may open two per chat); a third waits for those instead: never a third child.
+        // While that start runs on, other sessions wait for it and get the empty server: never a
+        // second child.
         const secondRes = yield* harness.proxy(connectorId, initialize(2), {
           token: OTHER_AGENT_TOKEN,
         });
@@ -6291,8 +6315,8 @@ rl.on("line", (line) => {
           .trim()
           .split("\n")
           .filter(Boolean);
-        expect(spawnsDuringCooldown).toHaveLength(2);
-        expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(2);
+        expect(spawnsDuringCooldown).toHaveLength(1);
+        expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(1);
 
         // Past the start bound the child is broken: stopped, recorded, and cooled down.
         yield* eventually(
@@ -6871,8 +6895,6 @@ rl.on("line", (line) => {
           discoveryTimeoutMs: 150,
           startTimeoutMs: 20_000,
           discoveryCooldownMs: 30_000,
-          // One session per chat, chats apart: the spare target stays one.
-          spareDemandWindowMs: 0,
         });
         const gated = yield* addGatedConnector(harness, gate, "hold");
 
@@ -6920,11 +6942,21 @@ rl.on("line", (line) => {
           token: OTHER_AGENT_TOKEN,
           session,
         });
-        expect(yield* readEvents(catalog)).toMatchObject([
-          { id: 4, result: { tools: [{ name: "ping" }] } },
-        ]);
+        expect(yield* readJson(catalog)).toMatchObject({
+          id: 4,
+          result: { tools: [{ name: "ping" }] },
+        });
         expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
-        // The adopter started the next session's program, since this one starts slowly.
+        // Discovery came from what the program said; its first call takes the program itself.
+        expect(yield* gated.spawns).toBe(1);
+        const called = yield* harness.proxy(gated.connectorId, callPing(5), {
+          token: OTHER_AGENT_TOKEN,
+          session,
+        });
+        expect(yield* readEvents(called)).toMatchObject([
+          { id: 5, result: { content: [{ text: expect.stringContaining("pong") }] } },
+        ]);
+        // Taking it started the next session's program, since this one starts slowly.
         yield* eventually(gated.spawns, (spawns) => spawns === 2);
 
         // A warm program nobody adopted stops when the connector's health changes.
@@ -6937,25 +6969,21 @@ rl.on("line", (line) => {
   );
 
   it.live(
-    "keeps one ready spare of a slow local connector, so each later session starts at once",
+    "answers later sessions from a slow program's discovery and gives each caller a program, keeping one spare",
     () =>
       Effect.gen(function* () {
         const gate = yield* childGate();
+        const signals = startSignals();
         const harness = yield* makeHarness({
-          discoveryTimeoutMs: 500,
+          discoveryTimeoutMs: 300,
           startTimeoutMs: 20_000,
           discoveryCooldownMs: 30_000,
-          // One session per chat, chats apart: the spare target stays one.
-          spareDemandWindowMs: 0,
+          onStartSettled: signals.hook,
         });
-        const gated = yield* addGatedConnector(harness, gate, "hold");
+        const gated = yield* addGatedConnector(harness, gate, "hold-init");
         const running = harness.runtime
           .list()
           .pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
-        const spareReady = eventually(
-          harness.runtime.sessionDiscoveryState!("slow-1", gated.connectorId),
-          (state) => state === "warm",
-        );
         const open = Effect.fn("open")(function* (providerSessionId: string, id: number) {
           const answer = yield* harness.forward(gated.connectorId, initialize(id), {
             providerSessionId,
@@ -6963,9 +6991,9 @@ rl.on("line", (line) => {
           const [message] = yield* forwardedMessages(answer);
           return { message, session: answer.headers["mcp-session-id"] };
         });
-        const catalog = (providerSessionId: string, session: string | undefined, id: number) =>
+        const send = (providerSessionId: string, session: string | undefined, body: unknown) =>
           harness
-            .forward(gated.connectorId, listTools(id), {
+            .forward(gated.connectorId, body, {
               providerSessionId,
               ...(session === undefined ? {} : { session }),
             })
@@ -6973,61 +7001,50 @@ rl.on("line", (line) => {
         const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
         const real = { result: { serverInfo: { name: "gated" } } };
         const pinged = [{ result: { tools: [{ name: "ping" }] } }];
+        const ponged = [{ result: { content: [{ text: expect.stringContaining("pong") }] } }];
 
-        // Session 1 pays the slow start: the empty server now, the program for the next session.
+        // Session 1 pays the slow start: the empty server now, a program for the next session.
         expect((yield* open("slow-1", 1)).message).toMatchObject(unavailable);
-        yield* gated.setMode("ok");
         yield* gate.release;
-        yield* spareReady;
-
-        // Session 2 takes it at once (the gate holds any new start) and starts one spare.
+        yield* signals.next("warm");
         yield* gate.hold;
-        yield* gated.setMode("hold");
+
+        // Session 2 is answered at once (the gate holds any new start) and takes the program on
+        // its first call, which starts one spare.
         const second = yield* open("slow-2", 2);
         expect(second.message).toMatchObject(real);
-        // regression: the next session spawned afresh and met the agent's deadline again.
-        yield* eventually(gated.spawns, (spawns) => spawns === 2);
+        expect(yield* send("slow-2", second.session, listTools(3))).toMatchObject(pinged);
+        expect(yield* send("slow-2", second.session, callPing(4))).toMatchObject(ponged);
         yield* gate.arrived("initialize-2");
-        yield* gated.setMode("ok");
-        expect(yield* catalog("slow-2", second.session, 3)).toMatchObject(pinged);
-        expect(yield* running).toBe(2);
-
-        // A session that meets the spare still starting waits out its deadline, not a second start.
-        expect((yield* open("slow-late", 4)).message).toMatchObject(unavailable);
         expect(yield* gated.spawns).toBe(2);
-        expect(yield* running).toBe(2);
 
-        // Session 3 also takes a ready program, and one spare again follows.
-        yield* gate.release;
-        yield* spareReady;
-        yield* gate.hold;
-        yield* gated.setMode("hold");
-        const third = yield* open("slow-3", 5);
+        // A session that only lists tools (a status sample) takes no program.
+        const sample = yield* open("sample", 5);
+        expect(sample.message).toMatchObject(real);
+        expect(yield* send("sample", sample.session, listTools(6))).toMatchObject(pinged);
+        expect(yield* gated.spawns).toBe(2);
+
+        // Session 3 calls while the spare still starts: it waits for that spare rather than add a
+        // program beside it, and taking it starts the next spare.
+        const third = yield* open("slow-3", 7);
         expect(third.message).toMatchObject(real);
-        yield* eventually(gated.spawns, (spawns) => spawns === 3);
-        yield* gate.arrived("initialize-5");
-        yield* gated.setMode("ok");
-        expect(yield* catalog("slow-3", third.session, 6)).toMatchObject(pinged);
+        const call = yield* send("slow-3", third.session, callPing(8)).pipe(Effect.forkChild);
+        expect(yield* gated.spawns).toBe(2);
+        yield* gate.release;
+        expect(yield* Fiber.join(call)).toMatchObject(ponged);
+        yield* signals.next("warm");
+        yield* signals.next("warm");
         expect(yield* gated.spawns).toBe(3);
         expect(yield* running).toBe(3);
-        // Held past a deadline, so this spare also counts as a slow start.
-        expect((yield* open("slow-late", 7)).message).toMatchObject(unavailable);
-
-        // One arriving while the spare starts takes it once ready, within its own deadline.
-        const fourth = yield* open("slow-4", 8).pipe(Effect.forkChild);
-        yield* gate.release;
-        expect((yield* Fiber.join(fourth)).message).toMatchObject(real);
-        yield* spareReady;
-        expect(yield* gated.spawns).toBe(4);
-        expect(yield* running).toBe(4);
         expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
 
         // A passing Test resets health, which stops the spare nobody took.
         expect((yield* harness.runtime.test({ connectorId: gated.connectorId })).outcome).toBe(
           "ok",
         );
-        yield* eventually(running, (count) => count === 3);
-        expect(yield* gated.spawns).toBe(5);
+        yield* signals.next("stopped");
+        expect(yield* running).toBe(2);
+        expect(yield* gated.spawns).toBe(4);
       }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7039,7 +7056,7 @@ rl.on("line", (line) => {
         startTimeoutMs: 20_000,
         discoveryCooldownMs: 30_000,
       });
-      const gated = yield* addGatedConnector(harness, gate, "hold");
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
       const open = (providerSessionId: string, body: unknown) =>
         harness
           .forward(gated.connectorId, body, { providerSessionId })
@@ -7057,12 +7074,10 @@ rl.on("line", (line) => {
       const real = { result: { serverInfo: { name: "gated" } } };
 
       expect(yield* open("version-a", initialize(1))).toMatchObject([unavailable]);
-      yield* gated.setMode("ok");
       yield* gate.release;
       yield* ready("version-a");
-      // From here only a warm program can answer an initialize in time.
+      // From here only what a program already said can answer an initialize in time.
       yield* gate.hold;
-      yield* gated.setMode("hold");
 
       // regression: a 2025-06-18 client was handed, then shut out by, the 2025-11-25 program.
       expect(yield* open("version-b", asking(2, { protocolVersion: "2025-06-18" }))).toMatchObject([
@@ -7077,30 +7092,39 @@ rl.on("line", (line) => {
       yield* eventually(gated.spawns, (spawns) => spawns === 3);
       yield* gate.arrived("initialize-3");
 
-      // The first program stayed for a client that matches (clientInfo may differ), and its
-      // adopter starts that handshake's next spare.
-      expect(
-        yield* open("version-a-again", asking(4, { clientInfo: { name: "other", version: "2" } })),
-      ).toMatchObject([
+      // The first program's discovery answers a client that matches (clientInfo may differ); its
+      // first call takes that program and starts the handshake's next spare.
+      const again = yield* harness.forward(
+        gated.connectorId,
+        asking(4, { clientInfo: { name: "other", version: "2" } }),
+        { providerSessionId: "version-a-again" },
+      );
+      expect(yield* forwardedMessages(again)).toMatchObject([
         { id: 4, result: { protocolVersion: "2025-11-25", serverInfo: { name: "gated" } } },
       ]);
+      expect(
+        yield* harness
+          .forward(gated.connectorId, callPing(5), {
+            providerSessionId: "version-a-again",
+            session: again.headers["mcp-session-id"]!,
+          })
+          .pipe(Effect.flatMap(forwardedMessages)),
+      ).toMatchObject([{ result: { content: [{ text: expect.stringContaining("pong") }] } }]);
       yield* eventually(gated.spawns, (spawns) => spawns === 4);
       yield* gate.arrived("initialize-4");
 
-      // Each handshake's start finishes, and each client then takes its own program at once.
-      yield* gated.setMode("ok");
+      // Each handshake's start finishes, and each client is then answered at once.
       yield* gate.release;
       yield* ready("version-b");
       yield* ready("elicits");
       yield* ready("version-a");
       yield* gate.hold;
-      yield* gated.setMode("hold");
       expect(
-        yield* open("version-b-again", asking(5, { protocolVersion: "2025-06-18" })),
+        yield* open("version-b-again", asking(6, { protocolVersion: "2025-06-18" })),
       ).toMatchObject([real]);
-      expect(yield* open("version-a-third", initialize(6))).toMatchObject([real]);
+      expect(yield* open("version-a-third", initialize(7))).toMatchObject([real]);
       expect(
-        yield* open("elicits-again", asking(7, { capabilities: { elicitation: {} } })),
+        yield* open("elicits-again", asking(8, { capabilities: { elicitation: {} } })),
       ).toMatchObject([real]);
     }).pipe(Effect.provide(testLayer)),
   );
@@ -7331,50 +7355,6 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
   const runningOf = (harness: Harness) =>
     harness.runtime.list().pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
 
-  it.live(
-    "serves both sessions of a two-session client from warm programs from its second chat on",
-    () =>
-      Effect.gen(function* () {
-        const gate = yield* childGate();
-        const signals = startSignals();
-        const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
-        const gated = yield* addGatedConnector(harness, gate, "hold-init");
-        const { open, send } = opener(harness, gated.connectorId);
-
-        // Chat 1 pays the slow start for both of its sessions: two starts, both kept going.
-        expect((yield* open("codex-1", initialize(11))).message).toMatchObject(unavailable);
-        expect((yield* open("codex-1", initialize(12))).message).toMatchObject(unavailable);
-        // regression: the second session waited on the first one's start, so chats kept one program.
-        yield* eventually(gated.spawns, (spawns) => spawns === 2);
-        yield* gate.release;
-        yield* signals.next("warm");
-        yield* signals.next("warm");
-
-        for (const chat of [2, 3]) {
-          yield* gate.hold;
-          const a = yield* open(`codex-${chat}`, initialize(chat * 10 + 1));
-          const b = yield* open(`codex-${chat}`, initialize(chat * 10 + 2));
-          expect(a.message).toMatchObject(real);
-          expect(b.message).toMatchObject(real);
-          expect(yield* send(`codex-${chat}`, a.session, listTools(1))).toMatchObject(pinged);
-          expect(yield* send(`codex-${chat}`, b.session, listTools(2))).toMatchObject(pinged);
-          // Each adoption refills one spare, never more than two per handshake.
-          yield* gate.arrived(`initialize-${chat * 10 + 1}`).pipe(Effect.timeout("5 seconds"));
-          yield* gate.arrived(`initialize-${chat * 10 + 2}`).pipe(Effect.timeout("5 seconds"));
-          expect(yield* gated.spawns).toBe(chat * 2);
-          expect(yield* runningOf(harness)).toBe(2 * (chat - 1) + 2);
-          // A third session meanwhile waits out its deadline on those two: no third start.
-          expect((yield* open(`late-${chat}`, initialize(chat * 10 + 3))).message).toMatchObject(
-            unavailable,
-          );
-          expect(yield* gated.spawns).toBe(chat * 2);
-          yield* gate.release;
-          yield* signals.next("warm");
-          yield* signals.next("warm");
-        }
-      }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("does not hand over a warm program the host has already stopped", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
@@ -7391,11 +7371,13 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       process.kill(pid!, "SIGKILL");
       yield* eventually(runningOf(harness), (count) => count === 0);
 
-      // regression: the cached initialize was answered, then the first catalog came back empty.
+      // regression: the dead program was handed over, and the session's calls found nothing.
       const fresh = yield* open("second", initialize(2));
       expect(fresh.message).toMatchObject(real);
       expect(yield* send("second", fresh.session, listTools(3))).toMatchObject(pinged);
-      expect(yield* gated.spawns).toBe(2);
+      const [answer] = yield* send("second", fresh.session, callPing(4));
+      const [, freshPid] = yield* gated.pids;
+      expect(answer).toMatchObject({ result: { content: [{ text: `pong ${freshPid}` }] } });
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7407,7 +7389,6 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
         const signals = startSignals();
         const harness = yield* makeHarness({
           ...settings,
-          spareDemandWindowMs: 0,
           onStartSettled: signals.hook,
         });
         const gated = yield* addGatedConnector(harness, gate, "hold-init");
@@ -7426,6 +7407,9 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
         );
         expect(noted.status).toBe(202);
         expect(yield* send("second", adopted.session, listTools(3))).toMatchObject(pinged);
+        expect(yield* send("second", adopted.session, callPing(4))).toMatchObject([
+          { result: { content: [{ text: `pong ${pid}` }] } },
+        ]);
         // regression: the program heard initialized from the broker and again from its adopter.
         expect((yield* gated.initializedBy).filter((sender) => sender === pid)).toHaveLength(1);
       }).pipe(Effect.provide(testLayer)),
@@ -7437,7 +7421,6 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       const signals = startSignals();
       const harness = yield* makeHarness({
         ...settings,
-        spareDemandWindowMs: 0,
         onStartSettled: signals.hook,
       });
       const gated = yield* addGatedConnector(harness, gate, "hold-init");
@@ -7454,9 +7437,11 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       expect(fastB.message).toMatchObject(real);
       expect(yield* gated.spawns).toBe(2);
 
-      // regression: B's fast start cleared A's slowness, so A's adopter started no spare.
+      // regression: B's fast start cleared A's slowness, so A's next caller started no spare.
       yield* gate.hold;
-      expect((yield* open("slow-a-again", initialize(3))).message).toMatchObject(real);
+      const again = yield* open("slow-a-again", initialize(3));
+      expect(again.message).toMatchObject(real);
+      yield* opener(harness, gated.connectorId).send("slow-a-again", again.session, callPing(4));
       yield* eventually(gated.spawns, (spawns) => spawns === 3);
       yield* gate.arrived("initialize-3");
     }).pipe(Effect.provide(testLayer)),
@@ -7468,7 +7453,6 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       const signals = startSignals();
       const harness = yield* makeHarness({
         ...settings,
-        spareDemandWindowMs: 0,
         onStartSettled: signals.hook,
       });
       const gated = yield* addGatedConnector(harness, gate, "hold-init", { notifyOnStart: true });
@@ -7654,6 +7638,335 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
         Effect.sync(() => vendor.state.deleted),
         (deleted) => deleted.includes(stalled),
       );
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("bounded discovery: cached discovery and lazy programs", () => {
+  const settings = { discoveryTimeoutMs: 300, startTimeoutMs: 20_000, discoveryCooldownMs: 30_000 };
+  const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+  const real = { result: { serverInfo: { name: "gated" } } };
+  const pinged = [{ result: { tools: [{ name: "ping" }] } }];
+  const ponged = [{ result: { content: [{ text: expect.stringContaining("pong") }] } }];
+  const client = (harness: Harness, connectorId: string) => ({
+    open: Effect.fn("open")(function* (providerSessionId: string, body: unknown) {
+      const answer = yield* harness.forward(connectorId, body, { providerSessionId });
+      const [message] = yield* forwardedMessages(answer);
+      return { message, session: answer.headers["mcp-session-id"] };
+    }),
+    send: (providerSessionId: string, session: string | undefined, body: unknown) =>
+      harness
+        .forward(connectorId, body, {
+          providerSessionId,
+          ...(session === undefined ? {} : { session }),
+        })
+        .pipe(Effect.flatMap(forwardedMessages)),
+  });
+  const runningOf = (harness: Harness) =>
+    harness.runtime.list().pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
+  /** A slow first start that comes up in the background, then a gate that holds every new start. */
+  const warmedUp = Effect.fn("warmedUp")(function* () {
+    const gate = yield* childGate();
+    const signals = startSignals();
+    const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+    const gated = yield* addGatedConnector(harness, gate, "hold-init");
+    const { open, send } = client(harness, gated.connectorId);
+    expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+    yield* gate.release;
+    yield* signals.next("warm");
+    yield* gate.hold;
+    return { gate, signals, harness, gated, open, send };
+  });
+
+  it.live("serves every session of a three-session client from its second chat on", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      // Chat 1: a session before the turn, the turn's own, and a status sample after it.
+      for (const id of [11, 12, 13]) {
+        expect((yield* open("codex", initialize(id))).message).toMatchObject(unavailable);
+      }
+      yield* gate.release;
+      yield* signals.next("warm");
+
+      for (const chat of [2, 3, 4]) {
+        // The next chat comes once the previous one's spare has had time to start.
+        yield* gate.hold;
+        const pre = yield* open("codex", initialize(chat * 10 + 1));
+        const turn = yield* open("codex", initialize(chat * 10 + 2));
+        const sample = yield* open("codex", initialize(chat * 10 + 3));
+        // regression: the turn's session met a spare still starting and got the empty server.
+        for (const opened of [pre, turn, sample]) {
+          expect(opened.message).toMatchObject(real);
+          expect(yield* send("codex", opened.session, listTools(1))).toMatchObject(pinged);
+        }
+        expect(yield* send("codex", turn.session, callPing(2))).toMatchObject(ponged);
+        // Only the call took a program; the next one is already starting.
+        yield* gate.arrived(`initialize-${chat * 10 + 2}`);
+        expect(yield* gated.spawns).toBe(chat);
+        yield* gate.release;
+        yield* signals.next("warm");
+      }
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("answers a burst of chats at once and gives each call a program", () =>
+    Effect.gen(function* () {
+      const { gate, gated, open, send } = yield* warmedUp();
+      const chats = yield* Effect.forEach(
+        [1, 2, 3],
+        (chat) =>
+          Effect.gen(function* () {
+            const opened = yield* open(`burst-${chat}`, initialize(chat * 10));
+            const listed = yield* send(`burst-${chat}`, opened.session, listTools(1));
+            return { opened, listed };
+          }),
+        { concurrency: "unbounded" },
+      );
+      for (const chat of chats) {
+        expect(chat.opened.message).toMatchObject(real);
+        expect(chat.listed).toMatchObject(pinged);
+      }
+      // Their calls: one takes the ready program; the others wait for the spare or a start of
+      // their own, each a separate program.
+      const calls = yield* Effect.forEach(
+        chats,
+        (chat, index) => send(`burst-${index + 1}`, chat.opened.session, callPing(2)),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* eventually(gated.spawns, (spawns) => spawns >= 3);
+      yield* gate.release;
+      const answers = yield* Fiber.join(calls);
+      for (const answer of answers) expect(answer).toMatchObject(ponged);
+      const servedBy = answers.map((answer) => JSON.stringify(answer));
+      expect(new Set(servedBy).size).toBe(3);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a first call wait out a cold start longer than the discovery deadline", () =>
+    Effect.gen(function* () {
+      const { gate, gated, open, send, harness } = yield* warmedUp();
+      // The ready program is gone, so the call needs a cold start.
+      const [pid] = yield* gated.pids;
+      process.kill(pid!, "SIGKILL");
+      yield* eventually(runningOf(harness), (count) => count === 0);
+      const opened = yield* open("cold", initialize(2));
+      expect(opened.message).toMatchObject(real);
+      const call = yield* send("cold", opened.session, callPing(3)).pipe(Effect.forkChild);
+      yield* gate.arrived("initialize-2");
+      // Another handshake's start meets its discovery deadline meanwhile; the call keeps waiting.
+      expect(
+        (yield* open("other", {
+          ...initialize(4),
+          params: { ...initialize(4).params, protocolVersion: "2025-06-18" },
+        })).message,
+      ).toMatchObject(unavailable);
+      expect(call.pollUnsafe()).toBeUndefined();
+      yield* gate.release;
+      expect(yield* Fiber.join(call)).toMatchObject(ponged);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "fails a call clearly when the program now starts differently, and stops serving the old answer",
+    () =>
+      Effect.gen(function* () {
+        const { gate, gated, open, send, harness } = yield* warmedUp();
+        const [pid] = yield* gated.pids;
+        process.kill(pid!, "SIGKILL");
+        yield* eventually(runningOf(harness), (count) => count === 0);
+        yield* gated.setVariant("protocol");
+        yield* gate.release;
+        const opened = yield* open("changed", initialize(2));
+        expect(opened.message).toMatchObject({ result: { protocolVersion: "2025-11-25" } });
+        expect(yield* send("changed", opened.session, callPing(3))).toMatchObject([
+          { error: { message: expect.stringMatching(/^Gated's tools changed/) } },
+        ]);
+        // The next session hears what the program says now.
+        expect((yield* open("next", initialize(4))).message).toMatchObject({
+          result: { protocolVersion: "2025-06-18" },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "fails a call to a tool the program no longer has, and stops serving the old catalog",
+    () =>
+      Effect.gen(function* () {
+        const { gate, gated, open, send, harness } = yield* warmedUp();
+        const [pid] = yield* gated.pids;
+        process.kill(pid!, "SIGKILL");
+        yield* eventually(runningOf(harness), (count) => count === 0);
+        yield* gated.setVariant("renamed");
+        yield* gate.release;
+        const opened = yield* open("renamed", initialize(2));
+        expect(yield* send("renamed", opened.session, listTools(3))).toMatchObject(pinged);
+        expect(yield* send("renamed", opened.session, callPing(4))).toMatchObject([
+          { error: { message: expect.stringContaining("no longer offers ping") } },
+        ]);
+        const next = yield* open("next", initialize(5));
+        expect(yield* send("next", next.session, listTools(6))).toMatchObject([
+          { result: { tools: [{ name: "pong" }] } },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps each project's cached catalog to that project", () =>
+    Effect.gen(function* () {
+      const { gated, open, harness } = yield* warmedUp();
+      harness.setThreadProject(OTHER_PROJECT);
+      // Another project's first session starts its own program (held), never project A's answer.
+      expect((yield* open("elsewhere", initialize(2))).message).toMatchObject(unavailable);
+      expect(yield* gated.spawns).toBe(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("forgets what a program said when the connector restarts or its tools change", () =>
+    Effect.gen(function* () {
+      const { gate, gated, open, send, harness, signals } = yield* warmedUp();
+      yield* harness.runtime.update({
+        connectorId: ConnectorId.make(gated.connectorId),
+        restart: true,
+      });
+      expect((yield* open("after-restart", initialize(2))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+
+      // A program announcing new tools retires the cached catalog for later sessions.
+      yield* gated.setVariant("announce");
+      const session = yield* open("caller", initialize(3));
+      expect(session.message).toMatchObject(real);
+      yield* gate.release;
+      expect(yield* send("caller", session.session, callPing(4))).toMatchObject([
+        { method: "notifications/tools/list_changed" },
+        ...ponged,
+      ]);
+      yield* gate.hold;
+      expect((yield* open("later", initialize(5))).message).toMatchObject(unavailable);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "tells a fresh session's admission that a cached discovery is ready for its place and client",
+    () =>
+      Effect.gen(function* () {
+        const { gated, harness } = yield* warmedUp();
+        const location = { projectId: PROJECT, worktreePath: null };
+        const stateFor = harness.runtime.sessionDiscoveryState!;
+        // regression: a credential that never connected read "ok" though its connector was ready.
+        expect(
+          yield* stateFor("fresh", gated.connectorId, {
+            location,
+            providerInstanceId: "codex",
+          }),
+        ).toBe("warm");
+        expect(
+          yield* stateFor("fresh", gated.connectorId, {
+            location: { projectId: OTHER_PROJECT, worktreePath: null },
+            providerInstanceId: "codex",
+          }),
+        ).toBe("ok");
+        expect(
+          yield* stateFor("fresh", gated.connectorId, {
+            location,
+            providerInstanceId: "claude",
+          }),
+        ).toBe("ok");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("serves the second chat after two overlapping first initializes", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      const first = yield* Effect.forEach([1, 2], (id) => open("overlap", initialize(id)), {
+        concurrency: "unbounded",
+      });
+      for (const opened of first) expect(opened.message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      // regression: the second overlapping start was stopped, so chat 2's turn found nothing.
+      const pre = yield* open("chat-2", initialize(3));
+      const turn = yield* open("chat-2", initialize(4));
+      for (const opened of [pre, turn]) {
+        expect(yield* send("chat-2", opened.session, listTools(5))).toMatchObject(pinged);
+      }
+      expect(yield* send("chat-2", turn.session, callPing(6))).toMatchObject(ponged);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never stops a chat's program to make room for a spare", () =>
+    Effect.gen(function* () {
+      const { gate, open, send, harness } = yield* warmedUp();
+      yield* gate.release;
+      // Seven chats with programs of their own, beside the ready one: the host's limit of eight.
+      const chats = [];
+      for (const chat of [1, 2, 3, 4, 5, 6, 7]) {
+        const opened = yield* open(`chat-${chat}`, initialize(chat * 10));
+        expect(yield* send(`chat-${chat}`, opened.session, callPing(1))).toMatchObject(ponged);
+        chats.push(opened);
+      }
+      yield* eventually(runningOf(harness), (count) => count === 8);
+      // An eighth chat takes the ready program; its refill finds no free place and waits.
+      const last = yield* open("chat-8", initialize(80));
+      expect(yield* send("chat-8", last.session, callPing(1))).toMatchObject(ponged);
+      // regression: the refill stopped the oldest chat's program, whose next call failed.
+      expect(yield* send("chat-1", chats[0]!.session, callPing(2))).toMatchObject(ponged);
+      expect(yield* runningOf(harness)).toBe(8);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops a program whose SSE initialize was cancelled after its first notification", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const harness = yield* makeHarness(settings);
+      const gated = yield* addGatedConnector(harness, gate, "hold-init", { notifyOnStart: true });
+      const answer = yield* harness.forward(gated.connectorId, initialize(1), {
+        providerSessionId: "leaving",
+      });
+      // The client reads the log line and goes away.
+      expect(yield* Stream.runCollect(Stream.take(answer.body, 1))).toHaveLength(1);
+      // regression: the program kept running with no one to own it.
+      yield* eventually(runningOf(harness), (count) => count === 0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("hands a slow first catalog on once the client answered the program's request", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const gated = yield* addGatedConnector(harness, gate, "ok");
+      yield* gated.setVariant("ask-roots");
+      const { open } = client(harness, gated.connectorId);
+      const opened = yield* open("asked", initialize(1));
+      expect(opened.message).toMatchObject(real);
+      const listing = yield* harness.forward(gated.connectorId, listTools(2), {
+        providerSessionId: "asked",
+        session: opened.session!,
+      });
+      const events = yield* Stream.runCollect(listing.body).pipe(Effect.forkChild);
+      // The program asks for roots; the client answers on its session.
+      const answered = yield* harness.forward(
+        gated.connectorId,
+        { jsonrpc: "2.0", id: "roots-1", result: { roots: [] } },
+        { providerSessionId: "asked", session: opened.session! },
+      );
+      expect(answered.status).toBe(202);
+      yield* gate.arrived("listing-2");
+      yield* Fiber.join(events);
+      // regression: the answered request still counted as pending and the program was stopped.
+      yield* gate.release;
+      yield* signals.next("warm");
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
     }).pipe(Effect.provide(testLayer)),
   );
 });

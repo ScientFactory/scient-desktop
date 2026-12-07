@@ -1367,6 +1367,14 @@ export const layerWithOptions = (
                       }),
                       readConnectorDiscoveryState: connectorDelivery.discoveryStateFor({
                         providerSessionId: credential.config.providerSessionId,
+                        providerInstanceId,
+                        location: yield* projectionStore.getThread(threadId).pipe(
+                          Effect.map((thread) => ({
+                            projectId: thread.projectId,
+                            worktreePath: thread.worktreePath,
+                          })),
+                          Effect.orElseSucceed(() => undefined),
+                        ),
                       }),
                     }),
               });

@@ -184,14 +184,16 @@ const CONNECTOR_TEST_TIMEOUT_MS = 30_000;
 /** How long a local program that finished starting after its agent gave up waits to be adopted. */
 const CONNECTOR_WARM_START_TTL_MS = 5 * 60_000;
 /**
- * Two sessions of one handshake this close together (a client that opens a second session per
- * chat) keep a second spare ready for that handshake.
+ * How long a slow local connector's initialize reply and first catalog answer new sessions without
+ * a process; renewed whenever a process confirms them.
  */
-const CONNECTOR_SPARE_DEMAND_WINDOW_MS = 10_000;
-const MAX_SPARES_PER_HANDSHAKE = 2;
-/** Remembered spare policies and loaded sessionless catalogs, oldest dropped first. */
-const MAX_START_POLICIES = 1_024;
+const CONNECTOR_DISCOVERY_CACHE_TTL_MS = 30 * 60_000;
+/** Remembered sessionless catalogs, cached discoveries and detached sessions, oldest dropped first. */
 const MAX_STATELESS_CATALOGS = 4_096;
+const MAX_DISCOVERY_CACHE = 512;
+const MAX_DETACHED_SESSIONS = 4_096;
+/** Upstream id of a session served from cache that has no process yet. */
+const DETACHED_PREFIX = "scient-detached:";
 /** Bound on closing a vendor session that Test or a timed-out discovery leaves behind. */
 const CONNECTOR_SESSION_CLEANUP_TIMEOUT_MS = 5_000;
 /** Days a removed connector can still be brought back with Undo. */
@@ -240,8 +242,8 @@ export interface ConnectorRuntimeOptions {
   readonly startTimeoutMs?: number;
   /** Overrides `CONNECTOR_WARM_START_TTL_MS` (tests). */
   readonly warmStartTtlMs?: number;
-  /** Overrides `CONNECTOR_SPARE_DEMAND_WINDOW_MS` (tests). */
-  readonly spareDemandWindowMs?: number;
+  /** Overrides `CONNECTOR_DISCOVERY_CACHE_TTL_MS` (tests). */
+  readonly discoveryCacheTtlMs?: number;
   /** Told when a start its agent stopped waiting for is warm or over (tests). */
   readonly onStartSettled?: (event: {
     readonly connectorId: string;
@@ -258,8 +260,14 @@ interface BackgroundStart {
   readonly generation: number;
   /** The program or vendor session the start opened, stopped unless a session adopts it. */
   upstreamSessionId?: string | undefined;
-  warm?: { readonly upstreamSessionId: string; readonly initializeReply: string };
+  warm?: {
+    readonly upstreamSessionId: string;
+    readonly initializeReply: string;
+    readonly catalog: string | undefined;
+  };
   adopted: boolean;
+  /** A call already waits to take it, so no other call counts on it. */
+  claimed?: boolean;
   fiber?: Fiber.Fiber<void>;
   /** Done once the start is warm or over, for the sessions waiting on it. */
   readonly changed: Deferred.Deferred<void>;
@@ -277,37 +285,87 @@ const canonicalJson = (value: unknown): string => {
   return JSON.stringify(value) ?? "null";
 };
 
-/** Whether a POST body is the client's `notifications/initialized`. */
-const isInitializedNotification = (body: Uint8Array | undefined): boolean => {
-  if (body === undefined) return false;
+/** One JSON-RPC message, or undefined for a batch or anything else. */
+const singleMessageOf = (text: string): Record<string, unknown> | undefined => {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(body)) as unknown;
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      (parsed as { readonly method?: unknown }).method === "notifications/initialized" &&
-      !("id" in parsed)
-    );
+    const parsed = JSON.parse(text) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
 
-/** Whether an SSE event's data is a request from the server, which only a client can answer. */
-const isServerRequest = (data: string): boolean => {
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      typeof (parsed as { readonly method?: unknown }).method === "string" &&
-      "id" in parsed
-    );
-  } catch {
-    return false;
-  }
+/** The id of a request from the server, which only a client can answer, as comparable text. */
+const serverRequestIdOf = (data: string): string | undefined => {
+  const message = singleMessageOf(data);
+  return message !== undefined && typeof message.method === "string" && "id" in message
+    ? JSON.stringify(message.id)
+    : undefined;
 };
+
+/** The id a client's answer to a server request carries, as comparable text. */
+const clientAnswerIdOf = (body: Uint8Array | undefined): string | undefined => {
+  const message = body === undefined ? undefined : singleMessageOf(new TextDecoder().decode(body));
+  return message !== undefined &&
+    !("method" in message) &&
+    "id" in message &&
+    ("result" in message || "error" in message)
+    ? JSON.stringify(message.id)
+    : undefined;
+};
+
+/** What a server agreed to at initialize: protocol and its capabilities, not serverInfo. */
+const serverHandshakeOf = (initializeReply: string): string => {
+  const result = singleMessageOf(initializeReply)?.result;
+  if (typeof result !== "object" || result === null) return "";
+  const { protocolVersion, capabilities } = result as {
+    readonly protocolVersion?: unknown;
+    readonly capabilities?: unknown;
+  };
+  return `${String(protocolVersion)}\u0000${canonicalJson(capabilities ?? {})}`;
+};
+
+/** Tool names a tools/list reply offers. */
+const catalogToolNames = (catalog: string): ReadonlySet<string> => {
+  const result = singleMessageOf(catalog)?.result;
+  const tools =
+    typeof result === "object" && result !== null ? (result as { tools?: unknown }).tools : [];
+  return new Set(
+    (Array.isArray(tools) ? tools : []).flatMap((tool: unknown) =>
+      typeof tool === "object" &&
+      tool !== null &&
+      typeof (tool as { name?: unknown }).name === "string"
+        ? [(tool as { name: string }).name]
+        : [],
+    ),
+  );
+};
+
+/** A detached session's request: what it asks and whether a cache can answer it. */
+const detachedRequestOf = (
+  body: Uint8Array | undefined,
+):
+  | { readonly kind: "notification" }
+  | { readonly kind: "ping" | "catalog"; readonly idToken: string }
+  | { readonly kind: "other" } => {
+  const message = body === undefined ? undefined : singleMessageOf(new TextDecoder().decode(body));
+  if (message === undefined || typeof message.method !== "string") return { kind: "other" };
+  if (!("id" in message)) return { kind: "notification" };
+  const idToken = JSON.stringify(message.id);
+  if (message.method === "ping") return { kind: "ping", idToken };
+  const params = message.params;
+  const cursor =
+    typeof params === "object" && params !== null
+      ? (params as { cursor?: unknown }).cursor
+      : undefined;
+  return message.method === "tools/list" && cursor === undefined
+    ? { kind: "catalog", idToken }
+    : { kind: "other" };
+};
+
+const LIST_CHANGED = "notifications/tools/list_changed";
 
 /**
  * What a server may answer an initialize by: its protocol version and client capabilities, not
@@ -416,6 +474,8 @@ const awaitStartReply = Effect.fn("ConnectorRuntime.awaitStartReply")(
     source: StartReplySource,
     request: { readonly method: string; readonly idToken: string },
     redaction: RedactionContext,
+    /** Answers a request from the server that no client is there to answer. */
+    answerServer?: (idText: string) => Effect.Effect<void>,
   ) {
     if (source.kind === "json") {
       const text = yield* source.text;
@@ -434,6 +494,7 @@ const awaitStartReply = Effect.fn("ConnectorRuntime.awaitStartReply")(
       if (step.type === "error") return undefined;
       let found: StartReply | undefined;
       let refused = false;
+      const unanswered: Array<string> = [];
       const sink: SseSink = {
         onEvent: (event) => {
           const rendered = renderRedactedSseEvent(event, redaction);
@@ -443,7 +504,11 @@ const awaitStartReply = Effect.fn("ConnectorRuntime.awaitStartReply")(
           }
           if (rendered.redactedData === undefined) return true;
           const classified = classifyDiscoveryReply(rendered.redactedData, request);
-          if (!classified.matched) return true;
+          if (!classified.matched) {
+            const asked = serverRequestIdOf(rendered.redactedData);
+            if (asked !== undefined) unanswered.push(asked);
+            return true;
+          }
           found = { genuine: classified.genuineResult, document: rendered.redactedData };
           return false;
         },
@@ -451,6 +516,9 @@ const awaitStartReply = Effect.fn("ConnectorRuntime.awaitStartReply")(
       };
       const status =
         step.type === "done" ? source.parser.end(sink) : source.parser.push(step.chunk, sink);
+      if (answerServer !== undefined) {
+        for (const asked of unanswered) yield* answerServer(asked);
+      }
       if (found !== undefined) return found;
       if (refused || status !== "continue" || step.type === "done") return undefined;
       step = yield* readChunk(source.reader);
@@ -1041,7 +1109,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     options.sessionCleanupTimeoutMs ?? CONNECTOR_SESSION_CLEANUP_TIMEOUT_MS;
   const startTimeoutMs = options.startTimeoutMs ?? CONNECTOR_TEST_TIMEOUT_MS;
   const warmStartTtlMs = options.warmStartTtlMs ?? CONNECTOR_WARM_START_TTL_MS;
-  const spareDemandWindowMs = options.spareDemandWindowMs ?? CONNECTOR_SPARE_DEMAND_WINDOW_MS;
+  const discoveryCacheTtlMs = options.discoveryCacheTtlMs ?? CONNECTOR_DISCOVERY_CACHE_TTL_MS;
   const runtimeScope = yield* Scope.Scope;
   const discoveryHealthGenerations = new Map<string, number>();
   const discoveryCooldowns = new Map<
@@ -1068,54 +1136,107 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       (start) =>
         start.key === key && start.generation === discoveryHealthGeneration(start.connectorId),
     );
+  /** Sessionless catalogs an agent already loaded, per caller and connector, until it initializes again. */
+  const statelessCatalogs = new Map<string, string>();
   /**
-   * Per start key: whether its last start outlasted the agent's deadline (each adopter of such a
-   * program starts the next one), how many spares to keep, and when a session last wanted one.
+   * Per start key (connector, location and client handshake): the initialize reply and first
+   * catalog a slow local program gave once it came up, which answer new sessions at once. The
+   * connector's configuration and sign-in are part of its identity; its health generation
+   * retires it with every edit, restart or removal.
    */
-  const startPolicies = new Map<
+  const discoveryCache = new Map<
     string,
     {
       readonly connectorId: string;
       readonly generation: number;
-      slow: boolean;
-      raisedUntil: number;
-      lastDemandAt: number;
-      touchedAt: number;
+      readonly config: string;
+      readonly initializeReply: string;
+      readonly catalog: string;
+      expiresAt: number;
     }
   >();
-  const startPolicy = (key: string, connectorId: string) => {
-    const generation = discoveryHealthGeneration(connectorId);
-    let policy = startPolicies.get(key);
+  const configOf = (record: ConnectorRecord) =>
+    canonicalJson({ local: record.local, authRevision: record.authRevision });
+  const cachedDiscovery = (key: string, record: ConnectorRecord) => {
+    const entry = discoveryCache.get(key);
+    if (entry === undefined) return undefined;
     if (
-      policy === undefined ||
-      policy.generation !== generation ||
-      now() - policy.touchedAt > warmStartTtlMs
+      entry.generation !== discoveryHealthGeneration(record.connectorId) ||
+      entry.config !== configOf(record) ||
+      now() >= entry.expiresAt
     ) {
-      policy = {
-        connectorId,
-        generation,
-        slow: false,
-        raisedUntil: 0,
-        lastDemandAt: Number.NEGATIVE_INFINITY,
-        touchedAt: now(),
-      };
+      discoveryCache.delete(key);
+      return undefined;
     }
-    policy.touchedAt = now();
-    startPolicies.delete(key);
-    startPolicies.set(key, policy);
-    for (const [oldest] of startPolicies) {
-      if (startPolicies.size <= MAX_START_POLICIES) break;
-      startPolicies.delete(oldest);
-    }
-    return policy;
+    return entry;
   };
-  const spareTarget = (key: string, connectorId: string) =>
-    startPolicy(key, connectorId).raisedUntil > now() ? MAX_SPARES_PER_HANDSHAKE : 1;
-  /** Sessionless catalogs an agent already loaded, per caller and connector, until it initializes again. */
-  const statelessCatalogs = new Map<string, string>();
-  /** Programs whose `notifications/initialized` the broker sent before a session adopted them. */
-  const initializedSent = new Set<string>();
-  const MAX_INITIALIZED_SENT = 256;
+  const cacheDiscovery = (
+    key: string,
+    record: ConnectorRecord,
+    initializeReply: string,
+    catalog: string,
+  ) => {
+    discoveryCache.delete(key);
+    discoveryCache.set(key, {
+      connectorId: record.connectorId,
+      generation: discoveryHealthGeneration(record.connectorId),
+      config: configOf(record),
+      initializeReply,
+      catalog,
+      expiresAt: now() + discoveryCacheTtlMs,
+    });
+    for (const [oldest] of discoveryCache) {
+      if (discoveryCache.size <= MAX_DISCOVERY_CACHE) break;
+      discoveryCache.delete(oldest);
+    }
+  };
+  const forgetDiscovery = (connectorId: string) => {
+    for (const [key, entry] of discoveryCache) {
+      if (entry.connectorId === connectorId) discoveryCache.delete(key);
+    }
+  };
+  /** A session answered from the cache, until its first request that needs the program. */
+  interface DetachedSession {
+    readonly connectorId: string;
+    readonly startKey: string;
+    readonly handshake: string;
+    readonly location: ConnectorForwardRequest["location"];
+    /** The client's own initialize, for a fresh program it attaches to. */
+    readonly initializeBody: Uint8Array;
+    readonly initializeIdToken: string;
+    /** What the session was told, which the program it attaches to must still match. */
+    readonly served: { readonly initializeReply: string; readonly catalog: string };
+    attached?: string | undefined;
+    attaching?: Deferred.Deferred<AttachOutcome> | undefined;
+    closed: boolean;
+  }
+  type AttachOutcome =
+    | {
+        readonly type: "attached";
+        readonly upstreamSessionId: string;
+        readonly catalog: string | undefined;
+      }
+    | { readonly type: "changed"; readonly dropSession: boolean; readonly message: string }
+    | { readonly type: "failed"; readonly message: string };
+  const detachedSessions = new Map<string, DetachedSession>();
+  /** Start keys each provider session initialized, and handshakes each provider instance used. */
+  const sessionStartKeys = new Map<string, ReadonlyArray<string>>();
+  const instanceHandshakes = new Map<string, ReadonlyArray<string>>();
+  const MAX_REMEMBERED_HANDSHAKES = 4;
+  const remember = (map: Map<string, ReadonlyArray<string>>, key: string, value: string) => {
+    const earlier = map.get(key) ?? [];
+    map.delete(key);
+    map.set(
+      key,
+      [...earlier.filter((known) => known !== value), value].slice(-MAX_REMEMBERED_HANDSHAKES),
+    );
+    for (const [oldest] of map) {
+      if (map.size <= MAX_SESSION_DISCOVERY_ENTRIES) break;
+      map.delete(oldest);
+    }
+  };
+  /** Requests from the server each upstream session still waits on a client to answer. */
+  const unansweredServerRequests = new Map<string, Set<string>>();
   /** A local session's initialize reply until its first catalog, for a start that outlives it. */
   const initializeReplies = new Map<
     string,
@@ -1151,13 +1272,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   >();
   const discoveryHealthGeneration = (connectorId: string) =>
     discoveryHealthGenerations.get(connectorId) ?? 0;
+  const localCooldownKey = (connectorId: string, location: ConnectorForwardRequest["location"]) =>
+    `${connectorId}\u0000${location?.projectId ?? ""}\u0000${location?.worktreePath ?? ""}\u0000${location?.scheduledTaskId ?? ""}`;
   const discoveryCooldownKey = (
     record: Pick<ConnectorRecord, "connectorId" | "local">,
     location: ConnectorForwardRequest["location"],
   ) =>
     record.local === undefined
       ? record.connectorId
-      : `${record.connectorId}\u0000${location?.projectId ?? ""}\u0000${location?.worktreePath ?? ""}\u0000${location?.scheduledTaskId ?? ""}`;
+      : localCooldownKey(record.connectorId, location);
   const invalidateDiscoveryHealth = (connectorId: string, clearSessionOutcomes = false) => {
     discoveryHealthGenerations.set(connectorId, discoveryHealthGeneration(connectorId) + 1);
     discoveryTimeoutErrors.delete(connectorId);
@@ -1165,11 +1288,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     for (const key of discoveryCooldowns.keys()) {
       if (key === connectorId || key.startsWith(prefix)) discoveryCooldowns.delete(key);
     }
-    for (const [key, policy] of startPolicies) {
-      if (policy.connectorId === connectorId) startPolicies.delete(key);
-    }
     for (const [key, owner] of statelessCatalogs) {
       if (owner === connectorId) statelessCatalogs.delete(key);
+    }
+    // What the old configuration answered is no longer the connector's; a session served from it
+    // and not yet running a program starts over.
+    forgetDiscovery(connectorId);
+    for (const [key, detached] of detachedSessions) {
+      if (detached.connectorId !== connectorId || detached.attached !== undefined) continue;
+      detached.closed = true;
+      detachedSessions.delete(key);
     }
     // A start or warm program made under the old configuration, key or health stops.
     for (const start of backgroundStarts) {
@@ -1557,6 +1685,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly sessionId: string | undefined;
       readonly body: Uint8Array | undefined;
       readonly signal: AbortSignal;
+      /** A spare for later sessions: it never takes the place of a running one. */
+      readonly spare?: boolean;
     },
     location: ConnectorForwardRequest["location"],
   ) {
@@ -1566,6 +1696,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       request.sessionId !== undefined &&
       !(yield* localConnectors.stillAuthorized(record, location))
     ) {
+      forgetDiscovery(record.connectorId);
       yield* localHost.stop(
         record.connectorId,
         `${record.displayName} restarted because its key or sign-in changed in Accounts.`,
@@ -1588,6 +1719,352 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       // A new sign-in during the exchange adds cookies; each answer is checked against all of them.
       live: () => localConnectors.credentialsFor(record.connectorId),
     } satisfies SendOutcome;
+  });
+
+  /** Whether a local program is still running (an empty batch writes nothing to it). */
+  const localSessionAlive = (
+    record: ConnectorRecord,
+    location: ConnectorForwardRequest["location"],
+    sessionId: string,
+  ) =>
+    exchangeLocal(
+      record,
+      {
+        method: "POST",
+        sessionId,
+        body: new TextEncoder().encode("[]"),
+        signal: AbortSignal.timeout(sessionCleanupTimeoutMs),
+      },
+      location,
+    ).pipe(
+      Effect.map((probe) => {
+        if (probe.type !== "response") return false;
+        void probe.response.body?.cancel().catch(() => undefined);
+        return probe.response.status === 202;
+      }),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const stopLocalSession = (
+    record: ConnectorRecord,
+    sessionId: string | undefined,
+    reason: string,
+  ) =>
+    sessionId === undefined
+      ? Effect.void
+      : Effect.sync(() => {
+          initializeReplies.delete(sessionId);
+          unansweredServerRequests.delete(sessionId);
+        }).pipe(
+          Effect.andThen(localHost.stopSession(record.connectorId, sessionId, reason)),
+          Effect.ignore,
+        );
+
+  /**
+   * Starts a fresh local program with a client's own initialize, then lists its tools. The session
+   * it opens is named on `owner` as soon as the host issues it, for the caller to stop on failure.
+   */
+  const spawnLocalSession = Effect.fn("ConnectorRuntime.spawnLocalSession")(function* (
+    record: ConnectorRecord,
+    location: ConnectorForwardRequest["location"],
+    initialize: { readonly body: Uint8Array; readonly idToken: string },
+    spare: boolean,
+    owner: { upstreamSessionId?: string | undefined },
+  ) {
+    // @effect-diagnostics-next-line abortControllerInEffect:off - Ends this start's request channels once their answers are read; the program keeps running.
+    const exchange = new AbortController();
+    const encoder = new TextEncoder();
+    const post = (sessionId: string | undefined, body: Uint8Array) =>
+      exchangeLocal(
+        record,
+        { method: "POST", sessionId, body, signal: exchange.signal, ...(spare ? { spare } : {}) },
+        location,
+      );
+    // Before its client exists, a program's request is answered as declined.
+    const decline = (idText: string) =>
+      post(
+        owner.upstreamSessionId,
+        encoder.encode(
+          `{"jsonrpc":"2.0","id":${idText},"error":{"code":-32601,"message":"No client is connected yet."}}`,
+        ),
+      ).pipe(
+        Effect.tap((answer) =>
+          Effect.sync(() => {
+            if (answer.type === "response")
+              void answer.response.body?.cancel().catch(() => undefined);
+          }),
+        ),
+        Effect.asVoid,
+      );
+    const replyTo = (
+      outcome: SendOutcome,
+      request: { readonly method: string; readonly idToken: string },
+    ) =>
+      Effect.suspend(() => {
+        if (outcome.type !== "response") return Effect.undefined;
+        const source = outcome.response.ok ? startReplySourceOf(outcome.response) : undefined;
+        if (source === undefined) {
+          void outcome.response.body?.cancel().catch(() => undefined);
+          return Effect.undefined;
+        }
+        return awaitStartReply(
+          source,
+          request,
+          {
+            get credentials() {
+              return outcome.live?.() ?? credentialSet(outcome.secrets);
+            },
+            agentIds: new Set<string>(),
+            refusal: "",
+          },
+          decline,
+        );
+      });
+    return yield* Effect.gen(function* () {
+      const opened = yield* post(undefined, initialize.body);
+      if (opened.type === "response") {
+        owner.upstreamSessionId = opened.response.headers.get("mcp-session-id") ?? undefined;
+      }
+      const reply = yield* replyTo(opened, { method: "initialize", idToken: initialize.idToken });
+      const upstream = owner.upstreamSessionId;
+      if (reply?.genuine !== true || upstream === undefined) return undefined;
+      const noted = yield* post(
+        upstream,
+        encoder.encode(`{"jsonrpc":"2.0","method":"notifications/initialized"}`),
+      );
+      if (noted.type === "response") void noted.response.body?.cancel().catch(() => undefined);
+      if (noted.type !== "response" || !noted.response.ok) return undefined;
+      const catalog = yield* replyTo(
+        yield* post(
+          upstream,
+          encoder.encode(`{"jsonrpc":"2.0","id":"scient-start","method":"tools/list"}`),
+        ),
+        { method: "tools/list", idToken: `"scient-start"` },
+      );
+      return {
+        upstreamSessionId: upstream,
+        initializeReply: reply.document,
+        catalog: catalog?.genuine === true ? catalog.document : undefined,
+      };
+    }).pipe(Effect.ensuring(Effect.sync(() => exchange.abort())));
+  });
+
+  /**
+   * Keeps one ready program per start key for the next session that needs one. A spare only takes
+   * a free place in the host: it never stops a program a chat is using.
+   */
+  const startSpare = (
+    record: ConnectorRecord,
+    location: ConnectorForwardRequest["location"],
+    detached: Pick<
+      DetachedSession,
+      "startKey" | "handshake" | "initializeBody" | "initializeIdToken"
+    >,
+  ) =>
+    Effect.suspend(() => {
+      if (startsFor(detached.startKey).length > 0) return Effect.void;
+      const generation = discoveryHealthGeneration(record.connectorId);
+      const spare: BackgroundStart = {
+        connectorId: record.connectorId,
+        key: detached.startKey,
+        outlivedAgent: false,
+        generation,
+        adopted: false,
+        changed: Deferred.makeUnsafe<void>(),
+        handshake: detached.handshake,
+      };
+      backgroundStarts.add(spare);
+      const owner: { upstreamSessionId?: string | undefined } = {};
+      const isCurrent = () =>
+        backgroundStarts.has(spare) &&
+        discoveryHealthGeneration(record.connectorId) === generation &&
+        isLive(record.connectorId);
+      return Effect.gen(function* () {
+        const started = yield* spawnLocalSession(
+          record,
+          location,
+          { body: detached.initializeBody, idToken: detached.initializeIdToken },
+          true,
+          owner,
+        ).pipe(Effect.timeoutOption(Duration.millis(startTimeoutMs)));
+        spare.upstreamSessionId = owner.upstreamSessionId;
+        const ready = Option.isSome(started) ? started.value : undefined;
+        if (ready === undefined || ready.catalog === undefined || !isCurrent()) {
+          backgroundStarts.delete(spare);
+          options.onStartSettled?.({ connectorId: record.connectorId, outcome: "failed" });
+          return;
+        }
+        spare.warm = ready;
+        cacheDiscovery(detached.startKey, record, ready.initializeReply, ready.catalog);
+        Deferred.doneUnsafe(spare.changed, Effect.void);
+        options.onStartSettled?.({ connectorId: record.connectorId, outcome: "warm" });
+        yield* Effect.sleep(Duration.millis(warmStartTtlMs));
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            backgroundStarts.delete(spare);
+            Deferred.doneUnsafe(spare.changed, Effect.void);
+            if (spare.adopted) return Effect.void;
+            return stopLocalSession(
+              record,
+              owner.upstreamSessionId,
+              `${record.displayName} was not used after it started.`,
+            ).pipe(
+              Effect.andThen(
+                Effect.sync(() =>
+                  options.onStartSettled?.({ connectorId: record.connectorId, outcome: "stopped" }),
+                ),
+              ),
+            );
+          }),
+        ),
+        Effect.forkIn(runtimeScope),
+        Effect.tap((fiber) =>
+          Effect.sync(() => {
+            spare.fiber = fiber;
+            if (!backgroundStarts.has(spare)) fiber.interruptUnsafe();
+          }),
+        ),
+        Effect.asVoid,
+      );
+    });
+
+  const toolsChanged = (record: ConnectorRecord, detail: string) =>
+    `${record.displayName}'s tools changed since this chat connected to it: ${detail} Reconnect it or start a new chat to use its current tools.`;
+
+  /** Gives a session served from the cache a program: a ready spare, else a fresh start. */
+  const attachProgram = Effect.fn("ConnectorRuntime.attachProgram")(function* (
+    record: ConnectorRecord,
+    detached: DetachedSession,
+  ) {
+    let program:
+      | {
+          readonly upstreamSessionId: string;
+          readonly initializeReply: string;
+          readonly catalog: string | undefined;
+        }
+      | undefined;
+    // A ready program first; else one still starting, which this call waits for rather than add
+    // another process beside it.
+    const claimable = startsFor(detached.startKey).filter((start) => start.claimed !== true);
+    const candidate = claimable.find((start) => start.warm !== undefined) ?? claimable[0];
+    if (candidate !== undefined) {
+      candidate.claimed = true;
+      if (candidate.warm === undefined) {
+        yield* Deferred.await(candidate.changed).pipe(
+          Effect.timeoutOption(Duration.millis(startTimeoutMs)),
+        );
+      }
+      const warm = candidate.warm;
+      if (warm !== undefined && backgroundStarts.has(candidate)) {
+        backgroundStarts.delete(candidate);
+        const alive = yield* localSessionAlive(record, detached.location, warm.upstreamSessionId);
+        candidate.adopted = alive;
+        candidate.fiber?.interruptUnsafe();
+        if (alive) program = warm;
+      }
+    }
+    if (program === undefined) {
+      // A real request may wait a real start: the ordinary bound, not the discovery deadline.
+      const owner: { upstreamSessionId?: string | undefined } = {};
+      const started = yield* spawnLocalSession(
+        record,
+        detached.location,
+        { body: detached.initializeBody, idToken: detached.initializeIdToken },
+        false,
+        owner,
+      ).pipe(Effect.timeoutOption(Duration.millis(startTimeoutMs)));
+      program = Option.isSome(started) ? started.value : undefined;
+      if (program === undefined) {
+        yield* stopLocalSession(
+          record,
+          owner.upstreamSessionId,
+          `${record.displayName} did not start.`,
+        );
+        // New sessions meet the discovery deadline again rather than this cache.
+        discoveryCache.delete(detached.startKey);
+        return {
+          type: "failed",
+          message: `${record.displayName} did not start. Try again, or check it in Scient Settings → Extensions.`,
+        } satisfies AttachOutcome;
+      }
+    }
+    // What the program says now is what new sessions are told from here on.
+    if (program.catalog !== undefined) {
+      cacheDiscovery(detached.startKey, record, program.initializeReply, program.catalog);
+    }
+    if (
+      serverHandshakeOf(program.initializeReply) !==
+      serverHandshakeOf(detached.served.initializeReply)
+    ) {
+      yield* stopLocalSession(record, program.upstreamSessionId, toolsChanged(record, ""));
+      return {
+        type: "changed",
+        dropSession: true,
+        message: toolsChanged(record, "it now starts with a different protocol or capabilities."),
+      } satisfies AttachOutcome;
+    }
+    yield* startSpare(record, detached.location, detached);
+    return {
+      type: "attached",
+      upstreamSessionId: program.upstreamSessionId,
+      catalog: program.catalog,
+    } satisfies AttachOutcome;
+  });
+
+  /** One attach per session, shared by its concurrent requests and finished even if they leave. */
+  const attachDetached = Effect.fn("ConnectorRuntime.attachDetached")(function* (
+    record: ConnectorRecord,
+    detached: DetachedSession,
+    toolName: string | undefined,
+  ) {
+    let pending = detached.attaching;
+    if (pending === undefined) {
+      const created = Deferred.makeUnsafe<AttachOutcome>();
+      detached.attaching = created;
+      pending = created;
+      yield* attachProgram(record, detached).pipe(
+        Effect.catchCause(() =>
+          Effect.succeed({
+            type: "failed",
+            message: `${record.displayName} did not start.`,
+          } satisfies AttachOutcome),
+        ),
+        Effect.tap((outcome) =>
+          Effect.suspend(() => {
+            if (outcome.type === "attached") {
+              if (detached.closed) {
+                return stopLocalSession(
+                  record,
+                  outcome.upstreamSessionId,
+                  `${record.displayName} was closed.`,
+                );
+              }
+              detached.attached = outcome.upstreamSessionId;
+            } else {
+              detached.attaching = undefined;
+            }
+            return Effect.void;
+          }),
+        ),
+        Effect.flatMap((outcome) => Deferred.succeed(created, outcome)),
+        Effect.forkIn(runtimeScope),
+      );
+    }
+    const outcome = yield* Deferred.await(pending);
+    if (
+      outcome.type === "attached" &&
+      toolName !== undefined &&
+      outcome.catalog !== undefined &&
+      !catalogToolNames(outcome.catalog).has(toolName)
+    ) {
+      return {
+        type: "changed",
+        dropSession: false,
+        message: toolsChanged(record, `it no longer offers ${toolName}.`),
+      } satisfies AttachOutcome;
+    }
+    return outcome;
   });
 
   /** Deduplicated (first occurrence kept); every project must exist and not be deleted. */
@@ -3843,14 +4320,70 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         catalogLoaded = binding.catalogLoaded;
       }
 
-      // The broker already sent an adopted program its `notifications/initialized`.
-      if (
-        upstreamSessionId !== undefined &&
-        request.method === "POST" &&
-        initializedSent.delete(upstreamSessionId) &&
-        isInitializedNotification(request.body)
-      ) {
-        return { status: 202, headers: {}, body: Stream.empty };
+      // A session answered from the cache: served here until a request needs its program.
+      const detachedKey =
+        upstreamSessionId?.startsWith(DETACHED_PREFIX) === true ? upstreamSessionId : undefined;
+      if (detachedKey !== undefined && proxySessionId !== undefined) {
+        const detached = detachedSessions.get(detachedKey);
+        if (detached === undefined) {
+          sessions.drop(proxySessionId);
+          yield* recordToolCall("error", { failureClass: "session_gone" });
+          return yield* sessionGone(record, request);
+        }
+        if (detached.attached !== undefined) {
+          upstreamSessionId = detached.attached;
+        } else {
+          if (request.method === "DELETE") {
+            detached.closed = true;
+            detachedSessions.delete(detachedKey);
+            sessions.drop(proxySessionId);
+            return { status: 204, headers: {}, body: Stream.empty };
+          }
+          // No program yet, so nothing to stream; one that attaches later streams on its POSTs.
+          if (request.method === "GET") return { status: 405, headers: {}, body: Stream.empty };
+          const asked = detachedRequestOf(request.body);
+          if (asked.kind === "notification")
+            return { status: 202, headers: {}, body: Stream.empty };
+          const answer = (document: string): ConnectorForwardResponse => ({
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: Stream.make(new TextEncoder().encode(document)),
+          });
+          if (asked.kind === "ping")
+            return answer(`{"jsonrpc":"2.0","id":${asked.idToken},"result":{}}`);
+          const cached =
+            asked.kind === "catalog" ? cachedDiscovery(detached.startKey, record) : undefined;
+          if (asked.kind === "catalog" && cached !== undefined) {
+            sessions.markCatalogLoaded(proxySessionId);
+            markSessionDiscoveryOk(providerSessionId, record.connectorId);
+            const finish = discoveryFinisher(discoveryRequestOf(request.body), {
+              displayName: record.displayName,
+            });
+            const document = initializeReplyFor(cached.catalog, asked.idToken);
+            return answer(finish === undefined ? document : finish(document));
+          }
+          const attached = yield* attachDetached(
+            record,
+            detached,
+            rpc.method === "tools/call" ? rpc.toolName : undefined,
+          );
+          if (attached.type !== "attached") {
+            if (attached.type === "changed" && attached.dropSession) {
+              detached.closed = true;
+              detachedSessions.delete(detachedKey);
+              sessions.drop(proxySessionId);
+            }
+            yield* recordToolCall("error", { failureClass: "connector_changed" });
+            return answer(errorMessageFor(request.body, attached.message));
+          }
+          upstreamSessionId = attached.upstreamSessionId;
+        }
+      }
+      // A client's answer settles the server request it answers.
+      if (upstreamSessionId !== undefined && request.method === "POST") {
+        const answered = clientAnswerIdOf(request.body);
+        if (answered !== undefined)
+          unansweredServerRequests.get(upstreamSessionId)?.delete(answered);
       }
 
       const discovery = request.method === "POST" ? discoveryRequestOf(request.body) : undefined;
@@ -3899,14 +4432,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       };
 
       let probeLease: { readonly holder: string; readonly until: number } | undefined;
-      /** The warm program this initialize takes over, and whether it starts the next one. */
-      let adoption:
-        | {
-            readonly warm: NonNullable<BackgroundStart["warm"]>;
-            readonly reply: { readonly method: string; readonly idToken: string };
-            readonly rewarm: boolean;
-          }
-        | undefined;
       const agentDeadlineAt = now() + discoveryTimeoutMs;
       const handshake =
         boundedDiscovery?.method === "initialize"
@@ -3914,27 +4439,70 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : upstreamSessionId === undefined
             ? undefined
             : initializeReplies.get(upstreamSessionId)?.handshake;
-      // Starts, warm programs and spares are kept per handshake; health and cooldown stay shared.
+      // Starts, warm programs and cached discoveries are kept per handshake; health and cooldown
+      // stay shared.
       const startKey = `${cooldownKey}\u0001${handshake ?? ""}`;
-      /** Whether a warm local program is still there to adopt (an empty batch writes nothing). */
-      const localSessionAlive = (sessionId: string) =>
-        exchangeLocal(
-          record,
-          {
-            method: "POST",
-            sessionId,
-            body: encoder.encode("[]"),
-            signal: AbortSignal.timeout(Math.max(1, agentDeadlineAt - now())),
-          },
-          request.location,
-        ).pipe(
-          Effect.map((probe) => {
-            if (probe.type !== "response") return false;
-            void probe.response.body?.cancel().catch(() => undefined);
-            return probe.response.status === 202;
-          }),
-          Effect.orElseSucceed(() => false),
+      if (boundedDiscovery?.method === "initialize" && handshake !== undefined) {
+        remember(
+          sessionStartKeys,
+          sessionDiscoveryKey(providerSessionId, record.connectorId),
+          startKey,
         );
+        const instance = request.scope.thread?.providerInstanceId;
+        if (instance !== undefined) {
+          remember(instanceHandshakes, `${instance}\u0000${record.connectorId}`, handshake);
+        }
+      }
+      /** A slow program that came up once answers this initialize at once, with no program yet. */
+      const fromCache = (): ConnectorForwardResponse | undefined => {
+        if (
+          boundedDiscovery?.method !== "initialize" ||
+          handshake === undefined ||
+          record.local === undefined ||
+          request.body === undefined
+        ) {
+          return undefined;
+        }
+        let cached = cachedDiscovery(startKey, record);
+        if (cached === undefined) {
+          const warm = startsFor(startKey).find((start) => start.warm?.catalog !== undefined)?.warm;
+          if (warm?.catalog !== undefined) {
+            cacheDiscovery(startKey, record, warm.initializeReply, warm.catalog);
+            cached = cachedDiscovery(startKey, record);
+          }
+        }
+        if (cached === undefined) return undefined;
+        const placeholder = `${DETACHED_PREFIX}${NodeCrypto.randomUUID()}`;
+        detachedSessions.set(placeholder, {
+          connectorId: record.connectorId,
+          startKey,
+          handshake,
+          location: request.location,
+          initializeBody: request.body,
+          initializeIdToken: boundedDiscovery.idToken,
+          served: { initializeReply: cached.initializeReply, catalog: cached.catalog },
+          closed: false,
+        });
+        for (const [oldest, entry] of detachedSessions) {
+          if (detachedSessions.size <= MAX_DETACHED_SESSIONS) break;
+          entry.closed = true;
+          detachedSessions.delete(oldest);
+        }
+        const finish = discoveryFinisher(discovery, { displayName: record.displayName });
+        const document = initializeReplyFor(cached.initializeReply, boundedDiscovery.idToken);
+        const protocol = negotiatedProtocolOf(cached.initializeReply);
+        return {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "mcp-session-id": sessions.bind(record.connectorId, providerSessionId, placeholder),
+            ...(protocol !== undefined && KNOWN_PROTOCOL_VERSIONS[protocol] === true
+              ? { "mcp-protocol-version": protocol }
+              : {}),
+          },
+          body: Stream.make(encoder.encode(finish === undefined ? document : finish(document))),
+        };
+      };
       // A session with its own program or vendor session does not need a start under way, and an
       // initialize the broker cannot read never takes over a program started for another.
       if (
@@ -3942,56 +4510,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         upstreamSessionId === undefined &&
         !(boundedDiscovery.method === "initialize" && handshake === undefined)
       ) {
-        const policy =
-          boundedDiscovery.method === "initialize"
-            ? startPolicy(startKey, record.connectorId)
-            : undefined;
-        const lastDemandAt = policy?.lastDemandAt ?? Number.NEGATIVE_INFINITY;
-        if (policy !== undefined) policy.lastDemandAt = now();
-        let pool = startsFor(startKey);
-        while (pool.length > 0) {
-          const ready = pool.find((start) => start.warm !== undefined);
-          if (ready?.warm !== undefined) {
-            if (boundedDiscovery.method !== "initialize") break;
-            // The program that finished starting after its agent gave up serves this session,
-            // if the host has not stopped it since.
-            const warm = ready.warm;
-            backgroundStarts.delete(ready);
-            const alive =
-              record.local === undefined || (yield* localSessionAlive(warm.upstreamSessionId));
-            ready.adopted = alive;
-            ready.fiber?.interruptUnsafe();
-            if (!alive) {
-              pool = startsFor(startKey);
-              continue;
-            }
-            initializedSent.add(warm.upstreamSessionId);
-            for (const oldest of initializedSent) {
-              if (initializedSent.size <= MAX_INITIALIZED_SENT) break;
-              initializedSent.delete(oldest);
-            }
-            if (policy !== undefined && policy.raisedUntil > now()) {
-              policy.raisedUntil = now() + warmStartTtlMs;
-            }
-            adoption = {
-              warm,
-              reply: boundedDiscovery,
-              rewarm: record.local !== undefined && policy?.slow === true,
-            };
-            break;
-          }
-          if (policy !== undefined) {
-            // Another session of this handshake came for a program moments ago and this one finds
-            // only a start: the client opens more than one session per chat, so keep two.
-            if (
-              pool.length < MAX_SPARES_PER_HANDSHAKE &&
-              now() - lastDemandAt < spareDemandWindowMs
-            ) {
-              policy.raisedUntil = now() + warmStartTtlMs;
-            }
-            // With room for another start of this handshake, this session makes its own.
-            if (pool.length < spareTarget(startKey, record.connectorId)) break;
-          }
+        while (true) {
+          const served = fromCache();
+          if (served !== undefined) return served;
+          const pool = startsFor(startKey);
+          if (pool.length === 0 || pool.some((start) => start.warm !== undefined)) break;
           const remaining = agentDeadlineAt - now();
           if (boundedDiscovery.method !== "initialize" || remaining <= 0) {
             markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
@@ -4000,38 +4523,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               boundedDiscovery.method === "initialize",
             );
           }
-          // Within its own deadline, the session waits for one of those starts.
+          // Within its own deadline, the session waits for that start to come up.
           yield* Effect.raceAll(pool.map((start) => Deferred.await(start.changed))).pipe(
             Effect.timeoutOption(Duration.millis(remaining)),
           );
-          pool = startsFor(startKey);
         }
       }
       const startGeneration = discoveryHealthGeneration(record.connectorId);
-      const adoptedResponse = (taken: NonNullable<typeof adoption>): ConnectorForwardResponse => {
-        const finish = discoveryFinisher(discovery, { displayName: record.displayName });
-        const document = initializeReplyFor(taken.warm.initializeReply, taken.reply.idToken);
-        const protocol = negotiatedProtocolOf(taken.warm.initializeReply);
-        const negotiated =
-          protocol !== undefined && KNOWN_PROTOCOL_VERSIONS[protocol] === true
-            ? protocol
-            : undefined;
-        return {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            "mcp-session-id": sessions.bind(
-              record.connectorId,
-              providerSessionId,
-              taken.warm.upstreamSessionId,
-            ),
-            ...(negotiated === undefined ? {} : { "mcp-protocol-version": negotiated }),
-          },
-          body: Stream.make(encoder.encode(finish === undefined ? document : finish(document))),
-        };
-      };
-      if (adoption !== undefined && !adoption.rewarm) return adoptedResponse(adoption);
-      if (boundedDiscovery !== undefined && adoption === undefined) {
+      if (boundedDiscovery !== undefined) {
         const activeCooldown = discoveryCooldowns.get(cooldownKey);
         if (activeCooldown !== undefined && activeCooldown.generation !== startGeneration) {
           discoveryCooldowns.delete(cooldownKey);
@@ -4063,7 +4562,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ? semaphoreFor(sseStreams, record.connectorId, MAX_SSE_STREAMS_PER_CONNECTOR)
         : semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
       if (!(yield* Semaphore.takeIfAvailable(permits, 1))) {
-        if (adoption !== undefined) return adoptedResponse(adoption);
         yield* recordToolCall("error", { failureClass: "busy" });
         return refusal(
           request,
@@ -4160,7 +4658,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         const stopUpstream = (sessionToStop: string | undefined, message: string) => {
           if (sessionToStop === undefined) return Effect.void;
           initializeReplies.delete(sessionToStop);
-          initializedSent.delete(sessionToStop);
+          unansweredServerRequests.delete(sessionToStop);
           return record.local !== undefined
             ? localHost
                 .stopSession(record.connectorId, sessionToStop, message)
@@ -4286,16 +4784,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
          */
         const continueStart = Effect.fn("ConnectorRuntime.continueStart")(
           function* (start: BackgroundStart, step: Effect.Effect<StartStep>) {
-            // Timed on the scheduler, like the agent's own deadline.
-            let outlastedDeadline = start.outlivedAgent;
-            const deadlineMark = yield* Effect.sleep(Duration.millis(discoveryTimeoutMs)).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  outlastedDeadline = true;
-                }),
-              ),
-              Effect.forkChild,
-            );
             const finished = yield* Effect.gen(function* () {
               const first = yield* step;
               start.upstreamSessionId = first.upstreamSessionId ?? start.upstreamSessionId;
@@ -4305,7 +4793,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 const initializeReply =
                   upstream === undefined ? undefined : initializeReplies.get(upstream)?.reply;
                 if (upstream !== undefined) initializeReplies.delete(upstream);
-                return { initializeReply };
+                return { initializeReply, catalog: first.reply.document };
               }
               const initializeReply = first.reply.document;
               const negotiated = negotiatedProtocolOf(initializeReply);
@@ -4326,13 +4814,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 ),
                 { method: "tools/list", idToken: `"scient-start"` },
               );
-              return catalog?.genuine === true ? { initializeReply } : undefined;
+              return catalog?.genuine === true
+                ? { initializeReply, catalog: catalog.document }
+                : undefined;
             }).pipe(
               Effect.timeoutOption(
                 Duration.millis(Math.max(0, startedAt + startTimeoutMs - now())),
               ),
             );
-            yield* Fiber.interrupt(deadlineMark);
             // Checked at each publication: a reset or a later start may have replaced this one.
             const isCurrent = () =>
               backgroundStarts.has(start) &&
@@ -4361,10 +4850,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               yield* clearDiscoveryTimeout();
             }
             if (!isCurrent()) return;
-            if (record.local !== undefined) {
-              startPolicy(start.key, record.connectorId).slow = outlastedDeadline;
-            }
-            const { initializeReply } = finished.value;
+            const { initializeReply, catalog } = finished.value;
             const upstream = start.upstreamSessionId;
             if (
               record.local === undefined ||
@@ -4374,7 +4860,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               backgroundStarts.delete(start);
               return;
             }
-            start.warm = { upstreamSessionId: upstream, initializeReply };
+            start.warm = { upstreamSessionId: upstream, initializeReply, catalog };
+            // It came up slowly: later sessions of this handshake are answered from what it said.
+            cacheDiscovery(start.key, record, initializeReply, catalog);
             Deferred.doneUnsafe(start.changed, Effect.void);
             options.onStartSettled?.({ connectorId: record.connectorId, outcome: "warm" });
             yield* Effect.sleep(Duration.millis(warmStartTtlMs));
@@ -4393,7 +4881,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                       leftover !== undefined && record.local !== undefined
                         ? Effect.sync(() => {
                             initializeReplies.delete(leftover);
-                            initializedSent.delete(leftover);
+                            unansweredServerRequests.delete(leftover);
                           }).pipe(
                             Effect.andThen(
                               localHost.stopSession(record.connectorId, leftover, reason),
@@ -4446,7 +4934,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             if (
               timeoutInput.pending !== undefined &&
               healthy &&
-              pool.length < spareTarget(startKey, record.connectorId) &&
+              pool.length === 0 &&
               now() < startedAt + startTimeoutMs
             ) {
               const start: BackgroundStart = {
@@ -4490,55 +4978,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             };
           },
         );
-
-        if (adoption !== undefined) {
-          const taken = adoption;
-          // This handshake already holds as many starts as it keeps.
-          if (startsFor(startKey).length >= spareTarget(startKey, record.connectorId)) {
-            yield* release;
-            return adoptedResponse(taken);
-          }
-          // A slow starter's next session takes a ready program, so start it now, on this permit.
-          const spare: BackgroundStart = {
-            connectorId: record.connectorId,
-            key: startKey,
-            outlivedAgent: false,
-            generation: startGeneration,
-            adopted: false,
-            changed: Deferred.makeUnsafe<void>(),
-            handshake,
-          };
-          backgroundStarts.add(spare);
-          const step = exchangeLocal(
-            record,
-            { method: "POST", sessionId: undefined, body: request.body, signal: exchange.signal },
-            request.location,
-          ).pipe(
-            Effect.tap((sent) =>
-              Effect.sync(() => {
-                if (sent.type === "response") {
-                  spare.upstreamSessionId =
-                    sent.response.headers.get("mcp-session-id") ?? spare.upstreamSessionId;
-                }
-              }),
-            ),
-            Effect.flatMap((sent) =>
-              readStartAnswer(sent, taken.reply).pipe(
-                Effect.map((reply) => ({
-                  reply,
-                  upstreamSessionId:
-                    sent.type === "response"
-                      ? (sent.response.headers.get("mcp-session-id") ?? undefined)
-                      : undefined,
-                })),
-              ),
-            ),
-          );
-          const fiber = yield* continueStart(spare, step).pipe(Effect.forkIn(runtimeScope));
-          spare.fiber = fiber;
-          if (!backgroundStarts.has(spare)) fiber.interruptUnsafe();
-          return adoptedResponse(taken);
-        }
 
         const sendEffect: Effect.Effect<SendOutcome> =
           record.local === undefined
@@ -4749,9 +5188,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               document !== undefined
             ) {
               rememberInitializeReply(issuedSessionId, document, handshake);
-              if (discoveryHealthGeneration(record.connectorId) === startGeneration) {
-                startPolicy(startKey, record.connectorId).slow = false;
-              }
             }
             if (boundedDiscovery.method === "tools/list") {
               if (upstreamSessionId !== undefined) initializeReplies.delete(upstreamSessionId);
@@ -4896,9 +5332,42 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             });
           let lastOutputAt = Number.NEGATIVE_INFINITY;
           const preReplyChunks: Array<Uint8Array> = [];
-          // A request from the server reached the agent, and only the agent can answer it, so this
-          // start cannot go on without the agent; spec servers send none before their reply.
-          let awaitsAgent = false;
+          // Requests from the server this exchange passed to its client, until the client answers
+          // (a start still waiting on one cannot go on without that client).
+          const askedSession = issuedSessionId ?? upstreamSessionId;
+          const noteServerRequest = (data: string) => {
+            const asked = serverRequestIdOf(data);
+            if (asked === undefined || askedSession === undefined) return;
+            let pending = unansweredServerRequests.get(askedSession);
+            if (pending === undefined) {
+              pending = new Set();
+              unansweredServerRequests.set(askedSession, pending);
+              for (const [oldest] of unansweredServerRequests) {
+                if (unansweredServerRequests.size <= MAX_INITIALIZE_REPLIES) break;
+                unansweredServerRequests.delete(oldest);
+              }
+            }
+            pending.add(asked);
+          };
+          const awaitsAgent = () =>
+            askedSession !== undefined &&
+            (unansweredServerRequests.get(askedSession)?.size ?? 0) > 0;
+          // After the client is gone, the start answers what the program asks as declined.
+          const declineForStart = (idText: string) =>
+            sendStartStep(
+              askedSession,
+              undefined,
+              `{"jsonrpc":"2.0","id":${idText},"error":{"code":-32601,"message":"No client is connected."}}`,
+            ).pipe(
+              Effect.tap((declined) =>
+                Effect.sync(() => {
+                  if (declined.type === "response") {
+                    void declined.response.body?.cancel().catch(() => undefined);
+                  }
+                }),
+              ),
+              Effect.asVoid,
+            );
           while (true) {
             const rem = remainingDiscoveryMs() ?? 0;
             const reading = yield* Effect.forkIn(
@@ -4930,6 +5399,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                             { kind: "sse", reader, parser, next: Fiber.join(reading) },
                             boundedDiscovery,
                             redaction,
+                            declineForStart,
                           ).pipe(
                             Effect.map((reply) => ({
                               reply,
@@ -4969,8 +5439,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                       genuineResult: classified.genuineResult,
                       document: rendered.redactedData,
                     };
-                  } else if (isServerRequest(rendered.redactedData)) {
-                    awaitsAgent = true;
+                  } else {
+                    noteServerRequest(rendered.redactedData);
                   }
                 }
                 return true;
@@ -5029,12 +5499,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           let phase2Done = false;
           /** A start that went on without the agent owns the reader and the permit from then on. */
           let transferred = false;
+          /** A reply, a refusal or the deadline decided this exchange; until then it owns the session. */
+          let settled = false;
           const queuedChunks = [...preReplyChunks];
           /** The deadline passed with headers sent: end the agent's stream, hand on the start. */
           const phase2Deadline = Effect.fnUntraced(function* (
             reading: Fiber.Fiber<ChunkStep> | undefined,
           ) {
             phase2Done = true;
+            settled = true;
             const abandon = (reading === undefined ? Effect.void : Fiber.interrupt(reading)).pipe(
               Effect.andThen(
                 Effect.sync(() => {
@@ -5046,7 +5519,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               issuedUpstreamSessionId: issuedSessionId ?? undefined,
               boundProxySessionId,
               headersCommitted: true,
-              ...(awaitsAgent
+              ...(awaitsAgent()
                 ? {}
                 : {
                     pending: {
@@ -5060,6 +5533,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                           },
                           boundedDiscovery,
                           redaction,
+                          declineForStart,
                         ).pipe(
                           Effect.map((reply) => ({
                             reply,
@@ -5093,6 +5567,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 if (Option.isNone(next)) return yield* phase2Deadline(reading);
                 if (next.value.type === "error") {
                   phase2Done = true;
+                  settled = true;
                   const timedOut = yield* handleDiscoveryTimeout({
                     issuedUpstreamSessionId: issuedSessionId ?? undefined,
                     boundProxySessionId,
@@ -5130,8 +5605,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                           genuineResult: classified.genuineResult,
                           document: rendered.redactedData,
                         };
-                      } else if (isServerRequest(rendered.redactedData)) {
-                        awaitsAgent = true;
+                      } else {
+                        noteServerRequest(rendered.redactedData);
                       }
                     }
                     return true;
@@ -5147,13 +5622,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   step.type === "done" ? parser.end(sink) : parser.push(step.chunk, sink);
                 if (refused || parseStatus !== "continue") {
                   phase2Done = true;
+                  settled = true;
                   yield* onDiscoveryReply(false);
                   queuedChunks.push(refusalEventBytes);
                 } else if (matched !== undefined) {
                   phase2Done = true;
+                  settled = true;
                   yield* onDiscoveryReply(matched.genuineResult, matched.document);
                 } else if (step.type === "done") {
                   phase2Done = true;
+                  settled = true;
                   const timedOut = yield* handleDiscoveryTimeout({
                     issuedUpstreamSessionId: issuedSessionId ?? undefined,
                     boundProxySessionId,
@@ -5165,13 +5643,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             }),
           ).pipe(
             Stream.ensuring(
-              Effect.suspend(() =>
-                transferred
-                  ? Effect.void
-                  : Effect.sync(() => {
-                      void reader.cancel().catch(() => undefined);
-                    }).pipe(Effect.andThen(release)),
-              ),
+              Effect.suspend(() => {
+                if (transferred) return Effect.void;
+                const closeExchange = Effect.sync(() => {
+                  void reader.cancel().catch(() => undefined);
+                }).pipe(Effect.andThen(release));
+                if (settled || issuedSessionId === null) return closeExchange;
+                // The agent left before any answer: the session it never got is closed too.
+                return closeExchange.pipe(
+                  Effect.andThen(
+                    stopUpstream(
+                      issuedSessionId,
+                      `${record.displayName} stopped starting after the request was cancelled.`,
+                    ),
+                  ),
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      if (boundProxySessionId !== undefined) sessions.drop(boundProxySessionId);
+                    }),
+                  ),
+                );
+              }),
             ),
           );
           return {
@@ -5181,6 +5673,29 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           } satisfies ConnectorForwardResponse;
         }
 
+        // A program that says its tools changed retires what the cache would tell new sessions.
+        let seenTail = "";
+        const decoder = new TextDecoder();
+        const watchListChanged = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
+          record.local === undefined
+            ? stream
+            : stream.pipe(
+                Stream.tap((chunk) =>
+                  Effect.sync(() => {
+                    const text = seenTail + decoder.decode(chunk, { stream: true });
+                    if (text.includes(LIST_CHANGED)) {
+                      forgetDiscovery(record.connectorId);
+                      // A spare listed its tools before the change.
+                      for (const start of backgroundStarts) {
+                        if (start.connectorId !== record.connectorId) continue;
+                        backgroundStarts.delete(start);
+                        start.fiber?.interruptUnsafe();
+                      }
+                    }
+                    seenTail = text.slice(-LIST_CHANGED.length);
+                  }),
+                ),
+              );
         if (issuedSessionId !== null) {
           headers["mcp-session-id"] = sessions.bind(
             record.connectorId,
@@ -5207,6 +5722,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     }),
                   ),
                   Stream.ignore,
+                  watchListChanged,
                   // The permit and the upstream exchange live as long as the body.
                   Stream.ensuring(release),
                 ),
@@ -5715,22 +6231,55 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     sessionDiscoveryState: Effect.fn("ConnectorRuntime.sessionDiscoveryState")(function* (
       providerSessionId: string,
       connectorId: string,
+      /**
+       * Where a session that has not connected yet will run and which provider runs it, so a
+       * cached discovery for that exact place and client counts.
+       */
+      hint?: {
+        readonly location: ConnectorForwardRequest["location"];
+        readonly providerInstanceId?: string;
+      },
     ) {
       const entry = sessionDiscoveryOutcomes.get(
         sessionDiscoveryKey(providerSessionId, connectorId),
       );
+      // A new session would get the real catalog at once only from a cache for its own
+      // connector, configuration, place and client handshake.
+      const startKeys = new Set([
+        ...(sessionStartKeys.get(sessionDiscoveryKey(providerSessionId, connectorId)) ?? []),
+        ...(entry?.startKeys ?? []),
+      ]);
+      if (hint !== undefined) {
+        const cooldownKey = localCooldownKey(connectorId, hint.location);
+        const used =
+          hint.providerInstanceId === undefined
+            ? []
+            : (instanceHandshakes.get(`${hint.providerInstanceId}\u0000${connectorId}`) ?? []);
+        for (const handshake of used) startKeys.add(`${cooldownKey}\u0001${handshake}`);
+      }
+      const generation = discoveryHealthGeneration(connectorId);
+      if (
+        [...startKeys].some((key) => {
+          const cached = discoveryCache.get(key);
+          return (
+            cached !== undefined &&
+            cached.connectorId === connectorId &&
+            cached.generation === generation &&
+            now() < cached.expiresAt
+          );
+        })
+      ) {
+        return "warm" as const;
+      }
       if (entry === undefined) return "ok" as const;
       const pools = entry.startKeys.map(startsFor);
-      // A program ready now under a handshake this session used serves its next initialize.
       if (pools.some((pool) => pool.some((start) => start.warm !== undefined))) {
         return "warm" as const;
       }
       // Starting with nothing ready yet: skip it this time.
       if (pools.some((pool) => pool.length > 0)) return "cooldown" as const;
       const active = discoveryCooldowns.get(entry.cooldownKey);
-      return active !== undefined &&
-        active.generation === discoveryHealthGeneration(connectorId) &&
-        now() < active.expiresAt
+      return active !== undefined && active.generation === generation && now() < active.expiresAt
         ? ("cooldown" as const)
         : ("retry" as const);
     }),

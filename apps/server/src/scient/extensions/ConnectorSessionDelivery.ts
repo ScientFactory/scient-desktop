@@ -33,6 +33,7 @@ import {
 import {
   ConnectorRuntime,
   type ConnectorDeliveryResolution,
+  type ConnectorForwardRequest,
   type EligibleConnector,
   ExtensionDeliveryReceipts,
 } from "./ExtensionsServices.ts";
@@ -326,10 +327,21 @@ export const make = Effect.gen(function* () {
   /** Reads broker discovery recovery state for one connector in a provider session. */
   const discoveryStateFor = (credential: {
     readonly providerSessionId: string;
+    readonly providerInstanceId?: string;
+    readonly location?: ConnectorForwardRequest["location"];
   }): ((connectorId: string) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">) => {
     const readState = Option.isSome(runtime) ? runtime.value.sessionDiscoveryState : undefined;
     if (readState === undefined) return () => Effect.succeed("ok");
-    return (connectorId) => readState(credential.providerSessionId, connectorId);
+    const hint =
+      credential.location === undefined
+        ? undefined
+        : {
+            location: credential.location,
+            ...(credential.providerInstanceId === undefined
+              ? {}
+              : { providerInstanceId: credential.providerInstanceId }),
+          };
+    return (connectorId) => readState(credential.providerSessionId, connectorId, hint);
   };
 
   return { plan, record, registrationTrackerFor, discoveryStateFor };
