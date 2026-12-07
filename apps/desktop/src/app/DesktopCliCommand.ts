@@ -137,7 +137,8 @@ export const make = Effect.gen(function* () {
         return stdout;
       }),
     );
-  const readUserPath = powershell({}).pipe(
+  // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
+  const readUserPath = powershell({ T3_SET: "0" }).pipe(
     Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
     Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
   );
@@ -311,6 +312,12 @@ export const make = Effect.gen(function* () {
 
   const installShortcut = Effect.gen(function* () {
     if (windows) {
+      // PATH would split the folder at the `;`, leaving two wrong entries behind.
+      if (binDirectory.includes(";")) {
+        return yield* fail(
+          `Scient cannot put ${binDirectory} on PATH because it has a ";". Run ${launcher} directly.`,
+        );
+      }
       const entries = pathEntries(yield* readUserPath, ";");
       const present = entries.some((entry) => sameWindowsPath(entry, binDirectory));
       if (!present) {
