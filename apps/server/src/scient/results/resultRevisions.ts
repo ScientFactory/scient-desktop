@@ -749,8 +749,13 @@ export async function publishScriptRun(
 async function writeRevision(folder: string, revision: ComputeResultRevision) {
   const target = NodePath.join(folder, "revision.json");
   const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
-  await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
-  await NodeFSP.rename(temporary, target);
+  try {
+    await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
+    await NodeFSP.rename(temporary, target);
+  } finally {
+    // A failed write or rename must not leave its temporary file behind.
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 async function readRevisions(
