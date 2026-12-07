@@ -149,6 +149,9 @@ import {
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
@@ -1551,12 +1554,16 @@ export default function DiffPanel({
                 <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
               </TooltipTrigger>
               <TooltipPopup side="top">
-                {`${comparisonHeadRef} → ${comparisonBaseRef}`}
+                {/* SCIENT-FORK:START */}
+                {arrowSequence([comparisonHeadRef, comparisonBaseRef])}
+                {/* SCIENT-FORK:END */}
               </TooltipPopup>
             </Tooltip>
             <SharedTooltipTrigger
               render={<span aria-hidden className="hidden @max-[20rem]/diff-refs:inline" />}
-              label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
+              // SCIENT-FORK:START
+              label={arrowSequence([comparisonHeadRef, comparisonBaseRef])}
+              // SCIENT-FORK:END
             >
               <T>vs</T>
             </SharedTooltipTrigger>

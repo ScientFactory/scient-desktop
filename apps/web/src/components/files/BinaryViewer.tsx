@@ -484,7 +484,9 @@ export default function BinaryViewer(props: {
                       <span className="truncate">{item.path.slice(folder.length)}</span>
                       {item.link ? (
                         <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
-                          → {item.link}
+                          {/* SCIENT-FORK:START */}
+                          <span data-layout-arrow="">→</span>
+                          {/* SCIENT-FORK:END */} {item.link}
                         </span>
                       ) : null}
                     </button>

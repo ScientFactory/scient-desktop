@@ -11,9 +11,10 @@ const LATIN = /[A-Za-z0-9]/u;
 // Punctuation that binds an argument to a left-to-right run only when Latin text lies past it
 // (`localhost:{port}`, `{name}.pdf`); next to Hebrew or a sentence's end it is Hebrew punctuation.
 const LEFT_TO_RIGHT_JOINER = /^[:/.@_-]$/u;
-// Signs that stay on their side of a number only inside its isolate: a leading hash or dollar,
-// a trailing percent, or a trailing plus that no letter follows ("⌘+click" joins a key).
-const SIGN_BEFORE = /[#$]$/u;
+// Signs that stay on their side of a number only inside its isolate: a leading hash, dollar or
+// plus ("+50%"; a plus after a letter joins a key), a trailing percent, or a trailing plus that no
+// letter follows ("⌘+click" joins a key).
+const SIGN_BEFORE = /(?:[#$]|(?<!\p{L})\+)$/u;
 const SIGN_AFTER = /^(?:%|\+(?!\p{L}))/u;
 
 /** Whether the characters leading away from the argument (nearest first) continue a Latin run. */

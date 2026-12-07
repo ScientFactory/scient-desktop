@@ -81,6 +81,9 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
@@ -361,7 +364,9 @@ export function ThreadDetailsPrRow({
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
                   <div className="min-w-0 truncate text-foreground/75">
-                    {detail.baseBranch} ← {detail.headBranch}
+                    {/* SCIENT-FORK:START */}
+                    {arrowSequence([detail.baseBranch, detail.headBranch], "←")}
+                    {/* SCIENT-FORK:END */}
                   </div>
                 </div>
                 {detail.state === "open" && checkPresentation !== null ? (

@@ -49,3 +49,14 @@ export function workEntryLabelDirectionProps(
 ): { "data-own-direction"?: "" | "ltr" } {
   return isCommand ? { "data-own-direction": "ltr" } : ownDirectionProps(label);
 }
+
+/**
+ * Values joined by an arrow ("1.2.0 → 1.3.0", a renamed file, a key chord) as one left-to-right
+ * unit in a right-to-left interface, so the arrow still points from each value to the next: the
+ * bidi algorithm would otherwise reorder values without letters, or with Hebrew ones. An arrow
+ * placed between two laid-out items instead carries `data-layout-arrow`.
+ */
+export function arrowSequence(values: ReadonlyArray<string>, arrow: "→" | "←" = "→"): string {
+  const sequence = values.join(` ${arrow} `);
+  return currentInterfaceDirection() === "rtl" ? `\u2066${sequence}\u2069` : sequence;
+}

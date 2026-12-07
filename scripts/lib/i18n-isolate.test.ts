@@ -64,6 +64,8 @@ describe("isolateMessageVariables", () => {
     expect(isolate("מוריד ({percent}%).")).toEqual(tree("מוריד (⁨{percent}%⁩)."));
     expect(isolate("{results}+ תוצאות")).toEqual(tree("⁨{results}+⁩ תוצאות"));
     expect(isolate("עלות ${price} בחודש")).toEqual(tree("עלות ⁨${price}⁩ בחודש"));
+    expect(isolate("+{percent}% מהמכסה")).toEqual(tree("⁨+{percent}%⁩ מהמכסה"));
+    expect(isolate("שימוש של +{percent}%")).toEqual(tree("שימוש של ⁨+{percent}%⁩"));
     // A plus that joins a key to a word ("⌘+click") is not the number's.
     expect(isolate("{modifier}+לחיצה להוספה לתור")).toEqual(tree("⁨{modifier}⁩+לחיצה להוספה לתור"));
   });

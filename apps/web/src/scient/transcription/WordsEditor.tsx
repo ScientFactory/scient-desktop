@@ -138,7 +138,9 @@ export function WordsEditor(props: {
                   </span>
                 )}
                 {variants.length > 0 ? (
-                  <span className="text-muted-foreground">← {variants.join(", ")}</span>
+                  <span className="text-muted-foreground">
+                    <span data-layout-arrow="">←</span> {variants.join(", ")}
+                  </span>
                 ) : null}
                 {aliasDraft?.key === key ? (
                   <Input

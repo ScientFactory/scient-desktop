@@ -9,6 +9,7 @@ import {
 } from "@scientfactory/scient-document";
 import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPlan";
 import { latexDocumentBoundary, maskLatexSource } from "./latexSourceSyntax";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 export interface VisualProjectFile {
   contents: string;
@@ -81,7 +82,7 @@ export function assembleVisualProject(
     }
     const occurrence = occurrences;
     if (stack.includes(path)) {
-      result.errors.push(`Circular LaTeX include: ${[...stack, path].join(" → ")}`);
+      result.errors.push(`Circular LaTeX include: ${arrowSequence([...stack, path])}`);
       return;
     }
     visited.add(path);

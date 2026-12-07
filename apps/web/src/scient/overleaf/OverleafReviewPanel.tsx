@@ -66,6 +66,7 @@ import {
 } from "./overleafStore";
 import { useOverleafAgentRunWatch } from "./useOverleafAgentRunWatch";
 import type { MessageResolver } from "~/i18n/messages";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 /** A person's choice: the engine's three, plus "Ask the agent", which writes the marks too. */
 export type { OverleafReviewChoice } from "./overleafStore";
@@ -86,7 +87,7 @@ function choicesOffered(allowed: ReadonlyArray<ScientOverleafConflictChoice>) {
 }
 
 function changeLabel(change: ScientOverleafChange): string {
-  return change.kind === "renamed" ? `${change.from} → ${change.to}` : change.path;
+  return change.kind === "renamed" ? arrowSequence([change.from, change.to]) : change.path;
 }
 
 function changePath(change: ScientOverleafChange): string | null {

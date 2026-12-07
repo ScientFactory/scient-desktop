@@ -96,3 +96,28 @@ it.each([
   const chevron = screen.container.querySelector(".lucide-chevron-down")!;
   expect(getComputedStyle(chevron).rotate).toBe(rotate);
 });
+
+// An arrow character between two items ("head → base") turns around with the layout, like the
+// arrow icons; under an explicit direction it follows the content, as icons do.
+it("turns a layout arrow character around in a right-to-left interface only", async () => {
+  const arrows = (
+    <>
+      <span data-testid="arrow" data-layout-arrow="">
+        →
+      </span>
+      <span dir="ltr">
+        <span data-testid="kept" data-layout-arrow="">
+          →
+        </span>
+      </span>
+    </>
+  );
+  {
+    using _direction = interfaceDirection("rtl");
+    await using _screen = await render(arrows);
+    expect([scaleOf("arrow"), scaleOf("kept")]).toEqual(["-1 1", "none"]);
+  }
+  using _direction = interfaceDirection("ltr");
+  await using _screen = await render(arrows);
+  expect(scaleOf("arrow")).toBe("none");
+});

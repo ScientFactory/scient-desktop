@@ -131,7 +131,14 @@ export function PullRequestRowBranches({ head, base }: { head: string; base: str
   return (
     <span className="flex min-w-0 items-center gap-1 font-mono">
       <MiddleTruncate value={head} />
-      <span className="shrink-0">→</span>
+      <span
+        className="shrink-0"
+        // SCIENT-FORK:START
+        data-layout-arrow=""
+        // SCIENT-FORK:END
+      >
+        →
+      </span>
       <MiddleTruncate value={base} className="max-w-[45%] shrink-0" />
     </span>
   );

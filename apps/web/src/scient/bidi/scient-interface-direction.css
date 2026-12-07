@@ -135,6 +135,17 @@
 }
 
 /*
+ * An arrow character placed between two items of the interface ("head → base", "→ link") turns
+ * around with them, like the arrow icons above.
+ */
+@layer base {
+  :root[dir="rtl"] [data-layout-arrow]:not(body [dir] *) {
+    display: inline-block;
+    scale: -1 1;
+  }
+}
+
+/*
  * The fork mark is a split turned on its side: its stem starts the line and its branches point
  * on. Turned the other way in a right-to-left interface, it branches toward the left. This sits in
  * the utilities layer so it outranks the `rotate-90` utility.

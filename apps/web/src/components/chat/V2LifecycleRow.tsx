@@ -72,6 +72,9 @@ import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 // SCIENT-FORK:START — Scient's mark on lifecycle rows.
 import { ScientTraceSymbolMono } from "~/scient/presentation/ScientTraceSymbol";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 // SCIENT-FORK:END
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
@@ -684,7 +687,9 @@ export function ModelSwitchRow(props: {
   const { from, to } = props.modelSwitch;
   return (
     <TimelineSystemDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+      // SCIENT-FORK:START
+      label={arrowSequence([describe(from, change.effort?.from), describe(to, change.effort?.to)])}
+      // SCIENT-FORK:END
     />
   );
 }
