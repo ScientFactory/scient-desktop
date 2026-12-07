@@ -1,6 +1,19 @@
-import { ConnectorId, type ConnectorSummary, EnvironmentId } from "@t3tools/contracts";
+import {
+  ConnectorId,
+  AccountId,
+  type AccountsSnapshot,
+  type AccountSummary,
+  defaultAccountControls,
+  type ConnectorSummary,
+  type DiscoverEntry,
+  EnvironmentId,
+  ExtensionsError,
+  ProviderInstanceId,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { render as renderScreen } from "../../../test/render";
+import { act, render as renderScreen, type Screen } from "../../../test/render";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
@@ -15,13 +28,50 @@ const state = vi.hoisted(() => ({
   skillsImportable: vi.fn(),
   startChat: vi.fn(),
   test: vi.fn(),
-  other: vi.fn(),
+  startSignIn: vi.fn(),
+  githubSignIn: { start: vi.fn(), wait: vi.fn(), cancel: vi.fn() },
+  openInBrowser: vi.fn(),
   toast: vi.fn(),
   onOpenChange: vi.fn(),
+  accountsAvailable: false,
+  accountsPending: false,
+  accounts: [] as AccountSummary[],
+  managedElsewhere: [] as NonNullable<AccountsSnapshot["managedElsewhere"]>,
+  externalIdentities: null as ReadonlyArray<
+    NonNullable<AccountsSnapshot["managedElsewhere"]>[number]
+  > | null,
+  externalIdentitiesPending: false,
+  externalIdentitiesComplete: true,
+  externalIdentitiesRefresh: vi.fn(),
+  externalIdentitiesAtom: null as unknown,
 }));
 
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({ isSuccess: false, isPending: false, data: null, refresh: vi.fn() }),
+  useEnvironmentQuery: (atom: unknown) => {
+    if (atom === null) {
+      return { isSuccess: false, isPending: false, data: null, refresh: vi.fn() };
+    }
+    if (state.externalIdentitiesAtom !== null && atom === state.externalIdentitiesAtom) {
+      return {
+        isSuccess: state.externalIdentities !== null,
+        isPending: state.externalIdentitiesPending,
+        data:
+          state.externalIdentities === null
+            ? null
+            : {
+                identities: state.externalIdentities,
+                complete: state.externalIdentitiesComplete,
+              },
+        refresh: state.externalIdentitiesRefresh,
+      };
+    }
+    return {
+      isSuccess: state.accountsAvailable,
+      isPending: state.accountsPending,
+      data: { accounts: state.accounts, managedElsewhere: state.managedElsewhere },
+      refresh: vi.fn(),
+    };
+  },
 }));
 vi.mock("./extensionsState", () => ({
   addConnector: "add",
@@ -51,26 +101,51 @@ vi.mock("../skills/skillAgentChat", () => ({
   finishSkillPrompt: (candidate: { readonly name?: string }, source: string) =>
     `finish ${candidate.name ?? "notes"} from ${source}`,
 }));
-vi.mock("../../state/use-atom-command", () => {
-  const commands: Record<string, unknown> = {
-    add: state.add,
-    importable: state.importable,
-    inspect: state.inspect,
-    install: state.install,
-    test: state.test,
-    "skills-inspect": state.skillsInspect,
-    "skills-add": state.skillsAdd,
-    "skills-undo": state.skillsUndo,
-    "skills-importable": state.skillsImportable,
-  };
+vi.mock("../../state/sourceControl", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
   return {
-    useAtomCommand: (command: unknown) =>
-      (typeof command === "string" ? commands[command] : undefined) ?? state.other,
+    sourceControlEnvironment: {
+      startSignIn: { name: "github-start", permissionAtom: () => allowed },
+      waitForSignIn: { name: "github-wait" },
+      cancelSignIn: { name: "github-cancel" },
+    },
   };
 });
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: string | { readonly name: string }) =>
+    command === "add"
+      ? state.add
+      : command === "importable"
+        ? state.importable
+        : command === "skills-inspect"
+          ? state.skillsInspect
+          : command === "skills-add"
+            ? state.skillsAdd
+            : command === "skills-undo"
+              ? state.skillsUndo
+              : command === "skills-importable"
+                ? state.skillsImportable
+                : command === "inspect"
+                  ? state.inspect
+                  : command === "install"
+                    ? state.install
+                    : command === "test"
+                      ? state.test
+                      : command === "start-sign-in"
+                        ? state.startSignIn
+                        : typeof command === "object" && command.name === "github-start"
+                          ? state.githubSignIn.start
+                          : typeof command === "object" && command.name === "github-wait"
+                            ? state.githubSignIn.wait
+                            : state.githubSignIn.cancel,
+}));
+vi.mock("../accounts/useAccountBrowser", () => ({ useAccountBrowser: () => state.openInBrowser }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast } }));
 vi.mock("../../components/chat/providerIconUtils", () => ({ AVAILABLE_PROVIDER_OPTIONS: [] }));
 
+import { accountsState } from "../accounts/accountsState";
+import { AddConnectorDialog } from "./AddConnectorDialog";
 import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
 
 const environmentId = EnvironmentId.make("local");
@@ -90,14 +165,392 @@ const connector: ConnectorSummary = {
   updatedAt: "2026-10-21T00:00:00.000Z",
 };
 
-describe("local connectors", () => {
-  it("runs a typed command under Advanced, split like a shell, keeping Windows backslashes", async () => {
-    state.add.mockReset().mockResolvedValue({
-      _tag: "Success",
-      value: { connector, nextStep: "ready" },
+function setup() {
+  state.accountsAvailable = false;
+  state.accountsPending = false;
+  state.accounts = [];
+  state.managedElsewhere = [];
+  state.externalIdentities = null;
+  state.externalIdentitiesPending = false;
+  state.externalIdentitiesComplete = true;
+  state.externalIdentitiesRefresh.mockReset();
+  state.externalIdentitiesAtom = accountsState.externalIdentities({ environmentId, input: {} });
+  state.add.mockReset();
+  // Mounting the local form lists importable servers; a test that asserts it was not asked
+  // must not see an earlier test's call.
+  state.importable.mockReset();
+  state.test.mockReset();
+  state.inspect.mockReset();
+  state.install.mockReset();
+  state.skillsAdd.mockReset();
+  state.skillsUndo.mockReset();
+  state.startChat.mockReset();
+  // Nothing is a skill unless a test says so.
+  state.skillsInspect.mockReset().mockResolvedValue({ _tag: "Success", value: { kind: "none" } });
+  state.skillsImportable.mockReset().mockResolvedValue({ _tag: "Success", value: { skills: [] } });
+  state.startSignIn.mockReset();
+  state.githubSignIn.start.mockReset();
+  state.githubSignIn.wait.mockReset();
+  state.githubSignIn.cancel.mockReset();
+  state.openInBrowser.mockReset().mockResolvedValue(true);
+  state.toast.mockReset();
+  state.onOpenChange.mockReset();
+  const stack = new AsyncDisposableStack();
+  let screen: Screen | undefined;
+  return {
+    async render(entry: DiscoverEntry | null = null, agents?: ReadonlyArray<ProviderInstanceId>) {
+      const ui = (
+        <AddConnectorDialog
+          open
+          onOpenChange={state.onOpenChange}
+          environmentId={environmentId}
+          entry={entry}
+          callbackOrigin="http://127.0.0.1:3773"
+          agents={agents}
+        />
+      );
+      if (screen) await screen.rerender(ui);
+      else screen = stack.use(await renderScreen(ui));
+    },
+    async reset() {
+      await screen?.[Symbol.asyncDispose]();
+      screen = undefined;
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+const field = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const errorText = (id: string) => document.getElementById(`${id}-error`)?.textContent || null;
+async function press(label: string) {
+  await page.getByRole("button", { name: label, exact: true }).click();
+}
+
+async function submit() {
+  await press("Add");
+}
+
+describe("AddConnectorDialog validation", () => {
+  it("sends the entered key once and shows the server's rejection", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ExtensionsError({ reason: "unreachable", message: "The server did not answer." }),
+      ),
     });
-    state.importable.mockReset().mockResolvedValue({ _tag: "Success", value: { servers: [] } });
-    state.test.mockReset().mockResolvedValue({
+    await fixture.render();
+    await userEvent.fill(field<HTMLInputElement>("connector-url"), " https://api.example.com/mcp ");
+    await userEvent.fill(field<HTMLInputElement>("connector-name"), "Example");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-strategy"), "header");
+    await userEvent.fill(field<HTMLInputElement>("connector-header-name"), "X-API-Key");
+    await userEvent.fill(field<HTMLInputElement>("connector-key"), " sk-123 ");
+    await submit();
+
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: { type: "url", url: "https://api.example.com/mcp" },
+        displayName: "Example",
+        credential: {
+          type: "entered",
+          strategy: "header",
+          headerName: "X-API-Key",
+          value: "sk-123",
+        },
+      },
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "The server did not answer. Enter the key again to retry.",
+    );
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+    expect(field<HTMLInputElement>("connector-header-name").value).toBe("X-API-Key");
+    expect(state.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  async function fillApiKey(key: string) {
+    await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
+    await userEvent.fill(field<HTMLInputElement>("connector-key"), key);
+  }
+
+  it("clears the key from the form while the request is pending", async () => {
+    await using fixture = setup();
+    const pending = Promise.withResolvers<unknown>();
+    state.add.mockReturnValueOnce(pending.promise);
+    await fixture.render();
+    await fillApiKey("sk-pending");
+    await submit();
+    expect(state.add.mock.calls[0]?.[0].input.credential.value).toBe("sk-pending");
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+    expect(errorText("connector-key")).toBeNull();
+    await act(async () =>
+      pending.resolve({ _tag: "Success", value: { connector, nextStep: "ready" } }),
+    );
+    expect(state.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("clears the key after an interrupted request without reporting an error", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValueOnce({ _tag: "Failure", cause: Cause.interrupt() });
+    await fixture.render();
+    await fillApiKey("sk-interrupted");
+    await submit();
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("drops a typed key or client secret when its mode or section is left", async () => {
+    await using fixture = setup();
+    await fixture.render();
+    await fillApiKey("sk-abandoned");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "automatic");
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+
+    await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "automatic");
+    await press("Advanced");
+    await userEvent.fill(field<HTMLInputElement>("connector-client-secret"), "client-secret");
+    await press("Advanced");
+    await press("Advanced");
+    expect(field<HTMLInputElement>("connector-client-secret").value).toBe("");
+  });
+});
+
+it("binds a matching account without retaining the entered key and blocks a changed origin", async () => {
+  await using fixture = setup();
+  const accountId = AccountId.make("acc_synthetic01");
+  state.accountsAvailable = true;
+  state.add.mockResolvedValue({ _tag: "Success", value: { connector, nextStep: "ready" } });
+  state.accounts = [
+    {
+      accountId,
+      name: "Synthetic API",
+      details: { kind: "api-key", sites: ["example.com"], auth: { type: "bearer" } },
+      secrets: { token: { source: { type: "scient" } } },
+      controls: defaultAccountControls("api-key"),
+      status: "ready",
+      createdAt: "2026-10-26T00:00:00.000Z",
+      updatedAt: "2026-10-26T00:00:00.000Z",
+    },
+  ];
+  await fixture.render();
+  await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+  await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
+  await userEvent.fill(
+    field<HTMLInputElement>("connector-key"),
+    crypto.getRandomValues(new Uint32Array(8)).join("-"),
+  );
+  await userEvent.selectOptions(field<HTMLSelectElement>("connector-account"), accountId);
+  await userEvent.selectOptions(field<HTMLSelectElement>("connector-account"), "");
+  expect(field<HTMLInputElement>("connector-key").value).toBe("");
+  await userEvent.selectOptions(field<HTMLSelectElement>("connector-account"), accountId);
+  await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://example.net/mcp");
+  await submit();
+  expect(state.add).not.toHaveBeenCalled();
+  await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+  await submit();
+  const input = state.add.mock.calls[0]?.[0].input;
+  expect(input.credential).toEqual({
+    type: "bound",
+    strategy: "bearer",
+    secretRef: `account:${accountId}:token`,
+  });
+  await fixture.reset();
+  state.accountsAvailable = false;
+  await fixture.render();
+  await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+  await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
+  expect(document.getElementById("connector-account")).toBeNull();
+});
+
+const curatedEntry = (extra: Partial<DiscoverEntry>): DiscoverEntry => ({
+  name: "scient.curated/test",
+  version: "1",
+  title: "Test service",
+  categories: ["data"],
+  remotes: [{ type: "streamable-http", url: "https://api.example.com/mcp", requiresInput: false }],
+  installable: true,
+  ...extra,
+});
+
+describe("curated connector setup", () => {
+  it("requires a registered OAuth client and clears its secret after submission", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector, nextStep: "sign-in-required" },
+    });
+    await fixture.render(curatedEntry({ oauthClientRequired: true }));
+    await submit();
+    expect(state.add).not.toHaveBeenCalled();
+    await userEvent.fill(field<HTMLInputElement>("connector-client-id"), "synthetic-client");
+    await userEvent.fill(field<HTMLInputElement>("connector-client-secret"), "synthetic-secret");
+    await submit();
+    expect(state.add.mock.calls[0]?.[0].input.oauthClient).toEqual({
+      clientId: "synthetic-client",
+      clientSecret: "synthetic-secret",
+    });
+    expect(document.body.textContent).toContain("Sign in to Linear");
+  });
+
+  it("sends a preconfigured key through credentials and clears it after failure", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(new ExtensionsError({ reason: "unreachable", message: "Try again" })),
+    });
+    await fixture.render(
+      curatedEntry({
+        apiKey: {
+          strategy: "header",
+          headerName: "X-API-Key",
+          fieldLabel: "Data Commons API key",
+          helpUrl: "https://apikeys.datacommons.org",
+        },
+      }),
+    );
+    await submit();
+    expect(state.add).not.toHaveBeenCalled();
+    await page.getByLabelText("Data Commons API key", { exact: true }).fill("synthetic-key");
+    await submit();
+    expect(state.add.mock.calls[0]?.[0].input).toMatchObject({
+      target: { type: "url", url: "https://api.example.com/mcp" },
+      credential: {
+        type: "entered",
+        value: "synthetic-key",
+        strategy: "header",
+        headerName: "X-API-Key",
+      },
+    });
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+  });
+
+  it("rejects a foreign tenant address and submits an exact https tenant endpoint", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector, nextStep: "sign-in-required" },
+    });
+    await fixture.render(
+      curatedEntry({
+        address: {
+          urlTemplate: "https://<tenant>.mcp.benchling.com/mcp",
+          fieldLabel: "Your Benchling address",
+          placeholder: "https://your-lab.mcp.benchling.com/mcp",
+        },
+      }),
+    );
+    const address = page.getByLabelText("Your Benchling address", { exact: true });
+    await address.fill("https://lab.mcp.benchling.com.evil.example/mcp");
+    await submit();
+    expect(state.add).not.toHaveBeenCalled();
+    await address.fill("https://lab.mcp.benchling.com/mcp");
+    await submit();
+    expect(state.add.mock.calls[0]?.[0].input.target).toEqual({
+      type: "url",
+      url: "https://lab.mcp.benchling.com/mcp",
+    });
+    expect(document.body.textContent).toContain("Sign in to Linear");
+  });
+});
+
+describe("GitHub with Source Control's account", () => {
+  const githubEntry: DiscoverEntry = {
+    name: "io.github.github/github-mcp-server",
+    version: "2.0.2",
+    title: "GitHub",
+    remotes: [
+      { type: "streamable-http", url: "https://api.githubcopilot.com/mcp/", requiresInput: false },
+    ],
+    installable: true,
+    categories: [],
+  };
+  const login = (name: string, via: "gh" | "app" | "token") => ({
+    kind: "github" as const,
+    id: `github.com:${name}`,
+    name,
+    detail: "github.com",
+    href: "/settings/source-control" as const,
+    via,
+  });
+  const githubConnector: ConnectorSummary = {
+    ...connector,
+    connectorId: ConnectorId.make("con_github0001"),
+    displayName: "GitHub",
+    url: "https://api.githubcopilot.com/mcp/",
+    auth: { type: "source-control", host: "github.com", account: "octo" },
+    status: "connected",
+  };
+  const signInInput = { provider: SourceControlProviderKind.make("github"), host: "github.com" };
+
+  it("connects as Source Control's own login, or the one picked, and sends no secret", async () => {
+    await using fixture = setup();
+    state.managedElsewhere = [login("octo", "app"), login("second", "gh")];
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: githubConnector, nextStep: "ready" },
+    });
+    await fixture.render(githubEntry);
+    await expect.element(page.getByRole("button", { name: "Connect as octo" })).toBeVisible();
+    // The app sign-in reaches only where it is installed; gh's own login is not limited so.
+    const install = page.getByRole("link", { name: "Install on an organization" });
+    await expect.element(install).toBeVisible();
+    await userEvent.selectOptions(field<HTMLSelectElement>("github-account"), "second");
+    await expect.element(install).not.toBeInTheDocument();
+    await press("Connect as second");
+    const sent = state.add.mock.calls[0]?.[0];
+    expect(sent.input.credential).toEqual({ type: "source-control", account: "second" });
+    expect(JSON.stringify(sent)).not.toContain("clientSecret");
+    expect(sent.input).not.toHaveProperty("oauthClient");
+    expect(state.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("ends the device sign-in when the dialog closes, so a late approval connects nothing", async () => {
+    await using fixture = setup();
+    const lateApproval = Promise.withResolvers<unknown>();
+    state.githubSignIn.start.mockResolvedValue({
+      _tag: "Success",
+      value: {
+        userCode: "WDJB-MJHT",
+        verificationUri: "https://github.com/login/device",
+        expiresAt: Date.now() + 900_000,
+      },
+    });
+    state.githubSignIn.wait.mockReturnValueOnce(lateApproval.promise);
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: githubConnector, nextStep: "ready" },
+    });
+    await fixture.render(githubEntry);
+    await press("Sign in with GitHub");
+    await expect.element(page.getByText("WDJB-MJHT")).toBeVisible();
+    await fixture.reset();
+    expect(state.githubSignIn.cancel).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: signInInput,
+    });
+    await act(async () => lateApproval.resolve({ _tag: "Success", value: { account: "octo" } }));
+    expect(state.add).not.toHaveBeenCalled();
+
+    state.githubSignIn.wait.mockResolvedValueOnce({ _tag: "Success", value: { account: "octo" } });
+    await fixture.render(githubEntry);
+    await press("Sign in with GitHub");
+    await vi.waitFor(() =>
+      expect(state.add.mock.calls[0]?.[0].input.credential).toEqual({
+        type: "source-control",
+        account: "octo",
+      }),
+    );
+  });
+});
+
+describe("local connectors", () => {
+  const ready = () => {
+    state.add.mockResolvedValue({ _tag: "Success", value: { connector, nextStep: "ready" } });
+    state.importable.mockResolvedValue({ _tag: "Success", value: { servers: [] } });
+    state.test.mockResolvedValue({
       _tag: "Success",
       value: {
         connectorId: connector.connectorId,
@@ -106,10 +559,11 @@ describe("local connectors", () => {
         tools: [{ name: "search" }],
       },
     });
-    state.skillsInspect.mockReset().mockResolvedValue({ _tag: "Success", value: { kind: "none" } });
-    state.skillsImportable
-      .mockReset()
-      .mockResolvedValue({ _tag: "Success", value: { skills: [] } });
+  };
+
+  it("runs a typed command under Advanced, split like a shell, keeping Windows backslashes", async () => {
+    await using _mocks = setup();
+    ready();
     await using _screen = await renderScreen(
       <AddLocalConnectorDialog
         open
@@ -123,7 +577,7 @@ describe("local connectors", () => {
       page.getByLabelText("Command"),
       String.raw`C:\Tools\server.exe "My Notes" --port 3`,
     );
-    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await submit();
     expect(state.add).toHaveBeenCalledWith({
       environmentId,
       input: {

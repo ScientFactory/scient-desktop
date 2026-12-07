@@ -7,6 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "vite-plus/test";
 // SCIENT-FORK:START scient-dev-app
 import {
+  CONVERSATION_FILE_TYPE,
+  macConversationDocumentTypes,
+  macConversationExportedTypes,
+} from "./conversation-file-type.mjs";
+import {
   SCIENT_DEV_APP_BACKGROUND_SERVICE_ENV,
   SCIENT_DEV_APP_FAILURE_FILE_ENV,
 } from "./dev-app-bundle.mjs";
@@ -18,16 +23,63 @@ import {
 } from "./dev-app-process.mjs";
 
 import {
+  makeDevelopmentCommandScript,
+  makeDevelopmentCodeSigningCommand,
   hasValidDevelopmentCodeIdentity,
+  makeDevelopmentLauncherScript,
   developmentBootstrapConfig,
   developmentBootstrapEnvironment,
   developmentBootstrapPackageName,
   resolveDevelopmentCodeSigningIdentity,
+  resolveDevelopmentAppDisplayName,
+  resolveMacBundleInfoPlistStrings,
+  resolveMacLauncherPaths,
+  resolveMacDevelopmentBundleExecutable,
   writeDevelopmentLauncherScript,
 } from "./electron-launcher.mjs";
 
 describe("electron development launcher", () => {
+  it("gives the canonical launcher a distinct stable display name", () => {
+    assert.equal(resolveDevelopmentAppDisplayName({}, "/repo/scient-desktop"), "Scient (Dev)");
+    assert.equal(
+      resolveDevelopmentAppDisplayName({}, "/repo/scient-desktop-voice-model-management-20260824"),
+      "Scient (Dev) · voice-model-management",
+    );
+    assert.equal(
+      resolveDevelopmentAppDisplayName({ SCIENT_DEV_APP_ROLE: "stable" }),
+      "Scient (Dev) Stable",
+    );
+  });
   // SCIENT-FORK:END scient-dev-app
+
+  it("keeps the launcher script free of volatile environment values", () => {
+    const script = makeDevelopmentLauncherScript({
+      electronBinaryPath: "/repo/node_modules/electron/Electron",
+      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
+      desktopRoot: "/repo/apps/desktop",
+      environmentFilePath: "/repo/apps/desktop/.electron-runtime/dev-environment.sh",
+    });
+
+    assert.include(
+      script,
+      "if [ -f '/repo/apps/desktop/.electron-runtime/dev-environment.sh' ]; then . '/repo/apps/desktop/.electron-runtime/dev-environment.sh'; fi",
+    );
+    // SCIENT-FORK:START scient-dev-app
+    assert.notInclude(script, "\nexport VITE_DEV_SERVER_URL=");
+    assert.include(script, 'if [ "${SCIENT_NEXT_DEV_RUNNER_ACTIVE:-}" != "1" ]; then');
+    assert.include(script, 'run-scient-next-dev.command" "$@"');
+    assert.include(script, 'if [ -n "${SCIENT_DEV_APP_ENV_FILE:-}" ]; then');
+    assert.include(script, '. "$SCIENT_DEV_APP_ENV_FILE"');
+    assert.include(script, 'mv -f "$dev_pid_file_tmp" "$SCIENT_DEV_APP_PID_FILE"');
+    assert.notInclude(script, "osascript");
+    assert.notInclude(script, "open -a Terminal");
+    assert.include(script, "run-scient-next-dev.command");
+    assert.notInclude(script, "VITE_DEV_SERVER_URL");
+    assert.include(
+      script,
+      "exec '/repo/node_modules/electron/Electron' --t3code-dev-root='/repo/apps/desktop' '/repo/apps/desktop/dist-electron/main.cjs' \"$@\"",
+    );
+  });
 
   it("uses an explicit development signing identity before the first available certificate", () => {
     assert.equal(
@@ -46,6 +98,24 @@ describe("electron development launcher", () => {
         }),
       }),
       "0123456789ABCDEF0123456789ABCDEF01234567",
+    );
+  });
+
+  it("delegates complete bundle signing to Electron's maintained macOS signer", () => {
+    assert.deepEqual(
+      makeDevelopmentCodeSigningCommand({
+        appBundlePath: "/runtime/Scient (Dev).app",
+        identity: "APPLE-DEVELOPMENT-IDENTITY",
+        signerScriptPath: "/repo/apps/desktop/scripts/sign-development-app.mjs",
+      }),
+      {
+        command: process.execPath,
+        args: [
+          "/repo/apps/desktop/scripts/sign-development-app.mjs",
+          "/runtime/Scient (Dev).app",
+          "APPLE-DEVELOPMENT-IDENTITY",
+        ],
+      },
     );
   });
 
@@ -78,6 +148,93 @@ describe("electron development launcher", () => {
         }),
       );
     }
+  });
+
+  it("retains ad hoc fallback when no development signing certificate exists", () => {
+    assert.equal(
+      resolveDevelopmentCodeSigningIdentity({
+        environment: {},
+        spawnSync: () => ({ status: 0, stdout: "  0 valid identities found\n" }),
+      }),
+      "-",
+    );
+  });
+
+  it("pins the clickable launcher to its checkout and installation runtime", () => {
+    const script = makeDevelopmentCommandScript({
+      desktopRoot: "/repo/apps/desktop",
+      environment: {
+        npm_execpath: "/tool/pnpm.cjs",
+        SCIENT_DEV_APP_ROLE: "stable",
+        SCIENT_NEXT_HOME: "/tmp/scient-dev-stable",
+      },
+    });
+
+    assert.include(script, "cd '/repo'");
+    assert.include(script, process.execPath);
+    assert.include(script, `export PATH='${NodePath.dirname(process.execPath)}':"$PATH"`);
+    assert.include(script, "export SCIENT_DEV_APP_ROLE='stable'");
+    assert.include(
+      script,
+      "'/tmp/scient-dev-stable/controller/scripts/dev-app/controller.mjs' open",
+    );
+    assert.notInclude(script, "dev:app:start");
+    assert.include(script, "export SCIENT_NEXT_HOME='/tmp/scient-dev-stable'");
+    assert.include(script, "/tmp/scient-dev-stable/local-dev-app.log");
+    assert.include(
+      script,
+      "/tmp/scient-dev-stable/local-dev-app-runtime/conversation-open-arguments.bin",
+    );
+    assert.include(script, 'printf \'%s\\0\' "$@" > "$conversation_args_tmp"');
+    assert.include(script, "2>&1");
+  });
+
+  it("starts a candidate through its own checkout's pnpm script", () => {
+    const script = makeDevelopmentCommandScript({
+      desktopRoot: "/repo/apps/desktop",
+      environment: { npm_execpath: "/tool/pnpm.cjs" },
+    });
+
+    assert.include(script, "'/tool/pnpm.cjs' dev:app:start");
+    assert.include(script, NodePath.resolve("/repo", ".scient-next", "local-dev-app.log"));
+  });
+  // SCIENT-FORK:END scient-dev-app
+
+  it("keeps the native Electron executable name inside the branded macOS bundle", () => {
+    const paths = resolveMacLauncherPaths(
+      // SCIENT-FORK:START scient-dev-app
+      "/repo/apps/desktop/.electron-runtime/Scient (Dev).app",
+      "Scient (Dev)",
+    );
+
+    assert.equal(paths.launcherExecutableName, "Scient (Dev) Launcher");
+    assert.equal(
+      paths.launcherBinaryPath,
+      "/repo/apps/desktop/.electron-runtime/Scient (Dev).app/Contents/MacOS/Scient (Dev) Launcher",
+    );
+    assert.equal(
+      paths.runtimeElectronBinaryPath,
+      "/repo/apps/desktop/.electron-runtime/Scient (Dev).app/Contents/MacOS/Electron",
+      // SCIENT-FORK:END scient-dev-app
+    );
+
+    const script = makeDevelopmentLauncherScript({
+      electronBinaryPath: paths.runtimeElectronBinaryPath,
+      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
+      desktopRoot: "/repo/apps/desktop",
+      environmentFilePath: "/repo/apps/desktop/.electron-runtime/dev-environment.sh",
+    });
+    assert.include(
+      script,
+      // SCIENT-FORK:START scient-dev-app
+      "exec '/repo/apps/desktop/.electron-runtime/Scient (Dev).app/Contents/MacOS/Electron'",
+    );
+    assert.notInclude(script, "node_modules/electron");
+    assert.equal(
+      resolveMacDevelopmentBundleExecutable("/repo/Scient (Dev).app"),
+      "/repo/Scient (Dev).app/Contents/MacOS/Electron",
+    );
+    assert.equal(resolveMacBundleInfoPlistStrings("Electron").CFBundleExecutable, "Electron");
   });
 
   it("keeps the signed native bootstrap static and the launch environment private outside it", () => {
@@ -117,6 +274,28 @@ describe("electron development launcher", () => {
     assert.equal(developmentBootstrapPackageName(""), "scient-next-dev-local");
     // The same checkout keeps its entry, and with it what it encrypted, across rebuilds.
     assert.equal(developmentBootstrapPackageName("scientdesktopfeaturea20261002"), first);
+  });
+
+  it("gives each macOS bundle its own .scic document type with the shared MIME identity", () => {
+    assert.deepEqual(macConversationDocumentTypes({ isDevelopment: true }), [
+      {
+        CFBundleTypeName: "Scient Conversation",
+        CFBundleTypeExtensions: ["scic"],
+        CFBundleTypeRole: "Viewer",
+        CFBundleTypeIconFile: "icon.icns",
+        LSItemContentTypes: [CONVERSATION_FILE_TYPE.macUti],
+        LSHandlerRank: "Alternate",
+      },
+    ]);
+    assert.equal(macConversationDocumentTypes()[0].LSHandlerRank, "Default");
+    assert.equal(
+      macConversationExportedTypes()[0].UTTypeIdentifier,
+      "com.scientfactory.scient.conversation",
+    );
+    assert.deepEqual(macConversationExportedTypes()[0].UTTypeTagSpecification, {
+      "public.filename-extension": ["scic"],
+      "public.mime-type": [CONVERSATION_FILE_TYPE.mediaType],
+    });
   });
 
   it("restores execute permissions on an unchanged launcher", () => {
@@ -254,6 +433,7 @@ async function developmentCleanupSignals(desktopDir, argvCases) {
   await lifecycle.stopApp();
   return signals;
 }
+// SCIENT-FORK:END scient-dev-app
 
 function makeFakeClock() {
   let now = 0;

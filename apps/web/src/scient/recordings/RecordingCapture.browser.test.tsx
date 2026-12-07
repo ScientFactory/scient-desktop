@@ -78,9 +78,13 @@ class Recorder extends EventTarget {
   }
 }
 
-it("does not open the microphone before an explicit start, and reports a denied microphone", async () => {
+it("records only after explicit start, handles permission denial, and keeps a global indicator through pause and resume", async () => {
   vi.stubGlobal("MediaRecorder", Recorder);
-  mocks.microphone.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
+  const context = new AudioContext();
+  const stream = context.createMediaStreamDestination().stream;
+  mocks.microphone
+    .mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"))
+    .mockResolvedValueOnce(stream);
   mocks.command.mockImplementation(async (action: string) =>
     action === "capture-start"
       ? { captured: true, language: "auto", talk: { openai: false } }
@@ -104,10 +108,48 @@ it("does not open the microphone before an explicit start, and reports a denied 
     await screen.getByRole("button", { name: "Record", exact: true }).click();
     expect(mocks.microphone).not.toHaveBeenCalled();
     await expect.element(page.getByRole("button", { name: "Start recording" })).toBeEnabled();
+    if (import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS) {
+      await page.viewport(900, 560);
+      for (const animation of document.getAnimations()) {
+        if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
+      }
+      await page.screenshot({
+        path: `${import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS}/record-start.png`,
+      });
+    }
     await page.getByRole("button", { name: "Start recording" }).click();
     await expect.element(page.getByText(/Microphone access was denied/)).toBeVisible();
+    await page.getByRole("button", { name: "Start recording" }).click();
+    await expect.element(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
+    expect(mocks.microphone).toHaveBeenLastCalledWith("test-mic");
+    await expect.element(page.getByRole("dialog").getByText("0:01", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    const timer = page.getByRole("dialog").getByText(/^[0-9]+:[0-9]{2}$/);
+    const paused = timer.element().textContent;
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: /Recording paused/ }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await vi.waitFor(() => expect(timer.element().textContent).not.toBe(paused), { timeout: 2500 });
+    const directory = import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS;
+    if (directory) {
+      await page.screenshot({ path: `${directory}/record-audio.png` });
+      document.documentElement.classList.add("dark");
+      await page.screenshot({ path: `${directory}/record-audio-dark.png` });
+      document.documentElement.classList.remove("dark");
+    }
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect.element(page.getByText("Transcribe saved recording")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: /^Recording ·/ }))
+      .not.toBeInTheDocument();
+    expect(mocks.command).toHaveBeenCalledWith(
+      "capture-chunk",
+      "/class",
+      expect.objectContaining({ index: 0 }),
+    );
   } finally {
     vi.unstubAllGlobals();
+    await context.close();
   }
 });
 

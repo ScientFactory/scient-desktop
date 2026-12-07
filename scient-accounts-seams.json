@@ -670,11 +670,6 @@
       "purpose": "Record the cross-feature mount for Accounts outbound policy reuse."
     },
     {
-      "path": "apps/server/src/scient/operations/AgentCapabilityBudget.test.ts",
-      "anchor": "\"scient_accounts_list\",",
-      "purpose": "Include the account tools in the eager schema inventory."
-    },
-    {
       "path": "apps/server/src/server.testkit.ts",
       "anchor": "Scient Accounts: isolate account storage and key handling",
       "purpose": "Provide a synthetic Accounts owner to the shared server test harness."

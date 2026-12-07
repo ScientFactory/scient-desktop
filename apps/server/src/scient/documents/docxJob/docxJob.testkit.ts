@@ -22,6 +22,7 @@ const BILINGUAL_FIXTURE = NodeURL.fileURLToPath(
 
 export const DATED_ID = { find: "QC-ID-007 (2026-11-24)", replace: "QC-ID-008 (2026-11-25)" };
 export const SIGNED_RANGE = "−3.2–4.5";
+export const HEBREW_WORD = { find: "נבדקו", replace: "נבחנו" };
 export const REVIEW = { author: "QA Reviewer", date: "2026-11-24T09:00:00Z" } as const;
 
 export const fixtureBytes = (): Uint8Array =>
@@ -60,6 +61,18 @@ export const hiddenIdFixture = Effect.gen(function* () {
         `<w:rPr><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr><w:t>${DATED_ID.find}</w:t>`,
         `<w:rPr><w:vanish/><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr><w:t>${DATED_ID.find}</w:t>`,
       ),
+    ),
+  );
+});
+
+export const rightAlignedFixture = Effect.gen(function* () {
+  const entries = yield* fixtureEntries();
+  return yield* writeDocxPackage(
+    withMainPart(entries, (xml) =>
+      xml
+        .replaceAll('<w:jc w:val="right"/>', '<w:jc w:val="start"/>')
+        .replace(`<w:t>${DATED_ID.find}</w:t>`, `<w:t>\u200e${DATED_ID.find}\u200e</w:t>`)
+        .replace(`<w:t>${SIGNED_RANGE}</w:t>`, `<w:t>\u200e${SIGNED_RANGE}\u200e</w:t>`),
     ),
   );
 });
