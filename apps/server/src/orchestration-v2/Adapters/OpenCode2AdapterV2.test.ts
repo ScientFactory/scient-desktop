@@ -4488,7 +4488,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
 
     it.effect(
-      "registers healthy connectors sequentially with broker-bounded hanger, defers cooldown entries, and forces a fresh add on recovery",
+      "registers healthy connectors sequentially with broker-bounded hanger, skips cooldown entries, and forces a fresh add on recovery",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -4594,7 +4594,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               add(kv, "http://127.0.0.1:3773/mcp/connectors/connector-kv"),
               reply("mcp.add", null),
               ...turn,
-              // Turn 2: healthy connectors register first; hang was moved to slowMcp and hits cooldown fast.
+              // Turn 2: healthy connectors register; hang is in broker cooldown and is not sent.
               add(server, "http://127.0.0.1:3773/mcp"),
               reply("mcp.add", null),
               add(alpha, "http://127.0.0.1:3773/mcp/connectors/connector-alpha"),
@@ -4604,8 +4604,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               add(gamma, "http://127.0.0.1:3773/mcp/connectors/connector-gamma"),
               reply("mcp.add", null),
               add(kv, "http://127.0.0.1:3773/mcp/connectors/connector-kv"),
-              reply("mcp.add", null),
-              add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
               reply("mcp.add", null),
               ...turn,
               // Turn 3: cooldown cleared ("retry"), so OpenCode removes hang before re-adding fresh
@@ -4663,11 +4661,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                                   yield* Effect.sleep("3500 millis");
                                   hangDiscoveryState = "cooldown";
                                   hangUnavailableInBroker = true;
-                                } else if (hangAdds === 2) {
-                                  // Cooldown hit: answers immediately without spawning.
-                                  yield* Effect.sleep("10 millis");
-                                } else if (hangAdds === 4) {
-                                  // Call 3 is mcp.remove; call 4 is the fresh mcp.add after recovery.
+                                } else if (hangAdds === 3) {
+                                  // Call 2 is mcp.remove; call 3 is the fresh mcp.add after recovery.
                                   yield* Effect.sleep("100 millis");
                                   hangDiscoveryState = "ok";
                                   hangUnavailableInBroker = false;
@@ -4711,14 +4706,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             skipped: [["hang", "registration-failed"]],
           });
 
-          // Turn 2: healthy connectors run first, hang runs last under cooldown and remains skipped.
+          // Turn 2: healthy connectors register; hang stays withheld without a PUT during cooldown.
           const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
           yield* advanceAfterEnter("alpha", "100 millis");
           yield* advanceAfterEnter("beta", "100 millis");
           yield* advanceAfterEnter("gamma", "100 millis");
           yield* advanceAfterEnter("kv", "100 millis");
-          yield* advanceAfterEnter("hang", "10 millis");
           yield* Fiber.join(started2);
           assert.equal((yield* Fiber.join(second))?.status, "completed");
           assert.deepEqual(yield* currentReceipt, {
@@ -4746,6 +4740,139 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           });
 
           interceptAdds = false;
+          yield* runtime.unloadThread!({ providerThread: thread });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "sends the prompt inside the admission window on every turn beside one hung connector",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const healthy = ["alpha", "beta", "gamma", "kv"] as const;
+          const receipt = yield* makeReceiptFor([...healthy, "hang"]);
+          let hangDiscovery: "ok" | "cooldown" = "ok";
+          yield* setConnectors(
+            [...healthy, "hang"].map((name) => connector(name, name)),
+            receipt.begin,
+            (connectorId) =>
+              Effect.sync(() => (connectorId === "connector-hang" ? hangDiscovery : "ok")),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const timeout = { startup: 4_000, catalog: 4_000 };
+          const addConnector = (name: string) => [
+            add(
+              connectorServer(name),
+              `http://127.0.0.1:3773/mcp/connectors/connector-${name}`,
+              timeout,
+            ),
+            reply("mcp.add", null),
+          ];
+          const registration = [
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            ...healthy.flatMap(addConnector),
+          ];
+          const entered = yield* Queue.unbounded<string>();
+          let cold = true;
+          let intercept = true;
+          let elapsedMs = 0;
+          const prompts: Array<number> = [];
+          const durationOf = (name: string) =>
+            name === "t3" ? 500 : name === "hang" ? 3_500 : cold ? 1_100 : 100;
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [
+                  ...t3Rules,
+                  ...[...healthy, "hang"].map((name) => allowed(connectorServer(name))),
+                ],
+              }),
+              reply("session.update", null),
+              // Turn 1: cold healthy adds fill the window, so hang would end long after it.
+              ...registration,
+              ...turn,
+              // Turn 2: healthy re-adds are quick; hang fits and the broker answers it at 3.5 s.
+              ...registration,
+              ...addConnector("hang"),
+              ...turn,
+              // Turn 3: hang is in broker cooldown and is not sent.
+              ...registration,
+              ...turn,
+              ...[server, ...[...healthy, "hang"].map(connectorServer)].flatMap((name) => [
+                out("mcp.remove", { server: name, "location[directory]": WORK }),
+                reply("mcp.remove", null),
+              ]),
+            ],
+            {
+              version: "2.4.5",
+              shellRecovery: [
+                out("rpc.call", "<any>"),
+                reply("rpc.call", { output: null }),
+                out("job.list", { kind: "shell" }),
+                reply("job.list", { data: [] }),
+              ],
+              onPrompt: () => {
+                prompts.push(elapsedMs);
+              },
+              beforeResponse: (path) => {
+                const prefix = `/api/experimental/mcp/${server}`;
+                if (!intercept || !path.startsWith(prefix)) return Effect.void;
+                const name = path === prefix ? "t3" : path.slice(prefix.length + 1);
+                return Queue.offer(entered, name).pipe(
+                  Effect.andThen(Effect.sleep(durationOf(name))),
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      if (name === "hang") hangDiscovery = "cooldown";
+                    }),
+                  ),
+                );
+              },
+            },
+          );
+
+          // Advances the clock by exactly each add's duration until the turn has started.
+          const runTurn = Effect.gen(function* () {
+            const startedAt = elapsedMs;
+            const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+            const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+            const sent: Array<string> = [];
+            while (true) {
+              const next = yield* Effect.raceFirst(
+                Queue.take(entered).pipe(Effect.asSome),
+                Fiber.await(started).pipe(Effect.as(Option.none<string>())),
+              );
+              if (Option.isNone(next)) break;
+              sent.push(next.value);
+              const ms = durationOf(next.value);
+              elapsedMs += ms;
+              yield* TestClock.adjust("0 millis");
+              yield* TestClock.adjust(`${ms} millis`);
+            }
+            yield* Fiber.join(started);
+            assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+            return { sent, promptAfterMs: prompts.at(-1)! - startedAt };
+          });
+
+          const first = yield* runTurn;
+          assert.deepEqual(first.sent, ["t3", ...healthy]);
+          assert.isAtMost(first.promptAfterMs, 5_000);
+          assert.deepEqual(yield* receipt.current, {
+            delivered: [...healthy],
+            skipped: [["hang", "registration-failed"]],
+          });
+
+          cold = false;
+          const second = yield* runTurn;
+          assert.deepEqual(second.sent, ["t3", ...healthy, "hang"]);
+          assert.isAtMost(second.promptAfterMs, 5_000);
+
+          const third = yield* runTurn;
+          assert.deepEqual(third.sent, ["t3", ...healthy]);
+          assert.isAtMost(third.promptAfterMs, 1_000);
+
+          intercept = false;
           yield* runtime.unloadThread!({ providerThread: thread });
         }).pipe(Effect.scoped),
     );
@@ -5214,6 +5341,143 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         const secondExit = yield* Fiber.await(started2);
         assert.isTrue(Exit.isFailure(secondExit));
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "keeps a recovering connector for cleanup when its removal fails and admission has closed",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          let discovery: "ok" | "retry" = "ok";
+          yield* setConnectors([connector("github", "GitHub")], undefined, () =>
+            Effect.sync(() => discovery),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const removalStarted = yield* Deferred.make<void>();
+          let githubCalls = 0;
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(github)],
+              }),
+              reply("session.update", null),
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+              reply("mcp.add", null),
+              ...turn,
+              // Turn 2: github recovers, but its removal outlasts the window, so no add follows.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
+              reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+              ...turn,
+              // The old registration is still in OpenCode, so unload removes it.
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+            ],
+            {
+              beforeResponse: (path) =>
+                path.endsWith(github) && ++githubCalls === 2
+                  ? Deferred.succeed(removalStarted, undefined).pipe(
+                      Effect.andThen(Effect.sleep("6 seconds")),
+                    )
+                  : Effect.void,
+            },
+          );
+
+          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(first))?.status, "completed");
+
+          discovery = "retry";
+          const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* Deferred.await(removalStarted);
+          yield* TestClock.adjust("0 millis");
+          // The removal times out at 5 s, after the window has closed.
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(started2);
+          assert.equal((yield* Fiber.join(second))?.status, "completed");
+          yield* runtime.unloadThread!({ providerThread: thread });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "removes a recovering connector again when its thread unloads during a failed removal",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          let discovery: "ok" | "retry" = "ok";
+          yield* setConnectors([connector("github", "GitHub")], undefined, () =>
+            Effect.sync(() => discovery),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const removalStarted = yield* Deferred.make<void>();
+          const finishRemoval = yield* Deferred.make<void>();
+          const removedAgain = yield* Deferred.make<void>();
+          let githubCalls = 0;
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(github)],
+              }),
+              reply("session.update", null),
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+              reply("mcp.add", null),
+              ...turn,
+              // Turn 2: github recovers; its removal is in flight when the thread unloads.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
+              reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+              // Unload removes T3's server at once; github's entry lock is busy.
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              // The failed removal leaves the released entry, which is removed without waiting
+              // for shutdown.
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+            ],
+            {
+              beforeResponse: (path) => {
+                if (!path.endsWith(github)) return Effect.void;
+                githubCalls += 1;
+                if (githubCalls === 2) {
+                  return Deferred.succeed(removalStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishRemoval)),
+                  );
+                }
+                if (githubCalls === 3) return Deferred.succeed(removedAgain, undefined);
+                return Effect.void;
+              },
+            },
+          );
+
+          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(first))?.status, "completed");
+
+          discovery = "retry";
+          const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* Deferred.await(removalStarted);
+          // No clock advance: unload must not wait behind github's removal.
+          yield* runtime.unloadThread!({ providerThread: thread });
+          assert.equal(githubCalls, 2);
+          yield* Deferred.succeed(finishRemoval, undefined);
+          yield* Deferred.await(removedAgain);
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(started2)));
+        }).pipe(Effect.scoped),
     );
 
     it.effect(
