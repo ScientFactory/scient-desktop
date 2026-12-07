@@ -116,10 +116,11 @@ Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
 access** shows the reason.
 
-A computer is reachable only while Scient runs on it: the desktop app, or
-`scient serve` on a server (see [headless server](background-service.md)). This
-is the same on macOS, Windows and Linux; Scient does not install a background
-service.
+A computer is reachable only while Scient runs on it: the desktop app,
+`scient serve` on a server, or the Scient
+[background service](background-service.md), which keeps it reachable with no
+app open. `scient up` (or `scient connect`) on that computer sets up Scient
+Connect and the service together, on macOS, Windows and Linux.
 
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
@@ -283,7 +284,7 @@ pairing model.
 
 For a separately managed server, use the exact Scient release archive and
 `SCIENT_SERVER_PACKAGE` variable described in
-[Run a Scient server without the desktop app](background-service.md). Do not
+[Run a server by hand](background-service.md#run-a-server-by-hand). Do not
 substitute a package name for the release URL. For example, a Tailnet-only
 server can be started with:
 
@@ -561,6 +562,11 @@ an address you trust: the code is sent there.
   access, the link's agents can change only threads it started, not that
   machine's own threads, projects or settings, and they skip its project setup
   scripts.
+- Over a full-access link, agents here can read and send that machine's
+  [WhatsApp](./whatsapp.md) by naming the machine, and threads they start there
+  use its [Accounts](./accounts.md) sign-ins, connectors and WhatsApp like a
+  thread started there. Accounts and connectors belong to a thread, so to use
+  them an agent starts or messages a thread on that machine.
 - The link shows up in that machine's **Settings → Sharing & access** like any
   outside agent, and can be revoked there. **Forget** on this machine also ends
   it there when that machine confirms it. If it can't, such as when it is
@@ -656,13 +662,13 @@ any other thread on web and desktop, and a shorter read-only list on mobile.
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation. A single Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation. A thread in a Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add; for a project inside a larger checkout, that is the whole checkout. A thread in a folder outside Git moves with its conversation only. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. Projects inside a larger checkout and threads with additional Git repositories stay on the source machine. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Nothing is deleted here, so files that do not move stay on this machine. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. The project's other Git repositories do not move: the move is refused while they have uncommitted changes, and their commits reach the other machine only if you push them. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
 
 If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
 

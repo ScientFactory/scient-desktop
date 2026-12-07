@@ -223,6 +223,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
 const SCIENT_CLI_COMMANDS: ReadonlyArray<string> = [
   ...T3_CLI_COMMANDS.map((path) => path.replace(/^t3\b/u, SCIENT_DESKTOP_IDENTITY.cliCommandName)),
   `${SCIENT_DESKTOP_IDENTITY.cliCommandName} restore-model-keys`,
+  // Listed in Scient: it switches the service to this installation's release.
+  `${SCIENT_DESKTOP_IDENTITY.cliCommandName} service update`,
 ];
 // SCIENT-FORK:END scient-cli-name
 

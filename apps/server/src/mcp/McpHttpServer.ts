@@ -2135,7 +2135,7 @@ const worktreeTools = [
 const deviceTools = Object.values(DeviceToolkit.tools);
 // Every issue tool route checks the `issues` grant, and none forwards to a linked environment.
 const issueTools = Object.values(IssuesToolkit.tools);
-// Every WhatsApp tool checks the `whatsapp` grant, and none forwards to a linked environment.
+// Every WhatsApp tool checks the `whatsapp` grant here, also when forwarded to a linked environment.
 const whatsappTools = Object.values(WhatsAppToolkit.tools);
 const toolCallProxy = Tool.make(McpToolExposure.TOOL_CALL, {
   description: "Invoke a Scient MCP tool by exact name. Use tool_search to find its schema.",
