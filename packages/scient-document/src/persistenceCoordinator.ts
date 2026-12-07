@@ -857,6 +857,8 @@ export class DocumentPersistenceCoordinator<
     this.readRequest = null;
     this.clearDebounce();
     this.clearRetry();
+    if (this.keepLocalRetry !== null) clearTimeout(this.keepLocalRetry);
+    this.keepLocalRetry = null;
     for (const resolve of this.waiters) resolve(false);
     this.waiters.clear();
     this.listeners.clear();
