@@ -10,7 +10,6 @@ import {
   mathReadingPreviewContextId,
   mathReadingPreviewReady,
   retainMathReadingPreview,
-  rememberMathReadingFallback,
 } from "./mathReadingPreview";
 import {
   mathReadingPriority,
@@ -177,7 +176,7 @@ export function mathReadingNodeView(
             props.node,
             mathReadingPreviewContextId(macros, configuration.colors),
           );
-          rememberMathReadingFallback(value, display, macros, configuration.colors);
+          retainMathReadingPreview(value, display, macros, configuration.colors, null);
         }
         if (markup === null && transient && retries < 1) {
           retries++;
