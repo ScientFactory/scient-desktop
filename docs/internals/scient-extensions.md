@@ -382,7 +382,7 @@ uses one policy:
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
-- Request ≤ 4 MiB, response ≤ 32 MiB, 5-minute proxy timeout, and at most 32
+- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, 5-minute proxy timeout, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.
 
@@ -396,7 +396,7 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.
-- Buffers the request body (POST bodies are single JSON-RPC messages, ≤ 4 MiB)
+- Buffers the request body (POST bodies are single JSON-RPC messages, ≤ 8 MiB)
   so it can be replayed once after a refresh. Responses are redacted by a
   token-level JSON rewriter that builds no objects: every token is copied byte
   for byte, and only a string (value or key) carrying a credential Scient
