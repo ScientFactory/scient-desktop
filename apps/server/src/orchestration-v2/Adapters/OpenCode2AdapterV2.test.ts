@@ -55,7 +55,11 @@ import { buildOpenCodeRuntimeGuidance } from "../../provider/OpenCodeDriverCompo
 import * as Semaphore from "effect/Semaphore";
 import * as ExtensionDeliveryReceipts from "../../scient/extensions/ExtensionDeliveryReceipts.ts";
 import * as ConnectorSessionDelivery from "../../scient/extensions/ConnectorSessionDelivery.ts";
-import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "../../scient/extensions/ExtensionsServices.ts";
+import {
+  ConnectorRuntime as ConnectorRuntimeTag,
+  type ConnectorRuntimeShape,
+  ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag,
+} from "../../scient/extensions/ExtensionsServices.ts";
 // SCIENT-FORK:END
 
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -384,7 +388,7 @@ const colorForm = {
 const resumed = (
   entries: ReadonlyArray<ProviderReplayEntry>,
   options?: {
-    readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
+    readonly version?: "2.2.1" | "2.2.5" | "2.2.6" | "2.4.5";
     readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
     readonly lastRunOrdinal?: number;
     readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
@@ -4224,6 +4228,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     const setConnectors = (
       connectors: ReadonlyArray<McpProviderSessionConnector>,
       beginConnectorRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
+      readConnectorDiscoveryState?: (
+        connectorId: string,
+      ) => Effect.Effect<"ok" | "cooldown" | "retry">,
     ) =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -4237,6 +4244,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           capabilities: new Set(),
           connectors,
           ...(beginConnectorRegistration === undefined ? {} : { beginConnectorRegistration }),
+          ...(readConnectorDiscoveryState === undefined ? {} : { readConnectorDiscoveryState }),
         });
       });
     /**
@@ -4286,7 +4294,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       resource: "*",
       effect: "allow",
     });
-    const add = (name: string, url: string) =>
+    const add = (
+      name: string,
+      url: string,
+      timeout?: { readonly startup: number; readonly catalog: number },
+    ) =>
       out("mcp.add", {
         server: name,
         "location[directory]": WORK,
@@ -4295,6 +4307,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           url,
           headers: { Authorization: "Bearer thread-credential" },
           oauth: false,
+          ...(timeout === undefined ? {} : { timeout }),
         },
       });
     const turn = [
@@ -4418,53 +4431,64 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }).pipe(Effect.scoped),
     );
 
-    it.effect("caps OpenCode 2.x connector startup wait at 5s beside a hanging connector", () =>
-      Effect.gen(function* () {
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        const receipt = yield* makeReceipt;
-        yield* setConnectors(
-          [connector("github", "GitHub"), connector("linear", "Linear")],
-          receipt.begin,
-        );
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const { runtime, thread } = yield* resumed([
-          out("session.update", {
-            sessionID: SESSION,
-            permissions: [...t3Rules, allowed(github), allowed(linear)],
-          }),
-          reply("session.update", null),
-          add(server, "http://127.0.0.1:3773/mcp"),
-          reply("mcp.add", null),
-          add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-          reply("mcp.add", null),
-          add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-          // github replies immediately; linear hangs until aborted at the 5s cap.
-          reply("mcp.add", "<hang>"),
-          ...turn,
-          out("mcp.remove", { server, "location[directory]": WORK }),
-          reply("mcp.remove", null),
-          out("mcp.remove", { server: github, "location[directory]": WORK }),
-          reply("mcp.remove", null),
-          // Shutdown cleans up linear in case OpenCode registered it right as the abort arrived.
-          out("mcp.remove", { server: linear, "location[directory]": WORK }),
-          reply("mcp.remove", null),
-        ]);
-        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-        yield* TestClock.adjust("5 seconds");
-        yield* TestClock.adjust("250 millis");
-        yield* Fiber.join(started);
-        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-        assert.deepEqual(yield* receipt.current, {
-          delivered: ["github"],
-          skipped: [["linear", "registration-failed"]],
-        });
-        yield* runtime.unloadThread!({ providerThread: thread });
-      }).pipe(Effect.scoped),
+    it.effect(
+      "bounds an admitted hanging PUT at its 10s watchdog and stops admitting further connectors after 5s",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const slack = `${server}-slack`;
+          const receipt = yield* makeReceiptFor(["github", "linear", "slack"]);
+          yield* setConnectors(
+            [
+              connector("github", "GitHub"),
+              connector("linear", "Linear"),
+              connector("slack", "Slack"),
+            ],
+            receipt.begin,
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const { runtime, thread } = yield* resumed([
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, allowed(github), allowed(linear), allowed(slack)],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+            reply("mcp.add", null),
+            add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+            // github replies immediately; linear is admitted within 5s and aborted at the 10s
+            // watchdog; slack sees the 5s admission window already expired and is not sent.
+            reply("mcp.add", "<hang>"),
+            ...turn,
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: github, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            // Shutdown cleans up linear in case OpenCode registered it right as the abort arrived.
+            out("mcp.remove", { server: linear, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ]);
+          const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started);
+          assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+          assert.deepEqual(yield* receipt.current, {
+            delivered: ["github"],
+            skipped: [
+              ["linear", "registration-failed"],
+              ["slack", "registration-failed"],
+            ],
+          });
+          yield* runtime.unloadThread!({ providerThread: thread });
+        }).pipe(Effect.scoped),
     );
 
     it.effect(
-      "registers healthy connectors sequentially without starving behind a hanging connector and leaves no add pending at prompt time",
+      "registers healthy connectors sequentially with broker-bounded hanger, defers cooldown entries, and forces a fresh add on recovery",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -4476,7 +4500,51 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             string,
             string,
           ];
-          const receipt = yield* makeReceiptFor(names);
+          const receipts = yield* ExtensionDeliveryReceipts.make;
+          let hangDiscoveryState: "ok" | "cooldown" | "retry" = "ok";
+          let hangUnavailableInBroker = false;
+          const mockRuntime = {
+            unavailableConnectorsForSession: () =>
+              Effect.sync(() => (hangUnavailableInBroker ? ["hang"] : [])),
+            sessionDiscoveryState: (_sessionId: string, connectorId: string) =>
+              Effect.sync(() =>
+                connectorId === "connector-hang" ? hangDiscoveryState : ("ok" as const),
+              ),
+          } as unknown as ConnectorRuntimeShape;
+          const delivery = yield* ConnectorSessionDelivery.make.pipe(
+            Effect.provideService(ExtensionDeliveryReceiptsTag, receipts),
+            Effect.provideService(ConnectorRuntimeTag, mockRuntime),
+          );
+          yield* receipts.record({
+            threadId,
+            providerInstanceId: instanceId,
+            providerSessionId: "mcp:opencode2-adapter",
+            issuedAt: "2026-10-21T00:00:00.000Z",
+            delivered: names.map((serverName) => ({
+              kind: "connector" as const,
+              connectorId: ConnectorId.make(`con_${serverName}000001`),
+              serverName,
+              displayName: serverName,
+            })),
+            skipped: [],
+          });
+          const begin = delivery.registrationTrackerFor({
+            threadId,
+            providerSessionId: "mcp:opencode2-adapter",
+          });
+          const readDiscoveryState = delivery.discoveryStateFor({
+            providerSessionId: "mcp:opencode2-adapter",
+          });
+          const currentReceipt = Effect.map(receipts.get(threadId), (receipt) => {
+            const value = Option.getOrUndefined(receipt);
+            return {
+              delivered: value?.delivered.map((delivered) => delivered.serverName),
+              skipped: value?.skipped.map(({ entry: skipped, reason }) => [
+                skipped.serverName,
+                reason,
+              ]),
+            };
+          });
           yield* setConnectors(
             [
               connector("alpha", "Alpha"),
@@ -4485,18 +4553,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               connector("gamma", "Gamma"),
               connector("kv", "KV"),
             ],
-            receipt.begin,
+            begin,
+            readDiscoveryState,
           );
           yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
 
-          // Model OpenCode 2.4.5 serializing MCP adds server-side and assert that only one add
-          // runs at a time and zero adds remain pending when session.prompt is sent.
           const serverMcpAddLock = Semaphore.makeUnsafe(1);
           const addEntered = yield* Queue.unbounded<string>();
           let inFlightAdds = 0;
           let maxConcurrentAdds = 0;
           const pendingAddsAtPrompt: Array<number> = [];
           let interceptAdds = true;
+          let hangAdds = 0;
           const { runtime, thread } = yield* resumed(
             [
               out("session.update", {
@@ -4511,8 +4579,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                 ],
               }),
               reply("session.update", null),
-              // Turn 1: Pass 1 gives hang a fair share, aborts it, then registers beta/gamma/kv;
-              // Pass 2 retries hang with the remaining budget and aborts cleanly at 5s.
+              // Turn 1: hang finishes in 3.5s via broker timeout (204 from OpenCode), so beta/gamma/kv
+              // still admit within the 5s window and hang is recorded registration-failed despite 204.
               add(server, "http://127.0.0.1:3773/mcp"),
               reply("mcp.add", null),
               add(alpha, "http://127.0.0.1:3773/mcp/connectors/connector-alpha"),
@@ -4525,10 +4593,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               reply("mcp.add", null),
               add(kv, "http://127.0.0.1:3773/mcp/connectors/connector-kv"),
               reply("mcp.add", null),
-              add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
-              reply("mcp.add", null),
               ...turn,
-              // Turn 2: healthy connectors register first; hang is probed last with a 1s cap.
+              // Turn 2: healthy connectors register first; hang was moved to slowMcp and hits cooldown fast.
               add(server, "http://127.0.0.1:3773/mcp"),
               reply("mcp.add", null),
               add(alpha, "http://127.0.0.1:3773/mcp/connectors/connector-alpha"),
@@ -4542,7 +4608,23 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
               reply("mcp.add", null),
               ...turn,
-              // Unload removes T3's server and all 4 healthy connectors.
+              // Turn 3: cooldown cleared ("retry"), so OpenCode removes hang before re-adding fresh
+              // and restores Delivered after successful discovery.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              add(alpha, "http://127.0.0.1:3773/mcp/connectors/connector-alpha"),
+              reply("mcp.add", null),
+              add(beta, "http://127.0.0.1:3773/mcp/connectors/connector-beta"),
+              reply("mcp.add", null),
+              add(gamma, "http://127.0.0.1:3773/mcp/connectors/connector-gamma"),
+              reply("mcp.add", null),
+              add(kv, "http://127.0.0.1:3773/mcp/connectors/connector-kv"),
+              reply("mcp.add", null),
+              out("mcp.remove", { server: hang, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
+              reply("mcp.add", null),
+              ...turn,
               out("mcp.remove", { server, "location[directory]": WORK }),
               reply("mcp.remove", null),
               out("mcp.remove", { server: alpha, "location[directory]": WORK }),
@@ -4553,7 +4635,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               reply("mcp.remove", null),
               out("mcp.remove", { server: kv, "location[directory]": WORK }),
               reply("mcp.remove", null),
-              // Shutdown cleans up timed-out hang via orphanMcp.
               out("mcp.remove", { server: hang, "location[directory]": WORK }),
               reply("mcp.remove", null),
             ],
@@ -4575,7 +4656,24 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                     serverMcpAddLock.withPermits(1)(
                       Queue.offer(addEntered, name).pipe(
                         Effect.andThen(
-                          path.endsWith(hang) ? Effect.never : Effect.sleep("100 millis"),
+                          name === "hang"
+                            ? Effect.gen(function* () {
+                                hangAdds += 1;
+                                if (hangAdds === 1) {
+                                  yield* Effect.sleep("3500 millis");
+                                  hangDiscoveryState = "cooldown";
+                                  hangUnavailableInBroker = true;
+                                } else if (hangAdds === 2) {
+                                  // Cooldown hit: answers immediately without spawning.
+                                  yield* Effect.sleep("10 millis");
+                                } else if (hangAdds === 4) {
+                                  // Call 3 is mcp.remove; call 4 is the fresh mcp.add after recovery.
+                                  yield* Effect.sleep("100 millis");
+                                  hangDiscoveryState = "ok";
+                                  hangUnavailableInBroker = false;
+                                }
+                              })
+                            : Effect.sleep("100 millis"),
                         ),
                       ),
                     ),
@@ -4588,47 +4686,63 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             },
           );
 
-          // Turn 1 completes within the 5s startup cap with all 4 healthy connectors delivered.
           const advanceAfterEnter = (expectedName: string, duration: `${number} millis`) =>
             Effect.gen(function* () {
               assert.equal(yield* Queue.take(addEntered), expectedName);
-              // Drain the scheduler so beforeResponse's sleep/never is registered before adjusting.
               yield* TestClock.adjust("0 millis");
               yield* TestClock.adjust(duration);
             });
+
+          // Turn 1: hang broker-timeouts at 3.5s, healthy connectors still admit and finish, receipt marks hang skipped.
           const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
           yield* advanceAfterEnter("alpha", "100 millis");
-          yield* advanceAfterEnter("hang", "750 millis");
+          yield* advanceAfterEnter("hang", "3500 millis");
           yield* advanceAfterEnter("beta", "100 millis");
           yield* advanceAfterEnter("gamma", "100 millis");
           yield* advanceAfterEnter("kv", "100 millis");
-          yield* advanceAfterEnter("hang", "3850 millis");
           yield* TestClock.adjust("250 millis");
           yield* Fiber.join(started1);
           assert.equal((yield* Fiber.join(first))?.status, "completed");
           assert.equal(maxConcurrentAdds, 1);
           assert.deepEqual(pendingAddsAtPrompt, [0]);
-          assert.deepEqual(yield* receipt.current, {
+          assert.deepEqual(yield* currentReceipt, {
             delivered: ["alpha", "beta", "gamma", "kv"],
             skipped: [["hang", "registration-failed"]],
           });
 
-          // Turn 2 runs healthy connectors first and probes hang last with a 1s cap (~1.4s total).
+          // Turn 2: healthy connectors run first, hang runs last under cooldown and remains skipped.
           const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
           yield* advanceAfterEnter("alpha", "100 millis");
           yield* advanceAfterEnter("beta", "100 millis");
           yield* advanceAfterEnter("gamma", "100 millis");
           yield* advanceAfterEnter("kv", "100 millis");
-          yield* advanceAfterEnter("hang", "1000 millis");
+          yield* advanceAfterEnter("hang", "10 millis");
           yield* Fiber.join(started2);
           assert.equal((yield* Fiber.join(second))?.status, "completed");
-          assert.equal(maxConcurrentAdds, 1);
-          assert.deepEqual(pendingAddsAtPrompt, [0, 0]);
-          assert.deepEqual(yield* receipt.current, {
+          assert.deepEqual(yield* currentReceipt, {
             delivered: ["alpha", "beta", "gamma", "kv"],
             skipped: [["hang", "registration-failed"]],
+          });
+
+          // Turn 3: cooldown expired ("retry"); OpenCode removes hang first, then adds fresh and restores Delivered.
+          hangDiscoveryState = "retry";
+          const third = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started3 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* advanceAfterEnter("alpha", "100 millis");
+          yield* advanceAfterEnter("beta", "100 millis");
+          yield* advanceAfterEnter("gamma", "100 millis");
+          yield* advanceAfterEnter("kv", "100 millis");
+          // mcp.remove then fresh mcp.add for hang.
+          assert.equal(yield* Queue.take(addEntered), "hang");
+          yield* advanceAfterEnter("hang", "100 millis");
+          yield* Fiber.join(started3);
+          assert.equal((yield* Fiber.join(third))?.status, "completed");
+          assert.deepEqual(pendingAddsAtPrompt, [0, 0, 0]);
+          assert.deepEqual(yield* currentReceipt, {
+            delivered: ["alpha", "hang", "beta", "gamma", "kv"],
+            skipped: [],
           });
 
           interceptAdds = false;
@@ -4637,75 +4751,57 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
 
     it.effect(
-      "gives a slow but healthy connector the remaining startup budget in pass 2 on turn 1",
+      "admits a 3.5s slow-healthy connector on turn 1 without aborting and sends 4s startup/catalog timeouts on OpenCode 2.4.5",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          const slack = `${server}-slack`;
-          const receipt = yield* makeReceiptFor(["linear", "github", "slack"]);
+          const receipt = yield* makeReceiptFor(["linear", "github"]);
           yield* setConnectors(
-            [
-              connector("linear", "Linear"),
-              connector("github", "GitHub"),
-              connector("slack", "Slack"),
-            ],
+            [connector("linear", "Linear"), connector("github", "GitHub")],
             receipt.begin,
           );
           yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-          const pass1Started = yield* Deferred.make<void>();
-          const pass2Started = yield* Deferred.make<void>();
-          let linearAttempts = 0;
-          const pendingAddsAtPrompt: Array<number> = [];
-          let inFlightAdds = 0;
+          const linearStarted = yield* Deferred.make<void>();
+          let linearCalls = 0;
           const { runtime, thread } = yield* resumed(
             [
               out("session.update", {
                 sessionID: SESSION,
-                permissions: [...t3Rules, allowed(linear), allowed(github), allowed(slack)],
+                permissions: [...t3Rules, allowed(linear), allowed(github)],
               }),
               reply("session.update", null),
               add(server, "http://127.0.0.1:3773/mcp"),
               reply("mcp.add", null),
-              // Pass 1: linear gets 1666ms (< 2s) and times out; github & slack succeed at once.
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear", {
+                startup: 4_000,
+                catalog: 4_000,
+              }),
               reply("mcp.add", null),
-              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-              reply("mcp.add", null),
-              add(slack, "http://127.0.0.1:3773/mcp/connectors/connector-slack"),
-              reply("mcp.add", null),
-              // Pass 2: linear gets the remaining ~3334ms and completes at 2s (< 5s total).
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github", {
+                startup: 4_000,
+                catalog: 4_000,
+              }),
               reply("mcp.add", null),
               ...turn,
               out("mcp.remove", { server, "location[directory]": WORK }),
               reply("mcp.remove", null),
-              out("mcp.remove", { server: github, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: slack, "location[directory]": WORK }),
-              reply("mcp.remove", null),
               out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
               reply("mcp.remove", null),
             ],
             {
-              onPrompt: () => {
-                pendingAddsAtPrompt.push(inFlightAdds);
-              },
+              version: "2.4.5",
+              shellRecovery: [
+                out("rpc.call", "<any>"),
+                reply("rpc.call", { output: null }),
+                out("job.list", { kind: "shell" }),
+                reply("job.list", { data: [] }),
+              ],
               beforeResponse: (path) => {
-                if (!path.endsWith(linear) || linearAttempts >= 2) return Effect.void;
-                linearAttempts += 1;
-                const startedGate = linearAttempts === 1 ? pass1Started : pass2Started;
-                return Effect.acquireUseRelease(
-                  Effect.sync(() => {
-                    inFlightAdds += 1;
-                  }),
-                  () =>
-                    Deferred.succeed(startedGate, undefined).pipe(
-                      Effect.andThen(Effect.sleep("2 seconds")),
-                    ),
-                  () =>
-                    Effect.sync(() => {
-                      inFlightAdds -= 1;
-                    }),
+                if (!path.endsWith(linear) || ++linearCalls > 1) return Effect.void;
+                return Deferred.succeed(linearStarted, undefined).pipe(
+                  Effect.andThen(Effect.sleep("3500 millis")),
                 );
               },
             },
@@ -4713,20 +4809,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
           const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-          // Step past Pass 1's 750ms cap so Pass 2 sees the remaining ~4.25s,
-          // then step past Pass 2's 2s slow-healthy add + 250ms tool reload settle.
-          yield* Deferred.await(pass1Started);
+          yield* Deferred.await(linearStarted);
           yield* TestClock.adjust("0 millis");
-          yield* TestClock.adjust("800 millis");
-          yield* Deferred.await(pass2Started);
-          yield* TestClock.adjust("0 millis");
-          yield* TestClock.adjust("2100 millis");
-          yield* TestClock.adjust("250 millis");
+          yield* TestClock.adjust("3500 millis");
           yield* Fiber.join(started);
           assert.equal((yield* Fiber.join(first))?.status, "completed");
-          assert.deepEqual(pendingAddsAtPrompt, [0]);
           assert.deepEqual(yield* receipt.current, {
-            delivered: ["linear", "github", "slack"],
+            delivered: ["linear", "github"],
             skipped: [],
           });
           yield* runtime.unloadThread!({ providerThread: thread });
@@ -4734,95 +4823,48 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     );
 
     it.effect(
-      "keeps a trailing hanger from exhausting the startup budget before a slow healthy connector retries in pass 2",
+      "retains orphanMcp for shutdown cleanup when a first connector PUT loses its response to a transport error",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          const hang = `${server}-hang`;
-          const receipt = yield* makeReceiptFor(["linear", "github", "hang"]);
+          const receipt = yield* makeReceipt;
           yield* setConnectors(
-            [
-              connector("linear", "Linear"),
-              connector("github", "GitHub"),
-              connector("hang", "Hang"),
-            ],
+            [connector("github", "GitHub"), connector("linear", "Linear")],
             receipt.begin,
           );
           yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-          const addEntered = yield* Queue.unbounded<string>();
-          let interceptAdds = true;
-          const { runtime, thread } = yield* resumed(
-            [
-              out("session.update", {
-                sessionID: SESSION,
-                permissions: [...t3Rules, allowed(linear), allowed(github), allowed(hang)],
-              }),
-              reply("session.update", null),
-              add(server, "http://127.0.0.1:3773/mcp"),
-              reply("mcp.add", null),
-              // Pass 1: linear (1.5s) hits 750ms cap; github succeeds; hang hits 750ms cap instead
-              // of consuming the rest of the 5s budget before Pass 2.
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-              reply("mcp.add", null),
-              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-              reply("mcp.add", null),
-              add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
-              reply("mcp.add", null),
-              // Pass 2: linear gets 1750ms and succeeds at 1.5s; hang gets the remaining 2s.
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-              reply("mcp.add", null),
-              add(hang, "http://127.0.0.1:3773/mcp/connectors/connector-hang"),
-              reply("mcp.add", null),
-              ...turn,
-              out("mcp.remove", { server, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: github, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: linear, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: hang, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-            ],
-            {
-              beforeResponse: (path) => {
-                if (!interceptAdds || !path.startsWith(`/api/experimental/mcp/${server}-`)) {
-                  return Effect.void;
-                }
-                const name = path.slice(`/api/experimental/mcp/${server}-`.length);
-                return Queue.offer(addEntered, name).pipe(
-                  Effect.andThen(
-                    name === "hang"
-                      ? Effect.never
-                      : name === "linear"
-                        ? Effect.sleep("1500 millis")
-                        : Effect.void,
-                  ),
-                );
-              },
-            },
-          );
+          const { runtime, thread } = yield* resumed([
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, allowed(github), allowed(linear)],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+            reply("mcp.add", null),
+            add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+            // ClientError -> HttpClientError -> TransportError: server may have applied PUT,
+            // so shutdown must still issue mcp.remove for linear.
+            reply("mcp.add", "<transport-error>"),
+            ...turn,
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: github, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: linear, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ]);
 
-          const advance = (expected: string, duration: `${number} millis`) =>
-            Effect.gen(function* () {
-              assert.equal(yield* Queue.take(addEntered), expected);
-              yield* TestClock.adjust("0 millis");
-              yield* TestClock.adjust(duration);
-            });
-          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-          yield* advance("linear", "750 millis");
-          assert.equal(yield* Queue.take(addEntered), "github");
-          yield* advance("hang", "750 millis");
-          yield* advance("linear", "1500 millis");
-          yield* advance("hang", "2000 millis");
           yield* TestClock.adjust("250 millis");
           yield* Fiber.join(started);
-          assert.equal((yield* Fiber.join(first))?.status, "completed");
+          assert.equal((yield* Fiber.join(terminal))?.status, "completed");
           assert.deepEqual(yield* receipt.current, {
-            delivered: ["linear", "github"],
-            skipped: [["hang", "registration-failed"]],
+            delivered: ["github"],
+            skipped: [["linear", "registration-failed"]],
           });
-          interceptAdds = false;
           yield* runtime.unloadThread!({ providerThread: thread });
         }).pipe(Effect.scoped),
     );

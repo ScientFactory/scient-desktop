@@ -260,6 +260,9 @@ const replayHttpClient = (
           });
         }
         if (body === "<hang>") return new Promise<Response>(() => {});
+        // SCIENT-FORK:START — simulate a lost HTTP response (ClientError -> HttpClientError -> TransportError).
+        if (body === "<transport-error>") throw new Error("socket closed before response");
+        // SCIENT-FORK:END
         if (typeof body === "object" && body !== null && "status" in body && "body" in body) {
           return new Response(encodeJson(body.body), {
             status: Number(body.status),
