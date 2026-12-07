@@ -27,6 +27,8 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
+// A provider's own message keeps its own direction.
+import { textDirection } from "~/textDirection";
 // SCIENT-FORK:END
 
 function isExpectedAssistedLifecycleState(status: ServerProvider): boolean {
@@ -338,7 +340,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertDescription>
           <div className="flex flex-col gap-2">
             <SharedTooltipTrigger
-              render={<div className="line-clamp-3" />}
+              // SCIENT-FORK:START — a provider's own message reads and aligns in its language.
+              render={<div className="line-clamp-3" dir={textDirection(message)} />}
+              // SCIENT-FORK:END
               label={message}
               className="whitespace-pre-wrap"
             >

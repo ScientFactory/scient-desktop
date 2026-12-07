@@ -1,5 +1,5 @@
 /*
- * In a right-to-left interface, code, keyboard keys, sample output and diffs stay left to
+ * In a right-to-left interface, code, code editors, keyboard keys, sample output and diffs stay left to
  * right, isolated from the Hebrew around them. An element under an explicit `dir` keeps the
  * direction it was given: conversation and document content choose their own direction
  * (scient-bidi.css). A left-to-right interface is not affected.
@@ -34,8 +34,21 @@
   --workspace-native-controls-inset: var(--workspace-native-controls-left);
 }
 
+/*
+ * Text from outside the interface catalog with no right-to-left letter (`ownDirectionProps`): its
+ * own paragraph direction keeps its punctuation and truncation in place; in a right-to-left
+ * interface it still lines up on the right with the text around it.
+ */
+[data-own-direction] {
+  unicode-bidi: plaintext;
+}
+
+:root[dir="rtl"] [data-own-direction] {
+  text-align: right;
+}
+
 @layer base {
-  :root[dir="rtl"] :is(pre, code, kbd, samp, diffs-container):not([dir], body [dir] *) {
+  :root[dir="rtl"] :is(pre, code, kbd, samp, diffs-container, .cm-editor):not([dir], body [dir] *) {
     direction: ltr;
     unicode-bidi: isolate;
   }
@@ -121,4 +134,15 @@
 /* A brand lockup (the Scient symbol, then the name) is a mark: it keeps its order right to left. */
 :root[dir="rtl"] [data-brand-lockup] {
   flex-direction: row-reverse;
+}
+
+/*
+ * Hebrew letters read as joined shapes, so added letter spacing pulls words apart. In a Hebrew
+ * interface the `tracking-*` utilities fall back to the font's own spacing. This sits in the
+ * utilities layer so it outranks them.
+ */
+@layer utilities {
+  :root:lang(he) [class*="tracking-"] {
+    letter-spacing: normal;
+  }
 }

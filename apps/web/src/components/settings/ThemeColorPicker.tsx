@@ -213,6 +213,8 @@ function ThemeColorPickerPanel({
                 style={{ backgroundColor: currentColor }}
               />
               <input
+                // SCIENT-FORK: colour values are code, left to right in any interface direction.
+                dir="ltr"
                 aria-label={gt`${{ label }} picker hex value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
@@ -235,6 +237,8 @@ function ThemeColorPickerPanel({
             </span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <input
+                // SCIENT-FORK: colour values are code, left to right in any interface direction.
+                dir="ltr"
                 aria-label={gt`${{ label }} picker RGB value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
@@ -411,6 +415,8 @@ export const ThemeColorField = memo(function ThemeColorField({
           aria-invalid={!isThemeColor(hexText)}
           aria-label={gt`${{ label }} hex value`}
           className="w-28 shrink-0"
+          // SCIENT-FORK: colour values are code, left to right in any interface direction.
+          dir="ltr"
           font="mono"
           id={`${role}-hex`}
           nativeInput

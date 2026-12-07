@@ -86,8 +86,11 @@ export default function VirtualTablePreview(props: {
   const tableWidth = props.source ? "100%" : Math.max(width, offset(props.columns) + rowHeader);
   const hasHorizontalOverflow = !props.source && offset(props.columns) + rowHeader > width;
   return (
+    // SCIENT-FORK: columns are windowed from a left-to-right scroll offset, so the table reads left
+    // to right in any interface direction.
     <div
       ref={ref}
+      dir="ltr"
       className="relative min-h-0 flex-1 overflow-x-auto contain-strict"
       onScroll={(event) => {
         event.currentTarget.style.setProperty(

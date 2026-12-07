@@ -29,10 +29,10 @@ const unicodeBidi = (element: Element | null) => getComputedStyle(element!).unic
 describe("code direction in the interface", () => {
   it("keeps interface code, keys and preformatted text left to right in a right-to-left interface", () => {
     using mounted = mount(
-      `<p>קיצור <kbd>Ctrl</kbd> ונתיב <code>src/main.ts</code></p><pre>npm run dev</pre>`,
+      `<p>קיצור <kbd>Ctrl</kbd> ונתיב <code>src/main.ts</code></p><pre>npm run dev</pre><div class="cm-editor">x = 1</div>`,
       "rtl",
     );
-    for (const selector of ["kbd", "code", "pre"]) {
+    for (const selector of ["kbd", "code", "pre", ".cm-editor"]) {
       expect(direction(mounted.host.querySelector(selector))).toBe("ltr");
       expect(unicodeBidi(mounted.host.querySelector(selector))).toBe("isolate");
     }

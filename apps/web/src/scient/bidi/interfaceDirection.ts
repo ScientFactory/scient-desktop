@@ -5,6 +5,7 @@
  */
 
 import { localeDirection } from "@t3tools/shared/localeDirection";
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 
 /** Development only: "1" lays the English interface out right to left, to find mirror defects. */
 export const PSEUDO_RTL_STORAGE_KEY = "scient:pseudo-rtl";
@@ -25,4 +26,14 @@ export function interfaceDirection(locale: string): "ltr" | "rtl" {
 /** The interface's current direction: where text with no letters yet (an empty draft) starts. */
 export function currentInterfaceDirection(): "ltr" | "rtl" {
   return typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr";
+}
+
+/**
+ * Marks text that may come from outside the interface catalog (a device name, a server tagline,
+ * a desktop message) when it holds no right-to-left letter: it then keeps its own reading
+ * direction, so its punctuation and truncation stay in place, while lining up with the interface
+ * (scient-interface-direction.css). Text with a Hebrew letter keeps the interface's direction.
+ */
+export function ownDirectionProps(text: string | null | undefined): { "data-own-direction"?: "" } {
+  return text && !hasRightToLeftLetter(text) ? { "data-own-direction": "" } : {};
 }

@@ -201,6 +201,8 @@ function TooltipPopup({
             className,
           )}
           data-slot="tooltip-popup"
+          // SCIENT-FORK: a code dump (path, id, version) reads left to right in every interface.
+          {...(variant === "code" ? { dir: "ltr" } : {})}
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">

@@ -153,6 +153,7 @@ import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -333,7 +334,8 @@ function AboutVersionSection() {
       <SettingsRow
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
-        description={description}
+        // The desktop process's update messages are English.
+        description={<span {...ownDirectionProps(description)}>{description}</span>}
         managed={updatesDenial}
         control={
           <Tooltip>

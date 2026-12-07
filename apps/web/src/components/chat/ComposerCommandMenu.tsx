@@ -39,6 +39,9 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+// SCIENT-FORK:START
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 export type ComposerCommandItem =
   | {
@@ -374,7 +377,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+        <span
+          className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium"
+          // SCIENT-FORK: a command's slash stays before its name right to left.
+          {...ownDirectionProps(isSlashSkill ? "/skill:" : props.item.label)}
+        >
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>
@@ -391,6 +398,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               <span
                 ref={descriptionRef}
                 className="min-w-0 flex-1 truncate text-start text-secondary-label text-xs"
+                // SCIENT-FORK: an English description is cut at its own end right to left.
+                {...ownDirectionProps(props.item.description)}
               />
             }
           >

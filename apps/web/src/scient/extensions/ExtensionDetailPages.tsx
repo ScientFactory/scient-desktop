@@ -106,6 +106,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 const isExtensionsError = Schema.is(ExtensionsError);
 
@@ -193,7 +194,9 @@ export function DetailHeader({
         <h1 className="truncate text-2xl font-medium tracking-[-0.02em] text-foreground">{name}</h1>
         {developer || tagline ? (
           <p className="text-sm text-muted-foreground">
-            {[developer ? gt`By ${{ developer }}` : undefined, tagline].filter(Boolean).join(" • ")}
+            {developer ? gt`By ${{ developer }}` : null}
+            {developer && tagline ? " • " : null}
+            {tagline ? <span {...ownDirectionProps(tagline)}>{tagline}</span> : null}
           </p>
         ) : null}
       </div>

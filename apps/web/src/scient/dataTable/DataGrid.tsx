@@ -609,9 +609,12 @@ export function DataGrid(props: DataGridProps) {
           )}
         </div>
       </div>
+      {/* Columns are placed from the left in pixels and scrolled with a positive scrollLeft, so the
+          grid reads left to right in any interface direction. */}
       <div
         ref={measureScroller}
         role="grid"
+        dir="ltr"
         tabIndex={0}
         aria-label={props.label}
         aria-rowcount={rowCount + 1}

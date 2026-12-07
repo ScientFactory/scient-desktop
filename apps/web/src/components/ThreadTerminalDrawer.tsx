@@ -1331,6 +1331,9 @@ function TerminalSessionViewport({
     <div
       ref={attachContainer}
       tabIndex={-1}
+      // SCIENT-FORK:START — terminal output is left to right in every interface language.
+      dir="ltr"
+      // SCIENT-FORK:END
       className="relative h-full w-full overflow-hidden bg-terminal-background"
     />
   );
@@ -1972,7 +1975,8 @@ export default function ThreadTerminalDrawer({
       {resizeHandle}
 
       {!hasTerminalSidebar && (
-        <div className="pointer-events-none absolute end-2 top-2 z-20">
+        // oxlint-disable-next-line t3code/no-physical-direction-classes -- the terminal reads left to right, so its buttons stay off the prompt
+        <div className="pointer-events-none absolute right-2 top-2 z-20">
           <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
             <TerminalActionButton
               disabled={!canOperateTerminal}
