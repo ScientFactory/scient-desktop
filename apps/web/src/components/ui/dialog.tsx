@@ -129,7 +129,6 @@ function DialogPopup({
   // SCIENT-FORK:END
   padding = "default",
   gap = "default",
-  backdropClassName,
   layer = "default",
   ...props
 }: DialogPrimitive.Popup.Props & {
@@ -146,8 +145,6 @@ function DialogPopup({
   // SCIENT-FORK:END
   padding?: "default" | "none";
   gap?: "default" | "none";
-  /** Allows feature-owned dialogs to tune the shared backdrop without replacing it. */
-  backdropClassName?: string;
   /** A viewer opened from a menu or preview card must sit above its opener. */
   layer?: "default" | "above-popovers";
 }) {
@@ -204,11 +201,7 @@ function DialogPopup({
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       {showBackdrop ? (
         <DialogBackdrop
-          className={cn(
-            isViewer && "z-[60]",
-            layer === "above-popovers" && "z-[150]",
-            backdropClassName,
-          )}
+          className={cn(isViewer && "z-[60]", layer === "above-popovers" && "z-[150]")}
           variant={variant}
         />
       ) : null}
