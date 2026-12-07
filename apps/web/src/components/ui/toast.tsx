@@ -64,10 +64,6 @@ export type ThreadToastData = {
   expandableLabels?: { expand?: string; collapse?: string };
   expandableDescriptionTrigger?: boolean;
   actionLayout?: "inline" | "stacked-end";
-  /** In stacked toasts, align the body with the icon rather than indenting it under the title. */
-  fullWidthDescription?: boolean;
-  /** Optional content at the start of a stacked action row. */
-  actionLeadingContent?: ReactNode;
   actionVariant?:
     | "default"
     | "destructive"
@@ -379,7 +375,6 @@ function ToastBodyContent({
   const additionalActions = toastData?.additionalActions ?? [];
   const secondaryActionProps = toastData?.secondaryActionProps;
   const leadingIcon = toastData?.leadingIcon;
-  const fullWidthDescription = stackedActionLayout && toastData?.fullWidthDescription === true;
   const { className: secondaryActionClassName, ...secondaryActionRest } =
     secondaryActionProps ?? {};
 
@@ -414,21 +409,12 @@ function ToastBodyContent({
           ) : null}
           <Toast.Title className="min-w-0 wrap-break-word font-medium" data-slot="toast-title" />
         </div>
-        {!fullWidthDescription ? (
-          <ToastDescriptionAndExpandable
-            toastData={toastData}
-            toastDescription={toastDescription}
-            toastType={toastType}
-          />
-        ) : null}
-      </div>
-      {fullWidthDescription ? (
         <ToastDescriptionAndExpandable
           toastData={toastData}
           toastDescription={toastDescription}
           toastType={toastType}
         />
-      ) : null}
+      </div>
       {hasTrailingControls ? (
         <div
           className={cn(
@@ -436,11 +422,6 @@ function ToastBodyContent({
             stackedActionLayout ? "w-full flex-wrap justify-end" : "shrink-0",
           )}
         >
-          {stackedActionLayout && toastData?.actionLeadingContent ? (
-            <div className="mr-auto min-w-0" data-slot="toast-action-leading">
-              {toastData.actionLeadingContent}
-            </div>
-          ) : null}
           {copyErrorText !== null ? <CopyErrorButton text={copyErrorText} /> : null}
           {additionalActions.map(({ id, props: { className, ...props } }) => (
             <Button
