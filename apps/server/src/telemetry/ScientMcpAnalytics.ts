@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type { FailureOwner } from "@scientfactory/analytics";
 import type { ServerProvider } from "@t3tools/contracts";
 
+import { rememberBounded } from "./BoundedMap.ts";
 import { browserSite } from "./BrowserSite.ts";
 import { toolFailureAttribution } from "./FailureAttribution.ts";
 import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
@@ -347,23 +348,16 @@ export class BrowserToolCallLedger {
   record(threadId: string, call: BrowserCall, tabId?: string): void {
     let entries = this.calls.get(threadId);
     if (entries === undefined) {
-      if (this.calls.size >= MAX_TRACKED_THREADS) {
-        const oldest = this.calls.keys().next().value;
-        if (oldest !== undefined) this.calls.delete(oldest);
-      }
       entries = [];
-      this.calls.set(threadId, entries);
+      rememberBounded(this.calls, threadId, entries, MAX_TRACKED_THREADS);
     }
     if (entries.length >= MAX_CALLS_PER_THREAD) entries.shift();
     entries.push(call);
     if (call.site === undefined) return;
     for (const key of [threadId, ...(tabId === undefined ? [] : [`${threadId}\u0000${tabId}`])]) {
+      // Deleting first moves a known key to the newest end.
       this.sites.delete(key);
-      if (this.sites.size >= MAX_TRACKED_THREADS * 2) {
-        const oldest = this.sites.keys().next().value;
-        if (oldest !== undefined) this.sites.delete(oldest);
-      }
-      this.sites.set(key, call.site);
+      rememberBounded(this.sites, key, call.site, MAX_TRACKED_THREADS * 2);
     }
   }
 

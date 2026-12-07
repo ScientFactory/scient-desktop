@@ -17,6 +17,7 @@ import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.t
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import { createProviderExtensionAnalyticsMapper } from "./ExtensionAnalytics.ts";
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
@@ -55,11 +56,7 @@ type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 type RetryRow = { settledAttempts: number; attempt: number; settled: boolean };
 const MAX_ERROR_ITEMS_PER_RUN = 1_000;
 function remember<K, V>(map: Map<K, V>, key: K, value: V) {
-  if (!map.has(key) && map.size >= CAPACITY) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
+  rememberBounded(map, key, value, CAPACITY);
 }
 
 /**
