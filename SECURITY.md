@@ -147,6 +147,12 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   agent in one of those forms, or when text still percent-encoded after three
   rounds passes. Other encodings, and a deliberately obfuscated echo by a
   server that holds the credential, are outside this boundary.
+- **Same-origin moves.** A connector's same-origin 307/308 to a new path is
+  offered to the person and followed only by a bare proxied `GET`. It is a
+  finding when a body, credential, session or resume ID, cookie or custom
+  header reaches the new path before the person saves it, when a sign-in's
+  token reaches a path its resource does not cover, or when a move offers
+  another origin, user info, a fragment or a credential it was sent.
 
 <!-- SCIENT-FORK:END -->
 

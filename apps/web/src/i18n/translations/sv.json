@@ -22277,6 +22277,7 @@
   "b52b3494c8521c77": "Namn på huvud",
   "4fb1cb70618c4301": "Nyckel",
   "291fd488fd8c8aef": "Skickas en gång och lagras på servern. Den visas aldrig igen.",
+  "d37a8a2b0d0d7e10": "Använd den här adressen",
   "2f2655a37e19d359": "Ansluter fortfarande. En värdbaserad server kan behöva upp till 30 sekunder för att vakna.",
   "f05f6817d1f32e62": ["Lägg till ", ["name"], " från ", ["app"]],
   "030ad041af481f33": [
@@ -22543,6 +22544,7 @@
   "0bff1a853802d61d": "Avaktiverat i Codex",
   "28a8d1708316a4d0": "Anslut i ChatGPT",
   "ad0e272232f1af73": "Slutför inloggningen i webbläsaren. Det här uppdateras när tjänsten bekräftar.",
+  "6fe4aed034e1c5b9": "Spara den nya adressen",
   "b89b65bf54d450be": "Förbättra med en agent",
   "b3dd865a998ef4bb": "Exportera",
   "cc0e82d6578ff61e": "Avinstallera",

@@ -22852,6 +22852,7 @@
   "b52b3494c8521c77": "Nom de l’en-tête",
   "4fb1cb70618c4301": "Clé",
   "291fd488fd8c8aef": "Envoyé une fois et stocké sur le serveur. Il n’est plus jamais affiché.",
+  "d37a8a2b0d0d7e10": "Utiliser cette adresse",
   "2f2655a37e19d359": "Connexion toujours en cours. Un serveur hébergé peut mettre jusqu’à 30 secondes à se réveiller.",
   "f05f6817d1f32e62": ["Ajouter ", ["name"], " depuis ", ["app"]],
   "030ad041af481f33": [
@@ -23115,6 +23116,7 @@
   "0bff1a853802d61d": "Désactivé dans Codex",
   "28a8d1708316a4d0": "Connecter dans ChatGPT",
   "ad0e272232f1af73": "Terminez la connexion dans votre navigateur. Ceci se met à jour quand le service confirme.",
+  "6fe4aed034e1c5b9": "Enregistrer la nouvelle adresse",
   "b89b65bf54d450be": "Améliorer avec un agent",
   "b3dd865a998ef4bb": "Exporter",
   "cc0e82d6578ff61e": "Désinstaller",

@@ -13,11 +13,13 @@ import {
   classifyTypedAddress,
   controlFetch,
   ConnectorEgressRejected,
+  ConnectorMoved,
   type ConnectorResolver,
   describeEgressFailure,
   egressPolicyFor,
   isPublicAddress,
   makeConnectorFetch,
+  proxyFetch,
   signInEgressPolicy,
   STRICT_EGRESS_POLICY,
   UNTRUSTED_CERTIFICATE_MESSAGE,
@@ -224,7 +226,8 @@ describe("connector redirects", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      expect(failure).toBeInstanceOf(ConnectorEgressRejected);
+      // Offered as a move, never followed.
+      expect(failure).toBeInstanceOf(ConnectorMoved);
     }
     const followed = typed.received.slice(before).map((entry) => entry.path);
     expect(followed).toEqual([
@@ -434,5 +437,87 @@ describe("connector certificates", () => {
     expect(describeEgressFailure(await failureAt("https://localhost:1/mcp"))).toBe(
       "The connector could not be reached.",
     );
+  });
+});
+
+describe("connector moves", () => {
+  let moving: TestOrigin;
+  const routes: Record<string, (origin: string) => readonly [number, string | undefined]> = {
+    "/mcp": () => [307, "/mcp/"],
+    "/mcp-308": () => [308, "/mcp/"],
+    "/mcp-301": () => [301, "/mcp/"],
+    "/mcp?team=7": () => [307, "/mcp/?team=7"],
+    "/query-changed": () => [307, "/mcp/?team=8"],
+    "/malformed": () => [307, "http://[::1"],
+    "/cross": () => [307, `${other.origin}/mcp/`],
+  };
+
+  beforeAll(async () => {
+    moving = await startOrigin((path, response) => {
+      const route = routes[path]?.(moving.origin);
+      if (route === undefined) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      response.writeHead(route[0], route[1] === undefined ? {} : { location: route[1] });
+      response.end();
+    });
+  });
+
+  afterAll(async () => {
+    moving.server.closeAllConnections();
+    const closed = Promise.withResolvers<void>();
+    moving.server.close(() => closed.resolve());
+    await closed.promise;
+  });
+
+  const fetch = () => proxyFetch(egressPolicyFor(`${moving.origin}/mcp`, { type: "url" }));
+  const settle = (promise: Promise<Response>) =>
+    promise.then(
+      (response) => response.status,
+      (error: unknown) => error,
+    );
+
+  it("follows a same-origin 307 or 308 only for a bare GET", async () => {
+    const before = moving.received.length;
+    for (const path of ["/mcp", "/mcp-308"])
+      expect(await settle(fetch()(`${moving.origin}${path}`))).toBe(200);
+    expect(moving.received.slice(before).map((entry) => entry.path)).toEqual([
+      "/mcp",
+      "/mcp/",
+      "/mcp-308",
+      "/mcp/",
+    ]);
+  });
+
+  it("offers the move, and sends nothing to it, for bodies, credentials and sessions", async () => {
+    const before = moving.received.length;
+    for (const init of [
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+      { method: "GET", headers: { authorization: "Bearer SYNTHETIC_TOKEN" } },
+      { method: "GET", headers: { "mcp-session-id": "SYNTHETIC_SESSION" } },
+      { method: "GET", headers: { cookie: "sid=SYNTHETIC_COOKIE" } },
+      { method: "DELETE" },
+    ]) {
+      const failure = await settle(fetch()(`${moving.origin}/mcp?team=7`, init));
+      expect(failure).toBeInstanceOf(ConnectorMoved);
+      // Origin and path only: the request's query stays out of what is shown.
+      expect((failure as ConnectorMoved).url).toBe(`${moving.origin}/mcp/`);
+    }
+    expect(moving.received.slice(before).filter((entry) => entry.path.startsWith("/mcp/"))).toEqual(
+      [],
+    );
+  });
+
+  it("refuses other redirects as before: 301, cross-origin, a changed query, malformed", async () => {
+    for (const path of ["/mcp-301", "/cross", "/query-changed", "/malformed"]) {
+      const failure = await settle(
+        fetch()(`${moving.origin}${path}`, { method: "POST", body: "{}" }),
+      );
+      expect(failure, path).toBeInstanceOf(ConnectorEgressRejected);
+      expect((failure as ConnectorEgressRejected).reason).toBe("redirect");
+    }
+    expect(other.received.filter((entry) => entry.path === "/mcp/")).toEqual([]);
   });
 });

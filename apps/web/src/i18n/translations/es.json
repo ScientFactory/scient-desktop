@@ -22796,6 +22796,7 @@
   "b52b3494c8521c77": "Nombre de la cabecera",
   "4fb1cb70618c4301": "Clave",
   "291fd488fd8c8aef": "Se envía una vez y se guarda en el servidor. No se vuelve a mostrar.",
+  "d37a8a2b0d0d7e10": "Usar esta dirección",
   "2f2655a37e19d359": "Todavía conectando. Un servidor alojado puede tardar hasta 30 segundos en activarse.",
   "f05f6817d1f32e62": ["Añadir ", ["name"], " desde ", ["app"]],
   "030ad041af481f33": [
@@ -23067,6 +23068,7 @@
   "0bff1a853802d61d": "Desactivado en Codex",
   "28a8d1708316a4d0": "Conectar en ChatGPT",
   "ad0e272232f1af73": "Termina de iniciar sesión en tu navegador. Esto se actualiza cuando el servicio lo confirma.",
+  "6fe4aed034e1c5b9": "Guardar la nueva dirección",
   "b89b65bf54d450be": "Mejorar con un agente",
   "b3dd865a998ef4bb": "Exportar",
   "cc0e82d6578ff61e": "Desinstalar",

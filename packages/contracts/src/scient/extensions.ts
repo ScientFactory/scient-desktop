@@ -550,6 +550,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   credentialRef: Schema.optional(VaultSecretRef),
   /** A key connector: use this typed key from now on, saved in Accounts where it can be. */
   credentialValue: Schema.optional(TrimmedNonEmptyString),
+  /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
+  url: Schema.optional(TrimmedNonEmptyString),
   /** Local connectors: change settings and keys; running copies restart. */
   localSetup: Schema.optional(
     Schema.Struct({
@@ -643,6 +645,8 @@ export const ConnectorTestResult = Schema.Struct({
   serverVersion: Schema.optional(TrimmedNonEmptyString),
   tools: Schema.Array(ConnectorToolSummary),
   message: Schema.optional(TrimmedNonEmptyString),
+  /** The server moved on its own origin (origin and path); saving it is the person's choice. */
+  movedTo: Schema.optional(TrimmedNonEmptyString),
 });
 export type ConnectorTestResult = typeof ConnectorTestResult.Type;
 
@@ -929,6 +933,8 @@ export class ExtensionsError extends Schema.TaggedError<ExtensionsError>()("Exte
     "provider-rejected",
   ]),
   message: TrimmedNonEmptyString,
+  /** With `unreachable`: the address it moved to on the same origin (origin and path). */
+  movedTo: Schema.optional(TrimmedNonEmptyString),
 }) {}
 
 /** Match a single tenant label without credentials or extra URL components. */

@@ -269,6 +269,38 @@ describe("AddConnectorDialog validation", () => {
     expect(state.onOpenChange).not.toHaveBeenCalled();
   });
 
+  it("offers the address a typed server moved to, keeping the typed query, and adds nothing", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ExtensionsError({
+          reason: "unreachable",
+          message: "Lab moved to https://mcp.example.com/mcp/.",
+          movedTo: "https://mcp.example.com/mcp/",
+        }),
+      ),
+    });
+    await fixture.render();
+    await userEvent.fill(
+      field<HTMLInputElement>("connector-url"),
+      "https://mcp.example.com/mcp?team=7",
+    );
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Lab moved to https://mcp.example.com/mcp/.",
+    );
+    expect(state.add).toHaveBeenCalledOnce();
+
+    await press("Use this address");
+    expect(field<HTMLInputElement>("connector-url").value).toBe(
+      "https://mcp.example.com/mcp/?team=7",
+    );
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(state.add).toHaveBeenCalledOnce();
+    expect(state.onOpenChange).not.toHaveBeenCalled();
+  });
+
   async function fillApiKey(key: string) {
     await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
     await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");

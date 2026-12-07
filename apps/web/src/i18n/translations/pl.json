@@ -25306,6 +25306,7 @@
   "b52b3494c8521c77": "Nazwa nagłówka",
   "4fb1cb70618c4301": "Klucz",
   "291fd488fd8c8aef": "Klucz jest wysyłany raz i zapisywany na serwerze. Nie pojawi się już ponownie.",
+  "d37a8a2b0d0d7e10": "Użyj tego adresu",
   "2f2655a37e19d359": "Nadal się łączy. Serwer hostowany może wybudzać się nawet przez 30 sekund.",
   "f05f6817d1f32e62": ["Dodaj ", ["name"], " z ", ["app"]],
   "030ad041af481f33": [
@@ -25600,6 +25601,7 @@
   "0bff1a853802d61d": "Wyłączone w Codex",
   "28a8d1708316a4d0": "Połącz w ChatGPT",
   "ad0e272232f1af73": "Dokończ logowanie w przeglądarce. To się zaktualizuje, gdy usługa potwierdzi.",
+  "6fe4aed034e1c5b9": "Zapisz nowy adres",
   "b89b65bf54d450be": "Ulepsz z agentem",
   "b3dd865a998ef4bb": "Eksportuj",
   "cc0e82d6578ff61e": "Odinstaluj",

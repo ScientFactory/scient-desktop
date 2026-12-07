@@ -382,6 +382,15 @@ uses one policy:
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
+  A proxied bare `GET` (no session, resume, cookie, auth or custom header)
+  follows only same-origin 307/308. Any other request answered by a same-origin
+  307/308 to a new path, with the request's own query and no user info or
+  fragment, fails as `ConnectorMoved` (origin and path only, never followed,
+  dropped when it contains a credential that was sent): `movedTo` on Add's
+  error and on Test's result, text for an agent's call. Only the person saves
+  it (`ConnectorUpdateInput.url`, same origin, record query kept); nothing is
+  sent there on save, and a sign-in whose RFC 8707 resource does not cover the
+  new address needs a new sign-in, so its token never goes there.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.

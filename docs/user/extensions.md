@@ -50,7 +50,10 @@ computer or your local network or tailnet, such as `http://192.168.1.20:8080/mcp
 `http://` too; Scient reaches only that exact address, and only while its name still points
 inside your network. Link-local and cloud metadata addresses are never reachable. If a
 server on your network uses a self-signed certificate, Scient says the certificate isn't
-trusted: use `http://` for it, or install its certificate on this computer. Under **Authentication**, keep **Sign in if the server asks**, or choose
+trusted: use `http://` for it, or install its certificate on this computer. If the server
+says it moved to another path on the same site, Scient shows the new address and
+**Use this address** puts it in the form; for a service already added, its **Test** offers
+**Save new address**. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.

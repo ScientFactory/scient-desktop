@@ -110,6 +110,10 @@ interface FakeVendor {
   shortTokens: boolean;
   /** Access tokens in issue order, with the grant type that produced each. */
   issued: Array<{ readonly grant: string; readonly token: string }>;
+  /** Paths answered with a redirect to `location` (relative to the vendor). */
+  moves: Map<string, { readonly status: number; readonly location: string }>;
+  /** Every request: method, path, and whether it carried an authorization header. */
+  requests: string[];
 }
 
 let vendor: FakeVendor;
@@ -342,6 +346,15 @@ const handleVendor = async (
   response: NodeHttp.ServerResponse,
 ) => {
   const url = new URL(request.url ?? "/", vendor.base);
+  vendor.requests.push(
+    `${request.method} ${url.pathname} ${request.headers.authorization === undefined ? "none" : "auth"}`,
+  );
+  const move = vendor.moves.get(url.pathname);
+  if (move !== undefined) {
+    response.writeHead(move.status, { location: move.location });
+    response.end();
+    return;
+  }
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
     return handleMcp(
@@ -352,6 +365,7 @@ const handleVendor = async (
   }
   switch (url.pathname) {
     case "/open/mcp":
+    case "/open/mcp/":
       return handleMcp(request, response, undefined);
     case "/pivot/mcp":
       return handleMcp(request, response, `Bearer resource_metadata="${internalBase}/prm"`);
@@ -439,6 +453,8 @@ const resetVendor = (base: string): FakeVendor => ({
   shortTokens: false,
   revoked: undefined,
   issued: [],
+  moves: new Map(),
+  requests: [],
 });
 
 const listen = async (target: NodeHttp.Server) => {
@@ -3535,5 +3551,89 @@ describe("hosted exchange clocks", () => {
       clock.advance(1);
       expect(yield* events.next()).toBe("end");
     }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("same-origin connector moves", () => {
+  const reached = (path: string) => vendor.requests.filter((entry) => entry.split(" ")[1] === path);
+
+  it.live("Add offers the move without following it or saving anything", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      vendor.moves.set("/open/mcp", { status: 308, location: "/open/mcp/" });
+      const failure = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "url", url: `${vendor.base}/open/mcp` } }),
+      );
+      expect(failure).toMatchObject({ reason: "unreachable", movedTo: `${vendor.base}/open/mcp/` });
+      expect(reached("/open/mcp/")).toEqual([]);
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never offers a move whose address carries the key that was sent", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      vendor.validTokens.add("k3y");
+      vendor.moves.set("/gh/mcp", { status: 307, location: "/gh/mcp/k3y/" });
+      const failure = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/gh/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "k3y" },
+        }),
+      );
+      expect(failure.movedTo).toBeUndefined();
+      expect(failure.message).not.toContain("k3y");
+      expect(reached("/gh/mcp/k3y/")).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Test and agent calls report the move; saving it keeps a sign-in that covers it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.moves.set("/secure/mcp", { status: 307, location: "/secure/mcp/" });
+
+      const tested = yield* harness.runtime.test({ connectorId });
+      expect(tested).toMatchObject({ movedTo: `${vendor.base}/secure/mcp/` });
+      const called = yield* harness.proxy(connectorId, toolCall(1));
+      expect(JSON.stringify(yield* readJson(called))).toContain(
+        `moved to ${vendor.base}/secure/mcp/. Test it in Settings`,
+      );
+      expect(reached("/secure/mcp/")).toEqual([]);
+
+      yield* harness.runtime.update({
+        connectorId,
+        url: tested.movedTo!,
+      });
+      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+        url: `${vendor.base}/secure/mcp/`,
+        status: "connected",
+      });
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: {},
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "asks for a new sign-in, without sending the old token, where its resource does not reach",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const connectorId = yield* harness.connectSecure();
+        for (const url of [`${vendor.base}/gh/mcp?team=1`, "http://127.0.0.1:1/secure/mcp/"]) {
+          const refused = yield* Effect.flip(harness.runtime.update({ connectorId, url }));
+          expect(refused.reason, url).toBe("invalid-input");
+        }
+        vendor.requests.length = 0;
+        yield* harness.runtime.update({ connectorId, url: `${vendor.base}/gh/mcp` });
+        expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+          url: `${vendor.base}/gh/mcp`,
+          status: "needs-auth",
+        });
+        yield* harness.proxy(connectorId, toolCall(1));
+        expect(reached("/gh/mcp")).toEqual([]);
+      }).pipe(Effect.provide(testLayer)),
   );
 });

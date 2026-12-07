@@ -21800,6 +21800,7 @@
   "b52b3494c8521c77": "Header name",
   "4fb1cb70618c4301": "Key",
   "291fd488fd8c8aef": "Sent once and stored on the server. It is never shown again.",
+  "d37a8a2b0d0d7e10": "Use this address",
   "2f2655a37e19d359": "Still connecting. A hosted server can take up to 30 seconds to wake up.",
   "f05f6817d1f32e62": ["Add ", ["name"], " from ", ["app"]],
   "030ad041af481f33": [
@@ -22059,6 +22060,7 @@
   "0bff1a853802d61d": "Disabled in Codex",
   "28a8d1708316a4d0": "Connect in ChatGPT",
   "ad0e272232f1af73": "Finish signing in in your browser. This updates when the service confirms.",
+  "6fe4aed034e1c5b9": "Save new address",
   "b89b65bf54d450be": "Improve with an agent",
   "b3dd865a998ef4bb": "Export",
   "cc0e82d6578ff61e": "Uninstall",
