@@ -4,7 +4,6 @@ import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
 import * as Schema from "effect/Schema";
 
 import { keepScientDisplacedCopies, scientValuesChangedBy } from "./projectDisplacedCopies.ts";
@@ -59,6 +58,7 @@ import {
   type ScientProjectNoteChange,
   type ScientProjectNoteVersion,
 } from "./projectNoteHistory.ts";
+import { scientProjectRootFor } from "./projectFiles.ts";
 import { isSettled } from "./folderIndex.ts";
 import {
   listScientSourceRecords,
@@ -281,12 +281,6 @@ async function writePinsDocument(
   if (current.text === formatJson(encoded)) return false;
   await atomicWriteJson(pinsPath(root), encoded, MAX_PINS_BYTES);
   return true;
-}
-
-async function projectRootFor(projectRoot: string): Promise<string> {
-  const root = await NodeFSP.realpath(projectRoot);
-  await readScientProjectIdentity(root);
-  return root;
 }
 
 /**
@@ -512,7 +506,7 @@ export function scientProjectPinsTextKeys(text: string): ReadonlyArray<string> {
 export async function readScientProjectUnreadPinKeys(
   projectRoot: string,
 ): Promise<ReadonlyArray<string>> {
-  const root = await projectRootFor(projectRoot);
+  const { root } = await scientProjectRootFor(projectRoot);
   return unreadKeys((await readPinsDocument(root)).unread);
 }
 
@@ -535,7 +529,7 @@ export function joinScientProjectPinsText(
 export async function readScientProjectPins(
   projectRoot: string,
 ): Promise<ReadonlyArray<ScientProjectPin>> {
-  const root = await projectRootFor(projectRoot);
+  const { root } = await scientProjectRootFor(projectRoot);
   const document = await readPinsDocument(root);
   return document.pins.map(({ pin }) => pin).toSorted(comparePins);
 }
@@ -556,10 +550,9 @@ export async function pinScientLibrarySource(input: {
   readonly actor: ScientSourceActor;
   readonly note?: string | null;
 }): Promise<ScientPinResult> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root, projectId } = await scientProjectRootFor(input.projectRoot);
   // The Library knows this project folder from its first pin on, before the pin is written:
   // an Undo of sources added from another Library reads the pins of the folders it knows.
-  const { projectId } = await readScientProjectIdentity(root);
   await registerScientLibraryInstance({ library: input.library, projectId, projectRoot: root });
   return withScientProjectPinsLock(root, async () => {
     const aliases = await readScientLibraryAliases(input.library);
@@ -619,8 +612,7 @@ export async function bindScientProjectCitationKeys(input: {
     }
   | { readonly outcome: "not-found" }
 > {
-  const root = await projectRootFor(input.projectRoot);
-  const { projectId } = await readScientProjectIdentity(root);
+  const { root, projectId } = await scientProjectRootFor(input.projectRoot);
   await registerScientLibraryInstance({ library: input.library, projectId, projectRoot: root });
   return withScientProjectPinsLock(root, async () => {
     const aliases = await readScientLibraryAliases(input.library);
@@ -701,7 +693,7 @@ export async function unpinScientProjectWork(input: {
     }
   | { readonly outcome: "not-pinned" }
 > {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const named = findPin(document.pins, input.citationKey);
@@ -752,7 +744,7 @@ export async function unpinScientProjectPinIfUnchanged(input: {
   readonly note: string | null;
   readonly actor: ScientSourceActor;
 }): Promise<"unpinned" | "not-pinned" | "changed"> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const found = findPin(document.pins, input.citationKey);
@@ -781,7 +773,7 @@ export async function clearScientProjectPinNoteIfUnchanged(input: {
   readonly note: string;
   readonly actor: ScientSourceActor;
 }): Promise<"cleared" | "not-pinned" | "changed"> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const found = findPin(document.pins, input.citationKey);
@@ -828,7 +820,7 @@ export async function changeScientProjectPins(input: {
   readonly changes: ReadonlyArray<ScientPinChange>;
   readonly actor: ScientSourceActor;
 }): Promise<ReadonlyArray<ScientPinChangeResult>> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     let changed = false;
@@ -1040,7 +1032,7 @@ export async function renameScientProjectPinKey(input: {
   | { readonly outcome: "renamed" | "unchanged"; readonly pin: ScientProjectPin }
   | { readonly outcome: "not-pinned" | "taken" }
 > {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const found = findPin(document.pins, input.citationKey);
@@ -1074,7 +1066,7 @@ export async function setScientProjectPinNote(input: {
   | { readonly outcome: "updated" | "unchanged" | "stale"; readonly pin: ScientProjectPin }
   | { readonly outcome: "not-pinned" }
 > {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const found = findPin(document.pins, input.citationKey);
@@ -1098,7 +1090,7 @@ export async function readScientProjectPinNoteHistory(input: {
   readonly projectRoot: string;
   readonly citationKey: string;
 }): Promise<ReadonlyArray<ScientProjectNoteVersion> | null> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const found = findPin((await readPinsDocument(root)).pins, input.citationKey);
   if (!found) return null;
   return scientProjectNoteVersionsWithCurrent(
@@ -1117,7 +1109,7 @@ export async function refreshScientProjectPinSnapshots(input: {
   readonly projectRoot: string;
   readonly library: ScientLibraryLocation;
 }): Promise<{ readonly changed: boolean; readonly pins: ReadonlyArray<ScientProjectPin> }> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     const document = await readPinsDocument(root);
     const resolutions = await resolvePinsRead(input.library, root, document.pins);
@@ -1192,7 +1184,7 @@ export async function resolveScientProjectPins(input: {
     readonly resolution: ScientProjectSourceResolution;
   }>
 > {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const pins = (await readPinsDocument(root)).pins.map(({ pin }) => pin).toSorted(comparePins);
   const resolutions = await resolveScientProjectSources({
     library: input.library,
@@ -1288,7 +1280,7 @@ export async function listScientProjectPinnedWorks(input: {
   readonly projectRoot: string;
   readonly library: ScientLibraryLocation | null;
 }): Promise<ReadonlyArray<ScientProjectPinnedWork>> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const pins = (await readPinsDocument(root)).pins.map(({ pin }) => pin).toSorted(comparePins);
   const library = input.library;
   const resolutions = library
@@ -1400,7 +1392,7 @@ export async function joinScientProjectPins(input: {
   /** Test-only: runs once the lock is held, before anything is read. */
   readonly afterLock?: () => Promise<void>;
 }): Promise<ScientProjectPinsJoin> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   return withScientProjectPinsLock(root, async () => {
     await input.afterLock?.();
     let historyAdded = 0;

@@ -4,7 +4,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
 import * as Schema from "effect/Schema";
 
 import { keepScientDisplacedCopies, scientValuesChangedBy } from "./projectDisplacedCopies.ts";
@@ -37,7 +36,7 @@ import {
   joinScientSavedCopy,
   withUsableCreatorCount,
 } from "./model.ts";
-import { assertScientProjectDirectory } from "./projectFiles.ts";
+import { assertScientProjectDirectory, scientProjectRootFor } from "./projectFiles.ts";
 import { listScientSourceRecords, scientSourceStoreInternals } from "./store.ts";
 import {
   assertSafeIdentifier,
@@ -607,12 +606,6 @@ export function scientReviewWorksEqual(left: ScientReviewWork, right: ScientRevi
   return workContent(left) === workContent(right);
 }
 
-async function projectRootFor(projectRoot: string): Promise<string> {
-  const root = await NodeFSP.realpath(projectRoot);
-  await readScientProjectIdentity(root);
-  return root;
-}
-
 function withReviewsLock<A>(root: string, run: () => Promise<A>): Promise<A> {
   return scientSourceStoreInternals.withOperationLock(`${root}:reviews-write`, run);
 }
@@ -710,7 +703,7 @@ export async function changeScientLibraryReview(input: {
   readonly change: ScientSystematicReviewAction;
   readonly actor: ScientSourceActor;
 }): Promise<ScientSystematicReviewChangeResult> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = libraryFolder(root);
   let document = EMPTY_STATE;
   let resolved: Resolved = { resolutions: new Map(), records: new Map(), unmerged: new Set() };
@@ -872,7 +865,7 @@ interface ReviewView {
 async function loadReview(
   input: ReviewAccess & { readonly projectRoot: string; readonly reviewId: string },
 ): Promise<ReviewView | null> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = libraryFolder(root);
   const load = async (): Promise<ReviewView | null> => {
     const review = await readReviewFile(folder, input.reviewId);
@@ -983,7 +976,8 @@ export async function readScientLibraryReviewRecord(
 export async function listScientLibraryReviewIds(
   projectRoot: string,
 ): Promise<ReadonlyArray<string>> {
-  const { reviews } = await readAllReviews(libraryFolder(await projectRootFor(projectRoot)));
+  const { root } = await scientProjectRootFor(projectRoot);
+  const { reviews } = await readAllReviews(libraryFolder(root));
   return reviews.flatMap((review) => (review.deletedAt === undefined ? [review.reviewId] : []));
 }
 
@@ -992,7 +986,7 @@ export async function readScientLibraryReviewTitles(
   projectRoot: string,
   reviewIds: ReadonlyArray<string>,
 ): Promise<ReadonlyMap<string, string>> {
-  const folder = libraryFolder(await projectRootFor(projectRoot));
+  const folder = libraryFolder((await scientProjectRootFor(projectRoot)).root);
   const titles = new Map<string, string>();
   for (const reviewId of new Set(reviewIds)) {
     // An ID that cannot name a review file, or a file that cannot be read, names no live review.
@@ -1009,7 +1003,7 @@ export async function readScientLibraryReviewTitles(
 export async function listScientLibraryReviews(
   input: ReviewAccess & { readonly projectRoot: string },
 ): Promise<ScientSystematicReviewList> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = libraryFolder(root);
   const list = async () => {
     const { reviews, issues } = await readAllReviews(folder);
@@ -1065,7 +1059,7 @@ export async function refreshScientLibraryReviewSnapshot(input: {
   /** Only when the review names one of these library records; otherwise nothing is written. */
   readonly naming?: ReadonlySet<string>;
 }): Promise<{ readonly changed: boolean } | null> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = libraryFolder(root);
   return withReviewsLock(root, async () => {
     const review = await readReviewFile(folder, input.reviewId);
