@@ -55,8 +55,15 @@ import {
 } from "./conversationExport.testkit.ts";
 import * as ConversationSnapshotService from "./ConversationSnapshotService.ts";
 import { prepareConversationPdf } from "../documentExport/ConversationPdfPreparation.ts";
-import { PandocWordConverter } from "../pandoc/PandocWordConverter.ts";
-import { PNG_BYTES } from "../pandoc/pandocTestSupport.ts";
+import { PandocWordConverter, layer as realConverterLayer } from "../pandoc/PandocWordConverter.ts";
+import {
+  managedToolLayer,
+  pandocBinaryForTests,
+  readDocx,
+  PNG_BYTES,
+} from "../pandoc/pandocTestSupport.ts";
+
+const pandocBinary = pandocBinaryForTests();
 
 const THREAD = ThreadId.make("thread-1");
 // These tests resolve captured export files, not provider tool-output capabilities.
@@ -94,7 +101,8 @@ const missing: ChatAttachment = {
  */
 type WordMode =
   | { readonly _tag: "unavailable" }
-  | { readonly _tag: "converts"; readonly seen: Array<DocumentBundle> };
+  | { readonly _tag: "converts"; readonly seen: Array<DocumentBundle> }
+  | { readonly _tag: "real"; readonly scratchRoot: string };
 
 const wordLayer = (mode: WordMode) =>
   Layer.effect(
@@ -140,7 +148,20 @@ const wordLayer = (mode: WordMode) =>
 
 const exportLayer = (prefix: string, word: WordMode = { _tag: "unavailable" }) =>
   ConversationExportService.layer.pipe(
-    Layer.provideMerge(wordLayer(word)),
+    Layer.provideMerge(
+      word._tag === "real"
+        ? realConverterLayer.pipe(
+            Layer.provide(
+              managedToolLayer({
+                command: { command: pandocBinary!, leadingArgs: [] },
+                scratchRoot: word.scratchRoot,
+              }),
+            ),
+            Layer.provideMerge(capturedFileLookup),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+          )
+        : wordLayer(word),
+    ),
     Layer.provideMerge(ConversationSnapshotService.layer),
     Layer.provideMerge(ConversationExportFiles.layer),
     Layer.provideMerge(nativeExportStorage),
@@ -245,6 +266,46 @@ const produceText = (input: ScientConversationExportRequest) =>
   });
 
 describe("ConversationExportService", () => {
+  if (pandocBinary !== null)
+    it.live(
+      "exports Mermaid source and unresolved bibliography keys through the real Word path",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const scratchRoot = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "scient-conversation-word-",
+          });
+          return yield* Effect.gen(function* () {
+            yield* seedThread({
+              pairs: 1,
+              firstUserText: "See [@unavailable2026].\n\n```mermaid\nflowchart LR\n  A --> B\n```",
+            });
+            const service = yield* ConversationExportService.ConversationExportService;
+            const produced = yield* service.produce(request({ format: "docx" }));
+            assert(produced.output._tag === "file");
+            const docx = yield* readDocx(produced.output.path);
+            const xml = docx.text("word/document.xml");
+            assert.include(xml, "Mermaid diagram source (image unavailable)");
+            assert.include(xml, "A --&gt; B");
+            assert.include(xml, "[@unavailable2026]");
+            assert.include(
+              produced.warnings.map((warning) => warning.message).join("\n"),
+              "@unavailable2026",
+            );
+            assert.include(
+              produced.warnings.map((warning) => warning.message).join("\n"),
+              "complete Mermaid source",
+            );
+          }).pipe(
+            Effect.provide(
+              exportLayer("scient-convexport-real-word-", { _tag: "real", scratchRoot }),
+            ),
+          );
+        }).pipe(
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+          Effect.scoped,
+        ),
+    );
   it.effect("exports a 2,100-message thread completely from the server snapshot", () =>
     Effect.gen(function* () {
       yield* seedThread({

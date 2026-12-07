@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests create temporary executable fixtures.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -277,5 +278,49 @@ describe("MATLAB runtime adapter", () => {
         revision,
       }),
     ).toContain("MATLAB script names");
+  });
+});
+
+describe.runIf(process.env.SCIENT_REAL_MATLAB === "1")("MATLAB runtime adapter integration", () => {
+  it("captures the fast static preview and native continuation formats by default", async () => {
+    const executablePath =
+      process.env.SCIENT_REAL_MATLAB_EXECUTABLE ?? "/Applications/MATLAB_R2026a.app/bin/matlab";
+    const context = await runContext(executablePath);
+    await NodeFSP.writeFile(
+      context.absoluteSourcePath,
+      "set(groot, 'defaultFigureVisible', 'off'); x = linspace(0, 2*pi, 100); figure; plot(x, sin(x), 'LineWidth', 2); title('Scient real adapter probe');\n",
+      "utf8",
+    );
+    await prepareMatlabRun(context);
+    const command = prepareMatlabCommand({
+      profile: context.runtime,
+      source: context.source,
+      absoluteSourcePath: context.absoluteSourcePath,
+      artifactStagingDirectory: context.artifactStagingDirectory,
+    });
+    const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+      const child = NodeChildProcess.spawn(command.executable, command.args, {
+        cwd: command.cwd,
+        env: { ...process.env, ...command.environment },
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 300_000,
+      });
+      let output = "";
+      child.stdout.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, output }));
+    });
+    expect(result, result.output).toMatchObject({ code: 0 });
+
+    const artifacts = (await collectMatlabArtifacts(context)).candidates;
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]?.representations.map((representation) => representation.mediaType)).toEqual(
+      ["application/vnd.mathworks.matlab.figure", "image/png"],
+    );
   });
 });
