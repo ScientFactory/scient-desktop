@@ -854,6 +854,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     addSecure,
     connectSecure,
     delivered,
+    scope,
     statePath,
     setThreadProject: (projectId: ProjectId) => {
       threadProject = projectId;
@@ -6573,6 +6574,158 @@ rl.on("line", (line) => {
         expect(yield* readEvents(freshInit)).toMatchObject([
           { id: 21, result: { serverInfo: { name: "fast", version: "1" } } },
         ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("bounded discovery ownership", () => {
+  /** A stateful vendor: each initialize opens a session; tools/list and initialize can hang. */
+  const statefulVendor = Effect.fn("statefulVendor")(function* () {
+    const state = {
+      hangInitialize: false,
+      hangList: false,
+      initializes: 0,
+      deleted: [] as Array<string>,
+    };
+    const open: Array<NodeHttp.ServerResponse> = [];
+    const server = NodeHttp.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        open.push(res);
+        if (req.method === "DELETE") {
+          state.deleted.push(String(req.headers["mcp-session-id"]));
+          res.writeHead(204).end();
+          return;
+        }
+        if (req.method !== "POST") {
+          res.writeHead(405).end();
+          return;
+        }
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          id?: unknown;
+          method?: string;
+        };
+        if (parsed.method === "initialize") {
+          state.initializes += 1;
+          if (state.hangInitialize) return;
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "mcp-session-id": `vendor-session-${state.initializes}`,
+          });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: parsed.id,
+              result: {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: {} },
+                serverInfo: { name: "stateful", version: "1" },
+              },
+            }),
+          );
+          return;
+        }
+        if (parsed.method === "tools/list") {
+          if (state.hangList) return;
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: parsed.id,
+              result: { tools: [{ name: "search", inputSchema: { type: "object" } }] },
+            }),
+          );
+          return;
+        }
+        res.writeHead(202).end();
+      });
+    });
+    const base = yield* Effect.promise(() => listen(server));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        for (const res of open) if (!res.writableEnded) res.end();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }),
+    );
+    return { base, state };
+  });
+
+  const listTools = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+
+  it.live(
+    "closes the vendor session a timed-out catalog strands, keeps loaded catalogs, and probes once",
+    () =>
+      Effect.gen(function* () {
+        const vendor = yield* statefulVendor();
+        const harness = yield* makeHarness({ discoveryTimeoutMs: 150, discoveryCooldownMs: 250 });
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/mcp` },
+          displayName: "Stateful",
+        });
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        const initA = yield* harness.proxy(connectorId, initialize(1));
+        const sessionA = initA.headers.get("mcp-session-id")!;
+        yield* readJson(initA);
+        const loaded = yield* harness.proxy(connectorId, listTools(2), { session: sessionA });
+        expect(yield* readJson(loaded)).toMatchObject({ result: { tools: [{ name: "search" }] } });
+
+        // Another agent session's first catalog stalls: it gets the empty server and cooldown.
+        vendor.state.hangList = true;
+        const initB = yield* harness.proxy(connectorId, initialize(3), {
+          token: OTHER_AGENT_TOKEN,
+        });
+        const sessionB = initB.headers.get("mcp-session-id")!;
+        const vendorSessionB = `vendor-session-${vendor.state.initializes}`;
+        yield* readJson(initB);
+        const stalled = yield* harness.proxy(connectorId, listTools(4), {
+          token: OTHER_AGENT_TOKEN,
+          session: sessionB,
+        });
+        expect(yield* readJson(stalled)).toMatchObject({ result: { tools: [] } });
+        // regression: the broker swapped in a synthetic session and never closed the vendor's.
+        yield* eventually(
+          Effect.sync(() => vendor.state.deleted),
+          (deleted) => deleted.includes(vendorSessionB),
+        );
+
+        // regression: one session's timeout emptied another session's working catalog.
+        vendor.state.hangList = false;
+        const refreshed = yield* harness.proxy(connectorId, listTools(5), { session: sessionA });
+        expect(yield* readJson(refreshed)).toMatchObject({
+          result: { tools: [{ name: "search" }] },
+        });
+
+        // regression: after cooldown every caller probed the hung connector at once.
+        vendor.state.hangInitialize = true;
+        yield* readJson(
+          yield* harness.proxy(connectorId, initialize(8), { token: OTHER_AGENT_TOKEN }),
+        );
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-b", connectorId),
+        ).toBe("cooldown");
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-b", connectorId),
+          (state) => state !== "cooldown",
+        );
+        vendor.state.hangInitialize = true;
+        const before = vendor.state.initializes;
+        const probes = yield* Effect.all(
+          [
+            harness.proxy(connectorId, initialize(6)),
+            harness.proxy(connectorId, initialize(7), { token: OTHER_AGENT_TOKEN }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        for (const probe of probes) {
+          expect(yield* readJson(probe)).toMatchObject({
+            result: { serverInfo: { name: "scient-connector-unavailable" } },
+          });
+        }
+        expect(vendor.state.initializes - before).toBe(1);
       }).pipe(Effect.provide(testLayer)),
   );
 });
