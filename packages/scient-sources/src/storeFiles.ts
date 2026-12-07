@@ -18,6 +18,13 @@ export function assertSafeIdentifier(value: string, label: string): void {
   }
 }
 
+/** `id` itself as a file name when it is a safe identifier, else a hash of it. */
+export function safeFileName(id: string): string {
+  return SAFE_IDENTIFIER_PATTERN.test(id)
+    ? id
+    : `id-${NodeCrypto.createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+}
+
 export function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
