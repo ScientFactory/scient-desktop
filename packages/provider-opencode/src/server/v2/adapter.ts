@@ -4909,6 +4909,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const CONNECTOR_ADMISSION_BUDGET_MS = 5_000;
     const CONNECTOR_PUT_WATCHDOG_MS = 10_000;
     const CONNECTOR_OPENCODE_TIMEOUT_MS = 4_000;
+    // Past the window, the most a turn spends on warm adds, the one deferred add, removals before
+    // an add, and time excused to adds that met the fallback: about one hung add.
+    const CONNECTOR_ADMISSION_ALLOWANCE_MS = CONNECTOR_OPENCODE_TIMEOUT_MS;
     // OpenCode's startup and catalog timeouts (2.4.5+) or the broker's discovery bound end an
     // unanswered add by then, so its removal no longer races it.
     const CONNECTOR_ADD_SETTLE_MS = CONNECTOR_PUT_WATCHDOG_MS;
@@ -4931,47 +4934,63 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       options?: {
         readonly configTimeout?: Mcp.TimeoutConfig | undefined;
         readonly beforeSend?: Effect.Effect<boolean>;
+        // The timeout also runs while the add waits for the shared add lock; an add it ends
+        // before sending is "skipped".
+        readonly timeoutIncludesQueue?: boolean;
       },
     ): Effect.Effect<"added" | "rejected" | "failed" | "timeout" | "skipped"> =>
-      mcpAddLock.withPermits(1)(
-        Effect.gen(function* () {
-          if (options?.beforeSend !== undefined && !(yield* options.beforeSend)) {
-            return "skipped" as const;
-          }
-          return yield* client.mcp
-            .add({
-              server: entry.name,
-              location: { directory: entry.directory },
-              config: new Mcp.RemoteConfig({
-                type: "remote",
-                url,
-                headers: { Authorization: entry.credential },
-                oauth: false,
-                ...(options?.configTimeout === undefined ? {} : { timeout: options.configTimeout }),
+      Effect.suspend(() => {
+        let sent = false;
+        const timedOut = Effect.suspend(() =>
+          sent
+            ? Effect.logWarning(failure, { timedOut: true }).pipe(Effect.as("timeout" as const))
+            : Effect.succeed("skipped" as const),
+        );
+        const withTimeout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.timeoutOption(timeout),
+            Effect.flatMap(
+              Option.match({
+                onSome: (outcome) => Effect.succeed<A | "timeout" | "skipped">(outcome),
+                onNone: () => timedOut,
               }),
-            })
-            .pipe(
-              Effect.as("added" as const),
-              Effect.catch((error) =>
-                Effect.logWarning(failure, error).pipe(
-                  Effect.as(
-                    isDefinitiveMcpRejection(error) ? ("rejected" as const) : ("failed" as const),
+            ),
+          );
+        const send = mcpAddLock.withPermits(1)(
+          Effect.gen(function* () {
+            if (options?.beforeSend !== undefined && !(yield* options.beforeSend)) {
+              return "skipped" as const;
+            }
+            sent = true;
+            const put = client.mcp
+              .add({
+                server: entry.name,
+                location: { directory: entry.directory },
+                config: new Mcp.RemoteConfig({
+                  type: "remote",
+                  url,
+                  headers: { Authorization: entry.credential },
+                  oauth: false,
+                  ...(options?.configTimeout === undefined
+                    ? {}
+                    : { timeout: options.configTimeout }),
+                }),
+              })
+              .pipe(
+                Effect.as("added" as const),
+                Effect.catch((error) =>
+                  Effect.logWarning(failure, error).pipe(
+                    Effect.as(
+                      isDefinitiveMcpRejection(error) ? ("rejected" as const) : ("failed" as const),
+                    ),
                   ),
                 ),
-              ),
-              Effect.timeoutOption(timeout),
-              Effect.flatMap(
-                Option.match({
-                  onSome: (outcome) => Effect.succeed(outcome),
-                  onNone: () =>
-                    Effect.logWarning(failure, { timedOut: true }).pipe(
-                      Effect.as("timeout" as const),
-                    ),
-                }),
-              ),
-            );
-        }),
-      );
+              );
+            return options?.timeoutIncludesQueue === true ? yield* put : yield* withTimeout(put);
+          }),
+        );
+        return options?.timeoutIncludesQueue === true ? withTimeout(send) : send;
+      });
     const addMcp = (
       entry: OpenCode2McpEntry,
       url: string,
@@ -5113,6 +5132,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         // add is pending, and aborting a PUT does not cancel its add.
         const nowMillis = mcpNowMillis;
         const admissionDeadlineMs = (yield* nowMillis) + CONNECTOR_ADMISSION_BUDGET_MS;
+        // No removal runs, and no add is sent, past this.
+        const allowanceDeadlineMs = admissionDeadlineMs + CONNECTOR_ADMISSION_ALLOWANCE_MS;
         const fresh = !state.mcp.some((entry) => entry.name === wanted.name);
         mcpAvailable = yield* addMcp(
           wanted,
@@ -5154,13 +5175,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 catalog: CONNECTOR_OPENCODE_TIMEOUT_MS,
               })
             : undefined;
+        const connectorIdOf = (serverName: string) =>
+          mcpSession?.connectors.find((entry) => entry.serverName === serverName)?.connectorId;
+        // Readiness for the next add only.
         const readDiscoveryState = (serverName: string) => {
           const readState = mcpSession?.readConnectorDiscoveryState;
-          if (readState === undefined) return Effect.succeed("ok" as const);
-          const connectorId = mcpSession?.connectors.find(
-            (entry) => entry.serverName === serverName,
-          )?.connectorId;
-          return connectorId === undefined ? Effect.succeed("ok" as const) : readState(connectorId);
+          const connectorId = connectorIdOf(serverName);
+          return readState === undefined || connectorId === undefined
+            ? Effect.succeed("ok" as const)
+            : readState(connectorId);
+        };
+        // Whether this credential's last discovery got the empty fallback; undefined when the
+        // broker does not say, and readiness stands in for it.
+        const readRegistrationOutcome = (serverName: string) => {
+          const readOutcome = mcpSession?.readConnectorRegistrationOutcome;
+          const connectorId = connectorIdOf(serverName);
+          return readOutcome === undefined || connectorId === undefined
+            ? undefined
+            : readOutcome(connectorId);
         };
         const registerOneConnector = Effect.fnUntraced(function* (
           connector: (typeof wanted.connectors)[number],
@@ -5195,13 +5227,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
-                const preState = yield* restore(readDiscoveryState(connector.serverName));
-                if (
-                  (preState === "retry" || fallbackMcp.has(key)) &&
-                  (isHeld() || orphanMcp.has(key))
-                ) {
+                const lastOutcome = readRegistrationOutcome(connector.serverName);
+                // Without the outcome, a broker restart stands in for a fallback.
+                const stale =
+                  fallbackMcp.has(key) ||
+                  (lastOutcome === undefined
+                    ? (yield* restore(readDiscoveryState(connector.serverName))) === "retry"
+                    : (yield* restore(lastOutcome)) === "fallback");
+                if (stale && (isHeld() || orphanMcp.has(key))) {
                   // OpenCode keeps the empty session it got earlier until the entry is removed.
-                  const removed = yield* restore(removeOrphanMcp(connector));
+                  const removalMs = allowanceDeadlineMs - (yield* nowMillis);
+                  const removed =
+                    removalMs > 0 &&
+                    (yield* restore(
+                      removeOrphanMcp(connector).pipe(
+                        Effect.timeoutOption(Duration.millis(removalMs)),
+                        Effect.map(Option.getOrElse(() => false)),
+                      ),
+                    ));
                   if (!removed) {
                     // An unchanged re-add would keep that session; the entry stays for cleanup.
                     if (mcpEntryOwners.get(key)?.token !== ownerToken) {
@@ -5226,6 +5269,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                     Duration.millis(CONNECTOR_PUT_WATCHDOG_MS),
                     {
                       configTimeout: connectorConfigTimeout,
+                      timeoutIncludesQueue: true,
                       beforeSend: Effect.gen(function* () {
                         const now = yield* nowMillis;
                         if (
@@ -5289,8 +5333,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   }
                   return outcome;
                 }
-                const postState = yield* readDiscoveryState(connector.serverName);
-                if (postState !== "ok") {
+                // A cached catalog leaves readiness "warm", so only the outcome tells a fallback.
+                const addOutcome = readRegistrationOutcome(connector.serverName);
+                const gotFallback =
+                  addOutcome === undefined
+                    ? (yield* readDiscoveryState(connector.serverName)) !== "ok"
+                    : (yield* addOutcome) === "fallback";
+                if (gotFallback) {
                   slowMcp.add(connector.url);
                   fallbackMcp.add(key);
                 } else {
@@ -5381,28 +5430,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             // Answered and warm connectors fill the window first, then recovering ones, then
             // untried ones.
             const ordered = candidates.toSorted((a, b) => a.tier - b.tier || a.rank - b.rank);
-            let deadlineMs = admissionDeadlineMs;
+            let windowMs = admissionDeadlineMs;
             let sentKnown = false;
             let deferredSlot = true;
             for (const { connector, tier, warm, estimateMs } of ordered) {
               if (!isCurrentGeneration()) break;
               const now = yield* nowMillis;
-              // Warm adds are quick, and the first deferred add is sent even past the window, so
-              // none is shut out for good.
               const deferred = tier > 0 && deferredSlot;
               const first = tier === 0 && !sentKnown;
+              // Past the window, a warm add or the turn's one deferred add may still start when
+              // it would end inside the allowance, even if the deferred one hangs.
+              const lateMs = warm ? estimateMs : CONNECTOR_OPENCODE_TIMEOUT_MS;
               const fits = (at: number) =>
-                warm || deferred || (at < deadlineMs && (first || at + estimateMs <= deadlineMs));
+                (at < windowMs && (first || at + estimateMs <= windowMs)) ||
+                ((warm || deferred) && at + lateMs <= allowanceDeadlineMs);
               if (!fits(now)) {
                 markBudgetSkipped(connector.url);
                 continue;
               }
-              if ((yield* registerOneConnector(connector, fits)) === "skipped") continue;
+              let sentAtMs: number | undefined;
+              const outcome = yield* registerOneConnector(connector, (at) => {
+                if (!fits(at)) return false;
+                sentAtMs = at;
+                return true;
+              });
+              if (outcome === "skipped") continue;
               if (tier === 0) sentKnown = true;
-              if (deferred) {
-                deferredSlot = false;
-                // A cold hang that went first does not take the window from the others.
-                if (slowMcp.has(connector.url)) deadlineMs += (yield* nowMillis) - now;
+              if (deferred) deferredSlot = false;
+              // An add that met the fallback, wherever it was listed, does not take the window
+              // from the ones after it; lock waits and removals are not excused.
+              if (sentAtMs !== undefined && slowMcp.has(connector.url)) {
+                const spentMs = (yield* nowMillis) - sentAtMs;
+                windowMs = Math.min(allowanceDeadlineMs, windowMs + spentMs);
               }
             }
           });
