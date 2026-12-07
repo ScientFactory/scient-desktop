@@ -1,8 +1,10 @@
-import { skillReleaseKey, type SkillRelease, type SkillReleaseRef } from "./model.ts";
+import {
+  compareStrings,
+  skillReleaseKey,
+  type SkillRelease,
+  type SkillReleaseRef,
+} from "./model.ts";
 import { loadSkillRelease } from "./release.ts";
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 export interface SkillCatalogDiagnostic {
   readonly code: "duplicate-release" | "invalid-release";
