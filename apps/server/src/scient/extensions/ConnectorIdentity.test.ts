@@ -248,8 +248,9 @@ describe("ConnectorIdentity", () => {
         settingsMcpServersSupportedByDriver(ProviderDriverKind.make(driver), [...servers, signIn]),
       ).toEqual(servers);
     }
-    expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("muse"), servers)).toEqual(
-      [],
-    );
+    // Muse reaches an HTTP server itself; it neither signs in nor takes commands from Scient.
+    expect(
+      settingsMcpServersSupportedByDriver(ProviderDriverKind.make("muse"), [...servers, signIn]),
+    ).toEqual([servers[0]]);
   });
 });

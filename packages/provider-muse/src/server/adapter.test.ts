@@ -5,6 +5,9 @@ import { MspError } from "@muse-code/sdk";
 import {
   MUSE_DEFAULT_MODEL,
   EnvironmentId,
+  // SCIENT-FORK:START — Scient Extensions: settings servers.
+  McpServerName,
+  // SCIENT-FORK:END
   MessageId,
   NodeId,
   ProjectId,
@@ -501,6 +504,75 @@ describe("MuseAdapterV2", () => {
         });
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+  // SCIENT-FORK:END
+
+  // SCIENT-FORK:START — Scient Extensions: settings servers beside Scient's, on their own keys.
+  it.effect(
+    "connects a settings URL server with its own headers, never the thread's credential",
+    () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(THREAD_ID));
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("test-environment"),
+          threadId: THREAD_ID,
+          providerSessionId: "test-session",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43210/mcp",
+          authorizationHeader: "Bearer thread-scoped-test-token",
+          capabilities: new Set(["preview"]),
+          connectors: [],
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("lab"),
+                transport: {
+                  type: "http",
+                  url: "http://10.0.4.20:8000/mcp",
+                  headers: [{ name: "X-Lab-Key", value: "lab-secret", sensitive: true }],
+                },
+              },
+              // Muse cannot sign in, and Scient does not hand it a command.
+              {
+                name: McpServerName.make("mail"),
+                transport: {
+                  type: "http",
+                  url: "https://mail.example/mcp",
+                  headers: [],
+                  oauth: { clientId: "mail-client" },
+                },
+              },
+              {
+                name: McpServerName.make("papers"),
+                transport: { type: "stdio", command: "/usr/local/bin/papers", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fixture",
+          },
+        });
+        const fake = yield* makeFakeMuse();
+        fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+        yield* makeHarness(fake, INSTANCE_ID);
+        const call = yield* fake.takeCall("session/start");
+        assert.deepStrictEqual(call.params.config, {
+          mcpServers: {
+            scient: {
+              transport: "streamableHttp",
+              mode: "optional",
+              url: "http://127.0.0.1:43210/mcp",
+              headers: { Authorization: "Bearer thread-scoped-test-token" },
+            },
+            lab: {
+              transport: "streamableHttp",
+              mode: "optional",
+              url: "http://10.0.4.20:8000/mcp",
+              headers: { "X-Lab-Key": "lab-secret" },
+            },
+          },
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   // SCIENT-FORK:END
 

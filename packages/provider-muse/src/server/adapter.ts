@@ -29,6 +29,9 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+// SCIENT-FORK:START — Scient Extensions: settings servers.
+import { extensionSettingsServers } from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2011,6 +2014,27 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                         headers: { Authorization: mcpSession.authorizationHeader },
                       },
                     ]),
+                  ),
+                  // SCIENT-FORK:END
+                  // SCIENT-FORK:START — Scient Extensions: settings servers Muse reaches itself, each
+                  // with its own headers and never the thread's credential.
+                  ...Object.fromEntries(
+                    extensionSettingsServers("muse", mcpSession.tools?.servers ?? []).flatMap(
+                      (server) =>
+                        server.type === "http"
+                          ? [
+                              [
+                                server.serverName,
+                                {
+                                  transport: "streamableHttp",
+                                  mode: "optional",
+                                  url: server.url,
+                                  headers: server.headers,
+                                },
+                              ],
+                            ]
+                          : [],
+                    ),
                   ),
                   // SCIENT-FORK:END
                 },

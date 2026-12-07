@@ -20,6 +20,11 @@ const ACP_DRIVERS: ReadonlySet<string> = new Set([
  * stdio server it starts itself. Neither signs in, so a server with OAuth settings is left out.
  */
 const EXTENSION_CLIENT_DRIVERS: ReadonlySet<string> = new Set(["omp", "pi", "scient"]);
+/**
+ * Muse takes an HTTP server natively, with its own headers. It cannot sign in, and Scient does not
+ * hand it a stdio server: Muse's session wire for one has no arguments and gates admission.
+ */
+const HTTP_ONLY_DRIVERS: ReadonlySet<string> = new Set(["muse"]);
 
 /** Whether a driver's sessions receive this settings server. */
 export function settingsServerReachesDriver(
@@ -32,13 +37,15 @@ export function settingsServerReachesDriver(
     return transport.type === "stdio" || options?.acpSupportsHttp === true;
   if (EXTENSION_CLIENT_DRIVERS.has(driver))
     return transport.type === "stdio" || transport.oauth === undefined;
+  if (HTTP_ONLY_DRIVERS.has(driver))
+    return transport.type === "http" && transport.oauth === undefined;
   return false;
 }
 
 export const isAcpSettingsDriver = (driver: string): boolean => ACP_DRIVERS.has(driver);
 
 /**
- * A settings server an extension-client agent reaches itself, with values already filled in.
+ * A settings server an agent reaches itself, not through Scient, with values already filled in.
  * It never gets the session's bearer.
  */
 export type ExtensionSettingsServer =
@@ -56,7 +63,7 @@ export type ExtensionSettingsServer =
       readonly env: Readonly<Record<string, string>>;
     };
 
-/** The session's settings servers this driver's extension can reach, with filled-in values. */
+/** The session's settings servers this driver reaches itself, with filled-in values. */
 export const extensionSettingsServers = (
   driver: string,
   servers: ReadonlyArray<ResolvedMcpServer>,
