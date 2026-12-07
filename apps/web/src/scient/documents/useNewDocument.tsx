@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
 import { ChevronDown } from "lucide-react";
 import {
@@ -17,7 +16,6 @@ import { setProjectFileQueryData } from "~/components/files/projectFilesQuerySta
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 import type {
   MarkdownPersistenceLease,
   MarkdownPersistenceMoveTransaction,
@@ -45,11 +43,7 @@ import {
   templateHasTitle,
 } from "./documentTemplates";
 import { caretOffsetInEditor, focusNewDocumentWhenOpen } from "./focusNewDocument";
-import {
-  DEFAULT_NEW_DOCUMENT_TEMPLATE,
-  NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-  normalizeNewDocumentTemplate,
-} from "./documentPreferences";
+import { useNewDocumentTemplatePreference } from "./documentPreferences";
 import { NewDocumentOnPage, STRIP_ATTRIBUTE } from "./NewDocumentOnPage";
 import { syncCompanionFiles } from "./newDocumentCompanions";
 import {
@@ -179,12 +173,7 @@ export function useNewDocument(input: {
   const documentFiles = useNewDocumentFiles();
   const saving = useTemplateSaving({ environmentId, cwd, relativePath, lease });
   const templateChoices = useTemplateChoices();
-  const [storedDefault, setStoredDefault] = useLocalStorage(
-    NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-    DEFAULT_NEW_DOCUMENT_TEMPLATE,
-    Schema.String,
-  );
-  const defaultTemplate = normalizeNewDocumentTemplate(storedDefault);
+  const [defaultTemplate, setStoredDefault] = useNewDocumentTemplatePreference();
   const inTitle = useCaretInTitle(entry !== null);
   const renaming = useRef(false);
   const switching = useRef(false);
