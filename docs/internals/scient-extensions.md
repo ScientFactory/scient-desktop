@@ -543,15 +543,22 @@ running without bash exposes the enabled tools directly.
 
 Claude and Codex format connectors with T3's formatter for settings servers
 (`connectorMcpServers`). Installed also lists the environment's
-`settings.mcpServers`. Adding always makes a connector, because Muse, Pi and the
-OMP adapter never receive settings servers; `takesSettingsServers` lists the
-agents that do. Each change there sends the entry the client saw
-(`mcpServersExpected`), and the server refuses it inside the settings write lock
-(`mcp-server-changed`) when that entry has changed. Otherwise an old copy could
-pair a new key with an old address. A server whose config lacks
-`mcpServersExpected` ignores the check, so its rows are read-only, as is a row
-whose server a managed policy locks in whole or in part. Edit is not
-offered where a key would follow the new destination.
+`settings.mcpServers`, which `takesSettingsServers` shows only for the agents
+that receive them. The top-bar Add makes a connector; Yours' Add server opens
+T3's `McpServerDialog`, the Settings → Tools form, and saves a settings server.
+Settings servers have no Scient egress rules: they reach whatever address or
+command the user typed, as in T3. Each change there sends the entry the client
+saw (`mcpServersExpected`; an add sends none for its name), and the server
+refuses it inside the settings write lock (`mcp-server-changed`) when that entry
+has changed. Otherwise an old copy could pair a new key with an old address. A
+server whose config lacks `mcpServersExpected` ignores the check, so its rows
+are read-only and Add server is hidden, as is a row whose server a managed
+policy locks in whole or in part (a lock on all of `mcpServers` also hides Add
+server). Edit opens the one-line form when only the address or command can
+change; a server with headers, sign-in settings or environment values opens the
+full form, which keeps saved secrets unless retyped. Moving an HTTP server signs
+T3's gateway grant out first, as on Settings → Tools; sign-out works with the
+gateway forced off, so the move saves.
 
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
