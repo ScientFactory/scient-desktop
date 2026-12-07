@@ -31,6 +31,7 @@ import {
   parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
+  type ProviderProbeResult,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import {
@@ -72,35 +73,19 @@ export const buildInitialDroidProviderSnapshot = Effect.fn(
   "DroidProvider.buildInitialDroidProviderSnapshot",
 )(function* (droidSettings: DroidSettings): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = droidModelsFromSettings(droidSettings.customModels);
-
-  if (!droidSettings.enabled) {
-    return buildServerProvider({
-      presentation: DROID_PRESENTATION,
-      enabled: false,
-      checkedAt,
-      models,
-      probe: {
-        installed: false,
-        version: null,
-        status: "warning",
-        auth: { status: "unknown" },
-        message: "Droid is disabled in Scient settings.",
-      },
-    });
-  }
-
   return buildServerProvider({
     presentation: DROID_PRESENTATION,
-    enabled: true,
+    enabled: droidSettings.enabled,
     checkedAt,
-    models,
+    models: droidModelsFromSettings(droidSettings.customModels),
     probe: {
-      installed: true,
+      installed: droidSettings.enabled,
       version: null,
       status: "warning",
       auth: { status: "unknown" },
-      message: "Checking Droid CLI availability...",
+      message: droidSettings.enabled
+        ? "Checking Droid CLI availability..."
+        : "Droid is disabled in Scient settings.",
     },
   });
 });
@@ -416,22 +401,36 @@ export const checkDroidProviderStatusWithCapabilities = Effect.fn(
     ? ({ status: "authenticated", type: "apiKey", label: "Factory API Key" } as const)
     : ({ status: "authenticated", type: "subscription", label: "Factory account" } as const);
 
-  if (!droidSettings.enabled) {
-    return droidProviderStatusResult(
+  const result = (
+    probe: ProviderProbeResult,
+    extra: {
+      readonly models?: ReadonlyArray<ServerProviderModel>;
+      readonly modelConnections?: ServerProviderDraft["modelConnections"];
+      readonly accountCapabilities?: DroidAccountCapabilities;
+      readonly sessionId?: string | undefined;
+    } = {},
+  ) =>
+    droidProviderStatusResult(
       buildServerProvider({
         presentation: DROID_PRESENTATION,
-        enabled: false,
+        enabled: droidSettings.enabled,
         checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: false,
-          version: null,
-          status: "warning",
-          auth: { status: "unknown" },
-          message: "Droid is disabled in Scient settings.",
-        },
+        models: extra.models ?? fallbackModels,
+        modelConnections: extra.modelConnections,
+        probe,
       }),
+      extra.accountCapabilities,
+      extra.sessionId,
     );
+
+  if (!droidSettings.enabled) {
+    return result({
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Droid is disabled in Scient settings.",
+    });
   }
 
   const versionResult = yield* runDroidVersionCommand(droidSettings, environment).pipe(
@@ -444,41 +443,25 @@ export const checkDroidProviderStatusWithCapabilities = Effect.fn(
     yield* Effect.logWarning("Droid CLI health check failed.", {
       errorTag: error._tag,
     });
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: !isCommandMissingCause(error),
-          version: null,
-          status: "error",
-          auth: { status: "unknown" },
-          message: isCommandMissingCause(error)
-            ? "Droid CLI (`droid`) is not installed or not on PATH."
-            : "Failed to execute Droid CLI health check.",
-        },
-      }),
-    );
+    return result({
+      installed: !isCommandMissingCause(error),
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      message: isCommandMissingCause(error)
+        ? "Droid CLI (`droid`) is not installed or not on PATH."
+        : "Failed to execute Droid CLI health check.",
+    });
   }
 
   if (Option.isNone(versionResult.success)) {
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version: null,
-          status: "error",
-          auth: { status: "unknown" },
-          message: "Droid CLI is installed but timed out while running `droid --version`.",
-        },
-      }),
-    );
+    return result({
+      installed: true,
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      message: "Droid CLI is installed but timed out while running `droid --version`.",
+    });
   }
 
   const versionOutput = versionResult.success.value;
@@ -489,21 +472,13 @@ export const checkDroidProviderStatusWithCapabilities = Effect.fn(
       stdoutLength: versionOutput.stdout.length,
       stderrLength: versionOutput.stderr.length,
     });
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version,
-          status: "error",
-          auth: { status: "unknown" },
-          message: "Droid CLI is installed but failed to run.",
-        },
-      }),
-    );
+    return result({
+      installed: true,
+      version,
+      status: "error",
+      auth: { status: "unknown" },
+      message: "Droid CLI is installed but failed to run.",
+    });
   }
 
   const probeExit = yield* probeAndDiscoverDroidViaAcp(
@@ -520,101 +495,59 @@ export const checkDroidProviderStatusWithCapabilities = Effect.fn(
       probeExit.cause,
       makeDroidCredentialRedactor({ environment, sensitiveValues: sensitiveEnvironmentValues }),
     );
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version,
-          status: "error",
-          auth: { status: "unknown" },
-          message: reason
-            ? `Droid CLI is installed but ACP startup failed: ${reason}.`
-            : "Droid CLI is installed but ACP startup failed. Check server logs for details.",
-        },
-      }),
-    );
+    return result({
+      installed: true,
+      version,
+      status: "error",
+      auth: { status: "unknown" },
+      message: reason
+        ? `Droid CLI is installed but ACP startup failed: ${reason}.`
+        : "Droid CLI is installed but ACP startup failed. Check server logs for details.",
+    });
   }
   if (Option.isNone(probeExit.value)) {
     yield* Effect.logWarning(
       `Droid ACP probe timed out after ${DROID_ACP_AUTH_DISCOVERY_TIMEOUT_MS}ms.`,
     );
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version,
-          status: "error",
-          auth: { status: "unknown" },
-          message: `Droid CLI is installed but ACP startup timed out after ${DROID_ACP_AUTH_DISCOVERY_TIMEOUT_MS}ms.`,
-        },
-      }),
-    );
+    return result({
+      installed: true,
+      version,
+      status: "error",
+      auth: { status: "unknown" },
+      message: `Droid CLI is installed but ACP startup timed out after ${DROID_ACP_AUTH_DISCOVERY_TIMEOUT_MS}ms.`,
+    });
   }
 
   const probeOutcome = probeExit.value.value;
+  const { accountCapabilities, modelConnections, sessionId } = probeOutcome;
   if (probeOutcome.authentication === "unauthenticated") {
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version,
-          status: "warning",
-          auth: { status: "unauthenticated", required: true },
-          message: "Droid is installed. Sign in with your existing Factory subscription.",
-        },
-      }),
-      probeOutcome.accountCapabilities,
+    return result(
+      {
+        installed: true,
+        version,
+        status: "warning",
+        auth: { status: "unauthenticated", required: true },
+        message: "Droid is installed. Sign in with your existing Factory subscription.",
+      },
+      { accountCapabilities },
     );
   }
   if (probeOutcome.models.length === 0) {
-    return droidProviderStatusResult(
-      buildServerProvider({
-        presentation: DROID_PRESENTATION,
-        enabled: droidSettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        modelConnections: probeOutcome.modelConnections,
-        probe: {
-          installed: true,
-          version,
-          status: "warning",
-          auth: authenticatedAccount,
-          message: "Droid CLI is authenticated but did not report any models.",
-        },
-      }),
-      probeOutcome.accountCapabilities,
-      probeOutcome.sessionId,
+    return result(
+      {
+        installed: true,
+        version,
+        status: "warning",
+        auth: authenticatedAccount,
+        message: "Droid CLI is authenticated but did not report any models.",
+      },
+      { modelConnections, accountCapabilities, sessionId },
     );
   }
 
-  return droidProviderStatusResult(
-    buildServerProvider({
-      presentation: DROID_PRESENTATION,
-      enabled: droidSettings.enabled,
-      checkedAt,
-      models: probeOutcome.models,
-      modelConnections: probeOutcome.modelConnections,
-      probe: {
-        installed: true,
-        version,
-        status: "ready",
-        auth: authenticatedAccount,
-      },
-    }),
-    probeOutcome.accountCapabilities,
-    probeOutcome.sessionId,
+  return result(
+    { installed: true, version, status: "ready", auth: authenticatedAccount },
+    { models: probeOutcome.models, modelConnections, accountCapabilities, sessionId },
   );
 });
 
