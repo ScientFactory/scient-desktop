@@ -21,3 +21,8 @@ function pseudoRtlEnabled(): boolean {
 export function interfaceDirection(locale: string): "ltr" | "rtl" {
   return pseudoRtlEnabled() ? "rtl" : localeDirection(locale);
 }
+
+/** The interface's current direction: where text with no letters yet (an empty draft) starts. */
+export function currentInterfaceDirection(): "ltr" | "rtl" {
+  return typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr";
+}

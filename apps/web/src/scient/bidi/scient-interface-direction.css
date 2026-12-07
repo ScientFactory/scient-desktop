@@ -12,6 +12,28 @@
 }
 
 /*
+ * One-line fields follow rule A, as `data-own-direction` does: text typed in Latin letters (an
+ * address, a port, a path, a key) reads left to right and still lines up on the right; Hebrew or
+ * empty fields keep the interface direction. A field with its own `dir` is left alone.
+ */
+@layer base {
+  :root[dir="rtl"]
+    input:is(
+      :not([type]),
+      [type="text"],
+      [type="search"],
+      [type="url"],
+      [type="email"],
+      [type="tel"],
+      [type="number"],
+      [type="password"]
+    ):not([dir], body [dir] *) {
+    unicode-bidi: plaintext;
+    text-align: right;
+  }
+}
+
+/*
  * Icons that point along the reading direction (forward, back, open a submenu, a side panel, go to
  * or open elsewhere) turn around in a right-to-left interface. Media controls and the Enter key
  * keep their shape. An icon that also rotates (a disclosure chevron turning to point down)
