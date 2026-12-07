@@ -19,7 +19,6 @@ import {
   type ComputeOutput,
   type ComputeRequestId,
   type ComputeRuntimeIdentity,
-  type ComputeRuntimePackageEvidence,
   type ComputeTransport,
   type ComputeTransportEvent,
   type ComputeTransportOpenRequest,
@@ -49,9 +48,14 @@ import {
   validateBridgeSequence,
   type BridgeMessage,
   type DisplayPayload,
+  type ErrorPayload,
   type ExecutionCompletePayload,
+  type HelloAckPayload,
   type KernelPortsPayload,
+  type KernelReadyPayload,
   type TablePayload,
+  type VariablesPayload,
+  type WarningPayload,
 } from "./BridgeProtocol.ts";
 import { inspectComputeStaticImage } from "./ComputeStaticImage.ts";
 
@@ -759,11 +763,7 @@ export function makeComputeBridgeTransport(
           }
 
           case "error": {
-            const payload = message.payload as {
-              name: string;
-              value: string;
-              traceback: string[];
-            };
+            const payload = message.payload as ErrorPayload;
             yield* emit({
               _tag: "runtime-error",
               sequence: message.sequence,
@@ -776,10 +776,7 @@ export function makeComputeBridgeTransport(
           }
 
           case "warning": {
-            const payload = message.payload as {
-              code: "output-truncated" | "input-unsupported" | "runtime-warning";
-              detail: string | null;
-            };
+            const payload = message.payload as WarningPayload;
             yield* emitOutput(message, {
               _tag: "system",
               sequence: message.sequence,
@@ -1047,12 +1044,7 @@ export function makeComputeBridgeTransport(
               { type: "hello-ack", generation: request.generation },
               yield* remainingStartupMs,
             );
-            const ackPayload = ack.payload as {
-              ownerToken: string;
-              pid: number;
-              platform: string;
-              capabilities: ComputeCapability[];
-            };
+            const ackPayload = ack.payload as HelloAckPayload;
             if (ackPayload.ownerToken !== ownerToken) {
               return yield* transportError("handshake", "Owner token mismatch.");
             }
@@ -1084,14 +1076,7 @@ export function makeComputeBridgeTransport(
               { type: "kernel-ready", generation: request.generation },
               yield* remainingStartupMs,
             );
-            const payload = ready.payload as {
-              kernelPid: number | null;
-              languageId: string;
-              languageVersion: string;
-              protocolVersion: number;
-              capabilities: ComputeCapability[];
-              packageEvidence?: ComputeRuntimePackageEvidence;
-            };
+            const payload = ready.payload as KernelReadyPayload;
             if (payload.protocolVersion !== COMPUTE_PROTOCOL_VERSION) {
               return yield* transportError("handshake", "Kernel protocol version mismatch.");
             }
@@ -1296,11 +1281,7 @@ export function makeComputeBridgeTransport(
           { type: "inspect-variables", payload: {} },
           DEFAULT_VARIABLES_TIMEOUT_MS,
           (message) => {
-            const payload = message.payload as {
-              variables: ComputeVariableSnapshot["variables"];
-              truncated: boolean;
-              error: string | null;
-            };
+            const payload = message.payload as VariablesPayload;
             return payload.error === null
               ? Effect.succeed({
                   generation: variablesRequest.expectedGeneration,
