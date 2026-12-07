@@ -250,7 +250,6 @@ export function resolveManagedRuntimePolicy(input: {
   readonly installedVersion: string | null;
   readonly installedArtifact?: ManagedRuntimeArtifactReceipt | null | undefined;
   readonly managedInstallationAllowed: boolean;
-  readonly systemToManagedSwitchAllowed: boolean;
 }): {
   readonly supportTier: ProviderRuntimeSummary["supportTier"];
   readonly actions: ReadonlyArray<ProviderManagedRuntimeAction>;
@@ -265,9 +264,7 @@ export function resolveManagedRuntimePolicy(input: {
       : input.source === "system"
         ? // Using the managed copy instead is the user's choice, whatever the
           // two releases are; the plan shows both before anything starts.
-          input.systemToManagedSwitchAllowed
-          ? ["install"]
-          : []
+          ["install"]
         : input.source === "scient_managed"
           ? input.installed &&
             input.artifact &&
@@ -344,7 +341,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
   /** A provider whose processes need more than a plain `--version` run supplies its own. */
   readonly probeConfiguredRuntime?: ConfiguredRuntimeProbe | undefined;
   readonly managedInstallationAllowed: boolean;
-  readonly systemToManagedSwitchAllowed: boolean;
   readonly sourceLabel: string;
   readonly managedInstallationLimitation: string;
   readonly diagnosticsHomePath: string | null;
@@ -450,7 +446,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     installedVersion: Option.isSome(managedStatus) ? managedStatus.value.activeVersion : null,
     installedArtifact: Option.isSome(managedStatus) ? managedStatus.value.activeArtifact : null,
     managedInstallationAllowed,
-    systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
   });
   const effectiveBinaryPath = initialPolicy.useManagedPath
     ? managedInstalled && Option.isSome(managedStatus)
@@ -481,7 +476,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
       installedVersion: latest?.activeVersion ?? null,
       installedArtifact: latest?.activeArtifact,
       managedInstallationAllowed,
-      systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
     });
     const latestManagedVersion =
       latest?.activeVersion ?? (latestManagedInstalled ? (currentArtifact?.version ?? null) : null);
@@ -586,7 +580,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
             installedVersion: managed.activeVersion,
             installedArtifact: managed.activeArtifact,
             managedInstallationAllowed,
-            systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
           }).actions
         : [];
     if (!summary.actions.includes(action) && !unselectedCopyActions.includes(action)) {
@@ -792,7 +785,6 @@ export const makeNativeManagedRuntimeResolution = <
       environment: input.environment,
       spawner: input.spawner,
       managedInstallationAllowed: input.managedInstallationAllowed,
-      systemToManagedSwitchAllowed: true,
       sourceLabel: provider.sourceLabel,
       managedInstallationLimitation: `Scient can use a healthy ${provider.name} runtime here, but managed installation is only enabled in the local desktop app.`,
       diagnosticsHomePath: provider.homePath(input.settings, input.environment),

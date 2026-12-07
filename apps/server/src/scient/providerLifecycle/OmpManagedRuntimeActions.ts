@@ -244,7 +244,6 @@ export const makeOmpManagedRuntimeResolution = Effect.fn("OmpManagedRuntime.make
       spawner: input.spawner,
       probeConfiguredRuntime: probeConfiguredOmpRuntime(gate),
       managedInstallationAllowed: input.managedInstallationAllowed,
-      systemToManagedSwitchAllowed: true,
       sourceLabel: "Official Oh My Pi release",
       managedInstallationLimitation:
         "Scient can use a healthy Oh My Pi runtime here, but managed installation is only enabled in the local desktop app.",

@@ -308,7 +308,6 @@ export const makeScientAgentManagedRuntimeResolution = Effect.fn(
     configuredRuntimeProbeAllowed: input.settings.enabled,
     probeConfiguredRuntime: probeConfiguredScientAgentRuntime(gate),
     managedInstallationAllowed: input.managedInstallationAllowed,
-    systemToManagedSwitchAllowed: true,
     sourceLabel: "ScientFactory release",
     managedInstallationLimitation:
       "Scient can use a configured Scient Agent executable here, but managed installation is only enabled in the local desktop app.",
