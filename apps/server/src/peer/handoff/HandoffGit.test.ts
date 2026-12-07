@@ -184,35 +184,64 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
       }),
     ),
   );
-  it.effect("refuses a nested destination before changing its enclosing checkout", () =>
+  it.effect("moves a project inside a larger checkout into one inside a larger checkout", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, box, outDir, root } = yield* repos;
-        const folder = path.join(box, "subproject");
-        const worktree = path.join(root, "refused-worktree");
-        yield* fs.makeDirectory(folder);
         yield* workOnLaptop(laptop);
-        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "nested-target", outDir });
-        const failure = yield* handoff
-          .apply({
-            repoRoot: folder,
-            worktreePath: worktree,
-            handoffId: "nested-target",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
+        yield* fs.makeDirectory(path.join(laptop, "subproject"));
+        yield* fs.writeFileString(path.join(laptop, "subproject", "plan.md"), "# plan\n");
+        yield* fs.makeDirectory(path.join(box, "subproject"));
+        const packed = yield* handoff.pack({
+          cwd: path.join(laptop, "subproject"),
+          handoffId: "nested",
+          outDir,
+        });
+        const worktree = path.join(root, "nested-worktree");
+        yield* handoff.apply({
+          repoRoot: path.join(box, "subproject"),
+          worktreePath: worktree,
+          handoffId: "nested",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
         assert.strictEqual(
-          failure.message,
-          "Choose a destination project at the root of its Git checkout.",
+          yield* fs.readFileString(path.join(worktree, "subproject", "plan.md")),
+          "# plan\n",
         );
-        assert.isFalse(yield* fs.exists(worktree));
-        assert.strictEqual(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
+        assert.strictEqual(
+          yield* fs.readFileString(path.join(worktree, "app.ts")),
+          "export const version = 3;\n",
+        );
+        assert.strictEqual(yield* sh(worktree, ["branch", "--show-current"]), "fix/login");
+      }),
+    ),
+  );
+  it.effect("refuses a folder outside Git only while a tracked repository has changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir, root } = yield* repos;
+        const cwd = path.join(root, "notes");
+        yield* fs.makeDirectory(cwd);
+        const trackedFolders = [{ path: laptop, name: "app" }];
+        yield* fs.writeFileString(path.join(laptop, "app.ts"), "export const version = 2;\n");
+        const changed = yield* handoff
+          .pack({ cwd, handoffId: "plain", outDir, trackedFolders })
+          .pipe(Effect.flip);
+        assert.include(changed.message, "Tracked repository app has uncommitted changes");
+        yield* sh(laptop, ["checkout", "--quiet", "--", "app.ts"]);
+        const clean = yield* handoff
+          .pack({ cwd, handoffId: "plain", outDir, trackedFolders })
+          .pipe(Effect.flip);
+        assert.strictEqual(clean._tag, "HandoffNotARepositoryError");
       }),
     ),
   );
