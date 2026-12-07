@@ -235,7 +235,6 @@ interface ScientLatexSurfaceProps {
 
 const noSubscription = () => () => {};
 const ignoreVisualEditing = () => {};
-const notPending = () => false;
 
 const NO_DIAGNOSTICS: ReadonlyArray<ScientLatexDiagnostic> = [];
 const EMPTY_BINDING_CHANGES_ATOM = Atom.make(
@@ -841,25 +840,13 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
   const editorSourceSnapshot = currentBinding.snapshot;
   const sourceRecovery = useLatexSourceRecovery(persistence, visualDraftKey, preferredMode);
   // Unsaved, saving, or waiting on a conflict or a failed save.
-  const sourcePending = useSyncExternalStore(
-    persistence?.subscribe ?? noSubscription,
-    persistence ? () => persistence.getSnapshot().pending : notPending,
-  );
+  const sourcePending = workingSnapshot?.pending ?? false;
   // A rename holds the document: no edits until it has moved or failed.
-  const renaming = useSyncExternalStore(
-    persistence?.subscribe ?? noSubscription,
-    persistence ? () => persistence.getSnapshot().editingBlocked : notPending,
-  );
+  const renaming = workingSnapshot?.editingBlocked ?? false;
   // A conflict or a failed save: the session's notice is asking for a decision.
-  const sourceNeedsAttention = useSyncExternalStore(
-    persistence?.subscribe ?? noSubscription,
-    persistence
-      ? () => {
-          const snapshot = persistence.getSnapshot();
-          return snapshot.conflict !== null || snapshot.error !== null;
-        }
-      : notPending,
-  );
+  const sourceNeedsAttention =
+    workingSnapshot !== null &&
+    (workingSnapshot.conflict !== null || workingSnapshot.error !== null);
   const [forwardSyncTarget, setForwardSyncTarget] = useState<PdfForwardSyncTarget | null>(null);
   const [handledRevealRequestId, setHandledRevealRequestId] = useState<number | null>(null);
   const [finishedVisualRevealRequestId, setFinishedVisualRevealRequestId] = useState<number | null>(
@@ -1510,14 +1497,10 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     return result;
   };
   const pdfVisible = activePreview === "pdf";
-  const compilerSource = useSyncExternalStore(
-    persistence?.subscribe ?? noSubscription,
-    () => persistence?.getSnapshot().draftSource ?? props.contents,
-  );
   const compilerState = useLatexDocumentCompiler({
     target,
     selectedPath: props.relativePath,
-    selectedSource: compilerSource,
+    selectedSource: workingSource,
     refreshKey: build.toolchain?.probedAtEpochMs ?? null,
     offline: status.offline,
     report: build.toolchainReport ?? null,
@@ -1583,7 +1566,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       target,
       persistence,
       selectedPath: props.relativePath,
-      selectedSource: compilerSource,
+      selectedSource: workingSource,
       rootSource: compilerState.source,
       editVersion: persistence?.getSnapshot().editVersion ?? null,
       lastEditAt,
@@ -1603,7 +1586,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       return;
     }
     if (
-      intent.selectedSource !== compilerSource ||
+      intent.selectedSource !== workingSource ||
       intent.rootSource !== compilerState.source ||
       intent.editVersion !== (persistence?.getSnapshot().editVersion ?? null) ||
       intent.lastEditAt !== lastEditAt ||
@@ -1635,7 +1618,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     target,
     persistence,
     props.relativePath,
-    compilerSource,
+    workingSource,
     compilerState.source,
     compilerState.report,
     compilerUnavailable,
@@ -2062,6 +2045,19 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       ))}
     </div>
   );
+  const diagnosticChip = (className: string, Icon: typeof CircleAlert, label: string) => (
+    <button
+      type="button"
+      className={`scient-latex-chip ${className}`}
+      aria-label={label}
+      aria-expanded={diagnosticsOpen}
+      data-diagnostics-toggle=""
+      onClick={() => setDiagnosticsOpen((open) => !open)}
+    >
+      <Icon className="scient-latex-chip-icon" aria-hidden="true" />
+      <span className="scient-latex-chip-text">{label}</span>
+    </button>
+  );
   const statusStrip = (
     <div className="scient-latex-status">
       {target === null ? (
@@ -2194,36 +2190,20 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
               }
         }
       />
-      {status.errorCount > 0 ? (
-        <button
-          type="button"
-          className="scient-latex-chip scient-latex-chip-error"
-          aria-label={gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`}
-          aria-expanded={diagnosticsOpen}
-          data-diagnostics-toggle=""
-          onClick={() => setDiagnosticsOpen((open) => !open)}
-        >
-          <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
-          <span className="scient-latex-chip-text">
-            {gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`}
-          </span>
-        </button>
-      ) : null}
-      {status.warningCount > 0 ? (
-        <button
-          type="button"
-          className="scient-latex-chip scient-latex-chip-warning"
-          aria-label={gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`}
-          aria-expanded={diagnosticsOpen}
-          data-diagnostics-toggle=""
-          onClick={() => setDiagnosticsOpen((open) => !open)}
-        >
-          <TriangleAlert className="scient-latex-chip-icon" aria-hidden="true" />
-          <span className="scient-latex-chip-text">
-            {gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`}
-          </span>
-        </button>
-      ) : null}
+      {status.errorCount > 0
+        ? diagnosticChip(
+            "scient-latex-chip-error",
+            CircleAlert,
+            gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`,
+          )
+        : null}
+      {status.warningCount > 0
+        ? diagnosticChip(
+            "scient-latex-chip-warning",
+            TriangleAlert,
+            gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`,
+          )
+        : null}
       {visualProjectState.error === null ? null : (
         <ScientTooltip content={visualProjectState.error}>
           <span className="scient-latex-chip scient-latex-chip-error">
@@ -2361,33 +2341,31 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
               setDiagnosticsOpen(false);
             }}
           >
-            {diagnosticsOpen ? (
-              diagnostics.length === 0 ? (
-                <p className="scient-latex-diagnostic-message">
-                  {build.snapshot?.failureSummary ??
-                    gt`The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.`}
-                </p>
-              ) : (
-                <ul className="scient-latex-diagnostics-list">
-                  {diagnosticRows.map((row) => (
-                    <LatexDiagnosticsRow
-                      key={row.key}
-                      diagnostic={row.diagnostic}
-                      workspaceRoot={props.cwd}
-                      onNavigate={(relativePath, line) =>
-                        onOpenFileSource(
-                          relativePath,
-                          line,
-                          build.snapshot === null
-                            ? undefined
-                            : { latexRootRelativePath: build.snapshot.rootRelativePath },
-                        )
-                      }
-                    />
-                  ))}
-                </ul>
-              )
-            ) : null}
+            {diagnostics.length === 0 ? (
+              <p className="scient-latex-diagnostic-message">
+                {build.snapshot?.failureSummary ??
+                  gt`The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.`}
+              </p>
+            ) : (
+              <ul className="scient-latex-diagnostics-list">
+                {diagnosticRows.map((row) => (
+                  <LatexDiagnosticsRow
+                    key={row.key}
+                    diagnostic={row.diagnostic}
+                    workspaceRoot={props.cwd}
+                    onNavigate={(relativePath, line) =>
+                      onOpenFileSource(
+                        relativePath,
+                        line,
+                        build.snapshot === null
+                          ? undefined
+                          : { latexRootRelativePath: build.snapshot.rootRelativePath },
+                      )
+                    }
+                  />
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       ) : null}
