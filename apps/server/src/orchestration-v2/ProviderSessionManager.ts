@@ -1365,6 +1365,9 @@ export const layerWithOptions = (
                         threadId,
                         providerSessionId: credential.config.providerSessionId,
                       }),
+                      readConnectorDiscoveryState: connectorDelivery.discoveryStateFor({
+                        providerSessionId: credential.config.providerSessionId,
+                      }),
                     }),
               });
               // SCIENT-FORK:END

@@ -541,15 +541,25 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     identity: LocalConnectorIdentity,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
     signIn: LocalSignInHandler | undefined,
+    signal: AbortSignal,
   ) {
     const generation = generations.get(identity.connectorId) ?? 0;
     const prepared = yield* start;
+    if (signal.aborted) {
+      return yield* Effect.fail({
+        message: `${identity.displayName} stopped starting after the request was cancelled.`,
+        aborted: true as const,
+      });
+    }
     const id = `local-${++sequence}-${now().toString(36)}`;
     const { scope, process } = yield* spawn(identity, prepared, id);
-    if ((generations.get(identity.connectorId) ?? 0) !== generation) {
+    if (signal.aborted || (generations.get(identity.connectorId) ?? 0) !== generation) {
       yield* Scope.close(scope, Exit.void);
       return yield* Effect.fail({
-        message: `${identity.displayName} was stopped while it was starting. Retry to start it again.`,
+        message: signal.aborted
+          ? `${identity.displayName} stopped starting after the request was cancelled.`
+          : `${identity.displayName} was stopped while it was starting. Retry to start it again.`,
+        ...(signal.aborted ? { aborted: true as const } : {}),
       });
     }
     const session: Session = {
@@ -580,7 +590,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       drained: undefined,
     };
     sessions.set(id, session);
-    yield* watch(session);
+    yield* watch(session).pipe(
+      Effect.onInterrupt(() =>
+        stopSession(
+          session,
+          `${identity.displayName} stopped starting after the request was cancelled.`,
+        ),
+      ),
+    );
     yield* options.onEvent({ type: "started", connectorId: identity.connectorId });
     return session;
   });
@@ -752,6 +769,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (initialize === undefined) {
         return jsonResponse(400, { error: "Start a session with initialize first." });
       }
+      if (request.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
       if (!(yield* makeRoom(identity.connectorId))) {
         return jsonResponse(
           200,
@@ -762,11 +782,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         );
       }
       const generation = generations.get(identity.connectorId) ?? 0;
-      const started = yield* startSession(identity, start, signIn).pipe(Effect.result);
+      const started = yield* startSession(identity, start, signIn, request.signal).pipe(
+        Effect.result,
+      );
       if (started._tag === "Failure") {
         const message = started.failure.message;
-        // A stop the user asked for while it started is not the program's failure.
-        if ((generations.get(identity.connectorId) ?? 0) === generation) {
+        const aborted = "aborted" in started.failure && started.failure.aborted === true;
+        // A stop or deadline abort while starting is not the program's own crash failure.
+        if (!aborted && (generations.get(identity.connectorId) ?? 0) === generation) {
           yield* options.onEvent({ type: "failed", connectorId: identity.connectorId, message });
         }
         return jsonResponse(200, rpcError(initialize.id, message));
@@ -780,34 +803,52 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       }
     }
     const owner = session;
-    owner.lastActivity = now();
-    const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
-    if (requests.length === 0) {
-      yield* write(owner, messages).pipe(Effect.ignore);
-      return new Response(null, { status: 202, headers });
-    }
-    const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
-    let channel: PostChannel | undefined;
-    const { stream, channel: base } = channelStream(() => {
-      if (channel !== undefined) owner.posts.delete(channel);
-    });
-    channel = { ...base, pending };
-    const registered = channel;
-    // Registered before writing, so a fast response always finds its stream.
-    owner.posts.add(registered);
-    for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
-    request.signal.addEventListener("abort", () => {
-      owner.posts.delete(registered);
-      registered.close();
-    });
-    const written = yield* write(owner, messages).pipe(Effect.exit);
-    if (Exit.isFailure(written)) {
-      yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
-    }
-    return new Response(stream, {
-      status: 200,
-      headers: { ...headers, "content-type": "text/event-stream" },
-    });
+    const stopIssuedOnAbort = () =>
+      issued
+        ? stopSession(
+            owner,
+            `${identity.displayName} stopped starting after the request was cancelled.`,
+          )
+        : Effect.void;
+    return yield* Effect.gen(function* () {
+      if (request.signal.aborted) {
+        yield* stopIssuedOnAbort();
+        return new Response(null, { status: 499 });
+      }
+      owner.lastActivity = now();
+      const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
+      if (requests.length === 0) {
+        yield* write(owner, messages).pipe(Effect.ignore);
+        return new Response(null, { status: 202, headers });
+      }
+      const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
+      let channel: PostChannel | undefined;
+      const { stream, channel: base } = channelStream(() => {
+        if (channel !== undefined) owner.posts.delete(channel);
+      });
+      channel = { ...base, pending };
+      const registered = channel;
+      // Registered before writing, so a fast response always finds its stream.
+      owner.posts.add(registered);
+      for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
+      request.signal.addEventListener("abort", () => {
+        owner.posts.delete(registered);
+        registered.close();
+      });
+      const written = yield* write(owner, messages).pipe(Effect.exit);
+      if (Exit.isFailure(written)) {
+        yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
+      } else if (request.signal.aborted) {
+        owner.posts.delete(registered);
+        registered.close();
+        yield* stopIssuedOnAbort();
+        return new Response(null, { status: 499 });
+      }
+      return new Response(stream, {
+        status: 200,
+        headers: { ...headers, "content-type": "text/event-stream" },
+      });
+    }).pipe(Effect.onInterrupt(() => stopIssuedOnAbort()));
   });
 
   const exchange = Effect.fn("LocalConnectorHost.exchange")(function* (
@@ -846,6 +887,17 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     });
   });
 
+  /** Stops one specific local session without bumping the connector's generation or touching siblings. */
+  const stopOneSession = Effect.fn("LocalConnectorHost.stopOneSession")(function* (
+    connectorId: string,
+    sessionId: string,
+    reason: string,
+  ) {
+    const session = sessions.get(sessionId);
+    if (session === undefined || session.identity.connectorId !== connectorId) return;
+    yield* stopSession(session, reason);
+  });
+
   const stop = Effect.fn("LocalConnectorHost.stop")(function* (
     connectorId: string,
     reason: string,
@@ -872,7 +924,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     ),
   );
 
-  return { exchange, stop, sweepIdle, running: countFor };
+  return { exchange, stop, stopSession: stopOneSession, sweepIdle, running: countFor };
 });
 
 export type LocalConnectorHost = Effect.Success<ReturnType<typeof makeLocalConnectorHost>>;

@@ -174,3 +174,42 @@ export const discoveryFinisher = (
     return `{"jsonrpc":"2.0","id":${idToken},"result":${JSON.stringify(result)}}`;
   };
 };
+
+/**
+ * Classifies one JSON-RPC document against a discovery request with a JSON-RPC id.
+ * Server-to-client requests (even with the same numeric id), notifications, and replies for
+ * other ids do not match; only a response with the same canonical id matches.
+ */
+export const classifyDiscoveryReply = (
+  document: string,
+  request: DiscoveryRequest & { readonly idToken: string },
+): { readonly matched: boolean; readonly genuineResult: boolean } => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(document);
+  } catch {
+    return { matched: false, genuineResult: false };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { matched: false, genuineResult: false };
+  }
+  if ("method" in parsed || !("id" in parsed)) {
+    return { matched: false, genuineResult: false };
+  }
+  let expectedId: unknown;
+  try {
+    expectedId = JSON.parse(request.idToken);
+  } catch {
+    return { matched: false, genuineResult: false };
+  }
+  if (JSON.stringify(parsed.id) !== JSON.stringify(expectedId)) {
+    return { matched: false, genuineResult: false };
+  }
+  if ("result" in parsed && !("error" in parsed)) {
+    return { matched: true, genuineResult: true };
+  }
+  if ("error" in parsed && !("result" in parsed)) {
+    return { matched: true, genuineResult: false };
+  }
+  return { matched: false, genuineResult: false };
+};

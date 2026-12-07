@@ -481,7 +481,7 @@ export const redactJsonText = (
   });
 
 /** `redactJsonText`, with any sanitizer failure treated as unverifiable. */
-const safelyRedactJson = (
+export const safelyRedactJson = (
   text: string,
   credentials: CredentialSet,
   agentIds: ReadonlySet<string>,
@@ -506,6 +506,54 @@ export interface RedactionContext {
 
 const finished = (document: string, context: RedactionContext) =>
   context.finish === undefined ? document : context.finish(document);
+
+export interface RenderedSseEvent {
+  readonly rendered: string;
+  /** Redacted JSON payload before `context.finish`, undefined when the event had empty/no data. */
+  readonly redactedData: string | undefined;
+  /** Final JSON payload after `context.finish`, undefined when the event had empty/no data. */
+  readonly finishedData: string | undefined;
+}
+
+/**
+ * Re-renders one dispatched event, also returning its redacted/finished JSON payload so callers
+ * (such as bounded discovery exchanges) can inspect the matching reply without double-parsing.
+ */
+export const renderRedactedSseEvent = (
+  event: SseEvent,
+  context: RedactionContext,
+): RenderedSseEvent | undefined => {
+  const { credentials } = context;
+  const lines: string[] = [];
+  if (event.event !== undefined && !isTainted(event.event, credentials)) {
+    lines.push(`event: ${event.event}`);
+  }
+  if (event.id !== undefined && !isTainted(event.id, credentials)) lines.push(`id: ${event.id}`);
+  if (event.retry !== undefined && /^\d{1,6}$/.test(event.retry)) {
+    const retry = Number(event.retry);
+    if (retry <= MAX_SSE_RETRY_MS) lines.push(`retry: ${retry}`);
+  }
+  let redactedData: string | undefined;
+  let finishedData: string | undefined;
+  if (event.data !== undefined) {
+    const data = event.data.join("\n");
+    if (data.length === 0) {
+      lines.push("data:");
+    } else {
+      const redacted = safelyRedactJson(data, credentials, context.agentIds);
+      if (redacted === undefined) return undefined;
+      redactedData = redacted;
+      finishedData = finished(redacted, context);
+      // JSON keeps line breaks only in whitespace; each becomes its own data line.
+      for (const line of finishedData.split(/\r\n|\r|\n/)) lines.push(`data: ${line}`);
+    }
+  }
+  return {
+    rendered: lines.length === 0 ? "" : `${lines.join("\n")}\n\n`,
+    redactedData,
+    finishedData,
+  };
+};
 
 /** A complete JSON response body, redacted; anything unverifiable becomes the refusal. */
 export const redactJsonStream = (
@@ -542,31 +590,8 @@ export const SSE_KEEPALIVE_INTERVAL_MS = 1_000;
  * dropped; `retry` passes only as an integer within `MAX_SSE_RETRY_MS`.
  * Returns `undefined` when non-empty data is not verifiable JSON.
  */
-const renderEvent = (event: SseEvent, context: RedactionContext): string | undefined => {
-  const { credentials } = context;
-  const lines: string[] = [];
-  if (event.event !== undefined && !isTainted(event.event, credentials)) {
-    lines.push(`event: ${event.event}`);
-  }
-  if (event.id !== undefined && !isTainted(event.id, credentials)) lines.push(`id: ${event.id}`);
-  if (event.retry !== undefined && /^\d{1,6}$/.test(event.retry)) {
-    const retry = Number(event.retry);
-    if (retry <= MAX_SSE_RETRY_MS) lines.push(`retry: ${retry}`);
-  }
-  if (event.data !== undefined) {
-    const data = event.data.join("\n");
-    if (data.length === 0) {
-      lines.push("data:");
-    } else {
-      const redacted = safelyRedactJson(data, credentials, context.agentIds);
-      if (redacted === undefined) return undefined;
-      // JSON keeps line breaks only in whitespace; each becomes its own data line.
-      for (const line of finished(redacted, context).split(/\r\n|\r|\n/))
-        lines.push(`data: ${line}`);
-    }
-  }
-  return lines.length === 0 ? "" : `${lines.join("\n")}\n\n`;
-};
+const renderEvent = (event: SseEvent, context: RedactionContext): string | undefined =>
+  renderRedactedSseEvent(event, context)?.rendered;
 
 /**
  * Never echo upstream SSE comments; send only Scient keepalives. Replace unverifiable JSON or

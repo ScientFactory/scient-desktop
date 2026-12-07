@@ -289,16 +289,33 @@ export const make = Effect.gen(function* () {
       reported: 0,
       lastWithheld: [],
     };
+    const mergeBrokerUnavailable = (reported: Withheld): Effect.Effect<Withheld> => {
+      const readUnavailable = Option.isSome(runtime)
+        ? runtime.value.unavailableConnectorsForSession
+        : undefined;
+      if (readUnavailable === undefined) return Effect.succeed(reported);
+      return readUnavailable(credential.providerSessionId).pipe(
+        Effect.map((unavailableNames) => {
+          if (unavailableNames.length === 0) return reported;
+          const seen = new Set(reported.map((entry) => entry.serverName));
+          const extra = unavailableNames
+            .filter((serverName) => !seen.has(serverName))
+            .map((serverName) => ({ serverName, reason: "registration-failed" as const }));
+          return extra.length === 0 ? reported : [...reported, ...extra];
+        }),
+      );
+    };
     const begin = Effect.sync((): McpConnectorRegistrationReporter => {
       const sequence = ++state.started;
       return (outcome) =>
         // Check and write as one step, so an older report cannot land after a newer one.
         state.lock.withPermits(1)(
-          Effect.suspend(() => {
-            if (sequence < state.reported) return Effect.void;
+          Effect.gen(function* () {
+            if (sequence < state.reported) return;
+            const merged = yield* mergeBrokerUnavailable(outcome.withheld);
             state.reported = sequence;
-            state.lastWithheld = outcome.withheld;
-            return store.reportRegistration({ ...credential, ...outcome });
+            state.lastWithheld = merged;
+            yield* store.reportRegistration({ ...credential, withheld: merged });
           }),
         );
     });
@@ -306,5 +323,14 @@ export const make = Effect.gen(function* () {
     return begin;
   };
 
-  return { plan, record, registrationTrackerFor };
+  /** Reads broker discovery recovery state for one connector in a provider session. */
+  const discoveryStateFor = (credential: {
+    readonly providerSessionId: string;
+  }): ((connectorId: string) => Effect.Effect<"ok" | "cooldown" | "retry">) => {
+    const readState = Option.isSome(runtime) ? runtime.value.sessionDiscoveryState : undefined;
+    if (readState === undefined) return () => Effect.succeed("ok");
+    return (connectorId) => readState(credential.providerSessionId, connectorId);
+  };
+
+  return { plan, record, registrationTrackerFor, discoveryStateFor };
 });

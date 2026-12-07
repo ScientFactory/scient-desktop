@@ -30,6 +30,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
@@ -665,6 +666,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly analytics?: AnalyticsService["Service"];
     /** Stands in for reading the calling thread's records (its runs and messages). */
     readonly threadRecords?: () => Effect.Effect<unknown, string>;
+    readonly discoveryTimeoutMs?: number;
+    readonly discoveryCooldownMs?: number;
+    readonly testTimeoutMs?: number;
   } = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -684,6 +688,13 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
     ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
     ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
+    ...(options.discoveryTimeoutMs === undefined
+      ? {}
+      : { discoveryTimeoutMs: options.discoveryTimeoutMs }),
+    ...(options.discoveryCooldownMs === undefined
+      ? {}
+      : { discoveryCooldownMs: options.discoveryCooldownMs }),
+    ...(options.testTimeoutMs === undefined ? {} : { testTimeoutMs: options.testTimeoutMs }),
   }).pipe(
     Effect.provideService(
       ConnectorCredentialStore.ConnectorCredentialStore,
@@ -5944,5 +5955,624 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       expect(JSON.stringify(paused)).toContain("not running");
       expect((yield* devApp.runtime.list()).connectors[0]?.status).toBe("connected");
     }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+/** Cooldown expiry and detached cleanup emit no event, so their state is polled. */
+const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+  read.pipe(
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the polled state has no event.
+    Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: done }),
+    Effect.timeout("5 seconds"),
+  );
+
+describe("bounded discovery, cooldown, and Test deadline", () => {
+  it.live(
+    "bounds a hanging local initialize, stops the hung child, serves coherent synthetic sessions across cooldown expiry, and recovers",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          discoveryTimeoutMs: 120,
+          discoveryCooldownMs: 220,
+        });
+        const script = NodePath.join(harness.config.stateDir, "..", "toggle-hang.mjs");
+        const modeFile = NodePath.join(harness.config.stateDir, "..", "toggle-mode.txt");
+        const spawnLog = NodePath.join(harness.config.stateDir, "..", "toggle-spawns.txt");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(modeFile, "hang");
+          await NodeFSP.writeFile(spawnLog, "");
+          await NodeFSP.writeFile(
+            script,
+            `
+import * as fs from "node:fs";
+import * as readline from "node:readline";
+fs.appendFileSync(${JSON.stringify(spawnLog)}, "spawn\\n");
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+  if (mode === "hang") return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "ok", version: "1" } },
+    }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { tools: [{ name: "ping", inputSchema: { type: "object" } }] },
+    }) + "\\n");
+  }
+});
+`,
+          );
+        });
+        const added = yield* harness.runtime.add({
+          displayName: "Local Hanger",
+          target: {
+            type: "local-command",
+            command: process.execPath,
+            args: [script],
+            environment: [],
+          },
+        });
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        // First initialize times out at ~120ms and returns HTTP 200 empty server + synthetic session.
+        const firstRes = yield* harness.proxy(connectorId, initialize(1));
+        expect(firstRes.status).toBe(200);
+        const syntheticSessionId = firstRes.headers.get("mcp-session-id");
+        expect(syntheticSessionId).toBeDefined();
+        expect(yield* readJson(firstRes)).toMatchObject({
+          id: 1,
+          result: {
+            serverInfo: { name: "scient-connector-unavailable", version: "1" },
+            instructions: expect.stringContaining("timed out while starting"),
+          },
+        });
+        expect(
+          yield* harness.runtime.unavailableConnectorsForSession!("provider-session-a"),
+        ).toContain(added.connector.serverName);
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+        ).toBe("cooldown");
+
+        // Second initialize during cooldown returns immediately WITHOUT spawning a second child.
+        const secondRes = yield* harness.proxy(connectorId, initialize(2));
+        expect(secondRes.status).toBe(200);
+        expect(yield* readJson(secondRes)).toMatchObject({
+          id: 2,
+          result: { serverInfo: { name: "scient-connector-unavailable", version: "1" } },
+        });
+        const spawnsDuringCooldown = (yield* Effect.promise(() =>
+          NodeFSP.readFile(spawnLog, "utf8"),
+        ))
+          .trim()
+          .split("\n")
+          .filter(Boolean);
+        expect(spawnsDuringCooldown).toHaveLength(1);
+
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+          (state) => state === "retry",
+        );
+        yield* eventually(
+          harness.runtime
+            .list()
+            .pipe(
+              Effect.map((listed) =>
+                listed.connectors.find((entry) => entry.connectorId === connectorId),
+              ),
+            ),
+          (row) => row?.lastError !== undefined && row.local?.running === 0,
+        );
+        const row = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(row?.status).toBe("connected");
+        expect(row?.lastError).toContain("timed out while starting");
+        expect(row?.local?.running).toBe(0);
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+        ).toBe("retry");
+
+        // Synthetic session stays coherent EVEN AFTER cooldown expires.
+        const syntheticInitNote = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { session: syntheticSessionId! },
+        );
+        expect(syntheticInitNote.status).toBe(202);
+        const syntheticTools = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 3, method: "tools/list" },
+          { session: syntheticSessionId! },
+        );
+        expect(yield* readJson(syntheticTools)).toEqual({
+          jsonrpc: "2.0",
+          id: 3,
+          result: { tools: [] },
+        });
+        const syntheticCall = yield* harness.proxy(connectorId, toolCall(4), {
+          session: syntheticSessionId!,
+        });
+        expect(yield* readJson(syntheticCall)).toMatchObject({
+          id: 4,
+          error: { code: -32001 },
+        });
+        const syntheticDelete = yield* harness.request(connectorId, {
+          method: "DELETE",
+          session: syntheticSessionId!,
+        });
+        expect(syntheticDelete.status).toBe(204);
+
+        // Now fix the local connector: a fresh initialize + tools/list recovers and clears lastError.
+        yield* Effect.promise(() => NodeFSP.writeFile(modeFile, "ok"));
+        const recoveredInit = yield* harness.proxy(connectorId, initialize(5));
+        const liveSessionId = recoveredInit.headers.get("mcp-session-id");
+        expect(liveSessionId).toBeDefined();
+        expect(yield* readEvents(recoveredInit)).toMatchObject([
+          { id: 5, result: { serverInfo: { name: "ok", version: "1" } } },
+        ]);
+        const recoveredTools = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 6, method: "tools/list" },
+          { session: liveSessionId! },
+        );
+        expect(yield* readEvents(recoveredTools)).toMatchObject([
+          { id: 6, result: { tools: [{ name: "ping" }] } },
+        ]);
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+        ).toBe("ok");
+        expect(
+          yield* harness.runtime.unavailableConnectorsForSession!("provider-session-a"),
+        ).not.toContain(added.connector.serverName);
+        yield* eventually(
+          harness.runtime
+            .list()
+            .pipe(
+              Effect.map((listed) =>
+                listed.connectors.find((entry) => entry.connectorId === connectorId),
+              ),
+            ),
+          (row) => row?.lastError === undefined,
+        );
+        const recoveredRow = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(recoveredRow?.lastError).toBeUndefined();
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "handles startup tools/list timeout vs established-session refresh timeout and never lets ready clear catalog timeout",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          discoveryTimeoutMs: 120,
+          discoveryCooldownMs: 200,
+        });
+        const script = NodePath.join(harness.config.stateDir, "..", "tools-list-hang.mjs");
+        const modeFile = NodePath.join(harness.config.stateDir, "..", "tools-list-mode.txt");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(modeFile, "hang-tools");
+          await NodeFSP.writeFile(
+            script,
+            `
+import * as fs from "node:fs";
+import * as readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "cat", version: "1" } },
+    }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    if (mode === "hang-tools") return;
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { tools: [] },
+    }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { content: [{ type: "text", text: "slow-tool-ok" }] },
+      }) + "\\n");
+    }, 180);
+  }
+});
+`,
+          );
+        });
+        const added = yield* harness.runtime.add({
+          displayName: "Catalog Hanger",
+          target: {
+            type: "local-command",
+            command: process.execPath,
+            args: [script],
+            environment: [],
+          },
+        });
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        // Startup: initialize succeeds, then tools/list hangs -> stops session & persists lastError.
+        const init1 = yield* harness.proxy(connectorId, initialize(1));
+        const sid1 = init1.headers.get("mcp-session-id")!;
+        expect(yield* readEvents(init1)).toMatchObject([
+          { id: 1, result: { serverInfo: { name: "cat" } } },
+        ]);
+        const tools1 = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 2, method: "tools/list" },
+          { session: sid1 },
+        );
+        expect(yield* readJson(tools1)).toEqual({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
+        yield* eventually(
+          harness.runtime
+            .list()
+            .pipe(
+              Effect.map((listed) =>
+                listed.connectors.find((entry) => entry.connectorId === connectorId),
+              ),
+            ),
+          (row) => row?.lastError !== undefined && row.local?.running === 0,
+        );
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+          (state) => state !== "cooldown",
+        );
+        const afterHang = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(afterHang?.lastError).toContain("timed out while listing tools");
+        expect(afterHang?.local?.running).toBe(0);
+
+        // Next turn after cooldown: initialize fires local `ready`, which MUST NOT clear catalog timeout lastError.
+        const init2 = yield* harness.proxy(connectorId, initialize(3));
+        const sid2 = init2.headers.get("mcp-session-id")!;
+        expect(yield* readEvents(init2)).toMatchObject([
+          { id: 3, result: { serverInfo: { name: "cat" } } },
+        ]);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a cleared lastError would be a late write; nothing marks its absence.
+        yield* Effect.sleep("40 millis");
+        const afterReadyOnly = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(afterReadyOnly?.lastError).toContain("timed out while listing tools");
+
+        // Genuine empty tools/list succeeds -> clears lastError and marks session "ok" (not skipped).
+        yield* Effect.promise(() => NodeFSP.writeFile(modeFile, "empty-ok"));
+        const tools2 = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 4, method: "tools/list" },
+          { session: sid2 },
+        );
+        expect(yield* readEvents(tools2)).toEqual([
+          { jsonrpc: "2.0", id: 4, result: { tools: [] } },
+        ]);
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+        ).toBe("ok");
+        yield* eventually(
+          harness.runtime
+            .list()
+            .pipe(
+              Effect.map((listed) =>
+                listed.connectors.find((entry) => entry.connectorId === connectorId),
+              ),
+            ),
+          (row) => row?.lastError === undefined,
+        );
+        const afterEmptyCatalog = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(afterEmptyCatalog?.lastError).toBeUndefined();
+
+        // Later catalog refresh timeout on an established session leaves the session & slow tools/call intact.
+        yield* Effect.promise(() => NodeFSP.writeFile(modeFile, "hang-tools"));
+        const refreshRes = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 5, method: "tools/list" },
+          { session: sid2 },
+        );
+        expect(yield* readJson(refreshRes)).toEqual({
+          jsonrpc: "2.0",
+          id: 5,
+          result: { tools: [] },
+        });
+        // tools/call takes 180ms (> 120ms discoveryTimeoutMs) and MUST still succeed on sid2.
+        const callRes = yield* harness.proxy(connectorId, toolCall(6), {
+          session: sid2,
+        });
+        expect(yield* readEvents(callRes)).toMatchObject([
+          { id: 6, result: { content: [{ type: "text", text: "slow-tool-ok" }] } },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "bounds remote header stalls, JSON body stalls, SSE keepalives + same-ID server requests, and open SSE replies",
+    () =>
+      Effect.gen(function* () {
+        let mode:
+          | "probe-ok"
+          | "hang-headers"
+          | "hang-json-body"
+          | "sse-server-req-hang"
+          | "sse-reply-stay-open" = "probe-ok";
+        const openResponses: Array<NodeHttp.ServerResponse> = [];
+        const remote = NodeHttp.createServer((req, res) => {
+          const chunks: Buffer[] = [];
+          req.on("data", (c: Buffer) => chunks.push(c));
+          req.on("end", () => {
+            openResponses.push(res);
+            if (req.method === "GET") {
+              res.writeHead(200, { "content-type": "text/event-stream" });
+              res.write(
+                `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/ping"}\n\n`,
+              );
+              // @effect-diagnostics-next-line globalTimers:off -- the fake vendor is a plain Node server.
+              setTimeout(() => {
+                if (!res.writableEnded) {
+                  res.write(
+                    `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/pong"}\n\n`,
+                  );
+                  res.end();
+                }
+              }, 180);
+              return;
+            }
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+              id?: unknown;
+              method?: string;
+            };
+            if (mode === "probe-ok") {
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: parsed.id ?? 0,
+                  result: {
+                    protocolVersion: "2025-11-25",
+                    capabilities: { tools: {} },
+                    serverInfo: { name: "probe", version: "1" },
+                  },
+                }),
+              );
+              return;
+            }
+            if (mode === "hang-headers") {
+              return;
+            }
+            if (mode === "hang-json-body") {
+              res.writeHead(200, { "content-type": "application/json" });
+              res.write(`{"jsonrpc":"2.0"`);
+              return;
+            }
+            if (mode === "sse-server-req-hang") {
+              res.writeHead(200, {
+                "content-type": "text/event-stream",
+                "mcp-session-id": "upstream-sse-1",
+              });
+              // Keepalive comment + same-ID server request MUST NOT satisfy discovery deadline.
+              res.write(`: keepalive\n\n`);
+              res.write(
+                `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: "roots/list" })}\n\n`,
+              );
+              return;
+            }
+            // Valid matching reply on an SSE stream that the vendor never closes.
+            res.writeHead(200, {
+              "content-type": "text/event-stream",
+              "mcp-session-id": "upstream-sse-open",
+            });
+            res.write(
+              `event: message\ndata: ${JSON.stringify({
+                jsonrpc: "2.0",
+                id: parsed.id,
+                result: {
+                  protocolVersion: "2025-11-25",
+                  capabilities: { tools: {} },
+                  serverInfo: { name: "open-sse", version: "1" },
+                },
+              })}\n\n`,
+            );
+          });
+        });
+        const remoteBase = yield* Effect.promise(() => listen(remote));
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            for (const res of openResponses) {
+              if (!res.writableEnded) res.end();
+            }
+            remote.closeAllConnections();
+            await new Promise<void>((resolve) => remote.close(() => resolve()));
+          }),
+        );
+
+        const harness = yield* makeHarness({
+          discoveryTimeoutMs: 120,
+          discoveryCooldownMs: 25,
+        });
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${remoteBase}/mcp` },
+          displayName: "Remote Edge",
+        });
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        // 1. Remote header stall.
+        mode = "hang-headers";
+        const headerStall = yield* harness.proxy(connectorId, initialize(10));
+        expect(yield* readJson(headerStall)).toMatchObject({
+          id: 10,
+          result: { serverInfo: { name: "scient-connector-unavailable" } },
+        });
+
+        // 2. Remote JSON body stall (after cooldown expires).
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+          (state) => state !== "cooldown",
+        );
+        mode = "hang-json-body";
+        const bodyStall = yield* harness.proxy(connectorId, initialize(11));
+        expect(yield* readJson(bodyStall)).toMatchObject({
+          id: 11,
+          result: { serverInfo: { name: "scient-connector-unavailable" } },
+        });
+
+        // 3. Remote SSE keepalive + same-ID server request -> pre-reply streams, then fallback SSE event arrives.
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+          (state) => state !== "cooldown",
+        );
+        mode = "sse-server-req-hang";
+        const sseHang = yield* harness.proxy(connectorId, initialize(12));
+        expect(sseHang.headers.get("content-type")).toBe("text/event-stream");
+        const sseProxySid = sseHang.headers.get("mcp-session-id")!;
+        expect(sseProxySid).toBeDefined();
+        const sseEvents = yield* readEvents(sseHang);
+        expect(sseEvents).toMatchObject([
+          { jsonrpc: "2.0", id: 12, method: "roots/list" },
+          {
+            jsonrpc: "2.0",
+            id: 12,
+            result: { serverInfo: { name: "scient-connector-unavailable" } },
+          },
+        ]);
+        // Proxy binding was replaced with a synthetic empty session.
+        const afterSseTools = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 13, method: "tools/list" },
+          { session: sseProxySid },
+        );
+        expect(yield* readJson(afterSseTools)).toEqual({
+          jsonrpc: "2.0",
+          id: 13,
+          result: { tools: [] },
+        });
+
+        // 4. Valid matching reply on an SSE stream that stays open -> finishes immediately!
+        yield* eventually(
+          harness.runtime.sessionDiscoveryState!("provider-session-a", connectorId),
+          (state) => state !== "cooldown",
+        );
+        mode = "sse-reply-stay-open";
+        const openReply = yield* harness.proxy(connectorId, initialize(14));
+        const liveProxySid = openReply.headers.get("mcp-session-id")!;
+        expect(yield* readEvents(openReply)).toMatchObject([
+          { id: 14, result: { serverInfo: { name: "open-sse", version: "1" } } },
+        ]);
+
+        // 5. GET SSE stream is NOT bounded by discoveryTimeoutMs (180ms > 120ms).
+        const getStream = yield* harness.request(connectorId, {
+          method: "GET",
+          session: liveProxySid,
+        });
+        expect(yield* readEvents(getStream)).toMatchObject([
+          { method: "notifications/ping" },
+          { method: "notifications/pong" },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "bounds Test with an explicit wall deadline, persists lastError, and fences Test winning against a stale timeout",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          discoveryTimeoutMs: 180,
+          discoveryCooldownMs: 5_000,
+          testTimeoutMs: 150,
+        });
+        const script = NodePath.join(harness.config.stateDir, "..", "test-deadline.mjs");
+        const modeFile = NodePath.join(harness.config.stateDir, "..", "test-deadline-mode.txt");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(modeFile, "hang");
+          await NodeFSP.writeFile(
+            script,
+            `
+import * as fs from "node:fs";
+import * as readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const mode = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+  const msg = JSON.parse(line);
+  if (mode === "hang") return;
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "fast", version: "1" } },
+    }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { tools: [{ name: "ready_tool", inputSchema: { type: "object" } }] },
+    }) + "\\n");
+  }
+});
+`,
+          );
+        });
+        const added = yield* harness.runtime.add({
+          displayName: "Test Hanger",
+          target: {
+            type: "local-command",
+            command: process.execPath,
+            args: [script],
+            environment: [],
+          },
+        });
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        // Test times out at 150ms, cleans up its local process, and persists lastError while keeping connected.
+        const failed = yield* harness.runtime.test({ connectorId });
+        expect(failed.outcome).toBe("unreachable");
+        expect(failed.message).toContain("timed out");
+        const afterTestFail = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(afterTestFail?.status).toBe("connected");
+        expect(afterTestFail?.lastError).toContain("timed out");
+        expect(afterTestFail?.local?.running).toBe(0);
+
+        // Start a chat discovery that will time out at 180ms; while it is in flight, fix the server and run Test.
+        const staleDiscoveryFiber = yield* harness
+          .proxy(connectorId, initialize(20))
+          .pipe(Effect.forkScoped);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the stale initialize must reach the hung child, which reports nothing, before the fix.
+        yield* Effect.sleep("40 millis");
+        yield* Effect.promise(() => NodeFSP.writeFile(modeFile, "ok"));
+        const passed = yield* harness.runtime.test({ connectorId });
+        expect(passed.outcome).toBe("ok");
+        // Wait for the older in-flight discovery fiber to finish timing out.
+        yield* Fiber.join(staleDiscoveryFiber);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a stale timeout's detached write would land late; nothing marks its absence.
+        yield* Effect.sleep("50 millis");
+        // Stale timeout MUST NOT overwrite Test's cleared lastError or re-arm cooldown.
+        const finalRow = (yield* harness.runtime.list()).connectors.find(
+          (entry) => entry.connectorId === connectorId,
+        );
+        expect(finalRow?.lastError).toBeUndefined();
+        const freshInit = yield* harness.proxy(connectorId, initialize(21));
+        expect(yield* readEvents(freshInit)).toMatchObject([
+          { id: 21, result: { serverInfo: { name: "fast", version: "1" } } },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
   );
 });

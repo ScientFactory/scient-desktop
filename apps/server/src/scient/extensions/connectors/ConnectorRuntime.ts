@@ -28,6 +28,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -67,6 +68,7 @@ import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibilit
 import { connectionIdentityForConnectorRecord } from "../ConnectorIdentity.ts";
 import { extractToolParameters } from "./toolParameters.ts";
 import {
+  classifyDiscoveryReply,
   connectorHostOf,
   discoveryFinisher,
   discoveryRequestOf,
@@ -115,11 +117,17 @@ import {
   type CredentialSet,
   type RedactionContext,
   isProtectableCredential,
+  MAX_SSE_EVENT_BYTES,
   MIN_CREDENTIAL_LENGTH,
   redactEventStream,
   redactJsonStream,
   redactText,
+  renderRedactedSseEvent,
+  safelyRedactJson,
+  SSE_KEEPALIVE,
+  SSE_KEEPALIVE_INTERVAL_MS,
 } from "./ConnectorRedaction.ts";
+import { makeSseParser, type SseSink } from "./ConnectorSse.ts";
 import { ConnectorSessionBindings } from "./ConnectorSessionBindings.ts";
 import {
   GitHubSourceControlCredential,
@@ -162,6 +170,12 @@ const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
  */
 export const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
 export const MAX_SSE_STREAMS_PER_CONNECTOR = 64;
+/** Wall deadline for a single discovery POST (`initialize` or `tools/list`) from permit to reply. */
+const CONNECTOR_DISCOVERY_TIMEOUT_MS = 3_500;
+/** Fixed cooldown after a discovery timeout before allowing one fresh startup probe. */
+const CONNECTOR_DISCOVERY_COOLDOWN_MS = 30_000;
+/** Wall deadline for Settings/agent Test (`initialize` + `tools/list`). */
+const CONNECTOR_TEST_TIMEOUT_MS = 30_000;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
 const MAX_SERVER_NAME_BASE = 44;
@@ -196,6 +210,12 @@ export interface ConnectorRuntimeOptions {
   readonly onConnectorLock?: (connectorId: string) => void;
   /** This app's environment id, recorded in each sign-in it makes. */
   readonly environmentId?: Effect.Effect<string | undefined>;
+  /** Overrides `CONNECTOR_DISCOVERY_TIMEOUT_MS` (tests). */
+  readonly discoveryTimeoutMs?: number;
+  /** Overrides `CONNECTOR_DISCOVERY_COOLDOWN_MS` (tests). */
+  readonly discoveryCooldownMs?: number;
+  /** Overrides `CONNECTOR_TEST_TIMEOUT_MS` (tests). */
+  readonly testTimeoutMs?: number;
 }
 
 type Credential =
@@ -766,6 +786,71 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const flows = new ConnectorOAuthFlows(now);
   const devBroker = loadDevConnectorBroker(options.stateDir);
   const sessions = new ConnectorSessionBindings();
+  const discoveryTimeoutMs = options.discoveryTimeoutMs ?? CONNECTOR_DISCOVERY_TIMEOUT_MS;
+  const discoveryCooldownMs = options.discoveryCooldownMs ?? CONNECTOR_DISCOVERY_COOLDOWN_MS;
+  const testTimeoutMs = options.testTimeoutMs ?? CONNECTOR_TEST_TIMEOUT_MS;
+  const discoveryHealthGenerations = new Map<string, number>();
+  const discoveryCooldowns = new Map<
+    string,
+    { readonly expiresAt: number; readonly generation: number; readonly message: string }
+  >();
+  /** Latest persisted discovery/test timeout message per connector; local `ready` must not clear it. */
+  const discoveryTimeoutErrors = new Map<string, string>();
+  const MAX_SESSION_DISCOVERY_ENTRIES = 4_096;
+  const sessionDiscoveryOutcomes = new Map<
+    string,
+    {
+      readonly providerSessionId: string;
+      readonly connectorId: string;
+      readonly serverName: string;
+      readonly cooldownKey: string;
+    }
+  >();
+  const discoveryHealthGeneration = (connectorId: string) =>
+    discoveryHealthGenerations.get(connectorId) ?? 0;
+  const discoveryCooldownKey = (
+    record: Pick<ConnectorRecord, "connectorId" | "local">,
+    location: ConnectorForwardRequest["location"],
+  ) =>
+    record.local === undefined
+      ? record.connectorId
+      : `${record.connectorId}\u0000${location?.projectId ?? ""}\u0000${location?.worktreePath ?? ""}`;
+  const invalidateDiscoveryHealth = (connectorId: string, clearSessionOutcomes = false) => {
+    discoveryHealthGenerations.set(connectorId, discoveryHealthGeneration(connectorId) + 1);
+    discoveryTimeoutErrors.delete(connectorId);
+    const prefix = `${connectorId}\u0000`;
+    for (const key of discoveryCooldowns.keys()) {
+      if (key === connectorId || key.startsWith(prefix)) discoveryCooldowns.delete(key);
+    }
+    if (clearSessionOutcomes) {
+      for (const [key, entry] of sessionDiscoveryOutcomes) {
+        if (entry.connectorId === connectorId) sessionDiscoveryOutcomes.delete(key);
+      }
+    }
+  };
+  const sessionDiscoveryKey = (providerSessionId: string, connectorId: string) =>
+    `${providerSessionId}\u0000${connectorId}`;
+  const markSessionDiscoveryUnavailable = (
+    providerSessionId: string,
+    record: Pick<ConnectorRecord, "connectorId" | "serverName">,
+    cooldownKey: string,
+  ) => {
+    const key = sessionDiscoveryKey(providerSessionId, record.connectorId);
+    sessionDiscoveryOutcomes.delete(key);
+    sessionDiscoveryOutcomes.set(key, {
+      providerSessionId,
+      connectorId: record.connectorId,
+      serverName: record.serverName,
+      cooldownKey,
+    });
+    for (const [oldest] of sessionDiscoveryOutcomes) {
+      if (sessionDiscoveryOutcomes.size <= MAX_SESSION_DISCOVERY_ENTRIES) break;
+      sessionDiscoveryOutcomes.delete(oldest);
+    }
+  };
+  const markSessionDiscoveryOk = (providerSessionId: string, connectorId: string) => {
+    sessionDiscoveryOutcomes.delete(sessionDiscoveryKey(providerSessionId, connectorId));
+  };
   /** Latest OAuth material of the current grant, including rotated tokens that could not be persisted. */
   const oauthCache = new Map<
     string,
@@ -969,7 +1054,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return publishChange;
         case "ready":
           return updateRecord(event.connectorId, (current, updatedAt) =>
-            current.lastError === undefined
+            current.lastError === undefined ||
+            current.lastError === discoveryTimeoutErrors.get(event.connectorId)
               ? current
               : { ...current, lastError: undefined, updatedAt },
           ).pipe(Effect.ignore);
@@ -1247,7 +1333,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             updatedAt,
           },
     ).pipe(
-      Effect.tap(() => Effect.sync(() => sessions.dropConnector(record.connectorId))),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          sessions.dropConnector(record.connectorId);
+          invalidateDiscoveryHealth(record.connectorId);
+        }),
+      ),
       Effect.ignore,
     );
 
@@ -2473,6 +2564,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifetimes.get(connectorId)?.abort();
     flows.cancelConnector(connectorId);
     sessions.dropConnector(connectorId);
+    invalidateDiscoveryHealth(connectorId, true);
     yield* localHost.stop(connectorId, `${record.displayName} was removed in Scient.`);
     const committed = yield* lifecycle(connectorId)
       .withPermits(1)(
@@ -2561,6 +2653,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         lastError: undefined,
         updatedAt,
       }));
+      invalidateDiscoveryHealth(record.connectorId);
       return yield* extensionsError(
         "invalid-input",
         `${record.displayName} does not require sign-in; it is now connected.`,
@@ -2743,6 +2836,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               sessions.dropConnector(record.connectorId);
               refusedSignIns.delete(record.connectorId);
               rejectedCredentialFingerprints.delete(record.connectorId);
+              invalidateDiscoveryHealth(record.connectorId);
             }),
           ),
           Effect.exit,
@@ -2902,11 +2996,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const fetch = makeConnectorFetch({
       policy: policyOf(record),
       redirect: "error",
-      timeoutMs: CONNECTOR_CONTROL_TIMEOUT_MS,
+      timeoutMs: Math.min(CONNECTOR_CONTROL_TIMEOUT_MS, testTimeoutMs),
       maxResponseBytes: CONNECTOR_CONTROL_MAX_RESPONSE_BYTES * 8,
     });
+    const startGeneration = discoveryHealthGeneration(record.connectorId);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const applied: Array<string | undefined> = [];
+    // @effect-diagnostics-next-line abortControllerInEffect:off - Bound the MCP SDK connect + listTools wall clock across local and remote transports.
+    const testAbort = new AbortController();
+    const localTestSessionIds = new Set<string>();
+    const testTimeoutMessage = `${record.displayName} timed out during MCP handshake and tool listing.`;
+    const combineTestSignal = (signal: AbortSignal | null | undefined) =>
+      signal == null ? testAbort.signal : AbortSignal.any([signal, testAbort.signal]);
     const authorizedFetch = async (url: string | URL, init?: RequestInit): Promise<Response> => {
       const headers: Record<string, string> = {};
       new Headers(init?.headers).forEach((value, name) => {
@@ -2922,11 +3023,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               method: method === "POST" || method === "DELETE" ? method : "GET",
               sessionId: headers["mcp-session-id"],
               body: typeof body === "string" ? new TextEncoder().encode(body) : undefined,
-              signal: init?.signal ?? new AbortController().signal,
+              signal: combineTestSignal(init?.signal),
             },
             localLocation,
           ),
         );
+        const sid = outcome.response.headers.get("mcp-session-id");
+        if (sid !== null) localTestSessionIds.add(sid);
         applied.push(...outcome.secrets);
         return outcome.response;
       }
@@ -2937,7 +3040,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             method: init?.method ?? "GET",
             headers,
             body: init?.body as string | undefined,
-            signal: init?.signal ?? undefined,
+            signal: combineTestSignal(init?.signal),
           },
           (_url, requestInit) => fetch(url, requestInit),
           undefined,
@@ -2978,10 +3081,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           fetch: authorizedFetch,
         });
         const client = new Client({ name: "Scient", version: "1" });
+        const deadlineSignal = AbortSignal.timeout(testTimeoutMs);
+        let onDeadline: (() => void) | undefined;
         try {
-          // exactOptionalPropertyTypes rejects the SDK's own transport class against its interface.
-          await client.connect(transport as unknown as Transport);
-          const tools = await client.listTools();
+          const connectAndList = (async () => {
+            // exactOptionalPropertyTypes rejects the SDK's own transport class against its interface.
+            await client.connect(transport as unknown as Transport);
+            return await client.listTools();
+          })();
+          void connectAndList.catch(() => undefined);
+          const deadline = new Promise<never>((_resolve, reject) => {
+            onDeadline = () => {
+              testAbort.abort();
+              reject(
+                new ConnectorUnavailableError({ kind: "failed", message: testTimeoutMessage }),
+              );
+            };
+            deadlineSignal.addEventListener("abort", onDeadline, { once: true });
+          });
+          const tools = await Promise.race([connectAndList, deadline]);
+          if (onDeadline !== undefined) deadlineSignal.removeEventListener("abort", onDeadline);
           return {
             serverName: client.getServerVersion()?.name,
             serverVersion: client.getServerVersion()?.version,
@@ -2992,21 +3111,59 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 : await callTools(client, input.calls, credentialsNow),
           };
         } finally {
-          await transport.terminateSession().catch(() => undefined);
+          if (onDeadline !== undefined) deadlineSignal.removeEventListener("abort", onDeadline);
+          if (!testAbort.signal.aborted) {
+            await transport.terminateSession().catch(() => undefined);
+          }
           await client.close().catch(() => undefined);
+          if (record.local !== undefined && localTestSessionIds.size > 0) {
+            await Promise.all(
+              [...localTestSessionIds].map((sid) =>
+                run(
+                  localHost
+                    .stopSession(record.connectorId, sid, "Test finished.")
+                    .pipe(Effect.ignore),
+                ),
+              ),
+            );
+          }
         }
       },
       catch: (cause) => new ConnectorUpstreamError({ cause }),
     }).pipe(Effect.exit);
     if (Exit.isFailure(listed)) {
       const error = Option.getOrUndefined(Exit.findErrorOption(listed))?.cause;
+      const persistTestFailure = (message: string) =>
+        Effect.suspend(() => {
+          if (
+            discoveryHealthGeneration(record.connectorId) !== startGeneration ||
+            !isLive(record.connectorId)
+          ) {
+            return Effect.void;
+          }
+          if (testAbort.signal.aborted) {
+            discoveryTimeoutErrors.set(record.connectorId, message);
+          }
+          return updateRecord(record.connectorId, (current, updatedAt) =>
+            discoveryHealthGeneration(record.connectorId) !== startGeneration ||
+            current.authRevision !== record.authRevision ||
+            current.status !== "connected" ||
+            current.lastError === message
+              ? current
+              : { ...current, lastError: message, updatedAt },
+          ).pipe(Effect.ignore);
+        });
       if (isConnectorUnavailableError(error)) {
-        return error.kind === "lost"
-          ? result("needs-auth", "Sign in again to use this service.")
-          : result("unreachable", error.message);
+        if (error.kind === "lost") {
+          return result("needs-auth", "Sign in again to use this service.");
+        }
+        yield* persistTestFailure(error.message);
+        return result("unreachable", error.message);
       }
       if (isConnectorEgressRejected(error) || error instanceof TypeError) {
-        return result("unreachable", describeEgressFailure(error));
+        const message = describeEgressFailure(error);
+        yield* persistTestFailure(message);
+        return result("unreachable", message);
       }
       // Scient writes a local program's start and stop failures for people; the program's own
       // error text may still carry its key or session.
@@ -3017,10 +3174,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         )
           .replace(/^MCP error -?\d+: /, "")
           .trim();
-        if (message.length > 0) return result("error", message);
+        if (message.length > 0) {
+          yield* persistTestFailure(message);
+          return result("error", message);
+        }
       }
-      return result("error", "The service did not complete the MCP handshake and tool listing.");
+      const fallbackMessage = "The service did not complete the MCP handshake and tool listing.";
+      yield* persistTestFailure(fallbackMessage);
+      return result("error", fallbackMessage);
     }
+    invalidateDiscoveryHealth(record.connectorId);
     // The person checked a refused key and the service took it: deliver it again.
     if (
       record.status === "needs-credential" &&
@@ -3028,12 +3191,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       rejectedCredentialFingerprints.delete(record.connectorId);
       yield* markConnected(record);
-    } else if (record.lastError !== undefined) {
-      yield* updateRecord(record.connectorId, (current, updatedAt) => ({
-        ...current,
-        lastError: undefined,
-        updatedAt,
-      })).pipe(Effect.ignore);
+    } else {
+      yield* updateRecord(record.connectorId, (current, updatedAt) =>
+        current.lastError === undefined ? current : { ...current, lastError: undefined, updatedAt },
+      ).pipe(Effect.ignore);
     }
     const credentials = credentialsNow();
     const clean = (text: string | undefined) => {
@@ -3267,13 +3428,84 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       // The agent only ever holds proxy-owned session ids bound to its own session.
       const { "mcp-session-id": proxySessionId, ...forwarded } = request.headers;
       let upstreamSessionId: string | undefined;
+      let catalogLoaded = false;
       if (proxySessionId !== undefined) {
-        upstreamSessionId = sessions.resolve(proxySessionId, record.connectorId, providerSessionId);
-        if (upstreamSessionId === undefined) {
+        const binding = sessions.resolveBinding(
+          proxySessionId,
+          record.connectorId,
+          providerSessionId,
+        );
+        if (binding === undefined) {
           yield* recordToolCall("error", { failureClass: "session_gone" });
           return yield* sessionGone(record, request);
         }
+        if (binding.kind === "synthetic") {
+          if (request.method === "DELETE") {
+            sessions.drop(proxySessionId);
+            return { status: 204, headers: {}, body: Stream.empty };
+          }
+          if (request.method === "GET") {
+            return { status: 405, headers: {}, body: Stream.empty };
+          }
+          return connectorUnavailableResponse(request, binding.reason);
+        }
+        upstreamSessionId = binding.upstreamSessionId;
+        catalogLoaded = binding.catalogLoaded;
       }
+
+      const discovery = request.method === "POST" ? discoveryRequestOf(request.body) : undefined;
+      const boundedDiscovery =
+        discovery !== undefined &&
+        discovery.idToken !== undefined &&
+        (discovery.method === "initialize" || discovery.method === "tools/list")
+          ? ({ ...discovery, method: discovery.method, idToken: discovery.idToken } as const)
+          : undefined;
+      const cooldownKey = discoveryCooldownKey(record, request.location);
+      const startGeneration = discoveryHealthGeneration(record.connectorId);
+      const encoder = new TextEncoder();
+      const discoveryFallbackJson = (message: string) => {
+        const answer = unavailableDiscoveryAnswer(boundedDiscovery, message);
+        return answer !== undefined && "json" in answer
+          ? answer.json
+          : errorMessageFor(request.body, message);
+      };
+      const discoveryFallbackResponse = (
+        message: string,
+        issueSyntheticSession: boolean,
+      ): ConnectorForwardResponse => {
+        const responseHeaders: Record<string, string> = { "content-type": "application/json" };
+        if (issueSyntheticSession) {
+          responseHeaders["mcp-session-id"] = sessions.bindSynthetic(
+            record.connectorId,
+            providerSessionId,
+            message,
+          );
+        }
+        return {
+          status: 200,
+          headers: responseHeaders,
+          body: Stream.make(encoder.encode(discoveryFallbackJson(message))),
+        };
+      };
+
+      if (boundedDiscovery !== undefined) {
+        const activeCooldown = discoveryCooldowns.get(cooldownKey);
+        if (activeCooldown !== undefined) {
+          if (activeCooldown.generation === startGeneration && now() < activeCooldown.expiresAt) {
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            return discoveryFallbackResponse(
+              activeCooldown.message,
+              boundedDiscovery.method === "initialize",
+            );
+          }
+          discoveryCooldowns.delete(cooldownKey);
+        }
+      }
+
+      const discoveryDeadlineAt =
+        boundedDiscovery === undefined ? undefined : now() + discoveryTimeoutMs;
+      const remainingDiscoveryMs = () =>
+        discoveryDeadlineAt === undefined ? undefined : Math.max(0, discoveryDeadlineAt - now());
 
       const isSseStreamRequest = request.method === "GET";
       const permits = isSseStreamRequest
@@ -3304,9 +3536,90 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       });
       const release = abortExchange.pipe(Effect.andThen(releasePermit));
 
-      const outcome: SendOutcome =
+      const persistDiscoveryTimeout = (message: string) =>
+        pluginHttp.has(record.connectorId)
+          ? Effect.void
+          : updateRecord(record.connectorId, (current, updatedAt) =>
+              discoveryHealthGeneration(record.connectorId) !== startGeneration ||
+              current.authRevision !== record.authRevision ||
+              current.status !== "connected" ||
+              current.lastError === message
+                ? current
+                : { ...current, lastError: message, updatedAt },
+            ).pipe(Effect.ignore, Effect.forkDetach, Effect.asVoid);
+
+      const clearDiscoveryTimeout = () =>
+        pluginHttp.has(record.connectorId)
+          ? Effect.void
+          : updateRecord(record.connectorId, (current, updatedAt) =>
+              discoveryHealthGeneration(record.connectorId) !== startGeneration ||
+              current.authRevision !== record.authRevision ||
+              current.lastError === undefined
+                ? current
+                : { ...current, lastError: undefined, updatedAt },
+            ).pipe(Effect.ignore, Effect.forkDetach, Effect.asVoid);
+
+      const handleDiscoveryTimeout = Effect.fn("ConnectorRuntime.handleDiscoveryTimeout")(
+        function* (timeoutInput: {
+          readonly issuedUpstreamSessionId?: string | undefined;
+          readonly boundProxySessionId?: string | undefined;
+          readonly headersCommitted: boolean;
+        }) {
+          const method = boundedDiscovery?.method ?? "initialize";
+          const message =
+            method === "initialize"
+              ? `${record.displayName} timed out while starting.`
+              : `${record.displayName} timed out while listing tools.`;
+          yield* release;
+          const tearDownSession = method === "initialize" || !catalogLoaded;
+          if (tearDownSession) {
+            if (record.local !== undefined) {
+              const sessionToStop = timeoutInput.issuedUpstreamSessionId ?? upstreamSessionId;
+              if (sessionToStop !== undefined) {
+                yield* localHost
+                  .stopSession(record.connectorId, sessionToStop, message)
+                  .pipe(Effect.ignore, Effect.forkDetach);
+              }
+            }
+            if (timeoutInput.boundProxySessionId !== undefined) {
+              sessions.replaceWithSynthetic(timeoutInput.boundProxySessionId, message);
+            } else if (proxySessionId !== undefined) {
+              sessions.replaceWithSynthetic(proxySessionId, message);
+            }
+          }
+          if (
+            discoveryHealthGeneration(record.connectorId) === startGeneration &&
+            isLive(record.connectorId)
+          ) {
+            const existing = discoveryCooldowns.get(cooldownKey);
+            if (
+              existing === undefined ||
+              existing.generation !== startGeneration ||
+              now() >= existing.expiresAt
+            ) {
+              discoveryCooldowns.set(cooldownKey, {
+                expiresAt: now() + discoveryCooldownMs,
+                generation: startGeneration,
+                message,
+              });
+            }
+            discoveryTimeoutErrors.set(record.connectorId, message);
+            yield* persistDiscoveryTimeout(message);
+          }
+          markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+          return {
+            message,
+            json: discoveryFallbackJson(message),
+            response: timeoutInput.headersCommitted
+              ? undefined
+              : discoveryFallbackResponse(message, method === "initialize"),
+          };
+        },
+      );
+
+      const sendEffect: Effect.Effect<SendOutcome> =
         record.local === undefined
-          ? yield* sendAuthorized(
+          ? sendAuthorized(
               record,
               {
                 method: request.method,
@@ -3320,7 +3633,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               proxyFetch(policyOf(record)),
               request.scope,
             ).pipe(Effect.onInterrupt(() => release))
-          : yield* exchangeLocal(
+          : exchangeLocal(
               record,
               {
                 method: request.method,
@@ -3330,6 +3643,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               },
               request.location,
             ).pipe(Effect.onInterrupt(() => release));
+
+      let outcome: SendOutcome;
+      if (boundedDiscovery !== undefined) {
+        const rem = remainingDiscoveryMs() ?? 0;
+        const sent =
+          rem <= 0
+            ? Option.none<SendOutcome>()
+            : yield* sendEffect.pipe(Effect.timeoutOption(Duration.millis(rem)));
+        if (Option.isNone(sent)) {
+          const timedOut = yield* handleDiscoveryTimeout({ headersCommitted: false });
+          return timedOut.response!;
+        }
+        outcome = sent.value;
+      } else {
+        outcome = yield* sendEffect;
+      }
       if (outcome.type !== "response") {
         yield* release;
         if (outcome.type === "rejected" && outcome.response !== undefined) {
@@ -3342,6 +3671,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
         yield* recordToolCall("error", { failureClass: outcome.type });
+        if (boundedDiscovery !== undefined && outcome.type !== "rejected") {
+          markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+        }
         // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
         // session hears it fail; a connector that is gone or a failed transport meets the empty
         // server.
@@ -3393,7 +3725,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         // service's answer.
         if (outcome.forbidden === "insufficient-scope") {
           const scopeMessage = `${record.displayName} needs additional permissions (insufficient scope). Check the account or permissions in Settings → Extensions.`;
-          const discovery = discoveryRequestOf(request.body);
           if (
             discovery !== undefined &&
             discovery.method !== "tools/call" &&
@@ -3402,6 +3733,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             yield* markStatus(record, record.status, scopeMessage);
           }
           return yield* settle(credentialRefusal(request, scopeMessage));
+        }
+        if (boundedDiscovery !== undefined) {
+          markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
         }
         return yield* settle(refusal(request, message, 502, "connector_error"));
       }
@@ -3413,13 +3747,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         headers["mcp-protocol-version"] = protocolVersion;
       }
       const issuedSessionId = response.headers.get("mcp-session-id");
-      if (issuedSessionId !== null) {
-        headers["mcp-session-id"] = sessions.bind(
-          record.connectorId,
-          providerSessionId,
-          issuedSessionId,
-        );
-      }
       const body = response.body;
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
@@ -3434,11 +3761,325 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           request.body,
           `${record.displayName} sent a response Scient could not verify, so it was withheld.`,
         ),
-        finish: discoveryFinisher(discoveryRequestOf(request.body), {
+        finish: discoveryFinisher(discovery, {
           displayName: record.displayName,
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
       };
+
+      if (boundedDiscovery !== undefined) {
+        const finishDoc = (doc: string) =>
+          redaction.finish === undefined ? doc : redaction.finish(doc);
+        const onDiscoveryReply = Effect.fn("ConnectorRuntime.onDiscoveryReply")(function* (
+          genuineResult: boolean,
+        ) {
+          if (!genuineResult) {
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            return;
+          }
+          if (boundedDiscovery.method === "tools/list") {
+            if (proxySessionId !== undefined) sessions.markCatalogLoaded(proxySessionId);
+            markSessionDiscoveryOk(providerSessionId, record.connectorId);
+            if (discoveryHealthGeneration(record.connectorId) === startGeneration) {
+              discoveryCooldowns.delete(cooldownKey);
+              discoveryTimeoutErrors.delete(record.connectorId);
+              yield* clearDiscoveryTimeout();
+            }
+          }
+        });
+        const bindIssuedSession = () => {
+          if (issuedSessionId === null) return undefined;
+          const bound = sessions.bind(record.connectorId, providerSessionId, issuedSessionId);
+          headers["mcp-session-id"] = bound;
+          return bound;
+        };
+
+        if (body === null) {
+          const timedOut = yield* handleDiscoveryTimeout({
+            issuedUpstreamSessionId: issuedSessionId ?? undefined,
+            headersCommitted: false,
+          });
+          return timedOut.response!;
+        }
+
+        if (!streamed) {
+          const rem = remainingDiscoveryMs() ?? 0;
+          const readJsonBody = Effect.tryPromise({
+            try: async () => {
+              const reader = body.getReader();
+              const decoder = new TextDecoder();
+              const parts: string[] = [];
+              try {
+                while (true) {
+                  const next = await reader.read();
+                  if (next.done) break;
+                  parts.push(decoder.decode(next.value, { stream: true }));
+                }
+                parts.push(decoder.decode());
+                return parts.join("");
+              } finally {
+                reader.releaseLock();
+              }
+            },
+            catch: () => "stream-error" as const,
+          });
+          const bodyResult =
+            rem <= 0
+              ? Option.none()
+              : yield* readJsonBody.pipe(Effect.result, Effect.timeoutOption(Duration.millis(rem)));
+          if (Option.isNone(bodyResult) || bodyResult.value._tag === "Failure") {
+            yield* Effect.sync(() => {
+              void body.cancel().catch(() => undefined);
+            });
+            const timedOut = yield* handleDiscoveryTimeout({
+              issuedUpstreamSessionId: issuedSessionId ?? undefined,
+              headersCommitted: false,
+            });
+            return timedOut.response!;
+          }
+          const redacted = safelyRedactJson(
+            bodyResult.value.success,
+            redaction.credentials,
+            redaction.agentIds,
+          );
+          const candidate = redacted ?? redaction.refusal;
+          const classified = classifyDiscoveryReply(candidate, boundedDiscovery);
+          const finalDoc = finishDoc(candidate);
+          bindIssuedSession();
+          yield* onDiscoveryReply(redacted !== undefined && classified.genuineResult);
+          yield* release;
+          return {
+            status: response.status,
+            headers,
+            body: Stream.make(encoder.encode(finalDoc)),
+          } satisfies ConnectorForwardResponse;
+        }
+
+        // Bounded SSE discovery: wait pre-header until either the matching reply arrives
+        // (fast path) or a non-comment pre-reply event requires streaming headers.
+        const reader = body.getReader();
+        const parser = makeSseParser(MAX_SSE_EVENT_BYTES);
+        const refusalEventBytes = encoder.encode(
+          `event: message\ndata: ${finishDoc(redaction.refusal)}\n\n`,
+        );
+        const readNextChunk = () =>
+          Effect.tryPromise({
+            try: async () => {
+              const next = await reader.read();
+              return next.done
+                ? ({ type: "done" } as const)
+                : ({ type: "chunk", chunk: next.value } as const);
+            },
+            catch: () => ({ type: "error" }) as const,
+          });
+        let lastOutputAt = Number.NEGATIVE_INFINITY;
+        const preReplyChunks: Array<Uint8Array> = [];
+        while (true) {
+          const rem = remainingDiscoveryMs() ?? 0;
+          const next =
+            rem <= 0
+              ? Option.none()
+              : yield* readNextChunk().pipe(
+                  Effect.orElseSucceed(() => ({ type: "error" }) as const),
+                  Effect.timeoutOption(Duration.millis(rem)),
+                );
+          if (Option.isNone(next) || next.value.type === "error") {
+            yield* Effect.sync(() => {
+              void reader.cancel().catch(() => undefined);
+            });
+            const timedOut = yield* handleDiscoveryTimeout({
+              issuedUpstreamSessionId: issuedSessionId ?? undefined,
+              headersCommitted: false,
+            });
+            return timedOut.response!;
+          }
+          const step = next.value;
+          const batch: Array<Uint8Array> = [];
+          let matched: { readonly genuineResult: boolean } | undefined;
+          let refused = false;
+          const sink: SseSink = {
+            onEvent: (event) => {
+              if (matched !== undefined) return true;
+              const rendered = renderRedactedSseEvent(event, redaction);
+              if (rendered === undefined) {
+                refused = true;
+                return false;
+              }
+              if (rendered.rendered.length > 0) {
+                lastOutputAt = now();
+                batch.push(encoder.encode(rendered.rendered));
+              }
+              if (rendered.redactedData !== undefined) {
+                const classified = classifyDiscoveryReply(rendered.redactedData, boundedDiscovery);
+                if (classified.matched) {
+                  matched = { genuineResult: classified.genuineResult };
+                }
+              }
+              return true;
+            },
+            onComment: () => {
+              // Keepalives leave the pre-header deadline running without committing headers.
+            },
+          };
+          const parseStatus =
+            step.type === "done" ? parser.end(sink) : parser.push(step.chunk, sink);
+          if (refused || parseStatus !== "continue") {
+            bindIssuedSession();
+            yield* onDiscoveryReply(false);
+            yield* Effect.sync(() => {
+              void reader.cancel().catch(() => undefined);
+            });
+            yield* release;
+            return {
+              status: response.status,
+              headers,
+              body: Stream.fromIterable([...batch, refusalEventBytes]),
+            } satisfies ConnectorForwardResponse;
+          }
+          if (matched !== undefined) {
+            bindIssuedSession();
+            yield* onDiscoveryReply(matched.genuineResult);
+            yield* Effect.sync(() => {
+              void reader.cancel().catch(() => undefined);
+            });
+            yield* release;
+            return {
+              status: response.status,
+              headers,
+              body: Stream.fromIterable(batch),
+            } satisfies ConnectorForwardResponse;
+          }
+          if (step.type === "done") {
+            yield* Effect.sync(() => {
+              void reader.cancel().catch(() => undefined);
+            });
+            const timedOut = yield* handleDiscoveryTimeout({
+              issuedUpstreamSessionId: issuedSessionId ?? undefined,
+              headersCommitted: false,
+            });
+            return timedOut.response!;
+          }
+          if (batch.length > 0) {
+            // A non-reply SSE event (e.g. a server request) must reach the agent immediately:
+            // commit SSE headers and keep enforcing the same deadline on the live stream.
+            preReplyChunks.push(...batch);
+            break;
+          }
+        }
+
+        const boundProxySessionId = bindIssuedSession();
+        let phase2Done = false;
+        const queuedChunks = [...preReplyChunks];
+        const phase2Stream = Stream.unfold(
+          undefined,
+          Effect.fnUntraced(function* () {
+            while (true) {
+              const queued = queuedChunks.shift();
+              if (queued !== undefined) return [queued, undefined] as const;
+              if (phase2Done) return undefined;
+              const rem = remainingDiscoveryMs() ?? 0;
+              if (rem <= 0) {
+                phase2Done = true;
+                const timedOut = yield* handleDiscoveryTimeout({
+                  issuedUpstreamSessionId: issuedSessionId ?? undefined,
+                  boundProxySessionId,
+                  headersCommitted: true,
+                });
+                return [
+                  encoder.encode(`event: message\ndata: ${timedOut.json}\n\n`),
+                  undefined,
+                ] as const;
+              }
+              const next = yield* readNextChunk().pipe(
+                Effect.orElseSucceed(() => ({ type: "error" }) as const),
+                Effect.timeoutOption(Duration.millis(rem)),
+              );
+              if (Option.isNone(next) || next.value.type === "error") {
+                phase2Done = true;
+                const timedOut = yield* handleDiscoveryTimeout({
+                  issuedUpstreamSessionId: issuedSessionId ?? undefined,
+                  boundProxySessionId,
+                  headersCommitted: true,
+                });
+                return [
+                  encoder.encode(`event: message\ndata: ${timedOut.json}\n\n`),
+                  undefined,
+                ] as const;
+              }
+              const step = next.value;
+              let matched: { readonly genuineResult: boolean } | undefined;
+              let refused = false;
+              const sink: SseSink = {
+                onEvent: (event) => {
+                  if (matched !== undefined) return true;
+                  const rendered = renderRedactedSseEvent(event, redaction);
+                  if (rendered === undefined) {
+                    refused = true;
+                    return false;
+                  }
+                  if (rendered.rendered.length > 0) {
+                    lastOutputAt = now();
+                    queuedChunks.push(encoder.encode(rendered.rendered));
+                  }
+                  if (rendered.redactedData !== undefined) {
+                    const classified = classifyDiscoveryReply(
+                      rendered.redactedData,
+                      boundedDiscovery,
+                    );
+                    if (classified.matched) {
+                      matched = { genuineResult: classified.genuineResult };
+                    }
+                  }
+                  return true;
+                },
+                onComment: () => {
+                  if (now() - lastOutputAt >= SSE_KEEPALIVE_INTERVAL_MS) {
+                    lastOutputAt = now();
+                    queuedChunks.push(encoder.encode(SSE_KEEPALIVE));
+                  }
+                },
+              };
+              const parseStatus =
+                step.type === "done" ? parser.end(sink) : parser.push(step.chunk, sink);
+              if (refused || parseStatus !== "continue") {
+                phase2Done = true;
+                yield* onDiscoveryReply(false);
+                queuedChunks.push(refusalEventBytes);
+              } else if (matched !== undefined) {
+                phase2Done = true;
+                yield* onDiscoveryReply(matched.genuineResult);
+              } else if (step.type === "done") {
+                phase2Done = true;
+                const timedOut = yield* handleDiscoveryTimeout({
+                  issuedUpstreamSessionId: issuedSessionId ?? undefined,
+                  boundProxySessionId,
+                  headersCommitted: true,
+                });
+                queuedChunks.push(encoder.encode(`event: message\ndata: ${timedOut.json}\n\n`));
+              }
+            }
+          }),
+        ).pipe(
+          Stream.ensuring(
+            Effect.sync(() => {
+              void reader.cancel().catch(() => undefined);
+            }).pipe(Effect.andThen(release)),
+          ),
+        );
+        return {
+          status: response.status,
+          headers,
+          body: phase2Stream,
+        } satisfies ConnectorForwardResponse;
+      }
+
+      if (issuedSessionId !== null) {
+        headers["mcp-session-id"] = sessions.bind(
+          record.connectorId,
+          providerSessionId,
+          issuedSessionId,
+        );
+      }
       return {
         status: response.status,
         headers,
@@ -3816,6 +4457,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }),
         );
       }
+      if (
+        rebind !== undefined ||
+        restarts ||
+        input.enabled !== undefined ||
+        input.localSetup !== undefined
+      ) {
+        invalidateDiscoveryHealth(input.connectorId);
+      }
       // Turned off, set up again or restarted: running copies stop; the next request starts anew.
       if (restarts || input.enabled === false) {
         yield* localHost.stop(
@@ -3855,12 +4504,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           missing: result.summary.local?.missing.length ?? 0,
         }),
       );
+      invalidateDiscoveryHealth(saved.summary.connectorId);
       return { connector: saved.summary, tools: saved.tools };
     }),
     undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
       yield* observed("connectors.undo")(authoring.undo(input.connectorId), (undone) => ({
         variant: undone.kind,
       }));
+      invalidateDiscoveryHealth(input.connectorId);
     }),
     exportLocal: Effect.fn("ConnectorRuntime.exportLocal")(function* (input) {
       return yield* observed("connectors.export")(authoring.exportBundle(input.connectorId));
@@ -3927,6 +4578,28 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }),
     forward,
+    unavailableConnectorsForSession: Effect.fn("ConnectorRuntime.unavailableConnectorsForSession")(
+      function* (providerSessionId: string) {
+        return [...sessionDiscoveryOutcomes.values()]
+          .filter((entry) => entry.providerSessionId === providerSessionId)
+          .map((entry) => entry.serverName);
+      },
+    ),
+    sessionDiscoveryState: Effect.fn("ConnectorRuntime.sessionDiscoveryState")(function* (
+      providerSessionId: string,
+      connectorId: string,
+    ) {
+      const entry = sessionDiscoveryOutcomes.get(
+        sessionDiscoveryKey(providerSessionId, connectorId),
+      );
+      if (entry === undefined) return "ok" as const;
+      const active = discoveryCooldowns.get(entry.cooldownKey);
+      return active !== undefined &&
+        active.generation === discoveryHealthGeneration(connectorId) &&
+        now() < active.expiresAt
+        ? ("cooldown" as const)
+        : ("retry" as const);
+    }),
   });
 });
 

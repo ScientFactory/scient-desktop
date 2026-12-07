@@ -225,6 +225,22 @@ export interface ConnectorRuntimeShape {
   }) => Effect.Effect<boolean>;
   /** Forward one MCP HTTP exchange with the vendor credential applied. Never fails: errors become JSON-RPC responses. */
   readonly forward: (request: ConnectorForwardRequest) => Effect.Effect<ConnectorForwardResponse>;
+  /**
+   * Connectors whose brokered discovery timed out or hit cooldown in this provider session.
+   * Merged into registration receipts even when an adapter (such as OpenCode 2.4.5) returns 204.
+   */
+  readonly unavailableConnectorsForSession?: (
+    providerSessionId: string,
+  ) => Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Discovery recovery state for one connector in one provider session:
+   * `"ok"` means healthy/untried, `"cooldown"` means still cooling down, and `"retry"` means
+   * this session previously got an empty synthetic server and cooldown/health has now cleared.
+   */
+  readonly sessionDiscoveryState?: (
+    providerSessionId: string,
+    connectorId: string,
+  ) => Effect.Effect<"ok" | "cooldown" | "retry">;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {
     readonly workingFolder: string;

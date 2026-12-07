@@ -1360,7 +1360,11 @@ const github: EligibleConnector = {
 };
 
 const connectorRuntimeLayer = (resolution: Ref.Ref<ConnectorDeliveryResolution>) =>
-  Layer.mock(ConnectorRuntime)({ resolveDelivery: () => Ref.get(resolution) });
+  Layer.mock(ConnectorRuntime)({
+    resolveDelivery: () => Ref.get(resolution),
+    unavailableConnectorsForSession: () => Effect.succeed([]),
+    sessionDiscoveryState: () => Effect.succeed("ok"),
+  });
 
 it.effect(
   "ProviderSessionManagerV2 delivers connectors, reuses only an equal set, and records receipts",
