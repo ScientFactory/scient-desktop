@@ -1201,6 +1201,60 @@ const holdFirstResponse = Effect.gen(function* () {
   };
 });
 
+it.effect("charges a late rejection to the link that sent it, not to a newer link", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(NOW));
+    const notice = { noticeId: "n7", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const oldSent = yield* Deferred.make<void>();
+    const relinked = yield* Deferred.make<void>();
+    const noticeDelivered = yield* Deferred.make<void>();
+    const rejection = Promise.withResolvers<Response>();
+    const { relay, secrets, publications } = yield* makeTestRelay({
+      // The chat's publish on the old link is answered only after the relink.
+      respond: (attempt) => {
+        if (attempt !== 1) return undefined;
+        Deferred.doneUnsafe(oldSent, Effect.void);
+        return rejection.promise;
+      },
+      accounts: {
+        snapshot: Effect.succeed({ approvals: [], handoffs: [], needsYou: [] }),
+        changes: Stream.fromEffect(
+          Deferred.await(relinked).pipe(
+            Effect.as({ approvals: [], handoffs: [], needsYou: [], codeNotices: [notice] }),
+          ),
+        ),
+        codeNoticeDelivered: () => Deferred.succeed(noticeDelivered, undefined).pipe(Effect.asVoid),
+      } as unknown as AccountsService["Service"],
+    });
+    const chat = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
+    yield* Deferred.await(oldSent);
+    yield* secrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("credential-2"),
+    );
+    // The notice queue publishes on the new link while the old request is still out.
+    yield* Deferred.succeed(relinked, undefined);
+    yield* Deferred.await(noticeDelivered);
+    rejection.resolve(
+      Response.json(
+        {
+          _tag: "RelayAuthInvalidError",
+          code: "auth_invalid",
+          reason: "not_authorized",
+          traceId: "trace",
+        },
+        { status: 401 },
+      ),
+    );
+    yield* Fiber.join(chat);
+    const before = publications.length;
+    yield* relay.publishThread(THREAD_ID);
+    yield* relay.drain;
+    // regression: the old link's rejection was recorded against the new link, which then never published.
+    assert.isAbove(publications.length, before);
+  }),
+);
+
 it.effect("republishes the notice rows on a relink while the chats' catch-up is held", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));

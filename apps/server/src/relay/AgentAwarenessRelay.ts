@@ -331,6 +331,13 @@ function describeThreadShellForAwareness(
   };
 }
 
+// SCIENT-FORK:START — the link one publish attempt used and whether a relink has replaced it.
+interface PublishAttempt {
+  credential: string | undefined;
+  stale: () => boolean;
+}
+// SCIENT-FORK:END
+
 interface SubagentRequest {
   readonly topLevelThreadId: ThreadId;
   readonly requestId: RuntimeRequestId;
@@ -733,7 +740,11 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
-  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (
+    threadId: ThreadId,
+    // SCIENT-FORK: the link this attempt used, so a late rejection is charged to it alone.
+    attempt: PublishAttempt,
+  ) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -784,6 +795,8 @@ export const make = Effect.gen(function* () {
     }
     const { relayConfig, generation } = captured;
     const stale = () => connection !== generation;
+    attempt.credential = relayConfig.environmentCredential;
+    attempt.stale = stale;
     // SCIENT-FORK:END
     const environmentId = yield* serverEnvironment.getEnvironmentId;
 
@@ -1112,12 +1125,16 @@ export const make = Effect.gen(function* () {
       pausedThreads.add(threadId);
       return yield* cancelPublishRetry(threadId);
     }
-    yield* publishThreadUnsafe(threadId).pipe(
+    // SCIENT-FORK: Scient's notice worker publishes alongside the thread worker, so a relink can
+    // land while this attempt is in flight.
+    const attempt: PublishAttempt = { credential: undefined, stale: () => false };
+    yield* publishThreadUnsafe(threadId, attempt).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         const error = Cause.findErrorOption(cause);
-        const rejectedCredential = publishedRelayConfig?.environmentCredential;
+        // SCIENT-FORK: only the link this attempt used, and only while it is still current.
+        const rejectedCredential = attempt.stale() ? undefined : attempt.credential;
         if (
           rejectedCredential !== undefined &&
           Option.isSome(error) &&
