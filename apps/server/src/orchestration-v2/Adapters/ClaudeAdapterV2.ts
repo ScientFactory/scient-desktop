@@ -5556,7 +5556,14 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
 ): ElicitationResult | undefined {
-  if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
+  // SCIENT-FORK:START — a safe link is accepted without content; any other link has no answer.
+  if (request.mode === "url") {
+    return toMcpElicitationResponse({ mode: "url", url: request.url }, "accept").action === "accept"
+      ? { action: "accept" }
+      : undefined;
+  }
+  if (request.requestedSchema === undefined) return undefined;
+  // SCIENT-FORK:END
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
     "accept",
@@ -11136,6 +11143,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly prompt?: string;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+          readonly url?: string;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
 
@@ -11230,6 +11240,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+                  // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+                  ...(input.url === undefined ? {} : { url: input.url }),
+                  // SCIENT-FORK:END
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
                 }
@@ -15330,10 +15343,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
+          // SCIENT-FORK:START — the person opens a link each time, so a URL-mode answer is never remembered.
+          const remembersAnswer = ownRequest === undefined && request.mode !== "url";
+          // SCIENT-FORK:END
           // T3 Code asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
           if (
-            ownRequest === undefined &&
+            // SCIENT-FORK:START — the person opens a link each time.
+            remembersAnswer &&
+            // SCIENT-FORK:END
             (yield* Ref.get(mcpElicitationSessionGrants)).has(grantKey)
           ) {
             return acceptance;
@@ -15357,12 +15375,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
-            options:
-              ownRequest === undefined
-                ? CLAUDE_MCP_ELICITATION_OPTIONS
-                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                    (option) => option.decision !== "acceptForSession",
-                  ),
+            // SCIENT-FORK:START — the card shows the link it asks the person to open.
+            ...(request.mode === "url" && request.url !== undefined ? { url: request.url } : {}),
+            options: remembersAnswer
+              ? CLAUDE_MCP_ELICITATION_OPTIONS
+              : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                  (option) => option.decision !== "acceptForSession",
+                ),
+            // SCIENT-FORK:END
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -15442,7 +15462,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           }
           if (resolved === "acceptForSession") {
-            if (ownRequest === undefined) {
+            // SCIENT-FORK:START — the person opens a link each time.
+            if (remembersAnswer) {
+              // SCIENT-FORK:END
               yield* Ref.update(mcpElicitationSessionGrants, (current) =>
                 new Set(current).add(grantKey),
               );

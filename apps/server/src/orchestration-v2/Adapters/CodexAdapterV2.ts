@@ -5669,6 +5669,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+          readonly url?: string;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5755,6 +5758,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+            ...(input.url === undefined ? {} : { url: input.url }),
+            // SCIENT-FORK:END
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -7265,6 +7271,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
+              // SCIENT-FORK:START — only the person can open a link, so Full access never accepts one.
+              payload.mode !== "url" &&
+              // SCIENT-FORK:END
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
@@ -7285,6 +7294,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
+              // SCIENT-FORK:START — a safe link, since the acceptance above answers only for one.
+              ...(payload.mode === "url" ? { url: payload.url } : {}),
+              // SCIENT-FORK:END
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();

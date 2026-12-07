@@ -720,6 +720,10 @@
       "types": "./src/hostClassification.ts",
       "import": "./src/hostClassification.ts"
     },
+    "./mcpElicitationUrl": {
+      "types": "./src/mcpElicitationUrl.ts",
+      "import": "./src/mcpElicitationUrl.ts"
+    },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",
       "import": "./src/cliRelease.ts"

@@ -1633,7 +1633,9 @@ describe("ClaudeAdapterV2 MCP elicitation acceptance", () => {
 
   it("has no answer for URL mode or a form asking for a value", () => {
     for (const request of [
-      { serverName: "deploys", message: "Sign in", mode: "url", url: "https://example.com" },
+      // SCIENT-FORK:START — a safe link has an answer; one that is not https or loopback has none.
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "http://example.com" },
+      // SCIENT-FORK:END
       form({ reason: { type: "string" } }, ["reason"]),
       form({ grant: { type: "string", enum: ["always", "session"] } }, ["grant"]),
       form({ grant: { type: "string", enum: ["deny", "always"], default: "always" } }, ["grant"]),
@@ -6830,11 +6832,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
+    // SCIENT-FORK:START — a URL-mode card shows its link, is accepted once, and is never remembered.
+    it.effect("shows a safe link, accepts it, and never answers it from a session grant", () =>
+      Effect.gen(function* () {
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        const signIn: ElicitationRequest = {
+          serverName: "crm",
+          message: "Sign in to CRM.",
+          mode: "url",
+          url: "https://auth.example.com/authorize?state=1",
+          elicitationId: "sign-in-1",
+        };
+        const first = yield* elicit(signIn);
+        const request = yield* awaitCard(1);
+        const card = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        assert.deepInclude(card?.type === "turn_item.updated" ? card.turnItem : undefined, {
+          url: signIn.url,
+          options: [
+            { decision: "cancel", label: "Cancel" },
+            { decision: "decline", label: "Decline" },
+            { decision: "accept", label: "Approve" },
+          ],
+        });
+        // A client that answers for the session anyway accepts this one link.
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "acceptForSession",
+        });
+        assert.deepEqual(yield* Fiber.join(first), { action: "accept" });
+
+        const second = yield* elicit(signIn);
+        const secondRequest = yield* awaitCard(2);
+        assert.isUndefined(second.pollUnsafe());
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: secondRequest.id,
+          decision: "decline",
+        });
+        assert.deepEqual(yield* Fiber.join(second), { action: "decline" });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+    // SCIENT-FORK:END
+
     it.effect("cancels URL and value forms without a card", () =>
       Effect.gen(function* () {
         const { elicit, runtimeRequests } = yield* startElicitationTurn();
         for (const request of [
-          { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
+          // SCIENT-FORK:START — a link that is not https or loopback is never shown.
+          { ...approvalOnly, mode: "url", url: "javascript:alert(1)" },
+          // SCIENT-FORK:END
           {
             ...approvalOnly,
             requestedSchema: {
