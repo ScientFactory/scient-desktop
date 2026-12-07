@@ -16,14 +16,21 @@ export function isNodeError(error: unknown, code: string): error is NodeJS.Errno
 export const isAbsentError = (error: unknown) =>
   ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
+/** Where the refused file is: the workspace, the path asked for, and what it resolved to. */
+const fileLocation = {
+  workspaceRoot: Schema.String,
+  relativePath: Schema.String,
+  resolvedPath: Schema.String,
+};
+/** How a refused publication left the file, when that is known. */
+const publicationOutcome = Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"]));
+
 export class WorkspaceFileRevisionConflictError extends Schema.TaggedError<WorkspaceFileRevisionConflictError>()(
   "WorkspaceFileRevisionConflictError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
+    ...fileLocation,
     currentRevision: Schema.String,
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    publicationOutcome,
   },
 ) {
   override get message(): string {
@@ -34,10 +41,8 @@ export class WorkspaceFileRevisionConflictError extends Schema.TaggedError<Works
 export class WorkspaceFileExistsError extends Schema.TaggedError<WorkspaceFileExistsError>()(
   "WorkspaceFileExistsError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    ...fileLocation,
+    publicationOutcome,
   },
 ) {
   override get message(): string {
@@ -48,10 +53,8 @@ export class WorkspaceFileExistsError extends Schema.TaggedError<WorkspaceFileEx
 export class WorkspaceFileTargetChangedError extends Schema.TaggedError<WorkspaceFileTargetChangedError>()(
   "WorkspaceFileTargetChangedError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    ...fileLocation,
+    publicationOutcome,
   },
 ) {
   override get message(): string {
@@ -62,12 +65,10 @@ export class WorkspaceFileTargetChangedError extends Schema.TaggedError<Workspac
 export class WorkspaceFileRecoveryRequiredError extends Schema.TaggedError<WorkspaceFileRecoveryRequiredError>()(
   "WorkspaceFileRecoveryRequiredError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
+    ...fileLocation,
     recoveryId: Schema.String,
     retainedPaths: Schema.Array(Schema.String),
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    publicationOutcome,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -79,10 +80,8 @@ export class WorkspaceFileRecoveryRequiredError extends Schema.TaggedError<Works
 export class WorkspaceFileMutationUnavailableError extends Schema.TaggedError<WorkspaceFileMutationUnavailableError>()(
   "WorkspaceFileMutationUnavailableError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    ...fileLocation,
+    publicationOutcome,
     /** A refusal with a reason of its own; absent for the general one. */
     reason: Schema.optionalKey(
       Schema.Union([
@@ -103,10 +102,8 @@ export class WorkspaceFileMutationUnavailableError extends Schema.TaggedError<Wo
 export class WorkspaceFileMutationIntentConflictError extends Schema.TaggedError<WorkspaceFileMutationIntentConflictError>()(
   "WorkspaceFileMutationIntentConflictError",
   {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-    publicationOutcome: Schema.optionalKey(Schema.Literals(["unchanged", "retained-attention"])),
+    ...fileLocation,
+    publicationOutcome,
   },
 ) {
   override get message(): string {
