@@ -773,12 +773,14 @@ async function waitForStopped(
 ) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
-    const runnerAlive = runnerPid ? matchesRunner(runnerPid, paths.root) : false;
-    const appAlive = resolveOwnedApp(paths) !== null;
-    const backendAlive = resolveOwnedBackend(paths) !== null;
-    const appsAlive = resolveOwnedApps(paths).length > 0;
-    const backendsAlive = resolveOwnedBackends(paths).length > 0;
-    if (!runnerAlive && !appAlive && !backendAlive && !appsAlive && !backendsAlive) return true;
+    // Stops at the first live process: each check spawns ps or lsof, and one is enough to wait.
+    const anyAlive =
+      (runnerPid ? matchesRunner(runnerPid, paths.root) : false) ||
+      resolveOwnedApp(paths) !== null ||
+      resolveOwnedBackend(paths) !== null ||
+      resolveOwnedApps(paths).length > 0 ||
+      resolveOwnedBackends(paths).length > 0;
+    if (!anyAlive) return true;
     await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
   }
   return false;
