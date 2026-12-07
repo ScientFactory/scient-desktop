@@ -347,6 +347,29 @@ describe("ScientToolFacts", () => {
     }).pipe(Effect.provide(layerAllRegisteredTools)),
   );
 
+  // Regenerate with `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u`, then review the diff.
+  it.effect("matches the reviewed facts of every catalog tool", () =>
+    Effect.gen(function* () {
+      const accessKinds = McpToolAccess.registeredToolAccessKinds();
+      const facts = Object.fromEntries(
+        [...SCIENT_CATALOG_TOOLS, ...Object.values(ToolSearchToolkit.tools)]
+          .map(
+            (tool) =>
+              [
+                tool.name,
+                resolveToolFacts(tool, { accessKind: accessKinds.get(tool.name) }),
+              ] as const,
+          )
+          .toSorted(([left], [right]) => left.localeCompare(right)),
+      );
+      yield* Effect.promise(() =>
+        expect(`${JSON.stringify(facts, null, 2)}\n`).toMatchFileSnapshot(
+          "./scientToolFacts.snapshot.json",
+        ),
+      );
+    }).pipe(Effect.provide(layerAllRegisteredTools)),
+  );
+
   it.effect(
     "keeps every derived annotation, load list, allowlist, and access wrapper in sync",
     () =>

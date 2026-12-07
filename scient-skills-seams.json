@@ -382,6 +382,11 @@
       "purpose": "Declare skill discovery and loading in the single Scient tool-facts core set."
     },
     {
+      "path": "apps/server/src/mcp/scientToolFacts.snapshot.json",
+      "anchor": "scient_skill_load",
+      "purpose": "Pin the reviewed resolved-facts snapshot for all registered MCP tools, including skill tools."
+    },
+    {
       "path": "apps/server/src/transcription/RecordingNotes.ts",
       "anchor": "selectedScientSkillNames: [\"transcripts\"]",
       "purpose": "Recording notes threads start with the Transcripts skill selected."
