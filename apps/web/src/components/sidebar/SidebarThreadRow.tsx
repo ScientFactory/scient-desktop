@@ -1309,7 +1309,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
         status={prStatus}
         onOpenList={openLinkedItems}
         onOpenPullRequest={handlePrClick}
-        side="right"
+        side="inline-end"
       />
     ) : null;
   const firstIssue = thread.issues?.[0];
@@ -1352,7 +1352,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
       text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
       capText={false}
-      side="right"
+      side="inline-end"
     >
       <ThreadDetailsIssueRows
         links={(thread.issues ?? []).slice(0, LINKED_ITEMS_PREVIEW_LIMIT)}
@@ -1936,7 +1936,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                   (variantAction === "unsettle" || !showSnoozeButton) ? null : variantAction ===
                   "unsettle" ? (
                   <SharedTooltipTrigger
-                    side="right"
+                    side="inline-end"
                     render={
                       <button
                         type="button"
@@ -1977,7 +1977,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                     ) : null}
                     {props.settlementSupported ? (
                       <SharedTooltipTrigger
-                        side="right"
+                        side="inline-end"
                         render={
                           <button
                             type="button"
@@ -2153,7 +2153,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                     ) : null}
                     {props.settlementSupported ? (
                       <SharedTooltipTrigger
-                        side="right"
+                        side="inline-end"
                         render={
                           <button
                             type="button"

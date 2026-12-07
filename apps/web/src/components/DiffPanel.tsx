@@ -1397,7 +1397,7 @@ export default function DiffPanel({
                               />
                             }
                             label={commit.subject}
-                            side="right"
+                            side="inline-end"
                             className="max-w-80"
                           >
                             <span className="flex items-center gap-3">

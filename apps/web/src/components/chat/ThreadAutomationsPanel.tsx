@@ -206,7 +206,7 @@ export function ThreadAutomationsPanel(props: {
                   </p>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               <span className="block truncate text-sm font-medium text-foreground/80">
                 {task.title}

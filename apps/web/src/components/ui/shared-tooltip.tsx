@@ -40,7 +40,9 @@ interface SharedTooltipContent {
   readonly render: () => ReactNode;
   /** Comparable key that changes whenever `render()` output changes while open. */
   readonly contentKey?: unknown;
-  readonly side?: "top" | "bottom" | "left" | "right";
+  // SCIENT-FORK:START — logical sides follow the interface direction.
+  readonly side?: "top" | "bottom" | "left" | "right" | "inline-start" | "inline-end";
+  // SCIENT-FORK:END
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
   readonly holdPositionOnExit?: boolean;
@@ -81,13 +83,25 @@ interface SharedTooltipApi {
   stopSafePolygon(): void;
 }
 
-function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
-  const side = popup.dataset.side;
-  if (side === "top" || side === "bottom" || side === "left" || side === "right") {
-    return side;
-  }
-  return fallback;
+// SCIENT-FORK:START — a logical side resolves against the popup's direction; exported for its test.
+type PopupSide = NonNullable<SharedTooltipContent["side"]>;
+const POPUP_SIDES: ReadonlySet<string> = new Set<PopupSide>([
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "inline-start",
+  "inline-end",
+]);
+
+export function resolvePopupSide(popup: HTMLElement, fallback: PopupSide): SafePolygonSide {
+  const attribute = popup.dataset.side;
+  const side = attribute && POPUP_SIDES.has(attribute) ? (attribute as PopupSide) : fallback;
+  if (side !== "inline-start" && side !== "inline-end") return side;
+  const towardRight = (side === "inline-end") !== popup.matches(":dir(rtl)");
+  return towardRight ? "right" : "left";
 }
+// SCIENT-FORK:END
 
 function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
   const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);

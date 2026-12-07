@@ -12,6 +12,9 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 /** Build concise picker guidance without exposing server diagnostics in the composer. */
 function unavailableSettingsAction(
@@ -250,7 +253,9 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
       orientation="vertical"
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "ArrowRight") {
+        // SCIENT-FORK:START — the search field sits on the interface's end side.
+        if (readingArrowKey(event.key, event.currentTarget) === "ArrowRight") {
+          // SCIENT-FORK:END
           event.preventDefault();
           props.onFocusSearch();
           return;

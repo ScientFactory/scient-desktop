@@ -771,7 +771,7 @@ function SidebarRail({
   );
   if (canResize && resolvedResizable.collapseOnResize) return rail;
 
-  return <SharedTooltipTrigger render={rail} label={railTitle} side="right" />;
+  return <SharedTooltipTrigger render={rail} label={railTitle} side="inline-end" />;
 }
 
 function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "variant">) {
@@ -970,7 +970,7 @@ function SidebarMenuButton({
       <TooltipPopup
         align="center"
         hidden={state !== "collapsed" || isMobile}
-        side="right"
+        side="inline-end"
         {...tooltip}
       />
     </Tooltip>

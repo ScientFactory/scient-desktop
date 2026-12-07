@@ -176,7 +176,7 @@ function BreadcrumbMenuContent(props: {
                       />
                     }
                     label={<TooltipPath>{entry.path}</TooltipPath>}
-                    side="right"
+                    side="inline-end"
                   >
                     {entry.label}
                   </SharedTooltipTrigger>

@@ -44,6 +44,9 @@ import {
   useTraitsSelection,
 } from "./TraitsPicker";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
@@ -248,7 +251,7 @@ function ColumnRow(props: {
     <SharedTooltipTrigger
       render={<button {...rowProps} />}
       label={props.description}
-      side="right"
+      side="inline-end"
       className="max-w-56"
     >
       {content}
@@ -446,7 +449,9 @@ function OptionMenuRow(props: {
             aria-label={`${descriptor.label}: ${current}`}
             className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.09]")}
             onKeyDown={(event) => {
-              if (event.key !== "ArrowRight") return;
+              // SCIENT-FORK:START — the submenu opens on the interface's end side.
+              if (readingArrowKey(event.key, event.currentTarget) !== "ArrowRight") return;
+              // SCIENT-FORK:END
               event.preventDefault();
               event.stopPropagation();
               setOpen(true);
@@ -462,7 +467,7 @@ function OptionMenuRow(props: {
       </MenuTrigger>
       <MenuPopup
         ref={popupRef}
-        side="right"
+        side="inline-end"
         align="start"
         sideOffset={6}
         // A full-width column on phones leaves no room beside it, so fall below or above.
@@ -483,7 +488,9 @@ function OptionMenuRow(props: {
           }
         }}
         onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft") return;
+          // SCIENT-FORK:START
+          if (readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft") return;
+          // SCIENT-FORK:END
           event.preventDefault();
           event.stopPropagation();
           setOpen(false);

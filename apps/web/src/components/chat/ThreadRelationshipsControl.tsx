@@ -422,7 +422,7 @@ function RemoteSubagentRow(props: {
             </span>
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="left">
+        <TooltipPopup side="inline-start">
           <LineageTooltipContent
             title={title}
             hint={
@@ -521,7 +521,7 @@ function DelegatedFromRow(props: {
             </span>
           ) : null}
         </TooltipTrigger>
-        <TooltipPopup side="left">
+        <TooltipPopup side="inline-start">
           <LineageTooltipContent
             title={title}
             hint={
@@ -1035,7 +1035,7 @@ export function ThreadRelationshipsPanel(props: {
         >
           {relationshipContent}
         </TooltipTrigger>
-        <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+        <RelationshipPopup side="inline-start">{relationshipTooltip}</RelationshipPopup>
       </Tooltip>
     );
     if (workflowGroup && agent) {
@@ -1077,7 +1077,7 @@ export function ThreadRelationshipsPanel(props: {
               >
                 {relationshipContent}
               </TooltipTrigger>
-              <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+              <RelationshipPopup side="inline-start">{relationshipTooltip}</RelationshipPopup>
             </Tooltip>
             <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
             <SharedTooltipTrigger
@@ -1108,7 +1108,7 @@ export function ThreadRelationshipsPanel(props: {
                     ? gt`Merge this conversation back into ${{ parentTitle }}`
                     : gt`Merge this conversation back into its source`
               }
-              side="left"
+              side="inline-start"
             />
             <span className="shrink-0 border border-transparent ps-1 pe-2.5 text-2xs font-medium text-muted-foreground">
               {threadRelationshipStatusLabel(rowStatus, m)}
@@ -1136,7 +1136,7 @@ export function ThreadRelationshipsPanel(props: {
                   <T>Stop subagent</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               {stoppingId === threadId ? (
                 <Spinner aria-hidden size="xs" />

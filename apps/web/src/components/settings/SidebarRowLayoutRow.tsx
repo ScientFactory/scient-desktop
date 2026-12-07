@@ -106,6 +106,9 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
@@ -302,12 +305,15 @@ function SidebarRowLayoutEditor({
     const found = findSidebarRowToken(layout, key);
     if (!found) return;
     const lineIndex = LINES.indexOf(found.line);
+    // SCIENT-FORK:START — tokens are laid out along the reading direction.
+    const arrow = readingArrowKey(event.key, event.currentTarget as Element);
+    // SCIENT-FORK:END
     const target: DropTarget | null =
-      event.key === "ArrowLeft"
+      arrow === "ArrowLeft"
         ? found.index > 0
           ? { line: found.line, index: found.index - 1 }
           : null
-        : event.key === "ArrowRight"
+        : arrow === "ArrowRight"
           ? found.index < layout[found.line].length - 1
             ? { line: found.line, index: found.index + 1 }
             : null
@@ -683,7 +689,10 @@ function PreviewWidthHandle(props: {
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        fit(event.currentTarget, props.width + (event.key === "ArrowRight" ? 16 : -16));
+        // SCIENT-FORK:START — the handle grows the column toward its reading end.
+        const grow = readingArrowKey(event.key, event.currentTarget) === "ArrowRight";
+        // SCIENT-FORK:END
+        fit(event.currentTarget, props.width + (grow ? 16 : -16));
       }}
     />
   );

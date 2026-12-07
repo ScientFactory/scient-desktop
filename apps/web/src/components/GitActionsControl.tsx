@@ -1577,7 +1577,7 @@ function CheckoutGitActionsControl({
                   <MenuItemLabel>{item.label}</MenuItemLabel>
                 </MenuItem>
               </PopoverTrigger>
-              <PopoverPopup tooltipStyle side="left" align="center">
+              <PopoverPopup tooltipStyle side="inline-start" align="center">
                 {disabledReason}
               </PopoverPopup>
             </Popover>

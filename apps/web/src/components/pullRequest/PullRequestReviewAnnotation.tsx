@@ -198,7 +198,7 @@ export function InlineReviewThreads({
             />
           }
           label={label}
-          side="left"
+          side="inline-start"
         >
           {[...authors].slice(0, 3).map(([login, author]) => (
             <PullRequestActorAvatar key={login} actor={author} className="ring-1 ring-background" />

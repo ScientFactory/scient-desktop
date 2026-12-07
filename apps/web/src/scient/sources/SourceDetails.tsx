@@ -546,7 +546,7 @@ function MetadataRefreshConfirmation(props: {
     >
       <PopoverPopup
         anchor={anchor}
-        side="right"
+        side="inline-end"
         align="start"
         sideOffset={8}
         className="w-[18rem] max-w-[calc(100vw-1rem)]"

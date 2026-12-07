@@ -37,6 +37,9 @@ import {
   type Painted,
 } from "./sheet-paint";
 import { externalUrl } from "./links";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
 
 const isSupersededError = Schema.is(SupersededError);
@@ -205,16 +208,19 @@ export default function Spreadsheet(props: {
           // Focus moves before the worker confirms the selected sheet.
           const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           const current = Array.from(buttons).findIndex((button) => button === event.target);
+          // SCIENT-FORK:START — right to left, the next sheet sits on the left.
+          const key = readingArrowKey(event.key, event.currentTarget);
           const next =
-            event.key === "ArrowRight"
+            key === "ArrowRight"
               ? (current + 1) % opened.tabs.length
-              : event.key === "ArrowLeft"
+              : key === "ArrowLeft"
                 ? (current + opened.tabs.length - 1) % opened.tabs.length
-                : event.key === "Home"
+                : key === "Home"
                   ? 0
-                  : event.key === "End"
+                  : key === "End"
                     ? opened.tabs.length - 1
                     : -1;
+          // SCIENT-FORK:END
           if (next < 0) return;
           event.preventDefault();
           const tab = opened.tabs[next];

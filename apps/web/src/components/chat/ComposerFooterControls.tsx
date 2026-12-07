@@ -17,6 +17,9 @@ import {
   RuntimeModeLimitsTargetContext,
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 export type RuntimeModeOption = ReturnType<typeof resolveRuntimeModeOption>;
 export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
@@ -144,7 +147,10 @@ export function ComposerPermissionsSection(props: {
             event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
           );
           const index = items.findIndex((item) => item === document.activeElement);
-          const next = items[index + (event.key === "ArrowRight" ? 1 : -1)];
+          // SCIENT-FORK:START — the row reads right to left in a right-to-left interface.
+          const forward = readingArrowKey(event.key, event.currentTarget) === "ArrowRight";
+          // SCIENT-FORK:END
+          const next = items[index + (forward ? 1 : -1)];
           if (index < 0 || !next) return;
           event.preventDefault();
           event.stopPropagation();

@@ -242,6 +242,15 @@ function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferre
   menu.style.top = `${top}px`;
 }
 
+// SCIENT-FORK:START — right-to-left menus.
+// Menus live in <body> and read in its direction. Right to left, they open from the pointer toward
+// the left, submenus open on the left, their chevrons point left, and the arrow keys that open and
+// close a submenu swap.
+function menusReadRightToLeft() {
+  return document.body.matches(":dir(rtl)");
+}
+// SCIENT-FORK:END
+
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
   if (typeof Node !== "undefined" && target instanceof Node) {
     return menuStack.some((menu) => menu.contains(target));
@@ -305,6 +314,19 @@ export function showContextMenuFallback<T extends string>(
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
     let isDisposed = false;
     let canDismissFromPointer = false;
+    // SCIENT-FORK:START — menus are placed in reading order: an x counts from the window's
+    // reading-start edge (the right edge right to left), and a menu's x is its reading-start edge.
+    const rightToLeft = menusReadRightToLeft();
+    const readingX = (x: number) => (rightToLeft ? window.innerWidth - x : x);
+    const readingSpan = (rect: DOMRect) =>
+      rightToLeft
+        ? { start: readingX(rect.right), end: readingX(rect.left) }
+        : { start: rect.left, end: rect.right };
+    const placeMenu = (menu: HTMLDivElement, start: number, top: number) => {
+      const { width } = menu.getBoundingClientRect();
+      clampMenuPosition(menu, rightToLeft ? readingX(start) - width : start, top);
+    };
+    // SCIENT-FORK:END
 
     const stopSafePolygonFromLevel = (minLevel: number) => {
       for (let index = minLevel; index < safePolygonByLevel.length; index += 1) {
@@ -362,7 +384,12 @@ export function showContextMenuFallback<T extends string>(
       );
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       let target: HTMLButtonElement | undefined;
-      switch (event.key) {
+      // SCIENT-FORK:START — the keys that open and close a submenu follow the reading direction.
+      const forwardKey = rightToLeft ? "ArrowLeft" : "ArrowRight";
+      const backKey = forwardKey === "ArrowLeft" ? "ArrowRight" : "ArrowLeft";
+      const key = event.key === forwardKey ? "forward" : event.key === backKey ? "back" : event.key;
+      // SCIENT-FORK:END
+      switch (key) {
         case "ArrowDown":
           target = buttons[(index + 1) % buttons.length];
           break;
@@ -376,7 +403,7 @@ export function showContextMenuFallback<T extends string>(
         case "End":
           target = buttons.at(-1);
           break;
-        case "ArrowRight":
+        case "forward":
           if (buttons[index]?.getAttribute("aria-haspopup") !== "menu") return;
           buttons[index]?.click();
           break;
@@ -386,7 +413,7 @@ export function showContextMenuFallback<T extends string>(
           canDismissFromPointer = true;
           buttons[index]?.click();
           break;
-        case "ArrowLeft":
+        case "back":
           if (level === 0) return;
         // Fall through to cancel this submenu only.
         case "Escape": {
@@ -449,7 +476,7 @@ export function showContextMenuFallback<T extends string>(
 
     const openMenu = (
       entries: readonly ContextMenuItem<T>[],
-      preferredLeft: number,
+      preferredStart: number,
       preferredTop: number,
       level: number,
       parentTrigger?: HTMLButtonElement,
@@ -461,7 +488,7 @@ export function showContextMenuFallback<T extends string>(
         "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none";
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
-      menu.style.left = `${preferredLeft}px`;
+      menu.style.left = `${readingX(preferredStart)}px`;
       menu.style.top = `${preferredTop}px`;
       menu.dataset.level = String(level);
       if (selectionOwnerId) menu.dataset.writingMenuOwner = selectionOwnerId;
@@ -514,7 +541,7 @@ export function showContextMenuFallback<T extends string>(
             ? `${rowBase} text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground`
             : `${rowBase} text-foreground hover:bg-accent hover:text-accent-foreground`;
         button.style.cssText =
-          "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
+          "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:start;cursor:default;";
         if (isLeafDestructive) {
           button.style.color = "var(--destructive-foreground)";
         }
@@ -577,6 +604,8 @@ export function showContextMenuFallback<T extends string>(
             );
             chevron.setAttribute("aria-hidden", "true");
             chevron.dataset.contextMenuChevron = "true";
+            // SCIENT-FORK: the chevron points toward the submenu.
+            if (rightToLeft) chevron.style.scale = "-1 1";
             button.appendChild(chevron);
           }
         }
@@ -602,9 +631,9 @@ export function showContextMenuFallback<T extends string>(
           const openSubmenu = (focusFirstItem = false) => {
             if (submenuTriggerStack[level + 1] !== button || !menuStack[level + 1]) {
               const rect = button.getBoundingClientRect();
-              const nextLeft = rect.right + 4;
+              const nextStart = readingSpan(rect).end + 4;
               const nextTop = rect.top;
-              openMenu(item.children!, nextLeft, nextTop, level + 1, button);
+              openMenu(item.children!, nextStart, nextTop, level + 1, button);
               button.setAttribute("aria-expanded", "true");
             }
 
@@ -757,24 +786,25 @@ export function showContextMenuFallback<T extends string>(
 
       requestAnimationFrame(() => {
         if (!parentTrigger) {
-          clampMenuPosition(menu, preferredLeft, preferredTop);
+          placeMenu(menu, preferredStart, preferredTop);
           return;
         }
-        // A fixed menu near the right edge shrinks to the space left; measure its real width.
+        // A fixed menu near the window's far edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
         menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
         const { width } = menu.getBoundingClientRect();
-        const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
-        const roomRight = window.innerWidth - preferredLeft;
-        const flipLeft = width > roomRight && roomLeft > roomRight;
-        clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop);
+        // Room before the parent menu and after it, in reading order.
+        const roomBefore = readingSpan(parentTrigger.getBoundingClientRect()).start - 4;
+        const roomAfter = window.innerWidth - preferredStart;
+        const flipBack = width > roomAfter && roomBefore > roomAfter;
+        placeMenu(menu, flipBack ? roomBefore - width : preferredStart, preferredTop);
       });
     };
 
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("contextmenu", onContextMenu, true);
-    openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
+    openMenu(items, readingX(position?.x ?? 0), position?.y ?? 0, 0);
     activeContextMenuDismiss = dismiss;
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
     // Without a source, guess from :focus-visible, which screen reader browse mode does not set.

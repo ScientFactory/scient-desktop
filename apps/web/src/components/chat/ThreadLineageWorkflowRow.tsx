@@ -110,7 +110,7 @@ function WorkflowMemberRow({
             </span>
           ) : null}
         </TooltipTrigger>
-        <ThreadHoverCardPopup side="left">
+        <ThreadHoverCardPopup side="inline-start">
           <SubagentTooltipContent
             title={member.title}
             model={member.model}
@@ -185,7 +185,7 @@ export function ThreadLineageWorkflowRow({
                   <T>Stop entire workflow</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               {stopping ? (
                 <Spinner aria-hidden size="xs" />

@@ -648,7 +648,9 @@ function PullRequestBadge({
   );
 }
 
-type ThreadLinkBadgeSide = "top" | "right";
+// SCIENT-FORK:START — beside the row: the interface's end side, which mirrors right to left.
+type ThreadLinkBadgeSide = "top" | "inline-end";
+// SCIENT-FORK:END
 
 export function ThreadLinkBadge({
   control,
@@ -673,7 +675,7 @@ export function ThreadLinkBadge({
     <SharedTooltipTrigger
       render={control}
       side={side}
-      {...(side === "right" ? { align: "start" as const } : {})}
+      {...(side === "inline-end" ? { align: "start" as const } : {})}
       sideOffset={0}
       variant="glass"
       className="w-80 max-w-[calc(100vw-2rem)] text-start whitespace-normal"

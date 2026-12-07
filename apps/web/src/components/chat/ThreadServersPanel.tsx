@@ -237,7 +237,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                     </span>
                   </span>
                 </TooltipTrigger>
-                <TooltipPopup side="left">
+                <TooltipPopup side="inline-start">
                   <T>
                     Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
                   </T>
@@ -279,7 +279,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           <T>Forward to this machine, for any app here</T>
                         )
                       }
-                      side="left"
+                      side="inline-start"
                     >
                       {forwardingPort === server.port ? (
                         <Spinner aria-hidden size="xs" />
@@ -309,7 +309,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           <T>Stop server</T>
                         </>
                       }
-                      side="left"
+                      side="inline-start"
                     >
                       {stoppingKey === key ? (
                         <Spinner aria-hidden size="xs" />

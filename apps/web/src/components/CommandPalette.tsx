@@ -1482,7 +1482,7 @@ function OpenCommandPaletteDialog(props: {
               disabledHint ??
               gt`Open Settings -> Source control & issues to configure this provider.`
             }
-            side="left"
+            side="inline-start"
             align="end"
           />
         </span>
