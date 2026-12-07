@@ -161,34 +161,25 @@ const confirmCapturedSourceBytesCurrent = Effect.fn(
   }
 });
 
+const workspaceChanged = () =>
+  new ScientDocumentPdfExportError({
+    reason: "source-changed",
+    detail: "The workspace changed or has unsettled publication authority. Export it again.",
+  });
+
 /** Rechecks the fixed admission epoch without nesting settled public reads. */
-export const confirmCapturedSourceCurrent = Effect.fn(
-  "DocumentPdfPublication.confirmSourceCurrent",
-)(function* (record: DocumentCaptureRecord) {
-  if (record.source._tag !== "workspace-file") return;
-  if (record.source.mutationEpoch === undefined) {
-    return yield* new ScientDocumentPdfExportError({
-      reason: "source-changed",
-      detail: "This capture has no settled workspace epoch. Export the document again.",
-    });
-  }
-  const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-  yield* workspaceFiles
-    .withWorkspacePublicationFence(
-      { cwd: record.source.workspaceRoot, expectedEpoch: record.source.mutationEpoch },
-      () => confirmCapturedSourceBytesCurrent(record),
-    )
-    .pipe(
-      Effect.mapError(
-        () =>
-          new ScientDocumentPdfExportError({
-            reason: "source-changed",
-            detail:
-              "The workspace changed or has unsettled publication authority. Export it again.",
-          }),
-      ),
-    );
-});
+const confirmCapturedSourceCurrent = Effect.fn("DocumentPdfPublication.confirmSourceCurrent")(
+  function* (record: DocumentCaptureRecord) {
+    if (record.source._tag !== "workspace-file") return;
+    const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+    yield* workspaceFiles
+      .withWorkspacePublicationFence(
+        { cwd: record.source.workspaceRoot, expectedEpoch: record.source.mutationEpoch },
+        () => confirmCapturedSourceBytesCurrent(record),
+      )
+      .pipe(Effect.mapError(workspaceChanged));
+  },
+);
 
 const storeErrorToExportError = (
   cause: GeneratedDocumentStore.GeneratedDocumentStoreError,
@@ -237,12 +228,6 @@ export const publishDocumentPdfBytes = Effect.fn("DocumentPdfPublication.publish
     .pipe(Effect.mapError(storeErrorToExportError));
   return yield* Effect.gen(function* () {
     if (record.source._tag !== "workspace-file") return yield* publish;
-    if (record.source.mutationEpoch === undefined) {
-      return yield* new ScientDocumentPdfExportError({
-        reason: "source-changed",
-        detail: "This capture has no settled workspace epoch. Export the document again.",
-      });
-    }
     const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
     return yield* workspaceFiles
       .withWorkspacePublicationFence(
@@ -251,13 +236,7 @@ export const publishDocumentPdfBytes = Effect.fn("DocumentPdfPublication.publish
       )
       .pipe(
         Effect.mapError((cause) =>
-          cause._tag === "ScientDocumentPdfExportError"
-            ? cause
-            : new ScientDocumentPdfExportError({
-                reason: "source-changed",
-                detail:
-                  "The workspace changed or has unsettled publication authority. Export it again.",
-              }),
+          cause._tag === "ScientDocumentPdfExportError" ? cause : workspaceChanged(),
         ),
       );
   }).pipe(
@@ -277,7 +256,6 @@ export const publishCapturedDocumentPdf = Effect.fn("DocumentPdfPublication.publ
     const record = yield* readDocumentCapture(input.captureId);
     return yield* Effect.gen(function* () {
       const bytes = yield* validateDocumentRender(record, input.render);
-      yield* confirmCapturedSourceCurrent(record);
       const handle = yield* beginDocumentPdfProduction(record);
       const source = yield* publishDocumentPdfBytes(record, handle, bytes);
       return {

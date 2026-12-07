@@ -39,7 +39,6 @@ import {
 } from "./DocumentExportTestUtils.ts";
 import {
   DOCUMENT_PDF_TOO_LARGE_DETAIL,
-  beginDocumentPdfProduction,
   publishCapturedDocumentPdf,
 } from "./DocumentPdfPublication.ts";
 import { captureProjectMarkdownFile, prepareMarkdownPdf } from "./MarkdownPdfPreparation.ts";
@@ -606,23 +605,6 @@ describe("document PDF publication", () => {
     });
     return { root, prepared };
   });
-
-  it.effect("requires recapture for legacy workspace captures without a mutation epoch", () =>
-    Effect.gen(function* () {
-      const { prepared } = yield* prepare;
-      const record = yield* readDocumentCapture(prepared.expected.captureId);
-      if (record.source._tag !== "workspace-file")
-        return yield* Effect.die("Expected file capture");
-      const { mutationEpoch: _mutationEpoch, ...legacySource } = record.source;
-      const store = makeGeneratedDocumentStore();
-      const error = yield* beginDocumentPdfProduction({ ...record, source: legacySource }).pipe(
-        Effect.provideService(GeneratedDocumentStore, store.store),
-        Effect.flip,
-      );
-      expect(error.reason).toBe("source-changed");
-      expect(store.beginProduction).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layer)),
-  );
 
   it.effect("publishes a matching render as a controlled revision and clears the capture", () =>
     Effect.gen(function* () {
