@@ -36,7 +36,6 @@ import {
   isProviderRuntimePresentedAsInstalled,
   managedRuntimeRepairMessage,
   needsManagedRuntimeRecovery,
-  providerLifecycleFailureMessage,
   providerRuntimeComputerLabel,
   runtimeDownloadPercent,
 } from "./providerConnectionPresentation";
@@ -45,6 +44,7 @@ import {
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
   startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
@@ -101,12 +101,12 @@ export function ManagedRuntimeComposerSetup(props: {
     pending === "external-update",
   );
 
-  const run = async (next: Pending) => {
-    setLocalError(null);
-    setPending(next);
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+  const run = (next: Pending) =>
+    runProviderSetupAction(
+      { setPending, setError: setLocalError },
+      next,
+      m(ACTION_FAILURES[next](name)),
+      async () => {
         if (next === "cancel") {
           if (active) await props.controller.cancelRuntime(active.operationId);
         } else if (next === "external-update") {
@@ -114,15 +114,8 @@ export function ManagedRuntimeComposerSetup(props: {
         } else {
           await startReviewedProviderRuntimeAction(props.controller, next);
         }
-      } catch (cause) {
-        setLocalError(providerLifecycleFailureMessage(cause, m(ACTION_FAILURES[next](name))));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPending(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+      },
+    );
 
   /** Models need the tool's own probe, so the entry point waits for it. */
   const connectModels = (appearance: "setup-action" | "setup-secondary") =>

@@ -33,6 +33,7 @@ import {
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
   startReviewedProviderRuntimeAction,
   updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
@@ -46,7 +47,6 @@ import {
   managedRuntimeRepairMessage,
   needsManagedRuntimeRecovery,
   providerAccountIdentity,
-  providerLifecycleFailureMessage,
 } from "./providerConnectionPresentation";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -168,22 +168,13 @@ export function GrokInlineSetup(props: {
     pendingAction === "external-update",
   );
 
-  const run = async (action: Exclude<PendingAction, null>, operation: () => Promise<unknown>) => {
-    setLocalError(null);
-    setPendingAction(action);
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await operation();
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, m(GROK_ACTION_FAILURES[action])));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const run = (action: Exclude<PendingAction, null>, operation: () => Promise<unknown>) =>
+    runProviderSetupAction(
+      { setPending: setPendingAction, setError: setLocalError },
+      action,
+      m(GROK_ACTION_FAILURES[action]),
+      operation,
+    );
 
   const runtimeAction = async (action: "install" | "repair") => {
     const provider = await startReviewedProviderRuntimeAction(props.controller, action);

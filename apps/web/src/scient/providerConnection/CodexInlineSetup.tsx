@@ -31,6 +31,7 @@ import {
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
   startReviewedProviderRuntimeAction,
   updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
@@ -43,7 +44,6 @@ import {
   isProviderRuntimePresentedAsInstalled,
   managedRuntimeRepairMessage,
   needsManagedRuntimeRecovery,
-  providerLifecycleFailureMessage,
   providerRuntimeComputerLabel,
 } from "./providerConnectionPresentation";
 import { browserSignInWaitingView, useProviderSignInBrowser } from "./useProviderSignInBrowser";
@@ -150,143 +150,71 @@ export function CodexInlineSetup(props: {
   const needsRuntimeRepair =
     !props.managedRuntimePresentedExternally && needsManagedRuntimeRecovery(props.provider);
 
-  const install = async () => {
-    setLocalError(null);
-    setPendingAction("install");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await startReviewedProviderRuntimeAction(props.controller, "install");
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Codex.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const view = { setPending: setPendingAction, setError: setLocalError };
 
-  const update = async () => {
-    setLocalError(null);
-    setPendingAction(updateOffer?.path === "external" ? "external-update" : "update");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await updateManagedOrExternalProviderRuntime(
+  const install = () =>
+    runProviderSetupAction(view, "install", gt`Scient could not install Codex.`, () =>
+      startReviewedProviderRuntimeAction(props.controller, "install"),
+    );
+
+  const update = () =>
+    runProviderSetupAction(
+      view,
+      updateOffer?.path === "external" ? "external-update" : "update",
+      gt`Scient could not update Codex.`,
+      () =>
+        updateManagedOrExternalProviderRuntime(
           props.controller,
           props.provider,
           "No Codex update is currently available.",
-        );
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Codex.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+        ),
+    );
 
-  const repair = async () => {
-    setLocalError(null);
-    setPendingAction("repair");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        const provider = await startReviewedProviderRuntimeAction(props.controller, "repair");
-        if (
-          provider.connection?.runtime?.operation?.action === "repair" &&
-          provider.connection.runtime.operation.status === "succeeded"
-        ) {
-          props.onRepairSucceeded?.();
-        }
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not repair Codex.`));
+  const repair = () =>
+    runProviderSetupAction(view, "repair", gt`Scient could not repair Codex.`, async () => {
+      const provider = await startReviewedProviderRuntimeAction(props.controller, "repair");
+      if (
+        provider.connection?.runtime?.operation?.action === "repair" &&
+        provider.connection.runtime.operation.status === "succeeded"
+      ) {
+        props.onRepairSucceeded?.();
       }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+    });
 
   const cancelRuntime = async () => {
     if (!activeRuntimeOperation) return;
-    setLocalError(null);
-    setPendingAction("cancel-runtime");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Codex setup.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-runtime",
+      gt`Scient could not cancel Codex setup.`,
+      () => props.controller.cancelRuntime(activeRuntimeOperation.operationId),
+    );
   };
 
   const signIn = async (method: "codex_browser" | "codex_device_code" | null = signInMethod) => {
     if (!method) return;
-    setLocalError(null);
-    setPendingAction(method === "codex_device_code" ? "device-sign-in" : "sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        // The controller opens the sign-in page for the client that started it.
-        await props.controller.startConnection(method);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not start Codex sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      method === "codex_device_code" ? "device-sign-in" : "sign-in",
+      gt`Scient could not start Codex sign in.`,
+      // The controller opens the sign-in page for the client that started it.
+      () => props.controller.startConnection(method),
+    );
   };
 
-  const checkAgain = async () => {
-    setLocalError(null);
-    setPendingAction("check");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.refresh();
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not check Codex.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const checkAgain = () =>
+    runProviderSetupAction(view, "check", gt`Scient could not check Codex.`, () =>
+      props.controller.refresh(),
+    );
 
   const cancelSignIn = async () => {
     if (!activeConnectionOperation) return;
-    setLocalError(null);
-    setPendingAction("cancel-sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelConnection(activeConnectionOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Codex sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-sign-in",
+      gt`Scient could not cancel Codex sign in.`,
+      () => props.controller.cancelConnection(activeConnectionOperation.operationId),
+    );
   };
 
   const runtimeDiagnostics = (
@@ -595,24 +523,10 @@ export function CodexInlineSetup(props: {
     localError ?? (connectionOperation?.status === "failed" ? connectionOperation.message : null);
   const canInstallManaged =
     !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
-  const switchToManaged = async () => {
-    setLocalError(null);
-    setPendingAction("install");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await startReviewedProviderRuntimeAction(props.controller, "install");
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not switch to managed Codex.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const switchToManaged = () =>
+    runProviderSetupAction(view, "install", gt`Scient could not switch to managed Codex.`, () =>
+      startReviewedProviderRuntimeAction(props.controller, "install"),
+    );
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
