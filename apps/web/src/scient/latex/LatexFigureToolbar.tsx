@@ -1,51 +1,24 @@
 import { T, useGT } from "gt-react";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Input } from "~/components/ui/input";
-import {
-  MenuItemLabel,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
+import { MenuItemLabel, MenuSeparator } from "~/components/ui/menu";
 import {
   refreshProjectFiles,
   useProjectEntriesQuery,
 } from "~/components/files/projectFilesQueryState";
-import {
-  DockCommandItem,
-  DockCommandRadioItem,
-  DockMenu,
-  dockButtonClass,
-} from "../writing/dockChrome";
+import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
 import { useLatexObjectContext } from "./useLatexObjectContext";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { relativeLatexImagePath } from "./figureSource";
 import { uploadLatexImage } from "./imageUpload";
-
-function FigureSubmenu(props: { label: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id}>{props.label}</MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
 
 function FigureWidth(props: { value: string; onChange: (width: string) => void }) {
   const gt = useGT();
@@ -259,61 +232,43 @@ export function LatexFigureToolbar(props: {
         commandScope="latex"
         disabled={disabled}
       >
-        <FigureSubmenu label={gt`Width`}>
+        <LatexFooterSubmenu label={gt`Width`}>
           <FigureWidth
             key={props.width}
             value={props.width}
             onChange={(figureWidth) => props.onAppearance({ figureWidth })}
           />
-        </FigureSubmenu>
-        <FigureSubmenu label={gt`Alignment`}>
-          <MenuRadioGroup value={props.alignment}>
-            {[
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Alignment`}>
+          <LatexRadioChoices
+            value={props.alignment}
+            options={[
               { value: "left", label: gt({ context: "figure alignment" })`Left` },
               { value: "center", label: gt({ context: "figure alignment" })`Center` },
               { value: "right", label: gt({ context: "figure alignment" })`Right` },
-            ].map((option) => (
-              <DockCommandRadioItem
-                key={option.value}
-                value={option.value}
-                onClick={() => props.onAppearance({ figureAlignment: option.value })}
-              >
-                {option.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </FigureSubmenu>
+            ]}
+            onChoose={(figureAlignment) => props.onAppearance({ figureAlignment })}
+          />
+        </LatexFooterSubmenu>
         {props.hasCaption && (
-          <FigureSubmenu label={gt`Caption position`}>
-            <MenuRadioGroup value={props.captionPosition}>
-              {[
+          <LatexFooterSubmenu label={gt`Caption position`}>
+            <LatexRadioChoices
+              value={props.captionPosition}
+              options={[
                 { value: "above", label: gt({ context: "caption position" })`Above` },
                 { value: "below", label: gt({ context: "caption position" })`Below` },
-              ].map((option) => (
-                <DockCommandRadioItem
-                  key={option.value}
-                  value={option.value}
-                  onClick={() => props.onAppearance({ figureCaptionPosition: option.value })}
-                >
-                  {option.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </FigureSubmenu>
+              ]}
+              onChoose={(figureCaptionPosition) => props.onAppearance({ figureCaptionPosition })}
+            />
+          </LatexFooterSubmenu>
         )}
-        <FigureSubmenu label={gt`Placement`}>
-          <MenuRadioGroup value={props.placement}>
-            {placements.map((option) => (
-              <DockCommandRadioItem
-                key={option.value}
-                value={option.value}
-                onClick={() => props.onAppearance({ figurePlacement: option.value })}
-              >
-                {option.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </FigureSubmenu>
+        <LatexFooterSubmenu label={gt`Placement`}>
+          <LatexRadioChoices
+            value={props.placement}
+            options={placements}
+            onChoose={(figurePlacement) => props.onAppearance({ figurePlacement })}
+          />
+        </LatexFooterSubmenu>
         <MenuSeparator />
         <DockCommandItem variant="destructive" onClick={props.onDelete}>
           <T>Delete figure</T>

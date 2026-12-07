@@ -1,20 +1,14 @@
 import { useEffect, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
-import {
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
+import { MenuSeparator } from "~/components/ui/menu";
 import {
   DockCommandCheckboxItem,
   DockCommandItem,
-  DockCommandRadioItem,
   DockMenu,
   dockButtonClass,
 } from "../writing/dockChrome";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { useLatexObjectContext } from "./useLatexObjectContext";
 import { LatexTableProperties } from "./LatexTableProperties";
@@ -61,7 +55,7 @@ interface Props {
 
 export function LatexTableToolbar(props: Props) {
   const gt = useGT();
-  const { active, bar, id } = useLatexObjectContext(props.editor, props.tableRoot, props.selected);
+  const { active, bar } = useLatexObjectContext(props.editor, props.tableRoot, props.selected);
   const onActiveChange = props.onActiveChange;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports toolbar active state to the parent through its imperative callback until unmount
   useEffect(() => {
@@ -127,84 +121,65 @@ export function LatexTableToolbar(props: Props) {
         commandScope="latex"
         side="top"
       >
-        <MenuSub>
-          <MenuSubTrigger id={`${id}-rows`}>
-            <T>Rows</T>
-          </MenuSubTrigger>
-          <MenuSubPopup
-            data-writing-menu-owner={`${id}-rows`}
-            data-dock-command-scope="latex"
-            data-keybinding-capture=""
-          >
-            {action(
-              gt`Insert above`,
-              () => rowAction("insert-before", () => props.onAddRow(props.row - 1)),
-              structureReason,
-            )}
-            {action(
-              gt`Insert below`,
-              () => rowAction("insert-after", () => props.onAddRow(props.row)),
-              structureReason,
-            )}
-            {action(
-              gt`Move up`,
-              () => rowAction("previous", () => props.onMoveRow(-1)),
-              structureReason ?? (props.row === 0 ? gt`Already the first row.` : null),
-            )}
-            {action(
-              gt`Move down`,
-              () => rowAction("next", () => props.onMoveRow(1)),
-              structureReason ??
-                (props.row >= props.rowCount - 1 ? gt`Already the last row.` : null),
-            )}
-            <MenuSeparator />
-            {action(
-              gt`Delete row`,
-              () => rowAction("delete", props.onRemoveRow),
-              structureReason ?? (props.rowCount <= 1 ? gt`Keep at least one row.` : null),
-              true,
-            )}
-          </MenuSubPopup>
-        </MenuSub>
-        <MenuSub>
-          <MenuSubTrigger id={`${id}-columns`}>
-            <T>Columns</T>
-          </MenuSubTrigger>
-          <MenuSubPopup
-            data-writing-menu-owner={`${id}-columns`}
-            data-dock-command-scope="latex"
-            data-keybinding-capture=""
-          >
-            {action(
-              gt`Insert left`,
-              () => columnAction("insert-before", () => props.onAddColumn(props.column - 1)),
-              structureReason,
-            )}
-            {action(
-              gt`Insert right`,
-              () => columnAction("insert-after", () => props.onAddColumn(props.column)),
-              structureReason,
-            )}
-            {action(
-              gt`Move left`,
-              () => columnAction("previous", () => props.onMoveColumn(-1)),
-              structureReason ?? (props.column === 0 ? gt`Already the first column.` : null),
-            )}
-            {action(
-              gt`Move right`,
-              () => columnAction("next", () => props.onMoveColumn(1)),
-              structureReason ??
-                (props.column >= props.columnCount - 1 ? gt`Already the last column.` : null),
-            )}
-            <MenuSeparator />
-            {action(
-              gt`Delete column`,
-              () => columnAction("delete", props.onRemoveColumn),
-              structureReason ?? (props.columnCount <= 1 ? gt`Keep at least one column.` : null),
-              true,
-            )}
-          </MenuSubPopup>
-        </MenuSub>
+        <LatexFooterSubmenu label={<T>Rows</T>}>
+          {action(
+            gt`Insert above`,
+            () => rowAction("insert-before", () => props.onAddRow(props.row - 1)),
+            structureReason,
+          )}
+          {action(
+            gt`Insert below`,
+            () => rowAction("insert-after", () => props.onAddRow(props.row)),
+            structureReason,
+          )}
+          {action(
+            gt`Move up`,
+            () => rowAction("previous", () => props.onMoveRow(-1)),
+            structureReason ?? (props.row === 0 ? gt`Already the first row.` : null),
+          )}
+          {action(
+            gt`Move down`,
+            () => rowAction("next", () => props.onMoveRow(1)),
+            structureReason ?? (props.row >= props.rowCount - 1 ? gt`Already the last row.` : null),
+          )}
+          <MenuSeparator />
+          {action(
+            gt`Delete row`,
+            () => rowAction("delete", props.onRemoveRow),
+            structureReason ?? (props.rowCount <= 1 ? gt`Keep at least one row.` : null),
+            true,
+          )}
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={<T>Columns</T>}>
+          {action(
+            gt`Insert left`,
+            () => columnAction("insert-before", () => props.onAddColumn(props.column - 1)),
+            structureReason,
+          )}
+          {action(
+            gt`Insert right`,
+            () => columnAction("insert-after", () => props.onAddColumn(props.column)),
+            structureReason,
+          )}
+          {action(
+            gt`Move left`,
+            () => columnAction("previous", () => props.onMoveColumn(-1)),
+            structureReason ?? (props.column === 0 ? gt`Already the first column.` : null),
+          )}
+          {action(
+            gt`Move right`,
+            () => columnAction("next", () => props.onMoveColumn(1)),
+            structureReason ??
+              (props.column >= props.columnCount - 1 ? gt`Already the last column.` : null),
+          )}
+          <MenuSeparator />
+          {action(
+            gt`Delete column`,
+            () => columnAction("delete", props.onRemoveColumn),
+            structureReason ?? (props.columnCount <= 1 ? gt`Keep at least one column.` : null),
+            true,
+          )}
+        </LatexFooterSubmenu>
         <MenuSeparator />
         {action(gt`Delete table`, props.onDelete, readOnly, true)}
       </DockMenu>
@@ -234,65 +209,38 @@ export function LatexTableToolbar(props: Props) {
           hasCaption={props.hasCaption}
           apply={props.onProperties}
         >
-          <MenuSub>
-            <MenuSubTrigger id={`${id}-rules`} disabled={Boolean(presentationReason)}>
-              <T context="table border rules">Rules</T>
-            </MenuSubTrigger>
-            <MenuSubPopup
-              data-writing-menu-owner={`${id}-rules`}
-              data-dock-command-scope="latex"
-              data-keybinding-capture=""
-            >
-              <MenuRadioGroup value={props.style}>
-                {[
-                  { value: "plain", label: gt({ context: "table rule style" })`Simple` },
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- the booktabs LaTeX package
-                  { value: "booktabs", label: "Booktabs" },
-                  { value: "grid", label: gt`Full grid` },
-                ].map((option) => (
-                  <DockCommandRadioItem
-                    key={option.value}
-                    value={option.value}
-                    disabled={Boolean(presentationReason)}
-                    aria-description={presentationReason ?? undefined}
-                    onClick={() => props.onStyle(option.value)}
-                  >
-                    {option.label}
-                  </DockCommandRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuSubPopup>
-          </MenuSub>
-          <MenuSub>
-            <MenuSubTrigger
-              id={`${id}-width`}
+          <LatexFooterSubmenu
+            label={<T context="table border rules">Rules</T>}
+            disabled={Boolean(presentationReason)}
+          >
+            <LatexRadioChoices
+              value={props.style}
+              options={[
+                { value: "plain", label: gt({ context: "table rule style" })`Simple` },
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- the booktabs LaTeX package
+                { value: "booktabs", label: "Booktabs" },
+                { value: "grid", label: gt`Full grid` },
+              ]}
+              disabled={Boolean(presentationReason)}
+              description={presentationReason ?? undefined}
+              onChoose={props.onStyle}
+            />
+          </LatexFooterSubmenu>
+          <LatexFooterSubmenu
+            label={<T>Width</T>}
+            disabled={Boolean(presentationReason) || props.width === "long"}
+          >
+            <LatexRadioChoices
+              value={props.width}
+              options={[
+                { value: "fixed", label: gt`Fit content` },
+                { value: "stretch", label: gt`Fit page` },
+                ...(props.width === "long" ? [{ value: "long", label: gt`Multipage` }] : []),
+              ]}
               disabled={Boolean(presentationReason) || props.width === "long"}
-            >
-              <T>Width</T>
-            </MenuSubTrigger>
-            <MenuSubPopup
-              data-writing-menu-owner={`${id}-width`}
-              data-dock-command-scope="latex"
-              data-keybinding-capture=""
-            >
-              <MenuRadioGroup value={props.width}>
-                {[
-                  { value: "fixed", label: gt`Fit content` },
-                  { value: "stretch", label: gt`Fit page` },
-                  ...(props.width === "long" ? [{ value: "long", label: gt`Multipage` }] : []),
-                ].map((option) => (
-                  <DockCommandRadioItem
-                    key={option.value}
-                    value={option.value}
-                    disabled={Boolean(presentationReason) || props.width === "long"}
-                    onClick={() => props.onWidth(option.value)}
-                  >
-                    {option.label}
-                  </DockCommandRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuSubPopup>
-          </MenuSub>
+              onChoose={props.onWidth}
+            />
+          </LatexFooterSubmenu>
           <DockCommandCheckboxItem
             variant="switch"
             checked={props.header}

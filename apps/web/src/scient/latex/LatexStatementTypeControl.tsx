@@ -1,8 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { MenuRadioGroup } from "~/components/ui/menu";
-import { DockCommandRadioItem, DockMenu } from "../writing/dockChrome";
+import { DockMenu } from "../writing/dockChrome";
+import { LatexRadioChoices } from "./LatexFooterSubmenu";
 import { useGT } from "gt-react";
 
 /** Conversion choices use definitions already available in this document. */
@@ -49,17 +49,7 @@ export function LatexStatementTypeControl(props: {
         </span>
       }
     >
-      <MenuRadioGroup value={props.environment}>
-        {options.map((option) => (
-          <DockCommandRadioItem
-            key={option.value}
-            value={option.value}
-            onClick={() => props.onChange(option.value)}
-          >
-            {option.label}
-          </DockCommandRadioItem>
-        ))}
-      </MenuRadioGroup>
+      <LatexRadioChoices value={props.environment} options={options} onChoose={props.onChange} />
     </DockMenu>
   );
 }

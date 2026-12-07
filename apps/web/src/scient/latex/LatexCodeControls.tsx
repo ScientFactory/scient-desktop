@@ -1,15 +1,8 @@
 import { T, useGT, plural, part } from "gt-react";
-import { useContext, useId, useState, type ReactNode } from "react";
+import { useContext, useState } from "react";
 import type { NodeViewProps } from "@tiptap/react";
 import { Input } from "~/components/ui/input";
-import {
-  MenuCheckboxItem,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
+import { MenuCheckboxItem, MenuRadioGroup, MenuSeparator } from "~/components/ui/menu";
 import {
   DockCommandItem,
   DockCommandRadioItem,
@@ -28,26 +21,9 @@ import {
   type LatexListingPresentation,
 } from "./latexLiteral";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { latexLabelInventory } from "./latexLabelAuthoring";
-
-function CodeSubmenu(props: { label: string; disabled?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id} disabled={props.disabled}>
-        {props.label}
-      </MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
 
 function CodeLanguage(props: { value: string; onChange: (value: string) => void }) {
   const gt = useGT();
@@ -196,25 +172,19 @@ export function LatexCodeControls({
         commandScope="latex"
         disabled={!editable}
       >
-        <CodeSubmenu label={gt({ context: "code frame" })`Frame`}>
-          <MenuRadioGroup value={settings.frame}>
-            {[
+        <LatexFooterSubmenu label={gt({ context: "code frame" })`Frame`}>
+          <LatexRadioChoices
+            value={settings.frame}
+            options={[
               { value: "none", label: gt({ context: "code frame" })`None` },
               { value: "single", label: gt`Full frame` },
               { value: "lines", label: gt`Top and bottom` },
               { value: "topline", label: gt({ context: "code frame" })`Top` },
               { value: "bottomline", label: gt({ context: "code frame" })`Bottom` },
-            ].map((choice) => (
-              <DockCommandRadioItem
-                key={choice.value}
-                value={choice.value}
-                onClick={() => option({ frame: choice.value })}
-              >
-                {choice.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </CodeSubmenu>
+            ]}
+            onChoose={(frame) => option({ frame })}
+          />
+        </LatexFooterSubmenu>
         <MenuCheckboxItem
           variant="switch"
           checked={settings.breakLines}
@@ -223,33 +193,17 @@ export function LatexCodeControls({
         >
           <T>Wrap long lines</T>
         </MenuCheckboxItem>
-        <CodeSubmenu label={gt`Font size`}>
-          <MenuRadioGroup value={settings.basic.size}>
-            {sizes.map((choice) => (
-              <DockCommandRadioItem
-                key={choice.value}
-                value={choice.value}
-                onClick={() => fontSize(choice.value)}
-              >
-                {choice.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </CodeSubmenu>
-        <CodeSubmenu label={gt`Tab width`}>
-          <MenuRadioGroup value={String(settings.tabSize)}>
-            {tabs.map((value) => (
-              <DockCommandRadioItem
-                key={value}
-                value={String(value)}
-                onClick={() => option({ tabsize: String(value) })}
-              >
-                {value} spaces
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </CodeSubmenu>
-        <CodeSubmenu label={gt`Line numbers`}>
+        <LatexFooterSubmenu label={gt`Font size`}>
+          <LatexRadioChoices value={settings.basic.size} options={sizes} onChoose={fontSize} />
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Tab width`}>
+          <LatexRadioChoices
+            value={String(settings.tabSize)}
+            options={tabs.map((value) => ({ value: String(value), label: <>{value} spaces</> }))}
+            onChoose={(tabsize) => option({ tabsize })}
+          />
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Line numbers`}>
           <MenuCheckboxItem
             variant="switch"
             checked={numbered}
@@ -264,64 +218,50 @@ export function LatexCodeControls({
             <T>Line numbers</T>
           </MenuCheckboxItem>
           <MenuSeparator />
-          <CodeSubmenu
+          <LatexFooterSubmenu
             label={gt({ context: "line number position" })`Position`}
             disabled={!numbered}
           >
-            <MenuRadioGroup value={settings.numbers}>
-              {[
+            <LatexRadioChoices
+              value={settings.numbers}
+              options={[
                 { value: "left", label: gt({ context: "line number position" })`Left` },
                 { value: "right", label: gt({ context: "line number position" })`Right` },
-              ].map((choice) => (
-                <DockCommandRadioItem
-                  key={choice.value}
-                  value={choice.value}
-                  onClick={() => option({ numbers: choice.value })}
-                >
-                  {choice.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </CodeSubmenu>
-          <CodeSubmenu label={gt`First number`} disabled={!numbered}>
+              ]}
+              onChoose={(numbers) => option({ numbers })}
+            />
+          </LatexFooterSubmenu>
+          <LatexFooterSubmenu label={gt`First number`} disabled={!numbered}>
             <CodeFirstNumber
               key={settings.firstNumber}
               value={settings.firstNumber}
               onChange={(value) => option({ firstnumber: value })}
             />
-          </CodeSubmenu>
-          <CodeSubmenu label={gt`Number every`} disabled={!numbered}>
-            <MenuRadioGroup value={String(settings.step)}>
-              {intervals.map((value) => (
-                <DockCommandRadioItem
-                  key={value}
-                  value={String(value)}
-                  onClick={() => option({ stepnumber: String(value) })}
-                >
-                  {value === 1
+          </LatexFooterSubmenu>
+          <LatexFooterSubmenu label={gt`Number every`} disabled={!numbered}>
+            <LatexRadioChoices
+              value={String(settings.step)}
+              options={intervals.map((value) => ({
+                value: String(value),
+                label:
+                  value === 1
                     ? gt`Every line`
-                    : gt`${plural({ count: value }, { one: part`Every ${{ count: value }} line`, other: part`Every ${{ count: value }} lines` })}`}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </CodeSubmenu>
-        </CodeSubmenu>
-        <CodeSubmenu label={gt`Caption position`}>
-          <MenuRadioGroup value={settings.captionPosition}>
-            {[
+                    : gt`${plural({ count: value }, { one: part`Every ${{ count: value }} line`, other: part`Every ${{ count: value }} lines` })}`,
+              }))}
+              onChoose={(stepnumber) => option({ stepnumber })}
+            />
+          </LatexFooterSubmenu>
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Caption position`}>
+          <LatexRadioChoices
+            value={settings.captionPosition}
+            options={[
               { value: "t", label: gt({ context: "caption position" })`Above` },
               { value: "b", label: gt({ context: "caption position" })`Below` },
-            ].map((choice) => (
-              <DockCommandRadioItem
-                key={choice.value}
-                value={choice.value}
-                onClick={() => option({ captionpos: choice.value })}
-              >
-                {choice.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </CodeSubmenu>
+            ]}
+            onChoose={(captionpos) => option({ captionpos })}
+          />
+        </LatexFooterSubmenu>
       </DockMenu>
       <button
         className={dockButtonClass()}

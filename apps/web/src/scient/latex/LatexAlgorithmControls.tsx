@@ -1,20 +1,9 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useContext, useId, type ReactNode } from "react";
+import { useContext } from "react";
 import { useEditorState, type NodeViewProps } from "@tiptap/react";
-import {
-  MenuCheckboxItem,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
-import {
-  DockCommandItem,
-  DockCommandRadioItem,
-  DockMenu,
-  dockButtonClass,
-} from "../writing/dockChrome";
+import { MenuCheckboxItem, MenuSeparator } from "~/components/ui/menu";
+import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexAuthoringContext, useLatexActionNotice } from "./latexObjectAuthoring";
 import { latexLabelInventory } from "./latexLabelAuthoring";
@@ -37,24 +26,6 @@ const blocks = [
   { value: "Repeat", label: msg({ context: "algorithm step" })`Repeat until` },
   { value: "Loop", label: msg({ context: "algorithm step" })`Loop` },
 ];
-
-function AlgorithmSubmenu(props: { label: string; disabled?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id} disabled={props.disabled}>
-        {props.label}
-      </MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
 
 /** Compact algorithm commands use the same menus and selection ownership as figures and tables. */
 export function LatexAlgorithmControls({
@@ -130,7 +101,7 @@ export function LatexAlgorithmControls({
         commandScope="latex"
         disabled={!editable}
       >
-        <AlgorithmSubmenu
+        <LatexFooterSubmenu
           label={gt({ context: "insert algorithm step" })`Insert`}
           disabled={!selection}
         >
@@ -145,8 +116,8 @@ export function LatexAlgorithmControls({
               {messages(option.label)}
             </DockCommandItem>
           ))}
-        </AlgorithmSubmenu>
-        <AlgorithmSubmenu
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu
           label={gt({ context: "wrap algorithm steps in a block" })`Wrap`}
           disabled={!selection}
         >
@@ -155,14 +126,14 @@ export function LatexAlgorithmControls({
               {messages(option.label)}
             </DockCommandItem>
           ))}
-        </AlgorithmSubmenu>
+        </LatexFooterSubmenu>
         <DockCommandItem
           disabled={!selection || selection.first !== selection.last}
           onClick={() => run("comment")}
         >
           {active?.comment ? gt`Edit comment` : gt`Add comment`}
         </DockCommandItem>
-        <AlgorithmSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
+        <LatexFooterSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
           <DockCommandItem
             disabled={!selection || selection.elseAt >= 0}
             onClick={() => run("else")}
@@ -172,7 +143,7 @@ export function LatexAlgorithmControls({
           <DockCommandItem onClick={() => run("elseif")}>
             <T context="algorithm else-if branch">Else if</T>
           </DockCommandItem>
-        </AlgorithmSubmenu>
+        </LatexFooterSubmenu>
         <MenuSeparator />
         <DockCommandItem disabled={!selection?.up} onClick={() => run("up")}>
           <T>Move up</T>
@@ -200,19 +171,13 @@ export function LatexAlgorithmControls({
           <T>Line numbers</T>
         </MenuCheckboxItem>
         {floating && (
-          <AlgorithmSubmenu label={gt`Placement`}>
-            <MenuRadioGroup value={placement}>
-              {placements.map((option) => (
-                <DockCommandRadioItem
-                  key={option.value}
-                  value={option.value}
-                  onClick={() => property({ placement: option.value })}
-                >
-                  {option.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </AlgorithmSubmenu>
+          <LatexFooterSubmenu label={gt`Placement`}>
+            <LatexRadioChoices
+              value={placement}
+              options={placements}
+              onChoose={(value) => property({ placement: value })}
+            />
+          </LatexFooterSubmenu>
         )}
       </DockMenu>
       {floating && (

@@ -10,7 +10,7 @@ import {
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { setLatexLayoutOpening, setLatexPanelRow } from "./latexObjectProperties";
-import { LatexFooterSubmenu } from "./LatexFooterSubmenu";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { latexSourceArgument as arg } from "./latexSourceSyntax";
 import { LatexLengthField } from "./LatexLengthField";
@@ -166,18 +166,15 @@ export function LatexLayoutControls({
         commandScope="latex"
         disabled={!editor.isEditable}
       >
-        <MenuRadioGroup value={String(layout.columns)}>
-          {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((count) => (
-            <DockCommandRadioItem
-              key={count}
-              value={String(count)}
-              size="compact"
-              onClick={() => apply({ columns: count })}
-            >
-              {count}
-            </DockCommandRadioItem>
-          ))}
-        </MenuRadioGroup>
+        <LatexRadioChoices
+          value={String(layout.columns)}
+          options={[2, 3, 4, 5, 6, 7, 8, 9, 10].map((count) => ({
+            value: String(count),
+            label: count,
+          }))}
+          size="compact"
+          onChoose={(count) => apply({ columns: Number(count) })}
+        />
       </DockMenu>
     );
   if (layout.kind === "minipage")
@@ -188,7 +185,7 @@ export function LatexLayoutControls({
         commandScope="latex"
         disabled={!editor.isEditable}
       >
-        <LatexFooterSubmenu label={gt`Dimensions`}>
+        <LatexFooterSubmenu label={gt`Dimensions`} contentSized>
           <LayoutDimensions
             key={source.slice(0, 100)}
             width={panel.width}
@@ -196,33 +193,21 @@ export function LatexLayoutControls({
             onApply={(width, height) => apply({ ...panel, width, height })}
           />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt`Alignment`}>
-          <MenuRadioGroup value={panel.alignment}>
-            {alignmentOptions.map((choice) => (
-              <DockCommandRadioItem
-                key={choice.value}
-                value={choice.value}
-                size="compact"
-                onClick={() => apply({ ...panel, alignment: choice.value })}
-              >
-                {choice.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
+        <LatexFooterSubmenu label={gt`Alignment`} contentSized>
+          <LatexRadioChoices
+            value={panel.alignment}
+            options={alignmentOptions}
+            size="compact"
+            onChoose={(alignment) => apply({ ...panel, alignment })}
+          />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt`Content alignment`} disabled={!panel.height}>
-          <MenuRadioGroup value={panel.innerAlignment}>
-            {[...alignmentOptions, { value: "s", label: gt`Stretch` }].map((choice) => (
-              <DockCommandRadioItem
-                key={choice.value}
-                value={choice.value}
-                size="compact"
-                onClick={() => apply({ ...panel, innerAlignment: choice.value })}
-              >
-                {choice.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
+        <LatexFooterSubmenu label={gt`Content alignment`} disabled={!panel.height} contentSized>
+          <LatexRadioChoices
+            value={panel.innerAlignment}
+            options={[...alignmentOptions, { value: "s", label: gt`Stretch` }]}
+            size="compact"
+            onChoose={(innerAlignment) => apply({ ...panel, innerAlignment })}
+          />
         </LatexFooterSubmenu>
       </DockMenu>
     );
@@ -237,6 +222,7 @@ export function LatexLayoutControls({
         <LatexFooterSubmenu
           label={gt`Panel widths`}
           disabled={node.childCount > 6 || !units.every((unit) => unit === units[0])}
+          contentSized
         >
           <PanelRatios
             key={ratios}
@@ -245,7 +231,7 @@ export function LatexLayoutControls({
             onApply={(values) => applyRow(values, gap, false)}
           />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt`Spacing`} disabled={node.childCount > 6}>
+        <LatexFooterSubmenu label={gt`Spacing`} disabled={node.childCount > 6} contentSized>
           <MenuRadioGroup value={gap}>
             <DockCommandRadioItem
               value="auto"
@@ -255,7 +241,7 @@ export function LatexLayoutControls({
               <T>Automatic</T>
             </DockCommandRadioItem>
           </MenuRadioGroup>
-          <LatexFooterSubmenu label={gt({ context: "custom spacing" })`Custom`}>
+          <LatexFooterSubmenu label={gt({ context: "custom spacing" })`Custom`} contentSized>
             <PanelGap
               key={gap}
               value={gap || "3mm"}
