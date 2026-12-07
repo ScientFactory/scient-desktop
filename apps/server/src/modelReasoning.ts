@@ -128,6 +128,14 @@ const xAiCatalog = new Map<string, Evidence>([
   ],
 ]);
 
+/** The reviewed catalog that answers for this endpoint, if any. */
+const reviewedCatalog = (base: string) =>
+  base === "https://api.openai.com/v1"
+    ? openAiCatalog
+    : base === "https://api.x.ai/v1"
+      ? xAiCatalog
+      : undefined;
+
 const unknown = (detail: string, supported: boolean | null = null): Evidence => ({
   status: "unknown",
   supported,
@@ -487,6 +495,13 @@ export function makeModelReasoningResolver(
     checkedAt: new Date(now()).toISOString(),
     stale: false,
   });
+  const fromCatalog = (evidence: Evidence): ModelReasoningMetadata =>
+    structuredClone({
+      ...evidence,
+      source: "catalog" as const,
+      checkedAt: REVIEWED_AT,
+      stale: now() - Date.parse(REVIEWED_AT) >= CATALOG_TTL,
+    });
   const credentialScope = (input: ModelReasoningResolveInput) =>
     NodeCrypto.createHmac("sha256", salt)
       .update(JSON.stringify([input.credentialId ?? null, input.apiKey ?? null]))
@@ -495,20 +510,8 @@ export function makeModelReasoningResolver(
     const base = endpoint(input);
     if (!base)
       return stamp(unknown("No metadata resolver for this endpoint or protocol."), "unknown");
-    const catalog =
-      base === "https://api.openai.com/v1"
-        ? openAiCatalog
-        : base === "https://api.x.ai/v1"
-          ? xAiCatalog
-          : undefined;
-    const reviewed = catalog?.get(input.modelId);
-    if (reviewed)
-      return structuredClone({
-        ...reviewed,
-        source: "catalog" as const,
-        checkedAt: REVIEWED_AT,
-        stale: now() - Date.parse(REVIEWED_AT) >= CATALOG_TTL,
-      });
+    const reviewed = reviewedCatalog(base)?.get(input.modelId);
+    if (reviewed) return fromCatalog(reviewed);
     const scope = credentialScope(input);
     const cached = cache.get(JSON.stringify([base, input.protocol, input.modelId, scope]));
     if (cached)
@@ -552,21 +555,11 @@ export function makeModelReasoningResolver(
           "unknown",
         );
       }
-      const catalog =
-        base === "https://api.openai.com/v1"
-          ? openAiCatalog
-          : base === "https://api.x.ai/v1"
-            ? xAiCatalog
-            : undefined;
+      const catalog = reviewedCatalog(base);
       if (catalog) {
         const evidence = catalog.get(input.modelId);
         return evidence
-          ? structuredClone({
-              ...evidence,
-              source: "catalog" as const,
-              checkedAt: REVIEWED_AT,
-              stale: now() - Date.parse(REVIEWED_AT) >= CATALOG_TTL,
-            })
+          ? fromCatalog(evidence)
           : stamp(unknown("Exact model ID has not been reviewed in the catalog."), "unknown");
       }
       // Hash both identity and value: rotating a key under an unchanged credential ID isolates cache entries.
