@@ -37,7 +37,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
         "[Service]\nMemoryLow=2G\nOOMScoreAdjust=-900\n",
       );
       expect(theo.managerDefaults.path).toBe(
-        "/home/theo/.config/systemd/user.conf.d/90-t3code-protect.conf",
+        // SCIENT-FORK: Scient's drop-ins have their own name beside T3's.
+        "/home/theo/.config/systemd/user.conf.d/90-scient-protect.conf",
       );
       expect(theo.oomUnits).toEqual(["user@1000.service", "tailscaled.service", "ssh.service"]);
 
@@ -78,7 +79,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
         expect(result.status).toBe(0);
       };
       const exists = (unit: string) =>
-        NodeFS.existsSync(NodePath.join(systemUnitDir, `${unit}.d`, "90-t3code-protect.conf"));
+        // SCIENT-FORK: Scient's drop-ins have their own name beside T3's.
+        NodeFS.existsSync(NodePath.join(systemUnitDir, `${unit}.d`, "90-scient-protect.conf"));
 
       runScript(theo, "apply");
       runScript(plan(1001, []), "apply");
@@ -213,3 +215,63 @@ it.effect("lowers no score before the manager default is in place, and undoes in
     Effect.provide(NodeServices.layer),
   );
 });
+
+// SCIENT-FORK:START — T3's protection on the same machine is not Scient's to change.
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "leaves T3's protection drop-ins alone through apply and undo",
+  () => {
+    const root = temporaryDirectory();
+    return Effect.gen(function* () {
+      const bin = NodePath.join(root, "bin");
+      NodeFS.mkdirSync(bin);
+      NodeFS.writeFileSync(NodePath.join(bin, "systemctl"), "#!/bin/sh\n", { mode: 0o755 });
+      const plan = ServiceProtection.protectionPlan({
+        uid: 1000,
+        userUnitDir: NodePath.join(root, ".config", "systemd", "user"),
+        remoteAccessUnits: ["ssh.service"],
+        systemUnitDir: NodePath.join(root, "system"),
+      });
+      const scientDropIns = [...plan.system, plan.managerDefaults, ...plan.user];
+      const t3DropIns = [
+        ...scientDropIns.map(({ path }) => NodePath.dirname(path)),
+        NodePath.join(root, ".config", "systemd", "user", "t3code.service.d"),
+      ].map((directory) => NodePath.join(directory, "90-t3code-protect.conf"));
+      for (const file of t3DropIns) {
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        NodeFS.writeFileSync(file, `# T3 ${file}\n`);
+      }
+      const t3Contents = () => t3DropIns.map((file) => NodeFS.readFileSync(file, "utf8"));
+      const before = t3Contents();
+      // The privileged script runs for real against the temporary unit directories.
+      const sudo = fakeSudo(0, (command) => {
+        const [shell, ...args] = command.args.map(String);
+        const result = NodeChildProcess.spawnSync(shell!, args, {
+          encoding: "utf8",
+          env: { PATH: `${bin}:/usr/bin:/bin` },
+        });
+        expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
+      });
+
+      expect(yield* ServiceProtection.installedProtection(plan)).toBeUndefined();
+
+      yield* ServiceProtection.applyProtection(plan).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sudo),
+      );
+      expect(scientDropIns.every(({ path }) => NodeFS.existsSync(path))).toBe(true);
+      expect(t3Contents()).toEqual(before);
+
+      const installed = yield* ServiceProtection.installedProtection(plan);
+      yield* ServiceProtection.removeProtection(installed!).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sudo),
+      );
+      expect(scientDropIns.some(({ path }) => NodeFS.existsSync(path))).toBe(false);
+      expect(t3Contents()).toEqual(before);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner("")),
+      Effect.provide(NodeServices.layer),
+    );
+  },
+);
+// SCIENT-FORK:END

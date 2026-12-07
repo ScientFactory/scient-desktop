@@ -1,17 +1,5 @@
 [
   {
-    "path": "apps/server/src/cli/service.ts",
-    "rules": ["t3-command", "bare-t3", "t3-connect"],
-    "kind": "dormant-service",
-    "reason": "Inherited `service` commands, not registered while SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled is true (binCli.ts). Their `npx t3@...` repair hints must be replaced before the service is enabled."
-  },
-  {
-    "path": "apps/server/src/cli/update.ts",
-    "rules": ["t3-command", "bare-t3"],
-    "kind": "dormant-service",
-    "reason": "Inherited standalone `update` command, not registered while SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled is true (binCli.ts)."
-  },
-  {
     "path": "apps/server/scripts/acp-mock-agent.ts",
     "rules": ["inherited-brand"],
     "kind": "fixture",
@@ -38,27 +26,6 @@
     "reason": "PowerShell Add-Type namespace used to broadcast PATH changes; never shown to users."
   },
   {
-    "path": "apps/server/src/cloud/bootService.ts",
-    "line": "install: \"t3 service update\",",
-    "rules": ["t3-command"],
-    "kind": "dormant-service",
-    "reason": "Default repair command for boot-service status text, produced only for a managed service install, which Scient builds cannot create while safetyEnvelopeEnabled is true."
-  },
-  {
-    "path": "apps/server/src/cloud/bootService.ts",
-    "line": "restart: \"t3 service update\",",
-    "rules": ["t3-command"],
-    "kind": "dormant-service",
-    "reason": "Default repair command for boot-service status text, produced only for a managed service install, which Scient builds cannot create while safetyEnvelopeEnabled is true."
-  },
-  {
-    "path": "apps/server/src/cloud/bootService.ts",
-    "line": "return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;",
-    "rules": ["t3-command"],
-    "kind": "dormant-service",
-    "reason": "Boot-service status text, produced only for a managed service install, which Scient builds cannot create while safetyEnvelopeEnabled is true."
-  },
-  {
     "path": "apps/server/src/provider/CodexProvider.ts",
     "line": "const CODEX_COMPATIBILITY_ORIGINATOR = \"T3 Code\";",
     "rules": ["inherited-brand", "bare-t3"],
@@ -71,20 +38,6 @@
     "rules": ["t3-connect"],
     "kind": "internal",
     "reason": "Unchanged upstream diagnostic in retained identity helpers, not a Scient production mount. This exemption does not authorize identity collection."
-  },
-  {
-    "path": "apps/server/src/serviceLauncher.ts",
-    "line": "throw new Error(`Selected t3@${version} runtime is missing or incomplete.`);",
-    "rules": ["t3-command"],
-    "kind": "dormant-service",
-    "reason": "Service launcher error, reachable only from an installed background service, which Scient builds cannot create while safetyEnvelopeEnabled is true."
-  },
-  {
-    "path": "apps/server/src/serviceLauncher.ts",
-    "line": "throw new Error(`Selected t3@${state.activeVersion} runtime is missing or incomplete.`);",
-    "rules": ["t3-command"],
-    "kind": "dormant-service",
-    "reason": "Service launcher error for adopted legacy service state, reachable only from an installed background service, which Scient builds cannot create while safetyEnvelopeEnabled is true."
   },
   {
     "path": "apps/web/src/scient/releaseNotes/catalog.ts",
@@ -252,7 +205,7 @@
     "line": "reason: `A t3.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t3.`,",
     "rules": ["t3-command"],
     "kind": "dormant-service",
-    "reason": "Inherited standalone `install` command, registered only while the service lifecycle is enabled (binCli.ts); the npx install offer needs a package-runner launch, which Scient builds do not ship."
+    "reason": "Inherited standalone `install` command, which binCli.ts does not register because Scient ships no standalone CLI; the npx install offer needs a package-runner launch, which Scient builds do not ship."
   },
   {
     "path": "apps/web/src/components/sidebar/updateEverything.logic.ts",
@@ -271,12 +224,6 @@
     "rules": ["t3-command"],
     "kind": "unmounted-upstream",
     "reason": "Upstream's server read of its npm package for the fleet track switch, which Scient does not mount."
-  },
-  {
-    "path": "apps/server/src/cli/up.ts",
-    "rules": ["inherited-brand", "bare-t3", "t3-connect", "t3-command"],
-    "kind": "unmounted-upstream",
-    "reason": "Upstream's service and T3 Connect setup. Scient does not register `up`, so nobody reaches this text."
   },
   {
     "path": "apps/web/src/components/clerk/T3ChatUserProfilePage.tsx",

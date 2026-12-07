@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -53,29 +54,44 @@ const layerTest = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provide(NodeServices.layer),
 );
 
+const here = EnvironmentId.make("environment-whatsapp-test");
+const box = EnvironmentId.make("environment-box");
+
+const threadScope = (
+  capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId: here,
+  requestNamespace: "provider-session-whatsapp-test",
+  thread: {
+    threadId,
+    providerSessionId: "provider-session-whatsapp-test",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(capabilities),
+  issuedAt: 1,
+});
+
+const callAs = (
+  scope: McpInvocationContext.McpInvocationScope,
+  name: string,
+  args: Record<string, unknown>,
+) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    return yield* server
+      .callTool({ name, arguments: args })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+  });
+
 const call = (
   name: string,
   args: Record<string, unknown>,
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["whatsapp"],
-) =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    return yield* server.callTool({ name, arguments: args }).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, {
-        environmentId: EnvironmentId.make("environment-whatsapp-test"),
-        requestNamespace: "provider-session-whatsapp-test",
-        thread: {
-          threadId,
-          providerSessionId: "provider-session-whatsapp-test",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(capabilities),
-        issuedAt: 1,
-      }),
-      Effect.provideService(McpSchema.McpServerClient, client),
-    );
-  });
+) => callAs(threadScope(capabilities), name, args);
 
 it.effect("refuses every WhatsApp tool without the whatsapp grant", () =>
   Effect.gen(function* () {
@@ -99,6 +115,72 @@ it.effect("sends to one recipient only", () =>
     }
     expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+const forwarded: Array<{ readonly tool: string; readonly environmentId: string }> = [];
+// Stands in for the linked machine, which checks its link's own `whatsapp` grant.
+const layerLinked = McpHttpServer.layerWhatsAppToolkit.pipe(
+  Layer.provide(
+    Layer.mock(PeerForwarding.PeerForwarding)({
+      call: (_scope, tool, environmentId) =>
+        Effect.sync(() => {
+          forwarded.push({ tool: tool.name, environmentId });
+          return (
+            tool.name === "whatsapp_send"
+              ? { messageId: "message-box", to: "972501234567@s.whatsapp.net" }
+              : { chats: [] }
+          ) as never;
+        }),
+    }),
+  ),
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-linked-" })),
+  Layer.provide(NodeServices.layer),
+);
+
+it.effect("sends a call naming a linked machine there, for a caller with the grant here", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    forwarded.length = 0;
+    const read = yield* call("whatsapp_chats", { environmentId: box });
+    const send = yield* call("whatsapp_send", {
+      environmentId: box,
+      to: "+972501234567",
+      text: "hi",
+    });
+    expect(read.isError).toBe(false);
+    expect(send.isError).toBe(false);
+    expect(forwarded).toEqual([
+      { tool: "whatsapp_chats", environmentId: box },
+      { tool: "whatsapp_send", environmentId: box },
+    ]);
+    expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerLinked)),
+);
+
+it.effect("keeps a linked machine's WhatsApp from a caller without the grant here", () =>
+  Effect.gen(function* () {
+    forwarded.length = 0;
+    const outside: McpInvocationContext.McpInvocationScope = {
+      ...threadScope(["orchestration", "worktree", "pull-requests"]),
+      requestNamespace: "client:outside",
+      thread: undefined,
+      client: { sessionId: "outside", label: "Outside agent", access: "full-access" },
+    };
+    for (const scope of [outside, threadScope(["orchestration"])]) {
+      const read = yield* callAs(scope, "whatsapp_status", { environmentId: box });
+      const send = yield* callAs(scope, "whatsapp_send", {
+        environmentId: box,
+        to: "+972501234567",
+        text: "hi",
+      });
+      expect(read.isError).toBe(true);
+      expect(send.isError).toBe(true);
+    }
+    expect(forwarded).toEqual([]);
+  }).pipe(Effect.provide(layerLinked)),
 );
 
 const status = (state: WhatsAppStatus["state"]): WhatsAppStatus => ({

@@ -408,8 +408,22 @@ replacement preparation leaves the previous executable usable.
 Preserve the old launcher ownership marker, internal package names, environment
 variables, and `scient-next` state paths. Scient profile selection ignores
 ambient `T3CODE_HOME` inside the safety envelope, including browser setup and
-triage. This product rename does not enable the inherited standalone
-install/update/service lifecycle or Connect.
+triage.
+
+On 2026-12-07 the owner had the background service turned on. Scient registers `up`, `status`,
+`service`, `update`, `__service-preflight` and T3's `connect` (`up --connect`) under its own
+identity: systemd `scient.service`, launchd `com.scientfactory.scient.service`, Task Scheduler
+`scient-<domain>-<user>` with `%LOCALAPPDATA%\scient\scient-task.xml`, the `scient-next` home, and
+`scient-server-<version>.tgz` from Scient's releases or a policy mirror. T3's `install` and
+`uninstall` stay unregistered because Scient ships no standalone CLI. The launcher also passes
+`SCIENT_NEXT_HOME`, because Scient's server ignores `T3CODE_HOME`. The service never runs on the
+desktop app's Electron: Task Scheduler can't set `ELECTRON_RUN_AS_NODE`, and an AppImage's mount
+disappears after the command exits. A desktop-app CLI therefore picks the first `node` on PATH that
+satisfies the server's `engines.node` (`BootServiceNodeUnavailableError` otherwise). `service
+protect` writes only `90-scient-protect.conf` drop-ins and leaves T3's `90-t3code-protect.conf`
+alone. Alignments keep these identities and never touch `t3code` units, T3's drop-ins or `~/.t3`.
+Tests: the SCIENT-FORK cases in `cloud/bootService.test.ts` and `cloud/serviceProtection.test.ts`,
+`serviceLauncher.scient.test.ts` and `bin.test.ts`.
 
 The D4 bootstrap integration base was
 `a2ca89aa10f13a2222e08afd98c66285121d5ba2`, selected from freshly fetched
@@ -2818,12 +2832,24 @@ Do not bring them back when resolving conflicts. `McpToolAccess.ts`, `threadAcce
 tools should differ from T3 only in names and wording. Scient's handoff-summary reader reads any
 project and withholds webhook tokens, as T3's thread reads do.
 
+On 2026-12-07 the owner had Scient's extra thread-move limits removed. Thread moves cover projects
+with several repositories and projects inside a larger checkout, as in T3. A move never deletes source
+files, and what does not move stays. `HandoffGit.ts` keeps only the unborn and unreadable-checkout
+refusals T3 also has, the non-Git destination message, and the clean check on tracked repositories
+before a conversation-only move. Do not bring back `requireSingleCheckout` or the nested-checkout
+refusals.
+
+On the same day the owner had Accounts, connectors and WhatsApp turned on for full-access links. A
+link paired with full access gets the `whatsapp` grant (`McpOAuth.ts`), and WhatsApp tools forward
+over links with `environmentId`, as long as the caller also holds `whatsapp` on its own machine.
+Threads any link starts already get Accounts, connectors and WhatsApp the way local threads do.
+Accounts and connector tools act as the calling thread, so a link reaches them through a thread it
+starts there.
+
 Known limits still to remove, each after its check:
 
 - **Browser tabs without a profile:** first protect tabs where a connector waits for the user to
   sign in.
-- **Thread moves** with several repositories, no commits, or a missing or unreadable checkout: first
-  prove that source cleanup cannot delete what did not move.
 - **Plugin MCP servers turned off for a plugin key:** test Claude and Codex live.
 - **Queue and message sizes:** edit drafts and captured text rely on them. Before changing the
   attachment ownership check, make sure cleanup keeps queued attachments.
@@ -2838,10 +2864,9 @@ list:
 - mode changes while Pi works by itself;
 - queued work after its provider is turned off;
 - university and OpenAthens pages;
-- moving a project inside a larger repository;
 - ChatGPT subscription sharing;
 - using the Library before the web for literature work;
-- Accounts, connectors and WhatsApp for outside clients and linked machines;
+- Accounts, connectors and WhatsApp for outside clients that are not linked machines;
 - the 15-minute wait between password fills; and
 - agents adding GitHub and other connectors they can't add now.
 

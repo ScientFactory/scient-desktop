@@ -382,6 +382,27 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     forwarded,
   );
 
+// SCIENT-FORK:START — a Scient host grant the caller needs here, also when its call runs elsewhere.
+/** `declaration`, whose call bound for a linked environment first needs `capability` here. */
+export const requiringGrantHere = <P, A, E, R>(
+  capability: McpInvocationContext.McpCapability,
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+) => {
+  const remote = remoteCheckOf(declaration) as RemoteCheck<P> | undefined;
+  const granted = McpInvocationContext.requireMcpCapability(capability).pipe(
+    Effect.mapError(
+      (error) => new OrchestratorMcpFailure({ code: "capability_denied", message: error.message }),
+    ),
+  );
+  return declare(
+    checkedHandler(declaration),
+    remote === undefined ? undefined : (params: P) => Effect.andThen(granted, remote(params)),
+    accessKindOf(declaration),
+    forwardedOf(declaration) as Forwarded<P, A, E, R> | undefined,
+  );
+};
+// SCIENT-FORK:END
+
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";

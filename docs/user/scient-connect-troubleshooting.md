@@ -20,8 +20,9 @@ any failure. They cannot test another device's network: if only one device canno
 Scient Connect could not reach the computer's tunnel. One of these is true:
 
 - The computer is asleep, turned off, or offline.
-- Scient is not running on it. A computer is reachable only while the desktop app or `scient serve`
-  runs.
+- Scient is not running on it. A computer is reachable only while the desktop app,
+  `scient serve`, or the [background service](./background-service.md) runs. On that computer,
+  `scient service status` shows whether the service runs and where its log is.
 - Its network blocks the tunnel. See
   [Port 7844 is blocked on the computer](#port-7844-is-blocked-on-the-computer).
 

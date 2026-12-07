@@ -819,3 +819,53 @@ it.effect(
       );
     }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 grants Accounts and WhatsApp to a thread a link started as to a local one",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const grantsFor = Effect.fn("grantsFor")(function* (
+          name: string,
+          access: "full-access" | "auto" | undefined,
+        ) {
+          const threadId = ThreadId.make(`thread-link-grants-${name}`);
+          const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+          yield* eventSink.write({
+            events: [
+              access === undefined
+                ? created
+                : {
+                    ...created,
+                    payload: {
+                      ...created.payload,
+                      linkOrigin: { sessionId: `session-${name}`, label: "Desk", access },
+                    },
+                  },
+            ],
+          });
+          yield* manager.open({
+            threadId,
+            providerSessionId: yield* idAllocator.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            }),
+            modelSelection,
+            runtimePolicy,
+          });
+          const configured = yield* mcpSessions.read(threadId);
+          return [...(configured?.capabilities ?? [])].toSorted();
+        });
+        const local = yield* grantsFor("local", undefined);
+        assert.includeMembers(local, ["accounts", "whatsapp"]);
+        assert.deepEqual(yield* grantsFor("full", "full-access"), local);
+        assert.deepEqual(yield* grantsFor("auto", "auto"), local);
+      }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 1000 })));
+    }),
+);

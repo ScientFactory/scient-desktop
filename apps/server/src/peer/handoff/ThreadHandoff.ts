@@ -43,9 +43,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
-// SCIENT-FORK: Scient projects can contain more than one repository.
-import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -134,29 +133,6 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
-  // SCIENT-FORK:START — a handoff bundle transfers only one repository.
-  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-  const requireSingleCheckout = Effect.fn("ThreadHandoff.requireSingleCheckout")(function* (
-    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
-  ) {
-    const workspace = yield* workspaceFolders.forThread(thread).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ThreadHandoffError({
-            reason: "failed",
-            message: "Could not check the thread's repositories.",
-            cause,
-          }),
-      ),
-    );
-    if (workspace.folders.some((folder) => folder.isGitRepository)) {
-      return yield* new ThreadHandoffError({
-        reason: "refused",
-        message: "Threads that work in additional Git repositories cannot move to another machine.",
-      });
-    }
-  });
-  // SCIENT-FORK:END
   const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -488,8 +464,6 @@ const make = Effect.gen(function* () {
         }
       }
       // SCIENT-FORK:END
-      // SCIENT-FORK: recheck at send time after a queued move or a restart.
-      yield* requireSingleCheckout(thread);
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -523,7 +497,7 @@ const make = Effect.gen(function* () {
                 name,
               }))
             : project !== undefined && cwd === project.workspaceRoot
-              ? yield* WorkspaceFolders.projectFolders({
+              ? yield* projectFolders({
                   workspaceRoot: project.workspaceRoot,
                   trackedFolders: project.trackedFolders ?? [],
                 }).pipe(
@@ -546,8 +520,6 @@ const make = Effect.gen(function* () {
           : yield* git
               .pack({
                 cwd,
-                // SCIENT-FORK: bind the snapshot to the registered project or its own checkout.
-                projectRoot: project?.workspaceRoot ?? cwd,
                 handoffId: handoff.handoffId,
                 outDir: tempDir,
                 trackedFolders,
@@ -686,8 +658,6 @@ const make = Effect.gen(function* () {
               new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
           ),
         );
-      // SCIENT-FORK: explain the limit before offering any destinations.
-      yield* requireSingleCheckout(records.thread);
       const listed = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
@@ -887,8 +857,6 @@ const make = Effect.gen(function* () {
           message: `This thread's move is already ${current}.`,
         });
       }
-      // SCIENT-FORK: refuse an unsupported workspace before accepting a move.
-      yield* requireSingleCheckout(thread);
       const request =
         input.turnItemId === undefined
           ? undefined

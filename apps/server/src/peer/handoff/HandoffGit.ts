@@ -143,8 +143,6 @@ export class HandoffGit extends Context.Service<
      */
     readonly pack: (input: {
       readonly cwd: string;
-      // SCIENT-FORK: the registered project bounds what the thread may hand off.
-      readonly projectRoot?: string | undefined;
       readonly handoffId: string;
       readonly outDir: string;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
@@ -749,32 +747,26 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // SCIENT-FORK:START — preserve the workspace boundary and distinguish an unborn repository.
-  const checkoutRoot = Effect.fn("HandoffGit.checkoutRoot")(function* (cwd: string) {
+  // SCIENT-FORK:START — a broken `.git` is not a plain folder whose thread moves without files.
+  const insideCheckout = Effect.fn("HandoffGit.insideCheckout")(function* (cwd: string) {
     const result = yield* git(cwd, ["rev-parse", "--show-toplevel"], {
       allowNonZeroExit: true,
       env: { LC_ALL: "C" },
     });
-    if (result.exitCode === 0) return result.stdout.replace(/\n$/u, "");
+    if (result.exitCode === 0) return true;
     if (/^fatal: not a git repository/im.test(result.stderr)) {
       const hasGitEntry = yield* fileSystem.lstat(path.join(cwd, ".git")).pipe(
         Effect.as(true),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
         Effect.orElseSucceed(() => true),
       );
-      if (!hasGitEntry) return undefined;
+      if (!hasGitEntry) return false;
     }
     return yield* new HandoffGitStepError({
       step: "workspace root",
       detail: "Could not read the project's Git checkout.",
     });
   });
-
-  const isCheckoutRoot = (cwd: string, root: string) =>
-    fileSystem.realPath(cwd).pipe(
-      Effect.map((resolved) => path.relative(root, resolved) === ""),
-      Effect.mapError((cause) => new HandoffGitStepError({ step: "workspace root", cause })),
-    );
   // SCIENT-FORK:END
 
   const hasNonEmptyDirectory = (dir: string) =>
@@ -937,21 +929,12 @@ const make = Effect.gen(function* () {
 
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     // SCIENT-FORK:START
-    const root = yield* checkoutRoot(input.cwd);
-    if (root === undefined) return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
-    if (input.projectRoot !== undefined) {
-      const projectCheckout =
-        input.projectRoot === input.cwd ? root : yield* checkoutRoot(input.projectRoot);
-      if (
-        !(yield* isCheckoutRoot(input.cwd, root)) ||
-        (projectCheckout !== undefined &&
-          !(yield* isCheckoutRoot(input.projectRoot, projectCheckout)))
-      ) {
-        return yield* new HandoffGitStepError({
-          step: "workspace root",
-          detail: "A project inside a larger Git checkout cannot move to another machine.",
-        });
+    if (!(yield* insideCheckout(input.cwd))) {
+      // A conversation-only move leaves tracked repositories behind, as a bundle does.
+      for (const folder of input.trackedFolders ?? []) {
+        yield* requireCleanTrackedRepository(folder, input.cwd);
       }
+      return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
       return yield* new HandoffGitStepError({
@@ -1553,13 +1536,9 @@ const make = Effect.gen(function* () {
   );
 
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
-    // SCIENT-FORK:START — an explicitly selected subfolder must not update its enclosing repo.
-    const root = yield* checkoutRoot(input.repoRoot);
-    if (root === undefined || !(yield* isCheckoutRoot(input.repoRoot, root))) {
-      return yield* new HandoffGitStepError({
-        step: "workspace root",
-        detail: "Choose a destination project at the root of its Git checkout.",
-      });
+    // SCIENT-FORK:START — name a destination outside Git instead of a failed git step.
+    if (!(yield* insideCheckout(input.repoRoot))) {
+      return yield* new HandoffNotARepositoryError({ cwd: input.repoRoot });
     }
     // SCIENT-FORK:END
     const fetched = handoffRef(input.handoffId, "snapshot");

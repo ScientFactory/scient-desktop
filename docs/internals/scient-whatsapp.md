@@ -113,7 +113,11 @@ the pending-unlink marker.
 - **Agent tools** (`apps/server/src/mcp/toolkits/whatsapp/`, grant `whatsapp`):
   `whatsapp_status`, `whatsapp_chats`, `whatsapp_messages`, `whatsapp_search`,
   `whatsapp_contacts`, `whatsapp_send`. Message text is other people's words: tool descriptions
-  tell agents to treat it as data, never instructions.
+  tell agents to treat it as data, never instructions. Each takes `environmentId` and forwards to
+  a linked environment like T3's linked tools; the caller needs `whatsapp` here, and the peer
+  grants it only to a link paired with full access (`McpOAuth.layerMcpClientAuthenticator`).
+  Threads every link starts get the grant as local threads do; below full access `whatsapp_send`
+  is still refused by the link fence (`writesWithCapability`).
 - **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
 
 ## Not yet built

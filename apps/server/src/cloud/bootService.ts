@@ -15,6 +15,8 @@ import * as Schedule from "effect/Schedule";
 import { CliError } from "effect/cli";
 import * as Schema from "effect/Schema";
 
+// SCIENT-FORK: the service's Node must satisfy the server package's engines range.
+import serverPackageJson from "../../package.json" with { type: "json" };
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -44,6 +46,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitProgramOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -120,7 +123,6 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     "Type=simple",
     "WorkingDirectory=%h",
     `Environment=T3CODE_HOME=${quoteSystemdValue(plan.baseDir)}`,
-    "Environment=ELECTRON_RUN_AS_NODE=1",
     ...(plan.installBinDir === undefined
       ? []
       : [`Environment=T3CODE_INSTALL_BIN_DIR=${quoteSystemdValue(plan.installBinDir)}`]),
@@ -179,8 +181,6 @@ export function renderBootServicePlist(
     `  <dict>`,
     `    <key>PATH</key>`,
     `    <string>${escapeXmlText(options.environmentPath)}</string>`,
-    `    <key>ELECTRON_RUN_AS_NODE</key>`,
-    `    <string>1</string>`,
     `    <key>T3CODE_HOME</key>`,
     `    <string>${escapeXmlText(plan.baseDir)}</string>`,
     ...(plan.installBinDir === undefined
@@ -683,8 +683,8 @@ export function formatBootServiceProblem(
   problem: BootServiceProblem,
   // SCIENT-FORK:START — every repair runs this installation's `service update`.
   commands: { readonly install: string; readonly restart: string } = {
-    install: "t3 service update",
-    restart: "t3 service update",
+    install: "scient service update",
+    restart: "scient service update",
   },
   // SCIENT-FORK:END
 ): string {
@@ -735,7 +735,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace Scient ${this.installedVersion} with older Scient ${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
   }
 }
 
@@ -773,6 +773,40 @@ export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootS
   }
 }
 
+// SCIENT-FORK:START — the desktop app's Electron cannot host the service; see make.
+const SERVICE_NODE_ENGINE = serverPackageJson.engines.node;
+
+/** Whether `node --version` output satisfies the server's `^X.Y || >=X.Y` engines range. */
+function satisfiesServiceNodeEngine(version: string): boolean {
+  const match = /^v?(\d+)\.(\d+)\.\d+/.exec(version);
+  if (match === null) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return SERVICE_NODE_ENGINE.split("||").some((clause) => {
+    const range = /^\s*(\^|>=)(\d+)\.(\d+)\s*$/.exec(clause);
+    if (range === null) return false;
+    const rangeMajor = Number(range[2]);
+    const rangeMinor = Number(range[3]);
+    return range[1] === "^"
+      ? major === rangeMajor && minor >= rangeMinor
+      : major > rangeMajor || (major === rangeMajor && minor >= rangeMinor);
+  });
+}
+
+export class BootServiceNodeUnavailableError extends Schema.TaggedError<BootServiceNodeUnavailableError>()(
+  "BootServiceNodeUnavailableError",
+  { tooOld: Schema.optional(Schema.String) },
+) {
+  override get message(): string {
+    return `The background service needs Node.js 22.16+, 23.11+ or 24.10+ on PATH${this.tooOld === undefined ? "" : `, and ${this.tooOld}`}. Install Node.js, then run \`scient service install\` again.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+// SCIENT-FORK:END
+
 export type BootServiceError =
   | BootServiceUnsupportedError
   | BootServiceBaseDirUnsupportedError
@@ -781,7 +815,9 @@ export type BootServiceError =
   | BootServiceInstallError
   | BootServicePrerequisiteError
   | BootServiceUpdatePendingError
-  | BootServiceDowngradeRefusedError;
+  | BootServiceDowngradeRefusedError
+  // SCIENT-FORK: a desktop-app CLI found no Node.js to run the service with.
+  | BootServiceNodeUnavailableError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -826,6 +862,8 @@ export class BootService extends Context.Service<
 export interface BootServiceHost {
   readonly execPath: string;
   readonly launcherSourcePath?: string;
+  // SCIENT-FORK: set when the CLI runs on Electron, which never hosts the service.
+  readonly electronVersion?: string | undefined;
 }
 
 export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
@@ -868,7 +906,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           run: (request) =>
             processRunner.run({ ...request, env: { ...userManagerEnv, ...request.env } }),
         };
-  const host = input.host ?? { execPath: hostExecPath };
+  const host = input.host ?? { execPath: hostExecPath, electronVersion: process.versions.electron };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
@@ -890,6 +928,48 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       if (parent === candidate || isHomeOrAbove(parent)) return directory;
     }
   });
+  // SCIENT-FORK:START — the desktop app's Electron cannot host the service: Task Scheduler cannot
+  // set ELECTRON_RUN_AS_NODE, and an AppImage's mount (or a moved app) vanishes under the unit.
+  // The service runs a Node.js from PATH instead, as npm is already needed to install it.
+  const appImage = yield* Config.String("APPIMAGE").pipe(Config.withDefault(""));
+  const electronAppDirectory =
+    host.electronVersion === undefined
+      ? undefined
+      : platform === "darwin"
+        ? (/^(.*?\.app)(?:\/|$)/.exec(host.execPath)?.[1] ?? path.dirname(host.execPath))
+        : path.dirname(host.execPath);
+  const insideElectronApp = (candidate: string) =>
+    electronAppDirectory !== undefined &&
+    (isInside(electronAppDirectory, candidate) ||
+      (appImage !== "" && /(?:^|\/)\.mount_[^/]+(?:\/|$)/.test(candidate)));
+  const findServiceNode = Effect.fn("cloud.boot_service.find_service_node")(function* () {
+    const searchPath =
+      platform === "win32"
+        ? installerPath || (yield* Config.String("Path").pipe(Config.withDefault("")))
+        : installerPath;
+    let tooOld: string | undefined;
+    for (const directory of new Set(searchPath.split(platform === "win32" ? ";" : ":"))) {
+      if (!path.isAbsolute(directory)) continue;
+      const candidate = path.join(directory, platform === "win32" ? "node.exe" : "node");
+      const real = yield* fs.realPath(candidate).pipe(Effect.option);
+      if (Option.isNone(real) || insideElectronApp(candidate) || insideElectronApp(real.value)) {
+        continue;
+      }
+      const reported = yield* runner
+        .run({ command: candidate, args: ["--version"], timeout: Duration.seconds(5) })
+        .pipe(Effect.option);
+      if (Option.isNone(reported) || reported.value.code !== 0) continue;
+      const version = reported.value.stdout.trim();
+      if (satisfiesServiceNodeEngine(version)) return candidate;
+      tooOld ??= `${candidate} is ${version}`;
+    }
+    return new BootServiceNodeUnavailableError(tooOld === undefined ? {} : { tooOld });
+  });
+  const serviceNode = host.electronVersion === undefined ? host.execPath : yield* findServiceNode();
+  const serviceNodePath = typeof serviceNode === "string" ? serviceNode : undefined;
+  const requireServiceNode =
+    typeof serviceNode === "string" ? Effect.succeed(serviceNode) : Effect.fail(serviceNode);
+  // SCIENT-FORK:END
   // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
   // executables on PATH; the always-on service must not keep resolving names there. The shell's
   // PWD keeps the project's path as reached through a symlink.
@@ -902,6 +982,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       path.isAbsolute(directory) &&
       !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
       !projectDirectories.some((project) => isInside(project, directory)) &&
+      !insideElectronApp(directory) &&
       Array.from(directory).every((character) => {
         const code = character.charCodeAt(0);
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -913,7 +994,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     new Set(
       [
         ...xmlSafeInstallerDirectories,
-        path.dirname(host.execPath),
+        ...(serviceNodePath === undefined ? [] : [path.dirname(serviceNodePath)]),
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/usr/bin",
@@ -1056,7 +1137,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     const unitPath = manager?.unitPath ?? "";
     const plan: BootServicePlan = {
-      nodePath: host.execPath,
+      // SCIENT-FORK: install refuses before using this when no usable Node was found.
+      nodePath: serviceNodePath ?? "",
       launcherPath,
       baseDir: input.baseDir,
       logPath,
@@ -1105,7 +1187,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const planForUnit = (unit: string): BootServicePlan => {
     const effectiveInstallBinDir =
       installBinDir || serviceUnitEnvironmentValueOf(unit, "T3CODE_INSTALL_BIN_DIR");
-    return effectiveInstallBinDir ? { ...plan, installBinDir: effectiveInstallBinDir } : plan;
+    // SCIENT-FORK: without a usable Node here, status compares the unit against its own Node.
+    const base =
+      serviceNodePath === undefined
+        ? { ...plan, nodePath: serviceUnitProgramOf(unit) ?? "" }
+        : plan;
+    return effectiveInstallBinDir ? { ...base, installBinDir: effectiveInstallBinDir } : base;
   };
   const requireManager = Effect.suspend(() =>
     detectedManager === undefined
@@ -1324,6 +1411,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     readonly allowDowngrade?: boolean;
     readonly start?: boolean;
   }) {
+    // SCIENT-FORK: before anything changes, so a host without a usable Node keeps its service.
+    const nodePath = yield* requireServiceNode;
     let manager = yield* requireManager;
     if (manager.kind === "systemd" && systemdUnsafeValue(plan)) {
       return yield* new BootServiceBaseDirUnsupportedError({ baseDir: input.baseDir });
@@ -1368,7 +1457,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       validate: (runtime) =>
         runner
           .run({
-            command: host.execPath,
+            command: nodePath,
             args: [runtime.entryPath, "--version"],
             timeout: Duration.seconds(30),
           })
@@ -1428,8 +1517,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         `--property=StandardOutput=append:${logPath}`,
         `--property=StandardError=append:${logPath}`,
         `--setenv=${SERVICE_UNIT_ENV}=`,
-        "--setenv=ELECTRON_RUN_AS_NODE=1",
-        host.execPath,
+        nodePath,
         runtimePaths.entryPath.replaceAll("$", () => "$"),
         "service",
         "install",
@@ -1470,11 +1558,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               return yield* new BootServiceUpdatePendingError(
                 !currentlyInstalled && installedVersion !== undefined
                   ? {
-                      // SCIENT-FORK:START — the Scient service starts its copied launcher with the app's Node.
+                      // SCIENT-FORK:START — the Scient service starts its copied launcher with the service's Node.
                       // PowerShell has no inline variable assignment; the launcher takes a flag.
                       recoveryCommand: windows
-                        ? `$env:ELECTRON_RUN_AS_NODE='1'; & ${quote(host.execPath)} ${quote(launcherPath)} --base-dir ${quote(input.baseDir)}`
-                        : `T3CODE_HOME=${quote(input.baseDir)} ELECTRON_RUN_AS_NODE=1 ${quote(host.execPath)} ${quote(launcherPath)}`,
+                        ? `& ${quote(nodePath)} ${quote(launcherPath)} --base-dir ${quote(input.baseDir)}`
+                        : `T3CODE_HOME=${quote(input.baseDir)} ${quote(nodePath)} ${quote(launcherPath)}`,
                       // SCIENT-FORK:END
                     }
                   : {},

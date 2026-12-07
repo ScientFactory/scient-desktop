@@ -660,6 +660,11 @@ export const layerMcpClientAuthenticator = Layer.effect(
                         ? (["sources:read"] as const)
                         : (["sources:read", "sources:write"] as const)),
                     // SCIENT-FORK:END
+                    // SCIENT-FORK:START — a machine linked with full access uses WhatsApp here as a thread here does.
+                    ...(client.peerLink && client.access === "full-access"
+                      ? (["whatsapp"] as const)
+                      : []),
+                    // SCIENT-FORK:END
                   ]),
                   issuedAt,
                 })),

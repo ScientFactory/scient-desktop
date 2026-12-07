@@ -332,6 +332,8 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
   );
+  // SCIENT-FORK: KaTeX loads lazily and replaces each literal formula, dropping its tint; read typeset math.
+  await vi.waitFor(() => expect(document.querySelector("code[data-markdown-math]")).toBeNull());
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -375,6 +377,8 @@ it("tints a block formula while its words are spoken", async () => {
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
   );
+  // SCIENT-FORK: KaTeX loads lazily and replaces each literal formula, dropping its tint; read typeset math.
+  await vi.waitFor(() => expect(document.querySelector("code[data-markdown-math]")).toBeNull());
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
