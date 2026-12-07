@@ -117,6 +117,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private observedCurrent: { readonly source: string; readonly revision: string };
   private journalToken: string | undefined;
   private journalLane: Promise<void> = Promise.resolve();
+  /** The lane tail while it is a draft copy that has not taken its snapshot yet. */
+  private queuedCopy: Promise<void> | null = null;
   private journalBlocked = false;
   private retired = false;
   private retainedRenameIntent: DocumentRenameIntent | null = null;
@@ -499,6 +501,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private checkpoint(): Promise<void> {
     const write = this.journalLane.then(async () => {
       await this.initialization;
+      // The snapshot below carries every change made before this point.
+      this.queuedCopy = null;
       await this.replaceJournal();
     });
     this.journalLane = write.catch((error: unknown) => this.blockJournal(error));
@@ -506,7 +510,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   private copyDraft(): void {
+    // An unstarted copy at the lane tail snapshots when it runs, so it already
+    // carries this change: a typing burst queues one full-draft write, not one per key.
+    if (this.queuedCopy === this.journalLane) return;
     void this.checkpoint().catch(() => undefined);
+    this.queuedCopy = this.journalLane;
   }
 
   private async restoreJournal(): Promise<void> {
