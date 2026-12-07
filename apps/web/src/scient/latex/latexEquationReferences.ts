@@ -357,11 +357,11 @@ function equationReferences(
   const begin = latexDocumentBoundary(clean)?.from ?? -1;
   const preamble = begin < 0 ? "" : clean.slice(0, begin);
   const documentClass = /\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}/u.exec(preamble)?.[1];
+  const standardClass = !!documentClass && ["article", "book", "report"].includes(documentClass);
   const scopeCommands = [...preamble.matchAll(/\\numberwithin\s*\{equation\}\s*\{([^{}]+)\}/gu)];
   const scope = scopeCommands.at(-1)?.[1] ?? (documentClass === "article" ? null : "chapter");
   let reliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     (scope === null || scope === "section" || scope === "chapter") &&
     !(documentClass === "article" && scope === "chapter") &&
     scopeCommands.length <= 1 &&
@@ -409,8 +409,7 @@ function equationReferences(
     ].flatMap((match) => match[1]!.split(",").map((name) => name.trim())),
   );
   const citationsReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !["natbib", "biblatex", "jurabib", "apacite", "cite"].some((name) =>
       citationPackages.has(name),
     ) &&
@@ -425,8 +424,7 @@ function equationReferences(
   };
   const statementCounters = new Map<string, { value: number; scope: string }>();
   let statementsReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|numberwithin|catcode|frontmatter|backmatter|includeonly|newtheoremstyle)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\the[A-Za-z]+/u.test(
       clean,
     ) &&
@@ -439,8 +437,7 @@ function equationReferences(
   let algorithmCounter = 0;
   let listingCounter = 0;
   let listingsReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|numberwithin|catcode|includeonly)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\thelstlisting\b|numberbychapter\s*=|\\lstlistingname\b/u.test(
       clean,
     );
@@ -449,14 +446,12 @@ function equationReferences(
       clean,
     );
   let figuresReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|catcode|frontmatter|backmatter|includeonly|captionof|captionsetup|subcaptionsetup|thefigure|thesubfigure)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\(?:thefigure|thesubfigure|p@subfigure|thechapter)\b|\\numberwithin\s*\{(?:figure|subfigure)\}/u.test(
       clean,
     );
   let tablesReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|catcode|frontmatter|backmatter|includeonly|captionof|captionsetup)\b|\\(?:renewcommand|def|gdef|xdef)\s*\*?\s*\{?\\the(?:table|chapter)\b|\\numberwithin\s*\{table\}/u.test(
       clean,
     );
@@ -470,8 +465,7 @@ function equationReferences(
   let part = 0;
   let footnote = 0;
   let headingsReliable =
-    !!documentClass &&
-    ["article", "book", "report"].includes(documentClass) &&
+    standardClass &&
     !/\\(?:setcounter|addtocounter|counterwithin|counterwithout|catcode|frontmatter|backmatter|includeonly)\b|\\(?:renewcommand|def)\s*\{?\\the(?:section|subsection|subsubsection|chapter)\b/u.test(
       clean,
     );
