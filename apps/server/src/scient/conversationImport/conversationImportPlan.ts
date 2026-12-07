@@ -33,7 +33,11 @@ import {
   type OrchestrationConversationImportNotice,
   type OrchestrationConversationImportOmission,
 } from "@t3tools/contracts";
-import { importedMessageMarkdown, importedWorkLogOmissions } from "@scientfactory/conversation";
+import {
+  importedMessageMarkdown,
+  importedWorkLogOmissions,
+  snapshotAttachments,
+} from "@scientfactory/conversation";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -507,12 +511,7 @@ export function plannedAttachments(
   ids: ConversationImportIds,
 ): ReadonlyArray<PlannedConversationImportAttachment> {
   const byResource = new Map<string, ConversationAttachment>();
-  for (const attachment of [
-    ...input.snapshot.messages.flatMap((message) => message.attachments),
-    ...input.snapshot.questionAnswers.flatMap((answer) =>
-      answer.items.flatMap((item) => item.attachments),
-    ),
-  ]) {
+  for (const attachment of snapshotAttachments(input.snapshot)) {
     if (attachment.available && !byResource.has(attachment.localId)) {
       byResource.set(attachment.localId, attachment);
     }
@@ -643,12 +642,7 @@ function importOmissions(
   // Each unavailable attachment once, although an answer and its folded
   // message both list it (and so both carry a warning for it).
   const unavailableAttachments = new Set(
-    [
-      ...input.snapshot.messages.flatMap((message) => message.attachments),
-      ...input.snapshot.questionAnswers.flatMap((answer) =>
-        answer.items.flatMap((item) => item.attachments),
-      ),
-    ]
+    snapshotAttachments(input.snapshot)
       .filter((attachment) => !attachment.available)
       .map((attachment) => attachment.localId),
   ).size;

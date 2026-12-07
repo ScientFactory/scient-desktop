@@ -31,11 +31,11 @@ import {
   ScientConversationImportResult,
   Sha256Digest,
   TrimmedNonEmptyString,
-  type ConversationAttachment,
   type ConversationProvenance,
   type EnvironmentSessionPrincipalShape,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { snapshotAttachments } from "@scientfactory/conversation";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 
 /** Under `<stateDir>/scient/`, beside the export files. */
@@ -213,17 +213,6 @@ export function conversationImportOmissions(
   }
   for (const warning of snapshot.warnings) omissions.push({ _tag: "snapshot-warning", warning });
   return omissions;
-}
-
-function snapshotAttachments(
-  snapshot: ConversationSnapshotV1,
-): ReadonlyArray<ConversationAttachment> {
-  return [
-    ...snapshot.messages.flatMap((message) => message.attachments),
-    ...snapshot.questionAnswers.flatMap((answer) =>
-      answer.items.flatMap((item) => item.attachments),
-    ),
-  ];
 }
 
 function firstDuplicate(values: Iterable<string>): string | null {
