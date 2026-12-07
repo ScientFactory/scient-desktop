@@ -32,6 +32,7 @@ import {
 } from "@scientfactory/scient-sources/project-pins";
 import * as Schema from "effect/Schema";
 
+import { isNodeError } from "../workspace/WorkspaceFileErrors.ts";
 import { makeKeyedLane } from "./keyedLanes.ts";
 
 export const MANAGED_BIBLIOGRAPHY_FILES = ["references.bib", "references.json"] as const;
@@ -88,10 +89,6 @@ async function keptCopies(root: string): Promise<ReadonlyMap<string, ReadonlyArr
     if (name) kept.set(name, [...(kept.get(name) ?? []), entry.name].toSorted());
   }
   return kept;
-}
-
-function isNodeError(error: unknown, code: string): boolean {
-  return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }
 
 async function readProjectFile(filePath: string): Promise<FileRead> {
