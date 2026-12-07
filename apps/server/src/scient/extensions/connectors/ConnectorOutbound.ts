@@ -11,10 +11,16 @@ import * as NodeNet from "node:net";
 import * as Schema from "effect/Schema";
 import type * as Undici from "undici";
 
+import {
+  CONNECTOR_STREAM_LEASE_MS,
+  isConnectorExchangeTimeout,
+} from "./ConnectorExchangeDeadline.ts";
+
 // SCIENT-FORK: owner Decision 7 (2026-12-07): T3's 8 MiB request bodies.
 export const CONNECTOR_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const CONNECTOR_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
-const CONNECTOR_PROXY_TIMEOUT_MS = 5 * 60_000;
+// SCIENT-FORK: owner Decision 3 (2026-12-07): the exchange owns the clocks; this is a backstop.
+const CONNECTOR_PROXY_BACKSTOP_MS = CONNECTOR_STREAM_LEASE_MS + 60_000;
 /** Probe, discovery, token and revocation requests. */
 export const CONNECTOR_CONTROL_TIMEOUT_MS = 30_000;
 export const CONNECTOR_CONTROL_MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -541,7 +547,7 @@ export const proxyFetch = (policy: ConnectorEgressPolicy): ConnectorFetch =>
   makeConnectorFetch({
     policy,
     redirect: "error",
-    timeoutMs: CONNECTOR_PROXY_TIMEOUT_MS,
+    timeoutMs: CONNECTOR_PROXY_BACKSTOP_MS,
     maxResponseBytes: CONNECTOR_MAX_RESPONSE_BYTES,
   });
 
@@ -587,6 +593,7 @@ export const describeEgressFailure = (error: unknown): string => {
   // undici reports a refused lookup as `TypeError: fetch failed` with the policy error as cause.
   const reason = error instanceof TypeError && error.cause !== undefined ? error.cause : error;
   if (isConnectorEgressRejected(reason)) return reason.message;
+  if (isConnectorExchangeTimeout(reason)) return reason.message;
   if (isCertificateFailure(error)) return UNTRUSTED_CERTIFICATE_MESSAGE;
   return reason instanceof Error && reason.name === "TimeoutError"
     ? "The connector did not answer in time."

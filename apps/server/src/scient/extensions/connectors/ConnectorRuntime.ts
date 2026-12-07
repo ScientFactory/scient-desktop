@@ -114,6 +114,11 @@ import {
   signInEgressPolicy,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
+import {
+  type ExchangeTimers,
+  startExchangeDeadline,
+  systemExchangeTimers,
+} from "./ConnectorExchangeDeadline.ts";
 import { probeConnector } from "./ConnectorProbe.ts";
 import { bundleFetch } from "./LocalBundleDownload.ts";
 import {
@@ -243,6 +248,8 @@ export interface ConnectorRuntimeOptions {
   readonly startTimeoutMs?: number;
   /** Overrides `CONNECTOR_WARM_START_TTL_MS` (tests). */
   readonly warmStartTtlMs?: number;
+  /** Tests only: a controlled clock for the hosted exchange deadlines. */
+  readonly exchangeTimers?: ExchangeTimers;
 }
 
 interface BackgroundStart {
@@ -699,6 +706,23 @@ const errorMessageFor = (body: Uint8Array | undefined, message: string): string 
     body === undefined ? "null" : requestIdToken(new TextDecoder().decode(body))
   },"error":${JSON.stringify({ code: CONNECTOR_UNAVAILABLE_CODE, message })}}`;
 
+/** Whether a redacted payload is the response to the agent's request `idToken`. */
+const answers = (document: string, idToken: string): boolean => {
+  try {
+    const parsed: unknown = JSON.parse(document);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      !("method" in parsed) &&
+      ("result" in parsed || "error" in parsed) &&
+      requestIdToken(document) === idToken
+    );
+  } catch {
+    return false;
+  }
+};
+
 const jsonBody = (value: unknown) => Stream.make(new TextEncoder().encode(JSON.stringify(value)));
 
 /** Standard MCP CallToolResult with isError: true for valid tool calls hitting an unavailable connector. */
@@ -1021,6 +1045,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     options.sessionCleanupTimeoutMs ?? CONNECTOR_SESSION_CLEANUP_TIMEOUT_MS;
   const startTimeoutMs = options.startTimeoutMs ?? CONNECTOR_TEST_TIMEOUT_MS;
   const warmStartTtlMs = options.warmStartTtlMs ?? CONNECTOR_WARM_START_TTL_MS;
+  const exchangeTimers = options.exchangeTimers ?? systemExchangeTimers;
   const runtimeScope = yield* Scope.Scope;
   const discoveryHealthGenerations = new Map<string, number>();
   const discoveryCooldowns = new Map<
@@ -3926,9 +3951,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const exchange = new AbortController();
       let permitReleased = false;
       let exchangeAborted = false;
+      // SCIENT-FORK: owner Decision 3 (2026-12-07): hosted calls and streams run on the
+      // exchange's own clocks. Discovery keeps its deadline; a local exchange bypasses these.
+      const deadline =
+        boundedDiscovery === undefined && record.local === undefined
+          ? startExchangeDeadline({
+              kind: isSseStreamRequest ? "stream" : "call",
+              timers: exchangeTimers,
+              abort: (reason) => exchange.abort(reason),
+            })
+          : undefined;
       const releasePermit = Effect.suspend(() => {
         if (permitReleased) return Effect.void;
         permitReleased = true;
+        deadline?.dispose();
         return Semaphore.release(permits, 1).pipe(Effect.asVoid);
       });
       const abortExchange = Effect.sync(() => {
@@ -4458,6 +4494,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         const issuedSessionId = response.headers.get("mcp-session-id");
         const body = response.body;
+        const agentIdToken =
+          request.body === undefined
+            ? "null"
+            : requestIdToken(new TextDecoder().decode(request.body));
+        let answered = false;
+        const withheld = errorMessageFor(
+          request.body,
+          `${record.displayName} sent a response Scient could not verify, so it was withheld.`,
+        );
         // Ids the agent itself sent may be echoed back unchanged even if tainted.
         const redaction: RedactionContext = {
           get credentials() {
@@ -4467,15 +4512,37 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             request.body === undefined
               ? new Set()
               : agentRequestIds(new TextDecoder().decode(request.body)),
-          refusal: errorMessageFor(
-            request.body,
-            `${record.displayName} sent a response Scient could not verify, so it was withheld.`,
-          ),
+          // A cut JSON answer is never complete, so it ends with the timeout as its error.
+          get refusal() {
+            const timedOut = deadline?.expired();
+            return timedOut === undefined
+              ? withheld
+              : errorMessageFor(request.body, timedOut.message);
+          },
           finish: discoveryFinisher(discovery, {
             displayName: record.displayName,
             host: record.local === undefined ? connectorHostOf(record.url) : undefined,
           }),
+          onMessage: (document) => {
+            if (!answered && agentIdToken !== "null") answered = answers(document, agentIdToken);
+          },
         };
+        /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */
+        const timeoutTail = (stream: ReadableStream<Uint8Array>) =>
+          stream.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+              flush(controller) {
+                const timedOut = deadline?.expired();
+                if (timedOut === undefined || agentIdToken === "null" || answered) return;
+                const document = errorMessageFor(request.body, timedOut.message);
+                controller.enqueue(
+                  encoder.encode(
+                    `event: message\ndata: ${redaction.finish?.(document) ?? document}\n\n`,
+                  ),
+                );
+              },
+            }),
+          );
 
         if (boundedDiscovery !== undefined) {
           const finishDoc = (doc: string) =>
@@ -4875,10 +4942,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             body === null
               ? Stream.empty.pipe(Stream.ensuring(release))
               : Stream.fromReadableStream({
-                  evaluate: () =>
-                    streamed
-                      ? redactEventStream(body, redaction)
-                      : redactJsonStream(body, redaction),
+                  evaluate: () => {
+                    const watched = deadline?.watch(body) ?? body;
+                    return streamed
+                      ? timeoutTail(redactEventStream(watched, redaction))
+                      : redactJsonStream(watched, redaction);
+                  },
                   onError: (error) => error,
                 }).pipe(
                   Stream.onError(() =>
@@ -4888,7 +4957,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   ),
                   Stream.ignore,
                   // The permit and the upstream exchange live as long as the body.
-                  Stream.ensuring(release),
+                  Stream.ensuring(
+                    Effect.suspend(() => {
+                      const timedOut = deadline?.expired();
+                      return timedOut === undefined
+                        ? Effect.void
+                        : Effect.logWarning("connector exchange cut after its answer began", {
+                            connectorId: record.connectorId,
+                            clock: timedOut.kind,
+                            answered,
+                          });
+                    }).pipe(Effect.andThen(release)),
+                  ),
                 ),
         } satisfies ConnectorForwardResponse;
       }).pipe(

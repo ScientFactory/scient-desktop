@@ -390,9 +390,25 @@ uses one policy:
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
-- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, 5-minute proxy timeout, and at most 32
+- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.
+
+<!-- SCIENT-FORK:START — owner Decision 3 (2026-12-07). -->
+
+- A hosted call (POST or DELETE) has 30 minutes in all and is cut after 5
+  minutes with no upstream body bytes, counted from its permit, before headers
+  too; auth, refresh and replay spend the same budget. A GET stream has a
+  30-minute lease, then ends so the client reconnects; Scient's keepalives
+  never extend it. `ConnectorExchangeDeadline` owns these clocks and aborts the
+  exchange, which frees its permit. A cut before headers is the usual shaped
+  error; a cut JSON answer becomes a JSON-RPC error with the agent's id; a cut
+  SSE answer gets one correlated error event only while the agent's request is
+  unanswered, otherwise it just ends (logged). The message never says the call
+  had no effect. Discovery keeps its own deadline, control requests keep 30 s,
+  and a local program's exchange is not on these clocks.
+
+<!-- SCIENT-FORK:END -->
 
 ### Proxy
 
