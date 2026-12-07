@@ -74,7 +74,7 @@ const commandIn = (
       : make;
   });
 
-const fakePowerShell = (initial: string) => {
+const fakePowerShell = (initial: string, inherited: Record<string, string> = {}) => {
   const registry = {
     path: initial,
     failReads: false,
@@ -85,9 +85,9 @@ const fakePowerShell = (initial: string) => {
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
       const { options } = command as unknown as {
-        readonly options: { readonly env?: Record<string, string> };
+        readonly options: { readonly env?: Record<string, string>; readonly extendEnv?: boolean };
       };
-      const env = options.env ?? {};
+      const env = { ...(options.extendEnv ? inherited : {}), ...options.env };
       let exitCode = 0;
       let stdout = "";
       if (env.T3_SET === "1" && registry.failWrites) {
@@ -874,6 +874,21 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
       expect(registry.path).toBe(userPath);
+
+      // A `;` in the folder would split it into two PATH entries, so nothing is written.
+      const split = fakePowerShell(userPath);
+      const semicolon = yield* commandIn(
+        { home, baseDir: `${home}\\Scient;Home`, platform: "win32" },
+        split.spawner,
+      );
+      expect((yield* Effect.flip(semicolon.install)).message).toContain('has a ";"');
+      expect(split.registry).toMatchObject({ path: userPath, writes: 0 });
+
+      // An inherited T3_SET=1 never turns a read into a write of the whole PATH.
+      const inherited = fakePowerShell(userPath, { T3_SET: "1", T3_PATH: "C:\\other" });
+      const reader = yield* commandIn({ home, platform: "win32" }, inherited.spawner);
+      yield* reader.install;
+      expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
     }),
   );
 
