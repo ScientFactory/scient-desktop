@@ -158,7 +158,6 @@ type ModelCardProps = {
   readonly recommendation: SpeechRecommendationRole | undefined;
   readonly recommendationContext?: string | undefined;
   readonly catalogBadge?: string | undefined;
-  readonly recommendationLanguage?: string | null | undefined;
   readonly benchmarkTier: SpeechBenchmarkTier | undefined;
   readonly busy: boolean;
   readonly canCancel: boolean;
@@ -170,7 +169,6 @@ type ModelCardProps = {
   readonly testControls?: ReactNode;
   /** Keeps the controls under the text, so a live test never squeezes the model's details. */
   readonly stacked?: boolean;
-  readonly dictation?: boolean;
   readonly children?: ReactNode;
 };
 
@@ -391,9 +389,7 @@ function EngineCard(props: ModelCardProps) {
                 icon={<StarIcon className="mr-1 size-3" />}
                 label={
                   props.recommendation === "recommended"
-                    ? props.recommendationLanguage
-                      ? gt`Recommended for ${{ language: languageLabel(props.recommendationLanguage, locale) }}`
-                      : gt`Recommended`
+                    ? gt`Recommended`
                     : props.recommendation === "faster"
                       ? gt({ context: "speech model badge, quicker than Recommended" })`Faster`
                       : gt`More accurate`
@@ -407,14 +403,14 @@ function EngineCard(props: ModelCardProps) {
                 }
               />
             ) : null}
-            {!props.dictation && model.supportsStreaming ? (
+            {model.supportsStreaming ? (
               <ModelBadge
                 icon={<AudioLinesIcon className="mr-1 size-3" />}
                 label={gt`Live preview`}
                 tooltip={gt`Shows words in your draft as you speak, before the recording finishes.`}
               />
             ) : null}
-            {!props.dictation && model.supportsTranslation ? (
+            {model.supportsTranslation ? (
               <ModelBadge
                 icon={<LanguagesIcon className="mr-1 size-3" />}
                 label={gt`Translate`}
@@ -1028,7 +1024,6 @@ export function DictationEngineCatalog({
               busy={controlsDisabled}
               selectionPending={selectionPending}
               canCancel={canCancel}
-              dictation
               onDownload={() =>
                 void run(
                   gt`Could not download the model`,
