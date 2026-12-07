@@ -2404,19 +2404,6 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
-      // SCIENT-FORK:START — a question/answer row stands alone: it renders its
-      // own component instead of joining a tool group.
-      if (timelineEntry.entry.questionAnswer !== undefined) {
-        nextRows.push({
-          kind: "work",
-          id: timelineEntry.id,
-          createdAt: timelineEntry.createdAt,
-          groupedEntries: [timelineEntry.entry],
-          isExpandedToolGroup: false,
-        });
-        continue;
-      }
-      // SCIENT-FORK:END
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||
