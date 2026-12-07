@@ -3769,12 +3769,18 @@ const readEvents = (response: Response) =>
       .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
   });
 
-/** Accounts with API-key accounts kept in memory, as local connectors use them. */
-const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
+/**
+ * Accounts with API-key accounts kept in memory, as local connectors use them. `opensLate` leaves
+ * the binding revision unknown, as before Accounts opens, until `open` runs.
+ */
+const fakeKeyAccounts = (
+  options: { readonly hosted?: boolean; readonly opensLate?: boolean } = {},
+) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   const off = new Set<string>();
   let next = 0;
   let revision = 0;
+  let opened = options.opensLate !== true;
   /** A change Accounts makes while the next key read is under way (it returns the old value). */
   let duringNextRead: (() => void) | undefined;
   const summaries = () =>
@@ -3794,7 +3800,7 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
     authorizeUse: () => Effect.void,
     rowVersion: () => Effect.succeed({ updatedAt: "2026-01-01T00:00:00.000Z" }),
     snapshot: Effect.sync(() => ({ accounts: summaries() }) as never),
-    bindingRevision: Effect.sync(() => revision),
+    bindingRevision: Effect.sync(() => (opened ? revision : undefined)),
     save: (input) =>
       Effect.sync(() => {
         const accountId =
@@ -3843,6 +3849,9 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
   return {
     keys,
     layer,
+    open: () => {
+      opened = true;
+    },
     /** Replaces (or, with undefined, removes) the key as the next read of it is under way. */
     changeDuringNextRead: (value: string | undefined) => {
       duringNextRead = () => {
@@ -8280,6 +8289,32 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("keeps a slow start's catalog when Accounts opened while it ran", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const accounts = fakeKeyAccounts({ opensLate: true });
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      }).pipe(Effect.provide(accounts.layer));
+      const keyed = yield* addKeyedGatedBundle(harness, gate);
+      const { open, send } = client(harness, keyed.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      // Accounts opens in the app's first seconds, while the start is still coming up.
+      accounts.open();
+      yield* gate.release;
+      // regression: the start's unknown revision read as a key change, so its catalog was dropped.
+      yield* signals.next("warm");
+      yield* gate.hold;
+      const second = yield* open("second", initialize(2));
+      expect(yield* send("second", second.session, listTools(3))).toMatchObject([
+        { result: { tools: [{ name: keyHash("key-A") }] } },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a copy started with the new key running and stops the one with the old key", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
@@ -8401,7 +8436,7 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("keeps a paged catalog's cursors with the program that issued them", () =>
+  it.live("reads a slow program's paged catalog whole, so the next chat has every page", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
@@ -8415,27 +8450,19 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
       const { open, send } = client(harness, gated.connectorId);
       expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
       yield* gate.release;
-      // A catalog in pages is not kept for later chats, nor is its program.
-      yield* signals.next("stopped");
+      // regression: the start dropped page 1 with its cursor, so every chat met the fallback.
+      yield* signals.next("warm");
 
-      // regression: a cold chat's first call was refused as a tool the program no longer had.
-      const cold = yield* open("cold", initialize(2));
-      expect(cold.message).toMatchObject(real);
-      expect(yield* send("cold", cold.session, callPing(3, "late"))).toMatchObject(ponged);
-
-      // Another chat pages through its own program's catalog.
-      const paging = yield* open("paging", initialize(4));
-      const [first] = yield* send("paging", paging.session, listTools(5));
-      const cursor = (first as { result: { nextCursor: string } }).result.nextCursor;
-      expect(
-        yield* send("paging", paging.session, {
-          jsonrpc: "2.0",
-          id: 6,
-          method: "tools/list",
-          params: { cursor },
-        }),
-      ).toMatchObject([{ result: { tools: [{ name: "late" }] } }]);
-      expect(yield* send("paging", paging.session, callPing(7, "late"))).toMatchObject(ponged);
+      const second = yield* open("second", initialize(2));
+      expect(second.message).toMatchObject(real);
+      const [listed] = yield* send("second", second.session, listTools(3));
+      expect(listed).toMatchObject({ result: { tools: [{ name: "ping" }, { name: "late" }] } });
+      expect(listed).not.toHaveProperty("result.nextCursor");
+      // The page-2 tool runs on the program that listed it.
+      expect(yield* send("second", second.session, callPing(4, "late"))).toMatchObject(ponged);
+      // regression: the connector's own test (scient_connector_add) reported page 1's tools only.
+      const tested = yield* harness.runtime.test({ connectorId: gated.connectorId });
+      expect(tested.tools.map((tool) => tool.name)).toEqual(["ping", "late"]);
     }).pipe(Effect.provide(testLayer)),
   );
 

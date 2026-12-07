@@ -153,7 +153,7 @@ import {
   connectorInventoryEvents,
   type ExtensionEvent,
 } from "../../../telemetry/ExtensionAnalytics.ts";
-import { callTools, makeLocalConnectorAuthoring } from "./LocalConnectorAuthoring.ts";
+import { callTools, listAllTools, makeLocalConnectorAuthoring } from "./LocalConnectorAuthoring.ts";
 import { type LocalSignInHandler, makeLocalConnectorHost } from "./LocalConnectorProcesses.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
@@ -278,8 +278,8 @@ interface BackgroundStart {
   readonly changed: Deferred.Deferred<void>;
   /** The initialize it was started with; only an identical one may adopt it. */
   readonly handshake: string | undefined;
-  /** What it was started under, for publishing what it lists. */
-  readonly stamp?: DiscoveryStamp | undefined;
+  /** What it was started under, for publishing what it lists; publication may fill in Accounts. */
+  stamp?: DiscoveryStamp | undefined;
 }
 
 /** What a cached discovery or a spare was made under; reading or publishing it must still match. */
@@ -385,6 +385,49 @@ const isCompleteCatalog = (catalog: string): boolean => {
   };
   return Array.isArray(tools) && (nextCursor === undefined || nextCursor === null);
 };
+
+/** The most pages Scient reads to make one whole catalog from a program's paged one. */
+const MAX_CATALOG_PAGES = 20;
+
+/**
+ * One cursorless catalog with every page's tools, read from the program that issued the cursors;
+ * undefined when a page fails, a cursor repeats or there are more than MAX_CATALOG_PAGES pages.
+ * `readPage` sends a page's tools/list request and returns its reply.
+ */
+const wholeCatalog = Effect.fn("ConnectorRuntime.wholeCatalog")(function* <R>(
+  first: string,
+  readPage: (idToken: string, request: string) => Effect.Effect<string | undefined, never, R>,
+) {
+  const message = singleMessageOf(first);
+  const result = message?.result;
+  if (message === undefined || typeof result !== "object" || result === null) return undefined;
+  const { tools, nextCursor, ...rest } = result as {
+    readonly tools?: unknown;
+    readonly nextCursor?: unknown;
+  };
+  if (!Array.isArray(tools)) return undefined;
+  if (nextCursor === undefined || nextCursor === null) return first;
+  const all: Array<unknown> = [...tools];
+  const seen = new Set<string>();
+  let cursor: unknown = nextCursor;
+  for (let page = 2; cursor !== undefined && cursor !== null; page++) {
+    const cursorText = canonicalJson(cursor);
+    if (page > MAX_CATALOG_PAGES || seen.has(cursorText)) return undefined;
+    seen.add(cursorText);
+    const idToken = `"scient-start-${page}"`;
+    const reply = yield* readPage(
+      idToken,
+      `{"jsonrpc":"2.0","id":${idToken},"method":"tools/list","params":{"cursor":${cursorText}}}`,
+    );
+    const pageResult = reply === undefined ? undefined : singleMessageOf(reply)?.result;
+    if (typeof pageResult !== "object" || pageResult === null) return undefined;
+    const next = pageResult as { readonly tools?: unknown; readonly nextCursor?: unknown };
+    if (!Array.isArray(next.tools)) return undefined;
+    all.push(...next.tools);
+    cursor = next.nextCursor;
+  }
+  return canonicalJson({ ...message, result: { ...rest, tools: all } });
+});
 
 /** What a program sent that the broker acts on, read from one parsed JSON-RPC message. */
 type ObservedMessage =
@@ -1198,15 +1241,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     record: ConnectorRecord,
     location: ConnectorForwardRequest["location"],
   ) {
+    const accountRevision = yield* accountsBindingRevision;
+    const moved = [
+      ...(stamp.generation === discoveryHealthGeneration(record.connectorId) ? [] : ["health"]),
+      ...(stamp.config === configOf(record) ? [] : ["config"]),
+      ...(stamp.epoch === catalogEpoch(record.connectorId) ? [] : ["catalog"]),
+      ...(accountRevision === stamp.accountRevision ? [] : ["accounts"]),
+    ];
     if (
-      stamp.generation !== discoveryHealthGeneration(record.connectorId) ||
-      stamp.config !== configOf(record) ||
-      stamp.epoch !== catalogEpoch(record.connectorId) ||
-      (yield* accountsBindingRevision) !== stamp.accountRevision
+      moved.length === 0 &&
+      !(yield* localConnectors.stillAuthorized(record, location, "latest"))
     ) {
-      return false;
+      moved.push("keys");
     }
-    return yield* localConnectors.stillAuthorized(record, location, "latest");
+    if (moved.length === 0) return true;
+    yield* Effect.annotateCurrentSpan({ moved: moved.join(",") });
+    yield* Effect.logInfo("A connector's kept discovery no longer matches it.", {
+      connectorId: record.connectorId,
+      moved,
+    });
+    return false;
   });
   /**
    * Per start key (connector, location and client handshake): the initialize reply and whole
@@ -1236,7 +1290,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (discoveryCache.get(key) === entry) discoveryCache.delete(key);
     return undefined;
   });
-  /** Publishes what a program said, if its stamp still holds and its catalog is whole. */
+  /**
+   * Publishes what a program said, if its stamp still holds and its catalog is whole, and returns
+   * the stamp it was kept under. A start begun before Accounts opened takes the revision its
+   * program's keys are checked under.
+   */
   const cacheDiscovery = Effect.fn("ConnectorRuntime.cacheDiscovery")(function* (
     key: string,
     record: ConnectorRecord,
@@ -1248,21 +1306,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     program: string,
   ) {
     const copy = localHost.copies(record.connectorId).find((running) => running.id === program);
+    // Read before the keys are checked: a change after it leaves the stamp behind.
+    const accountRevision = yield* accountsBindingRevision;
+    const kept = stamp.accountRevision === undefined ? { ...stamp, accountRevision } : stamp;
     // A later page's cursor belongs to the program that issued it, so only a whole catalog serves.
     if (
       !isCompleteCatalog(catalog) ||
       copy === undefined ||
       !(yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) ||
-      !(yield* stampHolds(stamp, record, location))
+      !(yield* stampHolds(kept, record, location))
     ) {
       discoveryCache.delete(key);
-      return false;
+      return undefined;
     }
     discoveryCache.delete(key);
     discoveryCache.set(key, {
       connectorId: record.connectorId,
       location,
-      stamp,
+      stamp: kept,
       initializeReply,
       catalog,
       expiresAt: now() + discoveryCacheTtlMs,
@@ -1271,7 +1332,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (discoveryCache.size <= MAX_DISCOVERY_CACHE) break;
       discoveryCache.delete(oldest);
     }
-    return true;
+    return kept;
   });
   const forgetDiscovery = (connectorId: string) => {
     for (const [key, entry] of discoveryCache) {
@@ -2068,7 +2129,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return {
         upstreamSessionId: upstream,
         initializeReply: reply.document,
-        catalog: catalog?.genuine === true ? catalog.document : undefined,
+        catalog:
+          catalog?.genuine === true
+            ? yield* wholeCatalog(catalog.document, (idToken, request) =>
+                post(upstream, encoder.encode(request)).pipe(
+                  Effect.flatMap((page) => replyTo(page, { method: "tools/list", idToken })),
+                  Effect.map((page) => (page?.genuine === true ? page.document : undefined)),
+                ),
+              )
+            : undefined,
       };
     }).pipe(Effect.ensuring(Effect.sync(() => exchange.abort())));
   });
@@ -2109,24 +2178,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       ).pipe(Effect.timeoutOption(Duration.millis(startTimeoutMs)));
       spare.upstreamSessionId = owner.upstreamSessionId;
       const ready = Option.isSome(started) ? started.value : undefined;
-      const published =
-        ready?.catalog !== undefined &&
-        backgroundStarts.has(spare) &&
-        isLive(record.connectorId) &&
-        (yield* cacheDiscovery(
-          detached.startKey,
-          record,
-          location,
-          stamp,
-          ready.initializeReply,
-          ready.catalog,
-          ready.upstreamSessionId,
-        ));
-      if (ready === undefined || !published) {
+      const kept =
+        ready?.catalog !== undefined && backgroundStarts.has(spare) && isLive(record.connectorId)
+          ? yield* cacheDiscovery(
+              detached.startKey,
+              record,
+              location,
+              stamp,
+              ready.initializeReply,
+              ready.catalog,
+              ready.upstreamSessionId,
+            )
+          : undefined;
+      if (ready === undefined || kept === undefined) {
         backgroundStarts.delete(spare);
         options.onStartSettled?.({ connectorId: record.connectorId, outcome: "failed" });
         return;
       }
+      spare.stamp = kept;
       spare.warm = ready;
       Deferred.doneUnsafe(spare.changed, Effect.void);
       options.onStartSettled?.({ connectorId: record.connectorId, outcome: "warm" });
@@ -4225,7 +4294,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const connectAndList = (async () => {
             // exactOptionalPropertyTypes rejects the SDK's own transport class against its interface.
             await client.connect(transport as unknown as Transport);
-            return await client.listTools();
+            return await listAllTools(client);
           })();
           void connectAndList.catch(() => undefined);
           const deadline = new Promise<never>((_resolve, reject) => {
@@ -4242,7 +4311,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return {
             serverName: client.getServerVersion()?.name,
             serverVersion: client.getServerVersion()?.version,
-            tools: tools.tools,
+            tools,
             calls:
               input.calls === undefined
                 ? undefined
@@ -5161,11 +5230,25 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               start.upstreamSessionId = first.upstreamSessionId ?? start.upstreamSessionId;
               const upstream = start.upstreamSessionId;
               if (first.reply?.genuine !== true) return undefined;
+              // A paged catalog is read whole on this program, which alone knows its cursors.
+              const whole = (catalog: string, protocolVersion: string | undefined) =>
+                wholeCatalog(catalog, (idToken, request) =>
+                  sendStartStep(upstream, protocolVersion, request).pipe(
+                    Effect.flatMap((page) =>
+                      readStartAnswer(page, { method: "tools/list", idToken }, upstream),
+                    ),
+                    Effect.map((page) => (page?.genuine === true ? page.document : undefined)),
+                  ),
+                );
               if (boundedDiscovery?.method !== "initialize") {
                 const initializeReply =
                   upstream === undefined ? undefined : initializeReplies.get(upstream)?.reply;
                 if (upstream !== undefined) initializeReplies.delete(upstream);
-                return { initializeReply, catalog: first.reply.document };
+                const catalog = yield* whole(
+                  first.reply.document,
+                  initializeReply === undefined ? undefined : negotiatedProtocolOf(initializeReply),
+                );
+                return catalog === undefined ? undefined : { initializeReply, catalog };
               }
               const initializeReply = first.reply.document;
               const negotiated = negotiatedProtocolOf(initializeReply);
@@ -5187,9 +5270,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 { method: "tools/list", idToken: `"scient-start"` },
                 upstream,
               );
-              return catalog?.genuine === true
-                ? { initializeReply, catalog: catalog.document }
-                : undefined;
+              if (catalog?.genuine !== true) return undefined;
+              const complete = yield* whole(catalog.document, negotiated);
+              return complete === undefined ? undefined : { initializeReply, catalog: complete };
             }).pipe(
               Effect.timeoutOption(
                 Duration.millis(Math.max(0, startedAt + startTimeoutMs - now())),
@@ -5235,22 +5318,23 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             }
             // It came up slowly: later sessions of this handshake are answered from what it said,
             // if that is still the connector here and its whole catalog; otherwise it is not kept.
-            const published =
-              catalog !== undefined &&
-              start.stamp !== undefined &&
-              (yield* cacheDiscovery(
-                start.key,
-                record,
-                request.location,
-                start.stamp,
-                initializeReply,
-                catalog,
-                upstream,
-              ));
-            if (!published || !isCurrent()) {
+            const kept =
+              catalog !== undefined && start.stamp !== undefined
+                ? yield* cacheDiscovery(
+                    start.key,
+                    record,
+                    request.location,
+                    start.stamp,
+                    initializeReply,
+                    catalog,
+                    upstream,
+                  )
+                : undefined;
+            if (kept === undefined || !isCurrent()) {
               backgroundStarts.delete(start);
               return;
             }
+            start.stamp = kept;
             start.warm = { upstreamSessionId: upstream, initializeReply, catalog };
             Deferred.doneUnsafe(start.changed, Effect.void);
             options.onStartSettled?.({ connectorId: record.connectorId, outcome: "warm" });

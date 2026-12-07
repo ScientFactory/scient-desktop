@@ -10,6 +10,8 @@ import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   type ConnectorId,
   type ConnectorSummary,
@@ -174,6 +176,21 @@ const shownText = (text: string, credentials: CredentialSet, limit: number) => {
 
 type CheckCall = { readonly tool: string; readonly arguments?: unknown };
 type CheckedCall = { readonly tool: string; readonly isError: boolean; readonly text: string };
+
+/** Every page of a connected client's tools, up to 20 pages; a repeated cursor ends the list. */
+export const listAllTools = async (client: Client, options?: RequestOptions) => {
+  const tools: Array<Tool> = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await client.listTools(cursor === undefined ? undefined : { cursor }, options);
+    tools.push(...page.tools);
+    cursor = page.nextCursor;
+    if (cursor !== undefined && seen.has(cursor)) break;
+    if (cursor !== undefined) seen.add(cursor);
+  } while (cursor !== undefined && seen.size < 20);
+  return tools;
+};
 
 /** Makes an agent's calls on a connected client, one at a time; each answer kept from credentials. */
 export const callTools = async (
@@ -680,9 +697,9 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
         const client = new Client({ name: "Scient check", version: "1" });
         try {
           await client.connect(transport as unknown as Transport, { timeout: START_TIMEOUT_MS });
-          const listed = await client.listTools(undefined, { timeout: START_TIMEOUT_MS });
+          const tools = await listAllTools(client, { timeout: START_TIMEOUT_MS });
           const calls = await callTools(client, listOnly ? [] : (input.calls ?? []), credentials);
-          return { tools: listed.tools, calls };
+          return { tools, calls };
         } finally {
           await transport.terminateSession().catch(() => undefined);
           await client.close().catch(() => undefined);
