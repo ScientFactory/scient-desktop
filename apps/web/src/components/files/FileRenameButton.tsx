@@ -21,6 +21,7 @@ import { Button } from "~/components/ui/button";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
+import { settleAfter } from "~/scient/sources/settleAfter";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
@@ -132,15 +133,6 @@ interface FileRenameButtonProps {
   readonly acknowledgeRefusal?: (currentRevision: string | null) => Promise<boolean>;
   /** An owned document never falls back to an unjournaled ordinary rename. */
   readonly moveInPlace?: (destinationRelativePath: string) => Promise<RenameOpenDocumentResult>;
-}
-
-// Outside the component: the React Compiler does not compile `finally`.
-async function settleAfter(run: () => Promise<void>, settle: () => void): Promise<void> {
-  try {
-    await run();
-  } finally {
-    settle();
-  }
 }
 
 /** The open file's name, which renames the file when clicked. */
