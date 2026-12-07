@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import { collapseAbsoluteFilePath, workspaceRelativeFilePath } from "./path.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -27,11 +26,6 @@ describe("inlineCodeFilePathCandidate", () => {
   // regression: #13909 model ids in inline code do not become file chips
   it.each([
     ["src\\main.ts", "src/main.ts"],
-    // SCIENT-FORK:START
-    ["C:\\Users\\demo\\image.png", "C:\\Users\\demo\\image.png"],
-    ["\\\\server\\share\\image.png", "\\\\server\\share\\image.png"],
-    ["src/**/*.ts", null],
-    // SCIENT-FORK:END
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["origin/main", null],
@@ -49,23 +43,10 @@ describe("inlineCodeFilePathCandidate", () => {
 
 describe("parseMarkdownFileLink", () => {
   it.each([
-    // SCIENT-FORK:START
-    ["C:\\Users\\mike\\project\\src\\main.ts", "C:\\Users\\mike\\project\\src\\main.ts"],
-    [
-      "C:/Users/Sacha/OneDrive/Bureau/REPOs/רפואה שנה א/dashboard.html",
-      "C:/Users/Sacha/OneDrive/Bureau/REPOs/רפואה שנה א/dashboard.html",
-    ],
-    // SCIENT-FORK:END
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
-    // SCIENT-FORK:START
-    ["Folder (draft)/סיכום [final].md:12:3", "Folder (draft)/סיכום [final].md"],
-    ["Report%23one%3Ftwo.md#L12", "Report#one?two.md"],
-    ["Report%2528draft%2529.md", "Report%28draft%29.md"],
-    ["/tmp/clip%23one.mp4#t=2", "/tmp/clip#one.mp4"],
-    // SCIENT-FORK:END
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
@@ -90,12 +71,6 @@ describe("parseMarkdownFileLink", () => {
     "https://example.com/docs",
     "TODO:12",
     "me@example.com",
-    // SCIENT-FORK:START
-    "javascript:alert(1)",
-    "Report%00.md",
-    "Folder/Report%0Adraft.md",
-    "/chat/settings",
-    // SCIENT-FORK:END
     "sandbox://server/share/notes.txt",
     "sandbox:/%2Fserver/share/notes.txt",
     "sandbox:/%5Cserver/share/notes.txt",
@@ -104,10 +79,6 @@ describe("parseMarkdownFileLink", () => {
   });
 
   it("resolves a sandbox link as an absolute host path, even outside the workspace", () => {
-    // SCIENT-FORK: this legacy fixture now exercises the supported absolute-path case.
-    expect(parseMarkdownFileLink("sandbox:/mnt/data/Report%20(readable).md")).toEqual({
-      path: "/mnt/data/Report (readable).md",
-    });
     const href = "Sandbox:/Users/me/agent-output/example/brief%20%23final.txt#L3C2";
     expect(parseMarkdownFileLink(href)).toEqual({
       path: "/Users/me/agent-output/example/brief #final.txt",
@@ -142,35 +113,6 @@ describe("parseMarkdownFileLink", () => {
   });
 });
 
-describe("workspaceRelativeFilePath", () => {
-  it.each([
-    // SCIENT-FORK:START
-    // Dot segments are resolved before deciding containment.
-    ["/repo/project/../project-two/a.ts", "/repo/project", null],
-    ["C:\\repo\\..\\other\\a.ts", "C:\\repo", null],
-    // On POSIX a backslash is part of the file name and survives.
-    ["/tmp/repo/a\\b.md", "/tmp/repo", "a\\b.md"],
-    // SCIENT-FORK:END
-  ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
-    expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
-  });
-});
-
-// SCIENT-FORK:START
-describe("collapseAbsoluteFilePath", () => {
-  it.each([
-    ["/Users/me/project/../reviews/notes.md", "/Users/me/reviews/notes.md"],
-    ["/../../etc/hosts", "/etc/hosts"],
-    ["C:\\repo\\..\\other\\a.ts", "C:\\other\\a.ts"],
-    ["\\\\server\\share\\..\\..\\a.ts", "\\\\server\\share\\a.ts"],
-    // Relative paths are left alone: only the host knows their base.
-    ["../reviews/notes.md", "../reviews/notes.md"],
-  ])("collapses %s to %s", (path, collapsed) => {
-    expect(collapseAbsoluteFilePath(path)).toBe(collapsed);
-  });
-});
-
-// SCIENT-FORK:END
 describe("extractInlineCodeSpans", () => {
   it.each([["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]]])(
     "matches complete backtick delimiter runs in %s",

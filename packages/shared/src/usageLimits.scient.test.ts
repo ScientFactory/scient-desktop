@@ -64,6 +64,19 @@ describe("Antigravity Gemini quotas", () => {
   });
 });
 
+describe("Scient quota pools", () => {
+  it.each([
+    ["antigravity", "3p-weekly", "claude-opus-5-5"],
+    ["claudeAgent", "seven_day_fable", "claude-fable-5-1"],
+  ] as const)("a spent %s %s pool holds back %s", (driver, id, model) => {
+    const spent = provider({
+      driver: ProviderDriverKind.make(driver),
+      usageLimits: { checkedAt, windows: [quota(id, 100)] },
+    });
+    expect(exhaustedUsageWindow(spent, now, model)?.id).toBe(id);
+  });
+});
+
 describe("providersReadingAccounts", () => {
   const hubAccount = (limits: Partial<ServerProviderUsageLimits>, email?: string) =>
     ({

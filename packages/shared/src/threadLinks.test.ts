@@ -244,6 +244,7 @@ describe("thread links", () => {
 });
 
 describe("hosted thread links", () => {
+  // SCIENT-FORK:START — Scient's hosted app lives at app.scientfactory.com, not app.t3.codes.
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = hostedThreadLink(thread);
@@ -335,4 +336,5 @@ describe("hosted thread links", () => {
       threadLinkRefs("https://app.scientfactory.com/threads/local/task.foo?prompt=go", local),
     ).toEqual([]);
   });
+  // SCIENT-FORK:END
 });

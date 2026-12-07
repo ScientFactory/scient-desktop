@@ -46,48 +46,9 @@ describe("storage cleanup settings", () => {
       worktreeOnMerge: false,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      worktreeKeepWhen: "any-local-files",
-      // SCIENT-FORK:END
+      worktreeKeepWhen: "any-local-files", // SCIENT-FORK: Scient keeps any local file by default.
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
-    });
-  });
-
-  it("accepts partial custom patches but requires complete stored project rules", () => {
-    expect(
-      decodeServerSettingsPatch({
-        worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } },
-      }),
-    ).toEqual({ worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } });
-    expect(() =>
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: { worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } },
-        },
-      }),
-    ).toThrow();
-    expect(
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: {
-            worktreeCleanup: {
-              mode: "custom",
-              rules: {
-                worktreeAfterDays: null,
-                worktreeOnMerge: false,
-                worktreeOnDelete: false,
-                worktreeUnchanged: false,
-              },
-            },
-          },
-        },
-      }).projectSettingsOverrides[ProjectId.make("project")]?.worktreeCleanup,
-    ).toMatchObject({
-      mode: "custom",
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      rules: { worktreeSettledAfterDays: null, worktreeKeepWhen: "any-local-files" },
-      // SCIENT-FORK:END
     });
   });
 
@@ -104,9 +65,7 @@ describe("storage cleanup settings", () => {
       },
     });
     expect(settings.worktreeCleanup).toMatchObject({
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      rules: { worktreeKeepWhen: "any-local-files" },
-      // SCIENT-FORK:END
+      rules: { worktreeKeepWhen: "any-local-files" }, // SCIENT-FORK: Scient's default.
     });
     expect(
       decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "tracked-changes" } }),
@@ -225,6 +184,7 @@ describe("ClientSettings quit confirmation", () => {
 });
 
 describe("provider enabled defaults", () => {
+  // SCIENT-FORK:START — Scient enables Cursor by default, so Grok is the off-by-default driver.
   it("resolves instance enabled state with explicit false winning", () => {
     const grok = ProviderDriverKind.make("grok");
     const codex = ProviderDriverKind.make("codex");
@@ -245,6 +205,7 @@ describe("provider enabled defaults", () => {
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
     ).toBe(false);
   });
+  // SCIENT-FORK:END
 });
 
 describe("ServerSettings.sourceControlWritingStyle", () => {

@@ -146,6 +146,7 @@ describe("link round trips", () => {
     expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
+  // SCIENT-FORK:START — Scient's hosted app lives at app.scientfactory.com, not app.t3.codes.
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
@@ -179,4 +180,5 @@ describe("link round trips", () => {
       URL.canParse = canParse;
     }
   });
+  // SCIENT-FORK:END
 });

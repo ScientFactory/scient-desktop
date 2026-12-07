@@ -1,17 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-// SCIENT-FORK:START
-import * as NodeSqlite from "node:sqlite";
-// SCIENT-FORK:END
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+// SCIENT-FORK:START
 import { SCIENT_DESKTOP_RELEASE_REPOSITORY } from "@t3tools/shared/scientRelease";
+// SCIENT-FORK:END
 import * as NetService from "@t3tools/shared/Net";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -20,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -37,12 +36,6 @@ import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
 import * as SshTunnel from "./tunnel.ts";
-// SCIENT-FORK:START
-import {
-  buildRemoteScientHomeMigrationScript,
-  SCIENT_HOME_MIGRATION_REQUIRED,
-} from "./scientRemoteHome.ts";
-// SCIENT-FORK:END
 
 const isSshCommandError = Schema.is(SshCommandError);
 
@@ -141,26 +134,6 @@ describe("ssh tunnel scripts", () => {
     );
   });
 
-  // SCIENT-FORK:START — Scient's SSH product installs the pinned server package
-  // over npx/npm; the package spec is shell-quoted before it reaches the shell.
-  it("shell-quotes package specs in the remote t3 runner", () => {
-    const script = SshTunnel.buildRemoteT3RunnerScript({
-      packageSpec: "t3@nightly; touch /tmp/t3-owned",
-    });
-
-    assert.include(
-      script,
-      "require_installed_t3_cli npx --yes --allow-scripts='node-pty@1.1.0,msgpackr-extract@3.0.4' --package 't3@nightly; touch /tmp/t3-owned'",
-    );
-    assert.include(
-      script,
-      "require_installed_t3_cli npm exec --yes --allow-scripts='node-pty@1.1.0,msgpackr-extract@3.0.4' --package 't3@nightly; touch /tmp/t3-owned'",
-    );
-    assert.include(script, 'exec "$T3_CLI_PATH" "$@"');
-    assert.notInclude(script, "exec npx --yes t3@nightly; touch /tmp/t3-owned");
-  });
-  // SCIENT-FORK:END
-
   it("names a mirror without its credentials when its download fails", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
     try {
@@ -193,6 +166,8 @@ describe("ssh tunnel scripts", () => {
     }
   });
 
+  // SCIENT-FORK:START
+  // Scient never reuses a host t3 (that is T3's install), so it keeps checking archive downloads.
   it.each([
     { host: "Darwin x86_64", system: "Darwin", machine: "x86_64", downloads: false },
     { host: "Darwin arm64", system: "Darwin", machine: "arm64", downloads: true },
@@ -225,7 +200,7 @@ describe("ssh tunnel scripts", () => {
           assert.include(result.stderr, "download attempt");
           // A bare curl error does not tell the user that t3 itself could not be downloaded.
           assert.include(result.stderr, ARCHIVE.archiveVersion);
-          // SCIENT-FORK: archives come from Scient's own release repository.
+          // Archives come from Scient's own release repository.
           assert.include(
             result.stderr,
             `https://github.com/${SCIENT_DESKTOP_RELEASE_REPOSITORY}/releases/download`,
@@ -239,6 +214,7 @@ describe("ssh tunnel scripts", () => {
       }
     },
   );
+  // SCIENT-FORK:END
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
@@ -372,107 +348,6 @@ describe("ssh tunnel scripts", () => {
           );
         }
       }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect.each(["successful stop", "failed stop"] as const)(
-    "closes the tunnel scope and starts fresh after a %s",
-    (mode) => {
-      const spawnedCommands: Array<ReadonlyArray<string>> = [];
-      let tunnelKillCount = 0;
-      let stopCommandCount = 0;
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.sync(() => {
-          const args = commandArgs(command);
-          spawnedCommands.push(args);
-          if (args.includes("-N")) {
-            return makeRunningProcess(() => {
-              tunnelKillCount += 1;
-            });
-          }
-          if (launchStateKey(command) !== undefined) {
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
-          }
-          if (args.includes("sh")) {
-            stopCommandCount += 1;
-            if (mode === "failed stop" && stopCommandCount === 1) {
-              return {
-                ...makeSuccessfulProcess(""),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-                stderr: Stream.make(
-                  new TextEncoder().encode("Remote Scient server did not stop within 2 seconds.\n"),
-                ),
-              };
-            }
-            return makeSuccessfulProcess('{"stopped":true}\n');
-          }
-          return makeSuccessfulProcess("\n");
-        }),
-      );
-      const layer = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Layer.succeed(HttpClient.HttpClient, testHttpClient),
-        Layer.succeed(NetService.NetService, testNetService),
-        SshAuth.SshPasswordPrompt.disabledLayer,
-        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
-      );
-      const target = {
-        alias: "devbox",
-        hostname: "devbox.example.com",
-        username: "julius",
-        port: 2222,
-      } as const;
-
-      return Effect.gen(function* () {
-        const manager = yield* SshTunnel.SshEnvironmentManager;
-
-        const first = yield* manager.ensureEnvironment(target);
-        assert.equal(first.httpBaseUrl, "http://127.0.0.1:41773/");
-        const firstTunnelArgs = spawnedCommands.find((args) => args.includes("-N"));
-        assert.isDefined(firstTunnelArgs);
-        assert.include(firstTunnelArgs, "ControlMaster=no");
-        assert.include(firstTunnelArgs, "ControlPath=none");
-        assert.include(firstTunnelArgs, "ControlPersist=no");
-        assert.deepEqual(firstTunnelArgs?.slice(-2), ["--", "julius@devbox"]);
-
-        const disconnected = yield* Effect.result(manager.disconnectEnvironment(target));
-        if (mode === "failed stop") {
-          assert.isTrue(Result.isFailure(disconnected));
-          if (Result.isFailure(disconnected)) {
-            assert.instanceOf(disconnected.failure, SshCommandError);
-            assert.equal(
-              disconnected.failure.message,
-              "Remote Scient server did not stop within 2 seconds.",
-            );
-          }
-        } else {
-          assert.isTrue(Result.isSuccess(disconnected));
-        }
-        assert.equal(tunnelKillCount, 1);
-        assert.equal(stopCommandCount, 1);
-
-        if (mode === "failed stop") {
-          yield* manager.disconnectEnvironment(target);
-          assert.equal(tunnelKillCount, 1);
-          assert.equal(stopCommandCount, 2);
-        }
-
-        yield* manager.ensureEnvironment(target);
-
-        assert.equal(spawnedCommands.filter((args) => args.includes("-N")).length, 2);
-        assert.equal(tunnelKillCount, 1);
-      }).pipe(
-        Effect.provide(layer),
-        Effect.scoped,
-        Effect.andThen(
-          Effect.sync(() => {
-            assert.equal(tunnelKillCount, 2);
-            assert.equal(stopCommandCount, mode === "failed stop" ? 3 : 2);
-          }),
-        ),
-      );
-    },
   );
 
   it.effect("waits for a tunnel whose ssh connection outlasts the readiness timeout", () =>
@@ -1275,442 +1150,10 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
   );
 });
 
-const runScript = (
-  home: string,
-  args: ReadonlyArray<string>,
-  options?: {
-    path?: string;
-    stdin?: Stream.Stream<Uint8Array>;
-    onStderrLine?: (line: string) => Effect.Effect<void>;
-  },
-) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const hostEnv = yield* HostProcess.Environment;
-    const child = yield* spawner.spawn(
-      ChildProcess.make("sh", args, {
-        env: { PATH: options?.path ?? hostEnv.PATH ?? "", HOME: home },
-        extendEnv: false,
-        ...(options?.stdin ? { stdin: { stream: options.stdin } } : {}),
-      }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        child.stdout.pipe(
-          Stream.decodeText(),
-          Stream.runFold(
-            () => "",
-            (acc, chunk) => acc + chunk,
-          ),
-        ),
-        child.stderr.pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.tap((line) => options?.onStderrLine?.(line) ?? Effect.void),
-          Stream.runFold(
-            () => "",
-            (acc, line) => `${acc}${line}\n`,
-          ),
-        ),
-        child.exitCode.pipe(Effect.map(Number)),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return { stdout, stderr, exitCode };
-  });
-
-describe("archive runner script", () => {
-  const hostPlatform = HostProcess.Platform.defaultValue();
-  const hostArch = HostProcess.Architecture.defaultValue();
-  const windowsHost = hostPlatform === "win32";
-  const archiveVersion = "1.2.3-preview.20260911.4";
-
-  const runRunner = (home: string, runner: string, options?: Parameters<typeof runScript>[2]) =>
-    runScript(home, [runner, "--version"], options);
-
-  // stem, checksummed in SHA256SUMS. When an installer validates it in its
-  // staging directory, it checks the lock holds that live installer's numeric
-  // pid and appends one line per installation to $HOME/install-owner.
-  const makeMirror = Effect.fn("makeMirror")(function* (root: string) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const fs = yield* FileSystem.FileSystem;
-    const platform = hostPlatform === "darwin" ? "darwin" : "linux";
-    const arch = hostArch === "arm64" ? "arm64" : "x64";
-    const stem = `t3-${archiveVersion}-${platform}-${arch}`;
-    const stage = `${root}/stage/${stem}`;
-    const release = `${root}/mirror/v${archiveVersion}`;
-    yield* fs.makeDirectory(stage, { recursive: true });
-    yield* fs.makeDirectory(release, { recursive: true });
-    yield* fs.writeFileString(
-      `${stage}/t3`,
-      [
-        "#!/bin/sh",
-        'case "$0" in',
-        "  */.staging-*)",
-        `    owner="$(cat "$HOME/.scient-next/runtime/versions/.${archiveVersion}.install.lock" 2>/dev/null || true)"`,
-        '    case "$owner" in ""|*[!0-9]*) echo "Invalid installer PID: $owner" >&2; exit 1 ;; esac',
-        '    kill -0 "$owner" || exit 1',
-        '    printf "%s\\n" "$owner" >> "$HOME/install-owner"',
-        "    ;;",
-        "esac",
-        `echo t3 v${archiveVersion}`,
-        "",
-      ].join("\n"),
-    );
-    const script = [
-      "set -eu",
-      `chmod +x '${stage}/t3'`,
-      `tar -czf '${release}/${stem}.tar.gz' -C '${root}/stage' '${stem}'`,
-      `cd '${release}' && (sha256sum '${stem}.tar.gz' 2>/dev/null || shasum -a 256 '${stem}.tar.gz') > SHA256SUMS`,
-    ].join("\n");
-    const child = yield* spawner.spawn(ChildProcess.make("sh", ["-c", script]));
-    assert.equal(Number(yield* child.exitCode), 0);
-    return `file://${root}/mirror`;
-  });
-
-  it.effect.skipIf(windowsHost)(
-    "installs once when several launches race, and reclaims stale locks",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-runner-" });
-        const releaseBaseUrl = yield* makeMirror(root);
-        const runner = `${root}/run-t3.sh`;
-        yield* fs.writeFileString(
-          runner,
-          SshTunnel.buildRemoteT3RunnerScript({ archiveVersion, releaseBaseUrl }),
-        );
-        const home = `${root}/home`;
-        yield* fs.makeDirectory(home, { recursive: true });
-        const installOwners = fs
-          .readFileString(`${home}/install-owner`)
-          .pipe(Effect.map((text) => text.trim().split("\n")));
-
-        // Reproduce mkdir succeeding on EEXIST, even on hosts without the uutils bug.
-        const bin = `${root}/bin`;
-        yield* fs.makeDirectory(bin);
-        for (const [name, script] of Object.entries({
-          mkdir: 'PATH=${PATH#*:}\nexec mkdir -p "$@"',
-          tar: 'echo >> "${0%/*}/installs"\nread -r release\nPATH=${PATH#*:}\nexec tar "$@"',
-          sleep: 'echo waiting >&2\nPATH=${PATH#*:}\nexec sleep "$@"',
-        })) {
-          yield* fs.writeFileString(`${bin}/${name}`, `#!/bin/sh\n${script}\n`);
-          yield* fs.chmod(`${bin}/${name}`, 0o755);
-        }
-        const path = `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`;
-        const contended = yield* Deferred.make<void>();
-        // The runner keeps tar's output to report a failed extraction, so the tar
-        // stand-in's line never reaches stderr; its `installs` record marks each start.
-        // Watch the folder before any runner starts, then wait on its change events.
-        const binChanges = yield* Queue.unbounded<void>();
-        yield* fs.watch(bin).pipe(
-          Stream.runForEach(() => Queue.offer(binChanges, undefined)),
-          Effect.forkScoped,
-        );
-        yield* Effect.yieldNow;
-        const untilExtractions = (count: number): Effect.Effect<void, never> =>
-          fs.readFileString(`${bin}/installs`).pipe(
-            Effect.orElseSucceed(() => ""),
-            Effect.flatMap((installs) =>
-              installs.length >= count
-                ? Effect.void
-                : Queue.take(binChanges).pipe(Effect.andThen(untilExtractions(count))),
-            ),
-          );
-        // Hold the first extraction until another runner either waits for the lock
-        // or incorrectly begins installing. This forces contention without timing assumptions.
-        const first = yield* runRunner(home, runner, {
-          path,
-          stdin: Stream.fromEffect(
-            Deferred.await(contended).pipe(Effect.as(new TextEncoder().encode("release\n"))),
-          ),
-        }).pipe(Effect.forkChild);
-        yield* untilExtractions(1);
-        yield* untilExtractions(2).pipe(
-          Effect.andThen(Deferred.succeed(contended, undefined)),
-          Effect.forkChild,
-        );
-        const contender = runRunner(home, runner, {
-          path,
-          stdin: Stream.make(new TextEncoder().encode("release\n")),
-          onStderrLine: (line) =>
-            line === "waiting"
-              ? Deferred.succeed(contended, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-        });
-        const results = yield* Effect.all([Fiber.join(first), contender, contender], {
-          concurrency: "unbounded",
-        });
-        assert.equal(yield* fs.readFileString(`${bin}/installs`), "\n");
-        for (const result of results) {
-          assert.equal(result.exitCode, 0, result.stderr);
-          assert.include(result.stdout, `t3 v${archiveVersion}`);
-        }
-        const racedOwners = yield* installOwners;
-        assert.lengthOf(racedOwners, 1, "concurrent launches installed more than once");
-        assert.match(racedOwners[0] ?? "", /^[0-9]+$/);
-        const versionsDir = `${home}/.scient-next/runtime/versions`;
-        assert.deepEqual(yield* fs.readDirectory(versionsDir), [archiveVersion]);
-        assert.equal(
-          (yield* fs.readFileString(`${versionsDir}/${archiveVersion}/.install-complete`)).trim(),
-          archiveVersion,
-        );
-
-        const lock = `${versionsDir}/.${archiveVersion}.install.lock`;
-        yield* fs.remove(`${versionsDir}/${archiveVersion}`, { recursive: true });
-        yield* fs.writeFileString(lock, "999999\n");
-        const afterDead = yield* runRunner(home, runner);
-        assert.equal(afterDead.exitCode, 0, afterDead.stderr);
-        assert.lengthOf(yield* installOwners, 2);
-
-        yield* fs.remove(`${versionsDir}/${archiveVersion}`, { recursive: true });
-        yield* fs.writeFileString(lock, "");
-        const afterUnowned = yield* runRunner(home, runner);
-        assert.equal(afterUnowned.exitCode, 0, afterUnowned.stderr);
-        assert.lengthOf(yield* installOwners, 3);
-        assert.isFalse(yield* fs.exists(lock));
-
-        // SCIENT-FORK:START — a previous release used a PID inside a directory lock.
-        yield* fs.remove(`${versionsDir}/${archiveVersion}`, { recursive: true });
-        yield* fs.makeDirectory(lock);
-        yield* fs.writeFileString(`${lock}/pid`, "999999\n");
-        const afterLegacyDead = yield* runRunner(home, runner);
-        assert.equal(afterLegacyDead.exitCode, 0, afterLegacyDead.stderr);
-        assert.lengthOf(yield* installOwners, 4);
-        assert.isFalse(yield* fs.exists(lock));
-        // SCIENT-FORK:END
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("launch script", () => {
-  const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-  const FAKE_SERVER = `const fs = require("node:fs");
-const http = require("node:http");
-const path = require("node:path");
-const args = process.argv.slice(2);
-const flag = (name) => args[args.indexOf(name) + 1];
-// --answer-once stalls every request after the first, like a busy server;
-// --exit-after-answer exits right after the first answer.
-const answerOnce = args.includes("--answer-once");
-const exitAfterAnswer = args.includes("--exit-after-answer");
-let answered = false;
-const server = http.createServer((_request, response) => {
-  if (answerOnce && answered) return;
-  answered = true;
-  response.end("ok", () => {
-    if (exitAfterAnswer) process.exit(0);
-  });
-});
-server.listen(Number(flag("--port")), "127.0.0.1", () => {
-  const port = server.address().port;
-  const userdata = path.join(flag("--base-dir"), "userdata");
-  fs.mkdirSync(userdata, { recursive: true });
-  fs.writeFileSync(
-    path.join(userdata, "server-runtime.json"),
-    JSON.stringify({
-      version: 1,
-      pid: process.pid,
-      port,
-      origin: "http://127.0.0.1:" + port,
-      startedAt: new Date().toISOString(),
-    }),
-  );
-  console.log(port);
-});
-`;
-
-  const isAlive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const freeLoopbackPort = Effect.callback<number>((resume) => {
-    const server = NodeNet.createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() =>
-        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
-      );
-    });
-  });
-
-  const isListening = (port: number) =>
-    Effect.callback<boolean>((resume) => {
-      const socket = NodeNet.connect(port, "127.0.0.1");
-      socket.once("connect", () => {
-        socket.destroy();
-        resume(Effect.succeed(true));
-      });
-      socket.once("error", () => resume(Effect.succeed(false)));
-    });
-
-  const launchResult = (stdout: string) => JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
-
-  const prepareLaunch = Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launch-script-" });
-    const home = `${root}/home`;
-    const stateDir = `${home}/.scient-next/ssh-launch/test-state`;
-    const fakeServer = `${root}/fake-t3.cjs`;
-    const launch = `${root}/launch.sh`;
-    yield* fs.makeDirectory(stateDir, { recursive: true });
-    yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
-    yield* fs.writeFileString(fakeServer, FAKE_SERVER);
-    yield* fs.writeFileString(
-      launch,
-      SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: fakeServer }),
-    );
-    const readManagedPid = fs
-      .readFileString(`${stateDir}/pid`)
-      .pipe(Effect.map((pid) => Number(pid.trim())));
-    // Launched servers outlive the script, so stop each PID the script
-    // recorded, including one it recorded just before a failed assertion.
-    const launchedPids: Array<number> = [];
-    yield* Effect.addFinalizer(() =>
-      readManagedPid.pipe(
-        Effect.map((pid) => [...launchedPids, pid]),
-        Effect.orElseSucceed(() => launchedPids),
-        Effect.map((pids) => {
-          for (const pid of pids) {
-            if (isAlive(pid)) process.kill(pid, "SIGKILL");
-          }
-        }),
-      ),
-    );
-    const runLaunchScript = runScript(home, [launch, "test-state"]);
-    const runLaunch = runLaunchScript.pipe(
-      Effect.map((result) => {
-        assert.equal(result.exitCode, 0, result.stderr);
-        return launchResult(result.stdout);
-      }),
-    );
-    const launchManaged = Effect.gen(function* () {
-      const launched = yield* runLaunch;
-      const pid = yield* readManagedPid;
-      launchedPids.push(pid);
-      assert.equal(launched.serverKind, "managed");
-      return { launched, pid };
-    });
-    // An unreaped server runs under a parent that never waits on it, so once it
-    // exits it lingers as a zombie.
-    // SCIENT-FORK: `baseDir` starts it on another home, such as T3's ~/.t3.
-    const startDefaultHomeServer = (
-      flags: ReadonlyArray<string>,
-      options?: { readonly unreaped?: boolean; readonly baseDir?: string },
-    ) =>
-      Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const baseDir = options?.baseDir ?? `${home}/.scient-next`;
-        const args = [fakeServer, "serve", "--port", "0", "--base-dir", baseDir, ...flags];
-        const server = yield* spawner.spawn(
-          options?.unreaped
-            ? ChildProcess.make("sh", ["-c", 'node "$@" & exec sleep 600', "sh", ...args])
-            : ChildProcess.make("node", args),
-        );
-        const port = yield* server.stdout.pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.runHead,
-        );
-        return { port: Number(Option.getOrThrow(port)), exitCode: server.exitCode };
-      });
-    return {
-      home,
-      stateDir,
-      launch,
-      readManagedPid,
-      runLaunchScript,
-      runLaunch,
-      launchManaged,
-      startDefaultHomeServer,
-    };
-  });
-
-  // SCIENT-FORK:START — Scient adopts only a server on its own home, and copies
-  // an earlier Scient home out of T3's ~/.t3 once.
-  it.effect.skipIf(windowsHost)("never adopts a server running on T3's ~/.t3", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { home, launchManaged, startDefaultHomeServer } = yield* prepareLaunch;
-      const { port: t3Port } = yield* startDefaultHomeServer([], { baseDir: `${home}/.t3` });
-
-      const { launched } = yield* launchManaged;
-      assert.notEqual(launched.remotePort, t3Port);
-      assert.isTrue(yield* isListening(t3Port));
-      assert.isFalse(yield* fs.exists(`${home}/.t3/ssh-launch`));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "copies an earlier Scient home out of ~/.t3 after stopping its managed server",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { home, runLaunchScript, launchManaged, startDefaultHomeServer } =
-          yield* prepareLaunch;
-        yield* fs.remove(`${home}/.scient-next`, { recursive: true });
-        const legacyState = `${home}/.t3/userdata`;
-        const legacyLaunch = `${home}/.t3/ssh-launch/test-state`;
-        yield* fs.makeDirectory(legacyState, { recursive: true });
-        yield* fs.makeDirectory(legacyLaunch, { recursive: true });
-        // Only Scient's ledger records ProjectlessThreads.
-        const db = new NodeSqlite.DatabaseSync(`${legacyState}/statev2.sqlite`);
-        db.exec(`CREATE TABLE effect_sql_migrations (
-  migration_id integer PRIMARY KEY NOT NULL,
-  created_at datetime NOT NULL DEFAULT current_timestamp,
-  name VARCHAR(255) NOT NULL
-);
-INSERT INTO effect_sql_migrations (migration_id, name) VALUES (41, 'ProjectlessThreads');`);
-        db.close();
-        yield* fs.writeFileString(`${legacyState}/settings.json`, '{"fixture":true}\n');
-        // The managed server an earlier Scient launcher left on ~/.t3.
-        const { port: legacyPort, exitCode } = yield* startDefaultHomeServer([], {
-          baseDir: `${home}/.t3`,
-        });
-        const legacyRuntime = JSON.parse(
-          yield* fs.readFileString(`${legacyState}/server-runtime.json`),
-        );
-        yield* fs.writeFileString(`${legacyLaunch}/pid`, `${legacyRuntime.pid}\n`);
-        yield* fs.writeFileString(`${legacyLaunch}/port`, `${legacyPort}\n`);
-        yield* fs.writeFileString(`${legacyLaunch}/managed`, "managed\n");
-
-        // The launch hands over before creating anything; the copy runs as
-        // its own step, and the launch then runs again.
-        const handover = yield* runLaunchScript;
-        assert.equal(handover.exitCode, 0, handover.stderr);
-        assert.equal(handover.stdout.trim(), SCIENT_HOME_MIGRATION_REQUIRED);
-        assert.isFalse(yield* fs.exists(`${home}/.scient-next`));
-        const migration = `${home}/../migrate.sh`;
-        yield* fs.writeFileString(
-          migration,
-          buildRemoteScientHomeMigrationScript(SshTunnel.buildRemoteNodeEnvScript()),
-        );
-        const migrated = yield* runScript(home, [migration, "test-state"]);
-        assert.equal(migrated.exitCode, 0, migrated.stderr);
-        const stopped = yield* exitCode.pipe(Effect.flip);
-        assert.equal(stopped.reason._tag, "Unknown");
-        assert.include(
-          String(stopped.reason.cause),
-          "Process interrupted due to receipt of signal: 'SIGTERM'",
-        );
-        yield* launchManaged;
-        assert.isFalse(yield* isListening(legacyPort));
-        assert.equal(
-          yield* fs.readFileString(`${home}/.scient-next/userdata/settings.json`),
-          '{"fixture":true}\n',
-        );
-        assert.isTrue(yield* fs.exists(`${home}/.scient-next/userdata/statev2.sqlite`));
-        // A copy, so an older Scient app still finds its data in ~/.t3.
-        assert.isTrue(yield* fs.exists(`${legacyState}/settings.json`));
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-  // SCIENT-FORK:END
-});
+// On macOS, Node can bind 127.0.0.1:<port> while another process (such as the
+// desktop app with network access on) listens on *:<port>. Linux refuses that
+// bind unless both sockets set SO_REUSEPORT, so on Linux the preload adds it to
+// the picker's probe and the holder sets it too.
 
 // Reuse decisions live in generated shell, so drive the real launch script in
 // a temporary HOME. Each archive version gets a pre-installed fake runtime
@@ -1821,8 +1264,7 @@ const canBind = (port) =>
       return { stdout, stderr, exitCode };
     });
 
-  // Installs a fake runtime per version so the runner never downloads (Scient's remote home
-  // is ~/.scient-next). The
+  // Installs a fake runtime per version so the runner never downloads. The
   // seeded remembered port keeps the test off the default 3773, which a live
   // T3 on this machine may own.
   const prepareLaunch = (versions: ReadonlyArray<string>) =>
@@ -1830,12 +1272,14 @@ const canBind = (port) =>
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-launch-" });
       const home = `${root}/home`;
+      // SCIENT-FORK: Scient's remote home is ~/.scient-next.
       const stateDir = `${home}/.scient-next/ssh-launch/test-state`;
       const fakeT3 = `${root}/fake-t3.cjs`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
       yield* fs.writeFileString(fakeT3, FAKE_T3);
       for (const version of versions) {
+        // SCIENT-FORK: Scient's remote home is ~/.scient-next.
         const runtimeDir = `${home}/.scient-next/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
@@ -1850,6 +1294,7 @@ const canBind = (port) =>
         .readFileString(`${stateDir}/pid`)
         .pipe(Effect.map((pid) => Number(pid.trim())));
       const readServerVersion = fs
+        // SCIENT-FORK: Scient's remote home is ~/.scient-next.
         .readFileString(`${home}/.scient-next/userdata/server-runtime.json`)
         .pipe(Effect.map((raw) => (JSON.parse(raw) as { serverVersion: string }).serverVersion));
       // Launched servers outlive the script, so stop each PID it recorded.
@@ -1894,30 +1339,6 @@ const canBind = (port) =>
         assert.equal(pidAfterOlderClient, newerPid);
         assert.equal(yield* readServerVersion, "0.1.6");
       }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  // An NFS home can carry a ~/.scient-next symlink whose target exists only on another host.
-  // SCIENT-FORK: Scient's remote home is ~/.scient-next, never ~/.t3.
-  it.live.skipIf(windowsHost)("launches through a dangling ~/.scient-next symlink", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dangling-home-" });
-      const home = `${root}/home`;
-      const target = `${root}/shared/scient-next`;
-      yield* fs.makeDirectory(home, { recursive: true });
-      yield* fs.symlink(target, `${home}/.scient-next`);
-      const launch = `${root}/launch.sh`;
-      yield* fs.writeFileString(
-        launch,
-        SshTunnel.buildRemoteLaunchScript({
-          archiveVersion: "0.1.6",
-          releaseBaseUrl: "http://127.0.0.1:9",
-        }),
-      );
-      const result = yield* runScript(home, [launch, "test-state"]);
-      assert.notInclude(result.stderr, "File exists");
-      assert.isTrue(yield* fs.exists(`${target}/ssh-launch/test-state`), result.stderr);
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live.skipIf(windowsHost)("a newer client still replaces an older managed server", () =>

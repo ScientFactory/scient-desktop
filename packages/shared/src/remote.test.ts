@@ -69,6 +69,7 @@ describe("remote", () => {
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
+    // SCIENT-FORK:START — Scient's app schemes; T3's scheme is not ours to read.
     expect(appLink.startsWith("scient://pair?")).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
     expect(readPairingAppLink(appLink.replace("scient:", "scient-next-dev:"))).toBe(pairingUrl);
@@ -78,6 +79,7 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`scient://threads?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+    // SCIENT-FORK:END
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();

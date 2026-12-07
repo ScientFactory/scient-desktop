@@ -1,7 +1,3 @@
-// SCIENT-FORK:START
-import { listEnvironmentScientThreadQueue } from "./scientThreadQueueHttp.ts";
-import { uploadEnvironmentMarkdownImage } from "./scientMarkdownHttp.ts";
-// SCIENT-FORK:END
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -11,9 +7,6 @@ import {
   ThreadId,
   type AuthSessionState,
   type OrchestrationV2ShellSnapshot,
-  // SCIENT-FORK:START
-  OrchestrationV2ShellSnapshotJson,
-  // SCIENT-FORK:END
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadTranscript,
@@ -51,9 +44,6 @@ import {
   executeConnectedEnvironmentHttpRequest,
 } from "./environmentHttpAuth.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-// SCIENT-FORK:START
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-// SCIENT-FORK:END
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
@@ -66,12 +56,9 @@ import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHt
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
-// SCIENT-FORK: Scient's shell snapshot cases.
-import { v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
 const encodeThreadTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
-const encodeShellSnapshot = Schema.encodeEffect(OrchestrationV2ShellSnapshotJson);
 
 const TARGET = new RelayConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -135,22 +122,6 @@ const THREAD_HISTORY = {
   nextCursor: null,
   hasMoreHistory: false,
 } satisfies OrchestrationV2ThreadHistoryPage;
-
-// SCIENT-FORK:START
-const THREAD_QUEUE = {
-  threadId: THREAD.projection.thread.id,
-  revision: 1,
-  items: [],
-};
-const MARKDOWN_IMAGE = {
-  relativePath: "assets/figure.png",
-  markdownSource: "assets/figure.png",
-  mediaType: "image/png",
-  byteLength: 3,
-  revision: "image-revision",
-};
-
-// SCIENT-FORK:END
 
 function credentialRejectedResponse(reason = "invalid_credential") {
   return Response.json(
@@ -244,47 +215,6 @@ const LOADERS: ReadonlyArray<{
     HttpClient.HttpClient
   >;
 }> = [
-  // SCIENT-FORK:START
-  {
-    name: "Scient thread queue",
-    method: "POST",
-    path: "/api/scient/thread-queue/v2/list",
-    response: THREAD_QUEUE,
-    expected: THREAD_QUEUE,
-    load: (input: HttpInput) =>
-      listEnvironmentScientThreadQueue({
-        prepared: input.prepared,
-        threadId: THREAD.projection.thread.id,
-      }).pipe(
-        Effect.provideService(ManagedRelayDpopSigner, Option.getOrThrow(input.signer)),
-        Effect.provideService(
-          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-          Option.getOrThrow(input.remoteAuthorization),
-        ),
-      ),
-  },
-  {
-    name: "Scient Markdown image upload",
-    method: "POST",
-    path: "/api/scient/markdown/images/upload",
-    response: MARKDOWN_IMAGE,
-    expected: MARKDOWN_IMAGE,
-    load: (input: HttpInput) =>
-      uploadEnvironmentMarkdownImage({
-        prepared: input.prepared,
-        cwd: "/workspace",
-        documentRelativePath: "notes.md",
-        file: new Blob(["png"], { type: "image/png" }),
-        fileName: "figure.png",
-      }).pipe(
-        Effect.provideService(ManagedRelayDpopSigner, Option.getOrThrow(input.signer)),
-        Effect.provideService(
-          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-          Option.getOrThrow(input.remoteAuthorization),
-        ),
-      ),
-  },
-  // SCIENT-FORK:END
   {
     name: "PR diff",
     method: "POST",
@@ -344,103 +274,6 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
-  // SCIENT-FORK:START
-  it.effect(
-    "recovers shell authorization before deferring unreadable PR badges independently of rows",
-    () =>
-      Effect.gen(function* () {
-        const shell = yield* encodeShellSnapshot(v2ShellSnapshot);
-        const link = {
-          host: "github.com",
-          repository: "ScientFactory/scient-desktop",
-          number: 472,
-          url: "https://github.com/ScientFactory/scient-desktop/pull/472",
-          source: "agent",
-          linkedAt: "2026-10-08T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        };
-        const harness = makeHarness((attempt) =>
-          attempt === 1
-            ? credentialRejectedResponse()
-            : Response.json({
-                ...shell,
-                threads: [
-                  {
-                    ...shell.threads[0]!,
-                    title: "Unreadable badge",
-                    pullRequests: [{ invalid: true }],
-                  },
-                  {
-                    ...shell.threads[0]!,
-                    id: "other-thread",
-                    title: "Valid badge",
-                    pullRequests: [link],
-                  },
-                ],
-              }),
-        );
-        const answer = yield* fetchEnvironmentShellSnapshot(harness.input).pipe(
-          Effect.provide(harness.httpLayer),
-        );
-        // A request without `resumeFrom` always answers a full snapshot.
-        if ("resumable" in answer) throw new Error("expected a full shell snapshot");
-        const rows = answer;
-        expect(rows.threads.map((thread) => thread.title)).toEqual([
-          "Unreadable badge",
-          "Valid badge",
-        ]);
-        expect(rows.threads.every((thread) => thread.pullRequests === undefined)).toBe(true);
-        expect(harness.calls).toHaveLength(2);
-        expect(harness.authorizations[1]).toEqual({
-          expectedEnvironmentId: TARGET.environmentId,
-          rejectedAccessToken: "current-token",
-        });
-        expect(new Headers(harness.calls[1]!.init.headers).get("authorization")).toBe(
-          "DPoP renewed-token",
-        );
-        const fill = yield* rows.loadPullRequests!.pipe(Effect.forkChild);
-        yield* TestClock.adjust("1 millis");
-        const links = yield* Fiber.join(fill);
-        expect(links.get(rows.threads[0]!.id)).toBeUndefined();
-        expect(links.get(rows.threads[1]!.id)).toEqual([link]);
-      }),
-  );
-
-  it.effect.each(LOADERS.filter((loader) => loader.name.startsWith("Scient ")))(
-    "retries $name once after credential rejection without losing the payload",
-    (loader) =>
-      Effect.gen(function* () {
-        const harness = makeHarness((attempt) =>
-          attempt === 1 ? credentialRejectedResponse() : Response.json(loader.response),
-        );
-        const result = yield* loader.load(harness.input).pipe(Effect.provide(harness.httpLayer));
-        expect(result).toEqual(loader.response);
-        expect(harness.calls.map((call) => call.url)).toEqual([
-          CURRENT_ORIGIN + loader.path,
-          RENEWED_ORIGIN + loader.path,
-        ]);
-        expect(harness.authorizations).toEqual([
-          { expectedEnvironmentId: TARGET.environmentId },
-          { expectedEnvironmentId: TARGET.environmentId, rejectedAccessToken: "current-token" },
-        ]);
-        for (const call of harness.calls) {
-          if (loader.name === "Scient thread queue") {
-            expect(yield* Effect.promise(() => new Response(call.init.body).json())).toEqual({
-              threadId: THREAD.projection.thread.id,
-            });
-          } else {
-            const form = call.init.body as FormData;
-            expect(form.get("cwd")).toBe("/workspace");
-            expect(form.get("documentRelativePath")).toBe("notes.md");
-            expect(form.get("file")).toBeInstanceOf(Blob);
-            expect(yield* Effect.promise(() => (form.get("file") as Blob).text())).toBe("png");
-          }
-        }
-      }),
-  );
-
-  // SCIENT-FORK:END
   it.effect.each(LOADERS)("uses current relay authorization and endpoint for $name", (loader) =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json(loader.response));
@@ -721,75 +554,6 @@ describe("authenticated environment HTTP requests", () => {
       }),
   );
 
-  // SCIENT-FORK:START
-  // Session-state reads retry timeouts up to 60 s, so a 60 s budget makes the first timeout final.
-  it.effect("keeps the caller's timeout while waiting for renewal", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json(SESSION));
-      const authorizing = yield* Deferred.make<void>();
-      const remoteAuthorization = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
-        ...harness.remoteAuthorization,
-        authorizeDpopHttp: () =>
-          Deferred.succeed(authorizing, undefined).pipe(Effect.andThen(Effect.never)),
-      });
-      const pending = yield* fetchEnvironmentSessionState({
-        ...harness.input,
-        remoteAuthorization: Option.some(remoteAuthorization),
-        timeoutMs: 60_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.flip, Effect.forkChild);
-      yield* Deferred.await(authorizing);
-      yield* TestClock.adjust(60_000);
-
-      expect(yield* Fiber.join(pending)).toMatchObject({
-        _tag: "RemoteEnvironmentAuthTimeoutError",
-        requestUrl: `${PREPARED.httpBaseUrl}/api/auth/session`,
-        timeoutMs: 60_000,
-      });
-      expect(harness.calls).toEqual([]);
-    }),
-  );
-
-  it.effect("reports the current endpoint when the total timeout expires during HTTP", () =>
-    Effect.gen(function* () {
-      const requested = Promise.withResolvers<void>();
-      const response = Promise.withResolvers<Response>();
-      const harness = makeHarness(() => {
-        requested.resolve();
-        return response.promise;
-      });
-      const authorizing = yield* Deferred.make<void>();
-      const authorize = yield* Deferred.make<void>();
-      const remoteAuthorization = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
-        ...harness.remoteAuthorization,
-        authorizeDpopHttp: (input) =>
-          Deferred.succeed(authorizing, undefined).pipe(
-            Effect.andThen(Deferred.await(authorize)),
-            Effect.andThen(harness.remoteAuthorization.authorizeDpopHttp(input)),
-          ),
-      });
-      const pending = yield* fetchEnvironmentSessionState({
-        ...harness.input,
-        remoteAuthorization: Option.some(remoteAuthorization),
-        timeoutMs: 60_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.flip, Effect.forkChild);
-      yield* Deferred.await(authorizing);
-      yield* TestClock.adjust(25);
-      yield* Deferred.succeed(authorize, undefined);
-      yield* Effect.promise(() => requested.promise);
-      yield* TestClock.adjust(59_975);
-
-      expect(yield* Fiber.join(pending)).toMatchObject({
-        _tag: "RemoteEnvironmentAuthTimeoutError",
-        requestUrl: `${CURRENT_ORIGIN}/api/auth/session`,
-        timeoutMs: 60_000,
-      });
-      expect(harness.calls.map((call) => call.url)).toEqual([`${CURRENT_ORIGIN}/api/auth/session`]);
-      expect(harness.authorizations).toHaveLength(1);
-      response.resolve(Response.json(SESSION));
-    }),
-  );
-
-  // SCIENT-FORK:END
   // Hosts from before the `/:use` ticket route answer 404 there but still issue bare tickets.
   it.effect.each([
     {

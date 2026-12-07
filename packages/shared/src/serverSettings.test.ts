@@ -102,9 +102,7 @@ describe("serverSettings helpers", () => {
       worktreeOnMerge: true,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      worktreeKeepWhen: "any-local-files",
-      // SCIENT-FORK:END
+      worktreeKeepWhen: "any-local-files", // SCIENT-FORK: Scient keeps any local file by default.
       browserArtifactsAfterDays: null,
       logsAfterDays: 30,
     });
@@ -443,13 +441,14 @@ describe("serverSettings helpers", () => {
       projectSettingsOverrides: { [projectId]: {} },
     });
     expect(reset.projectSettingsOverrides[projectId]).toEqual({ addedByNewerServer: 3 });
-    // SCIENT-FORK: `null` comes from released clients clearing every key they know; a key newer
-    // than them survives, as title instructions do.
+    // SCIENT-FORK:START — `null` comes from released clients clearing every key they know; a key
+    // newer than them survives, as title instructions do.
     expect(
       applyServerSettingsPatch(reset, {
         projectSettingsOverrides: { [projectId]: null },
       }).projectSettingsOverrides[projectId],
     ).toEqual({ addedByNewerServer: 3, providerInstances: {} });
+    // SCIENT-FORK:END
   });
 
   it("upserts and removes secretProviders per entry so concurrent edits cannot clobber", () => {

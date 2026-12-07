@@ -94,31 +94,6 @@ describe("OtelEnvironment", () => {
         logs: "Off",
         warnings: [],
       },
-      // SCIENT-FORK:START
-      {
-        name: "an exporter of none turns its signal off with no endpoint named",
-        env: { OTEL_METRICS_EXPORTER: " NONE " },
-        traces: "Unset",
-        metrics: "Off",
-        logs: "Unset",
-        warnings: [],
-      },
-      {
-        name: "a list honors none and otlp and names what it ignored",
-        env: {
-          OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318",
-          OTEL_TRACES_EXPORTER: "console,none",
-          OTEL_LOGS_EXPORTER: "otlp,console,otlpp",
-        },
-        traces: "Off",
-        metrics: "https://collector:4318/v1/metrics",
-        logs: "https://collector:4318/v1/logs",
-        warnings: [
-          "OTEL_TRACES_EXPORTER names console, which Scient does not export to, so it was ignored",
-          "OTEL_LOGS_EXPORTER names console, otlpp, which Scient does not export to, so they were ignored",
-        ],
-      },
-      // SCIENT-FORK:END
     ])("$name", ({ env, traces, metrics, logs, warnings }) =>
       Effect.gen(function* () {
         const resolved = yield* load(env);

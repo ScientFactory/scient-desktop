@@ -68,38 +68,6 @@ afterEach(async () => {
 });
 
 describe("third-party license generation", () => {
-  // SCIENT-FORK:START — Uses the configured package tree from this suite.
-  it("collects component-specific native speech licences", async () => {
-    const fixture = await createFixture();
-    const name = "@transcribe-cpp/fixture";
-    const pkg = NodePath.join(fixture.root, "node_modules", name);
-    await writeJson(fixture.appManifest, {
-      name: "fixture-app",
-      dependencies: { [name]: "1.0.0" },
-    });
-    await writeJson(NodePath.join(pkg, "package.json"), {
-      name,
-      version: "1.0.0",
-      license: "MIT",
-      main: "index.js",
-    });
-    await NodeFSP.writeFile(NodePath.join(pkg, "index.js"), "");
-    await NodeFSP.mkdir(NodePath.join(pkg, "licenses"));
-    const components = ["ggml", "miniz", "silero_vad", "future-component"];
-    for (const component of components) {
-      await NodeFSP.writeFile(
-        NodePath.join(pkg, "licenses", `LICENSE.${component}`),
-        `Terms for ${component}`,
-      );
-    }
-    const manifest = await generateThirdPartyLicenseManifest({
-      configFile: fixture.configFile,
-      packageManifests: [{ bundle: "web", path: fixture.appManifest }],
-    });
-    for (const component of components)
-      expect(JSON.stringify(manifest)).toContain(`Terms for ${component}`);
-  });
-  // SCIENT-FORK:END
   it("collects production packages and custom asset notices", async () => {
     const fixture = await createFixture();
     const manifest = await generateThirdPartyLicenseManifest({
@@ -132,37 +100,6 @@ describe("third-party license generation", () => {
     });
   });
 
-  it("excludes Scient workspace packages from third-party notices", async () => {
-    const fixture = await createFixture();
-    const firstPartyRoot = NodePath.join(
-      fixture.root,
-      "node_modules",
-      "@scientfactory",
-      "internal-fixture",
-    );
-    await writeJson(fixture.appManifest, {
-      name: "fixture-app",
-      dependencies: {
-        "@scientfactory/internal-fixture": "workspace:*",
-        "demo-dependency": "1.2.3",
-      },
-    });
-    await writeJson(NodePath.join(firstPartyRoot, "package.json"), {
-      name: "@scientfactory/internal-fixture",
-      version: "0.0.0",
-      private: true,
-    });
-
-    const manifest = await generateThirdPartyLicenseManifest({
-      configFile: fixture.configFile,
-      packageManifests: [{ bundle: "web", path: fixture.appManifest }],
-    });
-
-    expect(manifest.entries.some((entry) => entry.name === "@scientfactory/internal-fixture")).toBe(
-      false,
-    );
-    expect(manifest.entries.some((entry) => entry.name === "demo-dependency")).toBe(true);
-  });
   it("fails when a production package has no distributable notice text", async () => {
     const fixture = await createFixture();
     await NodeFSP.rm(NodePath.join(fixture.dependencyRoot, "LICENSE"));

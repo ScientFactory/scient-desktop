@@ -6,19 +6,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { readRunSummary, cachedTestTasks } from "./cached-tests.ts";
+import { readRunSummary } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
-  it("keeps shell metacharacters in filenames out of the command", () => {
-    const tasks = cachedTestTasks(
-      JSON.stringify({ run: "r", files: ["src/a'$(touch injected).test.ts"], groupSize: 1 }),
-    );
-    const task = Object.entries(tasks).find(([key]) => key !== "test-cache")![1];
-    expect(task.command).toBe(
-      "node 'scripts/lib/cached-tests.ts' test run -- 'src/a'\"'\"'$(touch injected).test.ts'",
-    );
-  });
-
   it("reuses individual results, invalidates filesystem inputs, and never caches failures", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");

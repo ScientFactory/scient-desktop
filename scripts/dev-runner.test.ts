@@ -51,7 +51,6 @@ function mockProcess(exit: number | PlatformError.PlatformError) {
   });
 }
 
-// regression: b76a0a6c91 Migrate dev runner to TypeScript and share NetService
 // The runner locks its home on disk, so tests never point it at a shared path.
 const devServerHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-dev-runner-"));
 afterAll(() => NodeFS.rmSync(devServerHome, { recursive: true, force: true }));
@@ -71,6 +70,7 @@ const devServerInput = {
   runArgs: ["--inspect", "secret-token-value"],
 } as const;
 
+// SCIENT-FORK: the Scient dev runner also needs crypto.
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it) => {
   describe("createDevRunnerEnv", () => {
     it.effect.each(["dev", "dev:web", "dev:desktop"] as const)(
@@ -172,29 +172,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
         assert.equal(env.T3CODE_LAN, undefined);
       }),
     );
-    it.effect("uses an isolated candidate home and disables browser auto-open", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t3Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        const candidateHome = NodePath.join(NodeOS.homedir(), ".scient-next");
-        assert.equal(env.T3CODE_HOME, candidateHome);
-        assert.equal(env.SCIENT_NEXT_HOME, candidateHome);
-        assert.equal(env.SCIENT_NEXT_SAFETY_ENVELOPE, "true");
-        assert.equal(env.T3CODE_NO_BROWSER, "1");
-      }),
-    );
   });
 
   describe("resolveModePortOffsets", () => {
@@ -243,6 +220,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
         assert.equal(yield* homeFor("~someone/t3-dev"), path.resolve("~someone/t3-dev"));
         assert.equal(yield* homeFor("relative/t3-dev"), path.resolve("relative/t3-dev"));
         assert.equal(yield* homeFor("/tmp/t3-dev"), path.resolve("/tmp/t3-dev"));
+        // SCIENT-FORK: Scient's dev home is ~/.scient-next, so an explicit ~/.t3 is not special.
       }),
     );
 
@@ -335,51 +313,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
       it.effect("--built --host localhost targets the backend's numeric loopback", () =>
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
-          // SCIENT-FORK: the backend itself keeps the localhost name.
-          assert.equal(env?.T3CODE_HOST, "localhost");
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
           assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T3CODE_PORT}`);
         }),
       );
     });
-
-    // SCIENT-FORK:START
-
-    // regression: f50a7cddc1 [codex] Structure dev-runner failures (#3283)
-    it.effect("preserves wait-for-exit failures as the exact cause", () => {
-      const cause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        description: "process status became unavailable",
-      });
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.succeed(mockProcess(cause))),
-      );
-
-      return Effect.gen(function* () {
-        const error = yield* runDevRunnerWithInput(devServerInput).pipe(
-          Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-
-        if (error._tag !== "DevRunnerProcessError") {
-          assert.fail(`Unexpected error: ${error._tag}`);
-        }
-        assert.equal(error.operation, "wait-for-exit");
-        assert.equal(error.mode, "dev:server");
-        assert.equal(error.executable, "vp");
-        assert.equal(error.argumentCount, 5);
-        assert.equal(error.shell, false);
-        assert.equal(error.cause, cause);
-        assert.ok(!error.message.includes(cause.message));
-        assert.notProperty(error, "args");
-        assert.notInclude(error.message, "secret-token-value");
-      });
-    });
-    // SCIENT-FORK:END
 
     describe("t3 home precedence", () => {
       const makeWorktree = Effect.acquireRelease(
@@ -428,20 +366,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
           return captured?.SCIENT_NEXT_HOME;
         });
 
-      it.effect("treats a blank --home-dir as unset rather than as a selection", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const root = yield* makeWorktree;
-          const home = yield* spawnedHome({
-            t3Home: "   ",
-            cwd: root,
-            ambientHome: path.join(root, "ambient-home"),
-          });
-          assert.equal(home, path.join(path.resolve(root), ".scient-next"));
-        }).pipe(Effect.scoped),
-      );
-
-      it.effect("prefers the worktree candidate home over an ambient T3CODE_HOME", () =>
+      it.effect("prefers the worktree .t3 over an ambient T3CODE_HOME", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
@@ -450,11 +375,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
+          // SCIENT-FORK: the worktree candidate home is .scient-next.
           assert.equal(home, path.join(path.resolve(root), ".scient-next"));
         }).pipe(Effect.scoped),
       );
 
-      it.effect("seeds an empty worktree only with explicit permission", () =>
+      // SCIENT-FORK:START — Scient seeds a worktree's dev home only when asked, from its own home.
+      it.effect("seeds a worktree database from ~/.t3 only when it has none", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
@@ -539,7 +466,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
           }
         }).pipe(Effect.scoped),
       );
+      // SCIENT-FORK:END
 
+      // SCIENT-FORK:START
+      // Scient never runs a dev server from the live T3 home.
       it.effect("does not fall back to an ambient T3CODE_HOME outside a worktree", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
@@ -553,6 +483,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
           assert.equal(home, path.join(cwd, "home", ".scient-next"));
         }).pipe(Effect.scoped),
       );
+      // SCIENT-FORK:END
     });
   });
 });

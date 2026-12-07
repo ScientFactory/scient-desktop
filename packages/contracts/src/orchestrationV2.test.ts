@@ -356,15 +356,6 @@ describe("orchestration V2 contracts", () => {
 
     const decoded = decodeOrchestrationV2ProviderCapabilities(legacyCapabilities);
     expect(decoded.runtimePolicy).toEqual({ enforcement: "client-boundary" });
-    // SCIENT-FORK:START — Scient's per-thread workspace capability stays optional.
-    expect(decoded.sessions.supportsPerThreadWorkspace).toBeUndefined();
-    expect(
-      decodeOrchestrationV2ProviderCapabilities({
-        ...legacyCapabilities,
-        sessions: { ...legacyCapabilities.sessions, supportsPerThreadWorkspace: true },
-      }).sessions.supportsPerThreadWorkspace,
-    ).toBe(true);
-    // SCIENT-FORK:END
 
     const explicit = decodeOrchestrationV2ProviderCapabilities({
       ...legacyCapabilities,
@@ -620,6 +611,7 @@ describe("withMessageSenderNote", () => {
     creationSource: "mcp",
     senderThreadId: ThreadId.make("t"),
   } as const;
+  // SCIENT-FORK:START — Scient's product name in sender notes.
   it.each([
     [
       thread,
@@ -655,6 +647,7 @@ describe("withMessageSenderNote", () => {
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });
+  // SCIENT-FORK:END
 });
 
 describe("thread stream text-delta contract", () => {

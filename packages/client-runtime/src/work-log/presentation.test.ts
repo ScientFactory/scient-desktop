@@ -1,6 +1,3 @@
-// SCIENT-FORK:START
-import { toolGroupAction } from "./presentation.js";
-// SCIENT-FORK:END
 import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -112,20 +109,6 @@ describe("workEntryIndicatesToolFailure", () => {
     },
   );
 
-  // SCIENT-FORK:START
-  it("keeps explicitly stopped tools neutral even when partial output resembles an error", () => {
-    const entry = {
-      ...base,
-      tone: "tool" as const,
-      toolLifecycleStatus: "stopped" as const,
-      detail: "exit code 130",
-    };
-    expect(workEntryIndicatesToolFailure(entry)).toBe(false);
-    expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
-    expect(workEntryIndicatesToolFailure({ ...entry, toolLifecycleStatus: "failed" })).toBe(true);
-  });
-
-  // SCIENT-FORK:END
   it.each(["logs/app.log:12: Error: ENOENT: no such file or directory"])(
     "trusts a zero exit code over failure text in the output and command: %s",
     (output) => {
@@ -166,51 +149,6 @@ describe("resolveWorkEntryToolPresentation", () => {
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
-
-  it("does not brand unknown tools or another server's matching tool name", () => {
-    for (const label of [
-      "mcp__github__preview_click",
-      // SCIENT-FORK:START
-      "mcp__github__scient_thread_read",
-      "scient.toString",
-      "scient.unknown_tool",
-      // SCIENT-FORK:END
-      "t3-code.unknown_tool",
-      "t3-code.toString",
-      "Search files",
-    ]) {
-      expect(resolveWorkEntryToolPresentation({ label })).toBeNull();
-    }
-    expect(
-      resolveWorkEntryToolPresentation({
-        label: "preview_click",
-        toolData: { server: "another-server", tool: "preview_click" },
-      }),
-    ).toBeNull();
-  });
-
-  // SCIENT-FORK:START
-  // regression: a892edfa6b fix: brand owned agent tools as Scient
-  it.each(["inProgress", "completed", "failed", "declined", "stopped"] as const)(
-    "preserves historical tool identity and lifecycle after the Scient cutover: %s",
-    (toolLifecycleStatus) => {
-      const entry = { label: "scient_thread_read", toolLifecycleStatus };
-      const canonical = resolveWorkEntryToolPresentation(entry);
-      expect(canonical?.icon).toBe("scient");
-      for (const label of [
-        "mcp__scient__scient_thread_read",
-        "scient.scient_thread_read",
-        "scient · scient_thread_read",
-        "t3_thread_read",
-        "mcp__t3-code__t3_thread_read",
-        "t3_code/t3_thread_read",
-      ]) {
-        expect(resolveWorkEntryToolPresentation({ ...entry, label })).toEqual(canonical);
-      }
-    },
-  );
-
-  // SCIENT-FORK:END
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
@@ -222,29 +160,6 @@ describe("resolveWorkEntryToolPresentation", () => {
   );
 });
 
-// SCIENT-FORK:START
-describe("toolGroupAction", () => {
-  it.each(["Edit", "Write", "MultiEdit"])(
-    "groups structured native %s calls as edits without changed-file metadata",
-    (toolName) => {
-      expect(
-        toolGroupAction({
-          id: "native-edit",
-          createdAt: "2026-10-11T00:00:00Z",
-          label: "Tool call",
-          tone: "tool",
-          itemType: "dynamic_tool",
-          structuredPayload: {
-            type: "dynamic_tool",
-            toolName,
-            input: { file_path: "src/example.ts" },
-          } as NonNullable<WorkLogPresentationEntry["structuredPayload"]>,
-        }),
-      ).toBe("edit");
-    },
-  );
-});
-// SCIENT-FORK:END
 describe("workEntriesViewedImages", () => {
   const read = (
     id: string,

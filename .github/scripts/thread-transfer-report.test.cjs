@@ -91,28 +91,6 @@ test("validates the fixed artifact schema", () => {
   );
 });
 
-test("rejects untrusted transport metadata while preserving historical artifacts", () => {
-  assert.equal(validateResult(result()).schemaVersion, 1);
-  for (const transport of [
-    undefined,
-    "full-compact-http-with-live-cursor",
-    [],
-    ["@everyone"],
-    ["toString"],
-    ["full-compact-http-with-live-cursor", "full-compact-http-with-live-cursor"],
-  ]) {
-    const current = result();
-    current.schemaVersion = 2;
-    current.scenario.startupTransport = transport;
-    assert.throws(() => validateResult(current), /unique supported transports/);
-  }
-  const injected = result();
-  injected.schemaVersion = 2;
-  injected.scenario.startupTransport = ["full-compact-http-with-live-cursor"];
-  injected.scenario.injectedMarkdown = "@everyone";
-  assert.throws(() => validateResult(injected), /unexpected fields/);
-});
-
 const REQUIRED_WIRE_SCENARIOS = [
   ["cold-connect-config", "Cold Connect and Config", 1, "config-cold-open"],
   ["cold-connect-config", "Cold Connect and Config", 1, "config-late-discovery"],

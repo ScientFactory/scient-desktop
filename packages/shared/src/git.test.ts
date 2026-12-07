@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
-  flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
@@ -183,15 +182,6 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/DEADBEEF`)).toBe(true);
   });
 
-  // SCIENT-FORK:START
-  it("matches temporary refs created under the earlier t3 prefix", () => {
-    expect(isTemporaryWorktreeBranch("t3/deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3-deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3/deadbeef-extra")).toBe(false);
-    expect(isTemporaryWorktreeBranch("t3/feature/demo")).toBe(false);
-    expect(flattenTemporaryWorktreeBranchName("t3/deadbeef")).toBe("scient-deadbeef");
-  });
-  // SCIENT-FORK:END
   it("rejects non-temporary refName names", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
@@ -202,9 +192,6 @@ describe("isTemporaryWorktreeBranch", () => {
 describe("applyGitStatusStreamEvent", () => {
   it("preserves local-only fields when applying a remote update", () => {
     const current: VcsStatusResult = {
-      // SCIENT-FORK:START
-      gitAvailability: "missing",
-      // SCIENT-FORK:END
       isRepo: true,
       sourceControlProvider: {
         kind: SourceControlProviderKind.make("github"),

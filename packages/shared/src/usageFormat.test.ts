@@ -2,15 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
-import {
-  // SCIENT-FORK:START
-  // SCIENT-FORK:END
-  formatTokens,
-  makeWindow,
-  usageSourceMessages,
-} from "./usageFormat.ts";
-
-// SCIENT-FORK:END
+import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {

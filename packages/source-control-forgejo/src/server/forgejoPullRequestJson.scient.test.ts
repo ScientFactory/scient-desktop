@@ -1,15 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import {
-  // SCIENT-FORK:START forgejo-warning-outcome
-  ForgejoStatus,
-  forgejoChecks,
-  // SCIENT-FORK:END forgejo-warning-outcome
-} from "./forgejoPullRequestJson.ts";
+import { ForgejoStatus, forgejoChecks } from "./forgejoPullRequestJson.ts";
 
-// SCIENT-FORK:START forgejo-warning-outcome — moved here from the server's watch tests, which can
-// no longer import the reader: a warning stays pending on the wire and carries its outcome.
+// A Forgejo warning status stays pending on the wire and carries a warning outcome.
 const decodeForgejoStatus = Schema.decodeSync(ForgejoStatus);
 describe("forgejoChecks", () => {
   it("reads a warning status as pending with a warning outcome", () => {
@@ -34,4 +28,3 @@ describe("forgejoChecks", () => {
     });
   });
 });
-// SCIENT-FORK:END forgejo-warning-outcome

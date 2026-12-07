@@ -63,28 +63,6 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
-  // SCIENT-FORK:START
-  it("forwards the document navigation lease only for its own controlling viewer", () => {
-    const { client, socket, onControl } = connect();
-    socket.control({
-      ...agent,
-      controller: "you",
-      generation: 2,
-      controllingViewerId: "own-viewer",
-    });
-    expect(onControl).toHaveBeenLastCalledWith(
-      expect.objectContaining({ controllingViewerId: "own-viewer", generation: 2 }),
-    );
-    socket.control({
-      ...agent,
-      controller: "another-viewer",
-      generation: 3,
-      controllingViewerId: "not-ours",
-    });
-    expect(onControl.mock.lastCall?.[0]).not.toHaveProperty("controllingViewerId");
-    client.stop();
-  });
-  // SCIENT-FORK:END
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();
     try {

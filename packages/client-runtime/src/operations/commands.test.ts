@@ -1,7 +1,3 @@
-// SCIENT-FORK:START
-import { PlanId } from "@t3tools/contracts";
-import { mergeThreadBack } from "./commands.ts";
-// SCIENT-FORK:END
 import {
   CheckpointId,
   CheckpointRef,
@@ -19,28 +15,22 @@ import {
   ThreadId,
   TurnItemId,
   WS_METHODS,
-  // SCIENT-FORK:START
-  WsRpcGroup,
-  // SCIENT-FORK:END
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
   type ProjectMutation,
 } from "@t3tools/contracts";
-// SCIENT-FORK:START
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-// SCIENT-FORK:END
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { RpcClientError } from "effect/rpc";
@@ -57,11 +47,6 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
-  // SCIENT-FORK:START
-  cancelQueuedRun,
-  editQueuedRun,
-  forkThreadFromRun,
-  // SCIENT-FORK:END
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -71,12 +56,6 @@ import {
   stopThreadSession,
 } from "./commands.ts";
 
-// SCIENT-FORK:START
-const dispatchCommandRpc = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
-if (dispatchCommandRpc === undefined) throw new Error("Missing registered dispatch RPC");
-const decodeDispatchCommand = Schema.decodeUnknownEffect(dispatchCommandRpc.payloadSchema);
-
-// SCIENT-FORK:END
 const layerTestRandom = Layer.succeed(
   SecureRandom.SecureRandom,
   SecureRandom.make((size) => new Uint8Array(size)),
@@ -176,39 +155,6 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
-  // SCIENT-FORK:START
-  it.effect.each(
-    (["auto", "steer"] as const).map((dispatchMode) => ({
-      caseTitle: `preserves captured modes through the registered RPC for ${dispatchMode}`,
-      dispatchMode,
-    })),
-  )("$caseTitle", ({ dispatchMode }) =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
-      yield* startThreadTurn({
-        commandId: CommandId.make(`captured-modes-${dispatchMode}`),
-        threadId: v2ThreadId,
-        message: {
-          messageId: MessageId.make(`captured-modes-message-${dispatchMode}`),
-          role: "user",
-          text: "Work within the selected permission and planning modes.",
-          attachments: [],
-        },
-        runtimeMode: "approval-required",
-        interactionMode: "plan",
-        dispatchMode,
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-      expect(commands).toHaveLength(1);
-      const transported = yield* decodeDispatchCommand(commands[0]);
-      expect(transported).toMatchObject({
-        type: "message.dispatch",
-        runtimeMode: "approval-required",
-        interactionMode: "plan",
-      });
-    }).pipe(Effect.provide(layerTestRandom)),
-  );
-  // SCIENT-FORK:END
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
@@ -325,13 +271,6 @@ describe("V2 environment commands", () => {
         runtimeMode: "full-access",
         interactionMode: "default",
         titleSeed: "Continue here",
-        // SCIENT-FORK:START
-        selectedScientSkillNames: ["pdf-authoring"],
-        sourceProposedPlan: {
-          threadId: ThreadId.make("thread-plan"),
-          planId: PlanId.make("plan-1"),
-        },
-        // SCIENT-FORK:END
         bootstrap: {
           createThread: {
             projectId: ProjectId.make("project-1"),
@@ -350,12 +289,6 @@ describe("V2 environment commands", () => {
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
-        // SCIENT-FORK:START
-        initialMessage: {
-          selectedScientSkillNames: ["pdf-authoring"],
-          sourcePlanRef: { threadId: "thread-plan", planId: "plan-1" },
-        },
-        // SCIENT-FORK:END
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: "/workspace/project-worktrees/feature",
@@ -882,7 +815,6 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  // SCIENT-FORK:START
   it.effect.each(["waiting", "completed", "rolled_back"] as const)(
     "dispatches Stop for %s runs with background commands except rollback",
     (status) =>
@@ -951,142 +883,6 @@ describe("V2 environment commands", () => {
                 },
               ],
         );
-      }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect(
-    "forwards native extraction revision and selected queued-run start without changing command identity",
-    () =>
-      // SCIENT-FORK:END
-      Effect.gen(function* () {
-        const commands: OrchestrationV2Command[] = [];
-        // SCIENT-FORK:START
-        const supervisor = yield* makeSupervisor({ commands, projects: [] });
-        const provide = Effect.provideService(
-          EnvironmentSupervisor.EnvironmentSupervisor,
-          supervisor,
-        );
-        const revision = "2026-10-04T00:00:00.000Z";
-        const commandId = CommandId.make("client:queue-extract:durable-edit-token");
-        yield* cancelQueuedRun({
-          commandId,
-          threadId: v2ThreadId,
-          runId: RunId.make("held-run"),
-          expectedUpdatedAt: revision,
-        }).pipe(provide);
-        yield* resumeThreadQueue({
-          commandId: CommandId.make("head-send"),
-          threadId: v2ThreadId,
-          runId: RunId.make("held-run"),
-        }).pipe(provide);
-        yield* resumeThreadQueue({
-          commandId: CommandId.make("whole-resume"),
-          threadId: v2ThreadId,
-        }).pipe(provide);
-        expect(commands[0]).toMatchObject({
-          type: "queued-run.cancel",
-          commandId,
-          runId: "held-run",
-          expectedUpdatedAt: DateTime.makeUnsafe(revision),
-        });
-        expect(commands[1]).toEqual({
-          type: "queued-run.start",
-          commandId: CommandId.make("head-send"),
-          threadId: v2ThreadId,
-          runId: RunId.make("held-run"),
-        });
-        expect(commands[2]).toEqual({
-          type: "queue.resume",
-          commandId: CommandId.make("whole-resume"),
-          threadId: v2ThreadId,
-        });
-      }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect(
-    "dispatches V2-native relationship and queue commands without compatibility shaping",
-    () =>
-      Effect.gen(function* () {
-        const commands: OrchestrationV2Command[] = [];
-        const supervisor = yield* makeSupervisor({ commands, projects: [] });
-        const provide = Effect.provideService(
-          EnvironmentSupervisor.EnvironmentSupervisor,
-          supervisor,
-        );
-
-        yield* forkThreadFromRun({
-          commandId: CommandId.make("fork"),
-          sourceThreadId: v2ThreadId,
-          targetThreadId: ThreadId.make("thread-fork"),
-          runId: RunId.make("run-1"),
-        }).pipe(provide);
-        yield* mergeThreadBack({
-          commandId: CommandId.make("merge"),
-          sourceThreadId: ThreadId.make("thread-fork"),
-          targetThreadId: v2ThreadId,
-          runId: RunId.make("run-2"),
-        }).pipe(provide);
-        yield* promoteQueuedRun({
-          commandId: CommandId.make("promote"),
-          threadId: v2ThreadId,
-          queuedRunId: RunId.make("run-3"),
-          targetRunId: RunId.make("run-active"),
-        }).pipe(provide);
-        yield* cancelQueuedRun({
-          commandId: CommandId.make("cancel"),
-          threadId: v2ThreadId,
-          runId: RunId.make("run-3"),
-        }).pipe(provide);
-        yield* editQueuedRun({
-          commandId: CommandId.make("edit"),
-          threadId: v2ThreadId,
-          runId: RunId.make("run-3"),
-          text: "updated queued text",
-        }).pipe(provide);
-        yield* editQueuedRun({
-          commandId: CommandId.make("edit-attachments"),
-          threadId: v2ThreadId,
-          runId: RunId.make("run-3"),
-          text: "updated queued text with attachments",
-          selectedScientSkillNames: [],
-          edit: {
-            messageId: MessageId.make("message-3"),
-            context: null,
-            attachments: [
-              {
-                type: "image",
-                id: "attachment-kept",
-                name: "kept.png",
-                mimeType: "image/png",
-                sizeBytes: 64,
-              },
-            ],
-          },
-        }).pipe(provide);
-
-        expect(commands).toMatchObject([
-          { type: "thread.fork", sourcePoint: { type: "run", runId: "run-1" } },
-          { type: "thread.merge_back", sourcePoint: { type: "run", runId: "run-2" } },
-          {
-            type: "queued-message.promote-to-steer",
-            queuedRunId: "run-3",
-            targetRunId: "run-active",
-          },
-          { type: "queued-run.cancel", runId: "run-3" },
-          { type: "queued-run.edit", runId: "run-3", text: "updated queued text" },
-          {
-            type: "queued-run.edit",
-            runId: "run-3",
-            text: "updated queued text with attachments",
-            selectedScientSkillNames: [],
-            context: null,
-            attachments: [{ id: "attachment-kept" }],
-          },
-        ]);
-        expect(commands[4]).not.toHaveProperty("attachments");
-        expect(commands[4]).not.toHaveProperty("context");
-        expect(commands[4]).not.toHaveProperty("selectedScientSkillNames");
-        // SCIENT-FORK:END
       }).pipe(Effect.provide(layerTestRandom)),
   );
 

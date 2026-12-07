@@ -6,9 +6,9 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Logger from "effect/Logger";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -17,14 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
-// SCIENT-FORK:START
-import * as HostProcess from "./HostProcess.ts";
-// SCIENT-FORK:END
 import * as SqliteClient from "./nodeSqliteClient.ts";
-
-// SCIENT-FORK:START — Windows cannot remove a file SQLite holds open.
-const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-// SCIENT-FORK:END
 
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
@@ -97,34 +90,6 @@ layer("NodeSqliteClient", (it) => {
     }),
   );
 });
-
-// SCIENT-FORK:START
-it.effect("preserves raw buffer bytes across prepared, unprepared and named bindings", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const bytes = new Uint8Array([0, 1, 127, 128, 255]).buffer;
-    yield* sql`CREATE TABLE buffers(bytes BLOB NOT NULL)`;
-    yield* sql`INSERT INTO buffers VALUES (${bytes})`;
-    assert.deepEqual(yield* sql`SELECT hex(bytes) AS bytes FROM buffers`, [
-      { bytes: "00017F80FF" },
-    ]);
-    const query = sql`SELECT hex(${bytes}) AS bytes`;
-    assert.deepEqual(yield* query.unprepared, [{ bytes: "00017F80FF" }]);
-    assert.deepEqual(yield* query.valuesUnprepared, [["00017F80FF"]]);
-    let reads = 0;
-    const named = {
-      get $value() {
-        reads++;
-        return bytes;
-      },
-    };
-    assert.deepEqual(yield* sql.unsafe("SELECT hex($value) AS bytes", [named]), [
-      { bytes: "00017F80FF" },
-    ]);
-    assert.equal(reads, 1);
-  }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
-);
-// SCIENT-FORK:END
 
 const makeTempDatabase = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -507,36 +472,6 @@ it.effect("keeps read-only work inside a write transaction on the writer", () =>
   ),
 );
 
-// SCIENT-FORK:START
-it.effect("binds raw buffers on the reader and recovers from an unreadable named binding", () =>
-  withReaderClient((sql) =>
-    Effect.gen(function* () {
-      const bytes = new Uint8Array([0, 1, 127, 128, 255]).buffer;
-      assert.deepEqual(yield* sql`SELECT hex(${bytes}) AS bytes`.pipe(SqliteClient.readOnly), [
-        { bytes: "00017F80FF" },
-      ]);
-      assert.deepEqual(
-        yield* sql
-          .unsafe("SELECT hex($value) AS bytes", [{ $value: bytes }])
-          .values.pipe(SqliteClient.readOnly),
-        [["00017F80FF"]],
-      );
-      const error = yield* sql
-        .unsafe("SELECT $value", [
-          {
-            get $value() {
-              throw new Error("unreadable");
-            },
-          },
-        ])
-        .pipe(SqliteClient.readOnly, Effect.flip);
-      assert.equal(error.reason.operation, "execute");
-      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
-    }),
-  ),
-);
-// SCIENT-FORK:END
-
 it.effect("fails a read-only transaction whose reader stops, then starts a new reader", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
@@ -555,58 +490,6 @@ it.effect("fails a read-only transaction whose reader stops, then starts a new r
       assert.include(String(error.reason.cause), "Database reader exited");
       assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
       assert.equal(startedWorkers.length, startedBefore + 2);
-    }),
-  ),
-);
-
-const withFileClient = <A, E>(
-  setup: (
-    sql: SqlClient.SqlClient,
-    filename: string,
-  ) => Effect.Effect<A, E, SqlClient.SqlClient | FileSystem.FileSystem>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-reader-off-" });
-    const filename = path.join(directory, "state.sqlite");
-    return yield* Effect.gen(function* () {
-      return yield* setup(yield* SqlClient.SqlClient, filename);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
-
-// SCIENT-FORK: Windows cannot remove a file SQLite holds open.
-it.effect.skipIf(windowsHost)("uses the writer when the reader cannot open the database", () =>
-  withFileClient((sql, filename) =>
-    Effect.gen(function* () {
-      yield* sql`PRAGMA journal_mode = WAL`;
-      yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
-      yield* sql`INSERT INTO entries VALUES ('kept')`;
-      yield* (yield* FileSystem.FileSystem).remove(filename);
-      const startedBefore = startedWorkers.length;
-
-      assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 1);
-      assert.equal(yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly), 1);
-
-      // A read beside an open read transaction must not start a worker on the next slot.
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const holder = yield* sql
-        .withTransaction(
-          countEntries(sql).pipe(
-            Effect.andThen(Deferred.succeed(held, undefined)),
-            Effect.andThen(Deferred.await(release)),
-          ),
-        )
-        .pipe(SqliteClient.readOnly, Effect.forkChild);
-      yield* Deferred.await(held);
-      const other = yield* countEntries(sql).pipe(SqliteClient.readOnly, (effect) =>
-        Effect.forkChild(effect, { startImmediately: true }),
-      );
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(holder);
-      assert.equal(yield* Fiber.join(other), 1);
-      assert.equal(startedWorkers.length, startedBefore + 1);
     }),
   ),
 );

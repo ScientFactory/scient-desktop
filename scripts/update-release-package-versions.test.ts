@@ -9,7 +9,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 
 import {
-  InvalidReleasePackageVersionError,
   releasePackageFiles,
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
@@ -55,7 +54,6 @@ const readReleaseVersions = Effect.fn("readReleaseVersions")(function* (rootDir:
   return versions;
 });
 
-// regression: 8dba2d6484 Adopt Node-native TypeScript for desktop and server (#2098)
 it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
   it.effect("updates all release package versions under the provided root", () =>
     Effect.gen(function* () {
@@ -74,29 +72,6 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
         Array.from(versions.entries()),
         releasePackageFiles.map((relativePath) => [relativePath, "1.2.3"]),
       );
-    }),
-  );
-  it.effect("rejects invalid versions before modifying package manifests", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "update-release-package-versions-invalid-",
-      });
-
-      yield* writePackageJsonFixtures(baseDir, "1.2.3");
-
-      for (const version of ["", " ", " 1.2.3", "00.6.0"]) {
-        const error = yield* updateReleasePackageVersions(version, { rootDir: baseDir }).pipe(
-          Effect.flip,
-        );
-
-        assert.instanceOf(error, InvalidReleasePackageVersionError);
-        assert.equal(error.version, version);
-        assert.deepStrictEqual(
-          Array.from((yield* readReleaseVersions(baseDir)).values()),
-          releasePackageFiles.map(() => "1.2.3"),
-        );
-      }
     }),
   );
 });

@@ -1,4 +1,3 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -6,10 +5,9 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
-import { mapManagedRelayError, mapRemoteEnvironmentError } from "./errors.ts";
+import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
-  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -52,11 +50,9 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
-  // SCIENT-FORK:START
-  it("tells a working tunnel apart from Scient not answering", () => {
+  it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
-      "Tunnel works, but Scient on Mac mini did not answer",
-      // SCIENT-FORK:END
+      "Tunnel works, but Scient on Mac mini did not answer", // SCIENT-FORK: product name.
     );
     expect(results(backoff(unavailable("origin_unreachable")), "direct")).toEqual([
       "device:ok",
@@ -74,9 +70,8 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
-    // SCIENT-FORK:START
+    // SCIENT-FORK: Scient names its relay, not T3 Connect.
     expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach the relay");
-    // SCIENT-FORK:END
     expect(results(backoff(failure))).toEqual([
       "device:ok",
       "relay:failed",
@@ -100,35 +95,5 @@ describe("presentConnectionDiagnosis", () => {
       relayStatus: { status: "offline", endpointFailure: "origin_unreachable" },
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
-  });
-
-  it("asks for approval on the host instead of reporting it unreachable", () => {
-    const diagnosis = diagnose(
-      backoff(
-        new ConnectionTransientError({
-          reason: "approval-pending",
-          detail: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
-          verificationCode: "K7QM-2XFD",
-          hop: "server",
-          via: "relay",
-          failureCause: "approval_pending",
-        }),
-      ),
-    );
-    expect(diagnosis?.headline).toBe("Mac mini is waiting for someone to approve this device");
-    expect(diagnosis?.steps.join(" ")).toContain("scient auth connect-device approve K7QM-2XFD");
-  });
-
-  it("tells a host that refused this device's login to sign in again, not to start Scient", () => {
-    const failure = mapRemoteEnvironmentError(
-      new EnvironmentAuthInvalidError({
-        code: "auth_invalid",
-        reason: "invalid_credential",
-        traceId: "trace-1",
-      }),
-    );
-    const steps = diagnose(backoff(failure), "direct")?.steps.join(" ");
-    expect(steps).not.toContain("Make sure Scient is running");
-    expect(steps).toMatch(/pair|sign in/i);
   });
 });

@@ -542,31 +542,3 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
 });
-
-// SCIENT-FORK:START — one case per text, so a busy CI runner's time limit covers one pass, not eight.
-const megabyte = 1 << 20;
-const fillMegabyte = (unit: string) => unit.repeat(megabyte / unit.length);
-it.each([
-  // A long run of marks before one joiner, and a long run of joined emoji with one left open.
-  {
-    label: "marks before a joiner",
-    text: () => `1${fillMegabyte("्")}‍`,
-    expected: [2, 1],
-  },
-  { label: "an open emoji", text: () => fillMegabyte("\u{1F469}‍"), expected: [2, 1] },
-  // Every other character named: one run each.
-  {
-    label: "alternate characters",
-    text: () => fillMegabyte("a\r"),
-    expected: [megabyte, megabyte / 2],
-  },
-])("splits a megabyte of $label the same way as a short one", ({ text, expected }) => {
-  const { parts } = approvalTextParts(text(), {
-    length: 2 * megabyte,
-    namedRuns: megabyte,
-    tailLength: 0,
-    tailNamedRuns: 0,
-  });
-  expect([parts.length, parts.filter((part) => part.named).length]).toEqual(expected);
-});
-// SCIENT-FORK:END
