@@ -111,6 +111,27 @@ const FAILURE_OWNERS = [
 ] as const;
 export type FailureOwner = (typeof FAILURE_OWNERS)[number];
 
+/** Why figure and table capture fell short: a capture reason, and a failure category. */
+const CAPTURE_FAILURE_REASONS = [
+  "scan-timeout",
+  "scan-entry-limit",
+  "scan-depth-limit",
+  "scan-unreadable",
+  "watch-unavailable",
+  "watch-overflow",
+  "watch-unverifiable",
+  "observation-unavailable",
+  "output-limit",
+  "image-limit",
+  "unsafe-image",
+  "invalid-image",
+  "image-changed",
+  "missing-resource",
+  "resource-mismatch",
+  "persistence-failed",
+  "artifact-collection-failed",
+] as const;
+
 /** The closed reasons a failure is filed under; an error's own name is never one of them. */
 const FAILURE_CATEGORIES = [
   // Compute runs
@@ -170,23 +191,7 @@ const FAILURE_CATEGORIES = [
   "workspace",
   "internal",
   // Figure and table capture
-  "scan-timeout",
-  "scan-entry-limit",
-  "scan-depth-limit",
-  "scan-unreadable",
-  "watch-unavailable",
-  "watch-overflow",
-  "watch-unverifiable",
-  "observation-unavailable",
-  "output-limit",
-  "image-limit",
-  "unsafe-image",
-  "invalid-image",
-  "image-changed",
-  "missing-resource",
-  "resource-mismatch",
-  "persistence-failed",
-  "artifact-collection-failed",
+  ...CAPTURE_FAILURE_REASONS,
   "unknown",
 ] as const;
 export type FailureCategory = (typeof FAILURE_CATEGORIES)[number];
@@ -647,23 +652,7 @@ function captureProperties(input: Readonly<Record<string, unknown>>, terminal: b
     ]),
     captureReason: closedCategory(property(input, "captureReason"), [
       "none",
-      "scan-timeout",
-      "scan-entry-limit",
-      "scan-depth-limit",
-      "scan-unreadable",
-      "watch-unavailable",
-      "watch-overflow",
-      "watch-unverifiable",
-      "observation-unavailable",
-      "output-limit",
-      "image-limit",
-      "unsafe-image",
-      "invalid-image",
-      "image-changed",
-      "missing-resource",
-      "resource-mismatch",
-      "persistence-failed",
-      "artifact-collection-failed",
+      ...CAPTURE_FAILURE_REASONS,
     ]),
     retainedOutputCountBucket: countBucket(property(input, "retainedOutputCount")),
     rejectedOutputCountBucket: countBucket(property(input, "rejectedOutputCount")),
