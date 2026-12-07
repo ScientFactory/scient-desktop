@@ -1,7 +1,6 @@
 import {
   type DroidSettings,
   type ModelCapabilities,
-  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { causeErrorTag } from "@t3tools/shared/observability";
@@ -20,7 +19,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 // SCIENT-FORK:END
 
 import * as AcpSessionRuntimeType from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -34,11 +32,6 @@ import {
   type ProviderProbeResult,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   buildDroidCapabilitiesFromEfforts,
   buildDroidModelsFromConfigOptions,
@@ -550,28 +543,3 @@ export const checkDroidProviderStatusWithCapabilities = Effect.fn(
     { models: probeOutcome.models, modelConnections, accountCapabilities, sessionId },
   );
 });
-
-export const enrichDroidSnapshot = (input: {
-  readonly snapshot: ServerProvider;
-  readonly maintenanceCapabilities: ProviderMaintenanceCapabilities;
-  readonly enableProviderUpdateChecks?: boolean;
-  readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
-  readonly httpClient: HttpClient.HttpClient;
-  readonly latestVersions: ProviderLatestVersions.ProviderLatestVersions["Service"];
-}): Effect.Effect<void> => {
-  const { snapshot, publishSnapshot } = input;
-
-  return enrichProviderSnapshotWithVersionAdvisory(snapshot, input.maintenanceCapabilities, {
-    enableProviderUpdateChecks: input.enableProviderUpdateChecks,
-  }).pipe(
-    Effect.provideService(HttpClient.HttpClient, input.httpClient),
-    Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, input.latestVersions),
-    Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Droid version advisory enrichment failed", {
-        errorTag: causeErrorTag(cause),
-      }),
-    ),
-    Effect.asVoid,
-  );
-};

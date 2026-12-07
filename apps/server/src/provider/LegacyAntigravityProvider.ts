@@ -7,18 +7,15 @@ import {
   PREFERRED_DEFAULT_ANTIGRAVITY_MODELS,
   type AntigravitySettings,
   type ModelCapabilities,
-  type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderState,
 } from "@t3tools/contracts";
-import { causeErrorTag } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -34,11 +31,6 @@ import {
   type ProviderProbeResult,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 
 type LegacyAntigravitySettings = Pick<
   AntigravitySettings,
@@ -472,37 +464,3 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
     );
   },
 );
-
-/**
- * Background maintenance enrichment for an Antigravity snapshot.
- *
- * Used by `AntigravityDriver` as the `makeManagedServerProvider.enrichSnapshot`
- * hook: republishes update/version advisory metadata without performing any
- * model or capability discovery.
- */
-export const enrichAntigravitySnapshot = (input: {
-  readonly snapshot: ServerProvider;
-  readonly maintenanceCapabilities: ProviderMaintenanceCapabilities;
-  readonly enableProviderUpdateChecks?: boolean;
-  readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
-  readonly stampIdentity?: (snapshot: ServerProvider) => ServerProvider;
-  readonly httpClient: HttpClient.HttpClient;
-  readonly latestVersions: ProviderLatestVersions.ProviderLatestVersions["Service"];
-}): Effect.Effect<void> => {
-  const { snapshot, publishSnapshot } = input;
-  const stampIdentity = input.stampIdentity ?? ((value) => value);
-
-  return enrichProviderSnapshotWithVersionAdvisory(snapshot, input.maintenanceCapabilities, {
-    enableProviderUpdateChecks: input.enableProviderUpdateChecks,
-  }).pipe(
-    Effect.provideService(HttpClient.HttpClient, input.httpClient),
-    Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, input.latestVersions),
-    Effect.tap((enrichedSnapshot) => publishSnapshot(stampIdentity(enrichedSnapshot))),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Antigravity version advisory enrichment failed", {
-        errorTag: causeErrorTag(cause),
-      }).pipe(Effect.asVoid),
-    ),
-    Effect.asVoid,
-  );
-};

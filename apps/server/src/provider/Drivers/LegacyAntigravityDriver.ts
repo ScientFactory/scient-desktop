@@ -25,8 +25,8 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialAntigravityProviderSnapshot,
   checkAntigravityProviderStatus,
-  enrichAntigravitySnapshot,
 } from "../LegacyAntigravityProvider.ts";
+import { enrichSnapshotWithVersionAdvisory } from "../scientVersionAdvisory.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { makeNativeSessionShutdown } from "../NativeSessionShutdown.ts";
 import { defaultProviderContinuationIdentity } from "@t3tools/provider-core/server/driver";
@@ -206,7 +206,7 @@ export const LegacyAntigravityDriver = {
         buildInitialAntigravityProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
-        enrichAntigravitySnapshot({
+        enrichSnapshotWithVersionAdvisory("Antigravity", {
           snapshot: currentSnapshot,
           maintenanceCapabilities: MAINTENANCE_CAPABILITIES,
           enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
