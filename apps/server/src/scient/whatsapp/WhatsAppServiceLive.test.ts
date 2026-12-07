@@ -97,7 +97,10 @@ exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
       return NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8").trim().split("\n") : [];
     },
     release: (key: string) => NodeFS.rmSync(NodePath.join(dir, `${key}.hold`), { force: true }),
-    cleanup: () => NodeFS.rmSync(dir, { recursive: true, force: true }),
+    // A released helper can still be exiting and writing calls.log or sync.ran as the folder goes,
+    // which fails the removal with ENOTEMPTY; Node retries that error for us.
+    cleanup: () =>
+      NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }),
   };
 }
 
