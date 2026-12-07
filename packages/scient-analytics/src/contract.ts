@@ -233,14 +233,12 @@ const COMPUTE_RUNTIME_SOURCES = new Set([
 
 function attributionProperties(input: Readonly<Record<string, unknown>>) {
   return {
-    ...(property(input, "failureOwner") === undefined
-      ? {}
-      : { failureOwner: closedCategory(property(input, "failureOwner"), FAILURE_OWNERS) }),
-    ...(property(input, "failureCategory") === undefined
-      ? {}
-      : {
-          failureCategory: closedCategory(property(input, "failureCategory"), FAILURE_CATEGORIES),
-        }),
+    ...whenPresent(input, "failureOwner", (value) => ({
+      failureOwner: closedCategory(value, FAILURE_OWNERS),
+    })),
+    ...whenPresent(input, "failureCategory", (value) => ({
+      failureCategory: closedCategory(value, FAILURE_CATEGORIES),
+    })),
   };
 }
 
@@ -677,27 +675,21 @@ function voiceProperties(input: Readonly<Record<string, unknown>>) {
   if (property(input, "voiceSchemaVersion") !== 2) return {};
   return {
     voiceSchemaVersion: 2,
-    ...(property(input, "transcriptionDurationMs") === undefined
-      ? {}
-      : {
-          transcriptionDurationBucket: durationBucket(property(input, "transcriptionDurationMs")),
-        }),
-    ...(property(input, "correctionDurationMs") === undefined
-      ? {}
-      : {
-          correctionDurationBucket: durationBucket(property(input, "correctionDurationMs")),
-        }),
-    ...(property(input, "correctionOutcome") === undefined
-      ? {}
-      : {
-          correctionOutcome: closedCategory(property(input, "correctionOutcome"), [
-            "disabled",
-            "corrected",
-            "fallback",
-            "bypassed",
-            "cancelled",
-          ]),
-        }),
+    ...whenPresent(input, "transcriptionDurationMs", (value) => ({
+      transcriptionDurationBucket: durationBucket(value),
+    })),
+    ...whenPresent(input, "correctionDurationMs", (value) => ({
+      correctionDurationBucket: durationBucket(value),
+    })),
+    ...whenPresent(input, "correctionOutcome", (value) => ({
+      correctionOutcome: closedCategory(value, [
+        "disabled",
+        "corrected",
+        "fallback",
+        "bypassed",
+        "cancelled",
+      ]),
+    })),
   };
 }
 const OWNER_SOURCES = new Set(["connect", "openai", "claude", "device"]);
@@ -810,6 +802,16 @@ let readKeys: Set<string> | undefined;
 function property(input: Readonly<Record<string, unknown>>, key: string): unknown {
   readKeys?.add(key);
   return Object.hasOwn(input, key) ? input[key] : undefined;
+}
+
+/** Fields built from `key`, only when the input has it (even with an invalid value). */
+function whenPresent<T extends object>(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  build: (value: unknown) => T,
+): Partial<T> {
+  const value = property(input, key);
+  return value === undefined ? {} : build(value);
 }
 
 // These events have a closed payload even though the wire supports inherited properties.
@@ -1472,11 +1474,9 @@ function normalizeEvent(
         provider,
         from: normalizedEnum(property(input, "from"), PROVIDER_STATES),
         to: normalizedEnum(property(input, "to"), PROVIDER_STATES),
-        ...(property(input, "checkFailure") === undefined
-          ? {}
-          : {
-              checkFailure: normalizedEnum(property(input, "checkFailure"), STATUS_CHECK_FAILURES),
-            }),
+        ...whenPresent(input, "checkFailure", (value) => ({
+          checkFailure: normalizedEnum(value, STATUS_CHECK_FAILURES),
+        })),
       });
     case "provider.runtime.source.changed":
       return event(name, "product", "core", {
@@ -1516,24 +1516,20 @@ function normalizeEvent(
         ...(failed ? failureDetails : {}),
         // Every sign-in end says which page it waited on, so outcomes compare by page.
         ...(name === "provider.lifecycle.started" ? {} : signInPage),
-        ...(property(input, "resumedBytes") === undefined
-          ? {}
-          : { resumedBucket: byteBucket(property(input, "resumedBytes")) }),
-        ...(property(input, "progressPercent") === undefined
-          ? {}
-          : { progressBucket: percentBucket(property(input, "progressPercent")) }),
-        ...(property(input, "bytesPerSecond") === undefined
-          ? {}
-          : { throughputBucket: throughputBucket(property(input, "bytesPerSecond")) }),
+        ...whenPresent(input, "resumedBytes", (value) => ({ resumedBucket: byteBucket(value) })),
+        ...whenPresent(input, "progressPercent", (value) => ({
+          progressBucket: percentBucket(value),
+        })),
+        ...whenPresent(input, "bytesPerSecond", (value) => ({
+          throughputBucket: throughputBucket(value),
+        })),
       });
     }
     case "provider.runtime.first_pick":
       return event(name, "product", "core", {
         provider,
         state: normalizedEnum(property(input, "state"), FIRST_PICK_STATES),
-        ...(property(input, "percent") === undefined
-          ? {}
-          : { percentBucket: percentBucket(property(input, "percent")) }),
+        ...whenPresent(input, "percent", (value) => ({ percentBucket: percentBucket(value) })),
       });
     case "scient.operation.started":
     case "scient.operation.completed":
@@ -1682,12 +1678,12 @@ function normalizeEvent(
         callerProvider: normalizedProvider(property(input, "callerProvider")),
         outcome: normalizedEnum(property(input, "outcome"), TOOL_OUTCOMES, "error"),
         ...optionalModelKeys(input, ["callerModel", "targetModel"]),
-        ...(property(input, "targetProvider") === undefined
-          ? {}
-          : { targetProvider: normalizedProvider(property(input, "targetProvider")) }),
-        ...(property(input, "targetRuntimeMode") === undefined
-          ? {}
-          : { targetRuntimeMode: normalizedRuntimeMode(property(input, "targetRuntimeMode")) }),
+        ...whenPresent(input, "targetProvider", (value) => ({
+          targetProvider: normalizedProvider(value),
+        })),
+        ...whenPresent(input, "targetRuntimeMode", (value) => ({
+          targetRuntimeMode: normalizedRuntimeMode(value),
+        })),
         ...optionalProperties(input, {
           callerOrigin: TOOL_CALLER_ORIGINS,
           callerDepth: "count",
@@ -1719,14 +1715,9 @@ function normalizeEvent(
           failureClass: TURN_FAILURE_CLASSES,
         }),
         ...failureCodeProperty(normalizedProvider(property(input, "targetProvider")), input),
-        ...(property(input, "failurePhase") === undefined
-          ? {}
-          : {
-              failurePhase: closedCategory(
-                property(input, "failurePhase"),
-                DELEGATED_TASK_FAILURE_PHASES,
-              ),
-            }),
+        ...whenPresent(input, "failurePhase", (value) => ({
+          failurePhase: closedCategory(value, DELEGATED_TASK_FAILURE_PHASES),
+        })),
         ...httpStatusProperty(input),
       });
     case "provider.session.started":
