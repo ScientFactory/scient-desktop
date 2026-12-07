@@ -681,6 +681,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly testTimeoutMs?: number;
     readonly sessionCleanupTimeoutMs?: number;
     readonly startTimeoutMs?: number;
+    readonly checkTimeoutMs?: number;
     readonly onStartSettled?: ConnectorRuntimeOptions["onStartSettled"];
     readonly onLocalEvent?: ConnectorRuntimeOptions["onLocalEvent"];
   } = {},
@@ -713,6 +714,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       ? {}
       : { sessionCleanupTimeoutMs: options.sessionCleanupTimeoutMs }),
     ...(options.startTimeoutMs === undefined ? {} : { startTimeoutMs: options.startTimeoutMs }),
+    ...(options.checkTimeoutMs === undefined ? {} : { checkTimeoutMs: options.checkTimeoutMs }),
     ...(options.onStartSettled === undefined ? {} : { onStartSettled: options.onStartSettled }),
     ...(options.onLocalEvent === undefined ? {} : { onLocalEvent: options.onLocalEvent }),
   }).pipe(
@@ -3783,6 +3785,8 @@ const fakeKeyAccounts = (
   let opened = options.opensLate !== true;
   /** A change Accounts makes while the next key read is under way (it returns the old value). */
   let duringNextRead: (() => void) | undefined;
+  /** Changes made one per start's key read; checks of a running copy's keys pass them by. */
+  const duringLaunchReads: Array<() => void> = [];
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -3829,11 +3833,12 @@ const fakeKeyAccounts = (
         if (input.access === "off") off.add(input.target.accountId);
         else if (input.access !== undefined) off.delete(input.target.accountId);
       }),
-    resolveBound: (ref, consumer) =>
+    resolveBound: (ref, consumer, read) =>
       Effect.suspend(() => {
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = off.has(accountId) ? undefined : keys.get(accountId);
-        const change = duringNextRead;
+        const change =
+          duringNextRead ?? (read === undefined ? duringLaunchReads.shift() : undefined);
         duringNextRead = undefined;
         change?.();
         const allowed =
@@ -3846,6 +3851,13 @@ const fakeKeyAccounts = (
           : Effect.succeed(Redacted.make(key.value));
       }),
   });
+  const replaceKey = (value: string | undefined) => () => {
+    revision += 1;
+    const [accountId] = [...keys.keys()];
+    if (accountId === undefined) return;
+    if (value === undefined) keys.delete(accountId);
+    else keys.set(accountId, { ...keys.get(accountId)!, value });
+  };
   return {
     keys,
     layer,
@@ -3854,13 +3866,11 @@ const fakeKeyAccounts = (
     },
     /** Replaces (or, with undefined, removes) the key as the next read of it is under way. */
     changeDuringNextRead: (value: string | undefined) => {
-      duringNextRead = () => {
-        revision += 1;
-        const [accountId] = [...keys.keys()];
-        if (accountId === undefined) return;
-        if (value === undefined) keys.delete(accountId);
-        else keys.set(accountId, { ...keys.get(accountId)!, value });
-      };
+      duringNextRead = replaceKey(value);
+    },
+    /** Replaces the key during each of the next starts' reads, one value per start. */
+    changeDuringLaunchReads: (values: ReadonlyArray<string>) => {
+      duringLaunchReads.push(...values.map(replaceKey));
     },
   };
 };
@@ -4391,6 +4401,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.method === "initialize")
     send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25",
       capabilities: { tools: {} }, serverInfo: { name: "agent-made", version: manifest.version } } });
+  // MODE "repeat-cursor": its list never ends, naming one cursor again. MODE "slow-pages": six
+  // pages 200 ms apart, real delays because the check's deadline is a real-time abort signal.
+  else if (message.method === "tools/list" && process.env.MODE === "repeat-cursor")
+    send({ jsonrpc: "2.0", id: message.id, result: { nextCursor: "again", tools: [
+      { name: "version", inputSchema: { type: "object" } }] } });
+  else if (message.method === "tools/list" && process.env.MODE === "slow-pages") {
+    const page = Number(message.params?.cursor ?? "1");
+    setTimeout(() => send({ jsonrpc: "2.0", id: message.id, result: {
+      tools: [{ name: "tool_" + page, inputSchema: { type: "object" } }],
+      ...(page < 6 ? { nextCursor: String(page + 1) } : {}) } }), 200);
+  }
   else if (message.method === "tools/list")
     send({ jsonrpc: "2.0", id: message.id, result: { tools: [
       { name: "version", description: "Its version.", inputSchema: { type: "object" } }] } });
@@ -5221,6 +5242,34 @@ describe("connectors agents make and fix", () => {
       const malformed = yield* harness.runtime.checkFolder({ folder: work }, undefined);
       expect(malformed).toMatchObject({ ok: false });
       expect(malformed.error).toContain("is not valid");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("fails a check whose tool list never ends or outlasts the check's one deadline", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ checkTimeoutMs: 700 });
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "paging");
+      yield* writeConnectorFolder(work, {
+        version: "1.0.0",
+        mode: "repeat-cursor",
+        keyRequired: false,
+      });
+      // regression: a repeated cursor ended the list, and the check passed with what it had.
+      expect(yield* harness.runtime.checkFolder({ folder: work }, undefined)).toMatchObject({
+        ok: false,
+        tools: [],
+        error: expect.stringContaining("tool list is incomplete"),
+      });
+      yield* writeConnectorFolder(work, {
+        version: "1.0.0",
+        mode: "slow-pages",
+        keyRequired: false,
+      });
+      // regression: each page had the whole deadline to itself, so six pages took 1.2 s and passed.
+      expect(yield* harness.runtime.checkFolder({ folder: work }, undefined)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("did not start and list its tools within 0.7 seconds"),
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -6202,6 +6251,15 @@ rl.on("line", async (line) => {
         await fetch(${JSON.stringify(gate.base)} + "/hold?name=listing-" + msg.id);
       }
     }
+    if (variant === "paged-announce") {
+      if (msg.params?.cursor === undefined) {
+        send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping", inputSchema: { type: "object" } }], nextCursor: "2" } });
+        return;
+      }
+      send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+      send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "late", inputSchema: { type: "object" } }] } });
+      return;
+    }
     if (variant === "paged") {
       const cursor = msg.params?.cursor;
       if (cursor === undefined) {
@@ -6246,7 +6304,8 @@ rl.on("line", async (line) => {
         | "list-error"
         | "pid-tool"
         | "announce-idle"
-        | "announce-now",
+        | "announce-now"
+        | "paged-announce",
     ) => Effect.promise(() => NodeFSP.writeFile(variantFile, next)),
     spawns: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
       Effect.map((log) => log.split("\n").filter(Boolean).length),
@@ -8884,6 +8943,215 @@ describe("bounded discovery: binding scope, key snapshots, outcomes and handoffs
       yield* signals.next("tools-changed");
       // regression: the announcement sat in the host's backlog and the old catalog kept serving.
       expect((yield* open("later", initialize(2))).message).toMatchObject(unavailable);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a direct session held to its place when its DELETE was turned away busy", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      let records: () => Effect.Effect<unknown, string> = () =>
+        Effect.succeed({ runs: [], messages: [] });
+      const harness = yield* makeHarness({ ...settings, threadRecords: () => records() });
+      const gated = yield* addGatedConnector(harness, gate, "ok");
+      const opened = yield* harness.proxy(gated.connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      // Every request place is taken by a call the program holds, so the session's DELETE is busy.
+      yield* gated.setMode("hold");
+      const calls: Array<Fiber.Fiber<unknown>> = [];
+      for (let id = 2; id < 2 + MAX_IN_FLIGHT_PER_CONNECTOR; id += 1) {
+        calls.push(
+          yield* harness
+            .forward(gated.connectorId, callPing(id), { session })
+            .pipe(Effect.flatMap(forwardedMessages), Effect.forkChild),
+        );
+        yield* gate.arrived(`tools/call-${id}`);
+      }
+      const deleted = yield* harness.request(gated.connectorId, { method: "DELETE", session });
+      expect(deleted.status).toBe(503);
+      yield* gated.setMode("ok");
+      yield* gate.release;
+      yield* Fiber.joinAll(calls);
+      // regression: the turned-away DELETE forgot where the session was opened, so the chat's
+      // scheduled turn reached the interactive program.
+      records = () => Effect.succeed(scheduledRun);
+      expect((yield* harness.proxy(gated.connectorId, listTools(50), { session })).status).toBe(
+        404,
+      );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a call reach a tool the program offers when its tools changed as it listed", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      // Two sessions answered from the cache, then every new listing meets a change of tools.
+      const taking = yield* open("taking", initialize(2));
+      const asking = yield* open("asking", initialize(3));
+      yield* gated.setVariant("paged-announce");
+      // The first takes the ready program; the spare started after it is not kept.
+      yield* send("taking", taking.session, callPing(4));
+      yield* signals.next("failed");
+      // regression: the fresh program's listing, invalidated as it was read, ruled the tool out.
+      expect(yield* send("asking", asking.session, callPing(5, "fresh"))).toMatchObject([
+        { result: { content: [{ text: expect.stringContaining("pong") }] } },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a remote connector healthy when only a later page of its first list is slow", () =>
+    Effect.gen(function* () {
+      const firstPage = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      let listed = false;
+      const held: Array<NodeHttp.ServerResponse> = [];
+      const remote = NodeHttp.createServer((req, res) => {
+        const chunks: Array<Buffer> = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          if (req.method === "DELETE") {
+            // Adding it opened and closed a session of its own; the start's session closes later.
+            if (listed) closed.resolve();
+            res.writeHead(204).end();
+            return;
+          }
+          if (req.method === "GET") {
+            res.writeHead(405).end();
+            return;
+          }
+          const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+            readonly id?: unknown;
+            readonly method?: string;
+            readonly params?: { readonly cursor?: string };
+          };
+          if (message.id === undefined) {
+            res.writeHead(202).end();
+            return;
+          }
+          const answer = (result: unknown) =>
+            json(res, 200, { jsonrpc: "2.0", id: message.id, result }, { "mcp-session-id": "r1" });
+          if (message.method === "initialize") {
+            answer({
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "paged-remote", version: "1" },
+            });
+            return;
+          }
+          // Its later page never comes; its first comes once the agent stopped waiting.
+          if (message.params?.cursor !== undefined) {
+            held.push(res);
+            return;
+          }
+          void firstPage.promise.then(() =>
+            answer({
+              tools: [{ name: "search", inputSchema: { type: "object" } }],
+              nextCursor: "2",
+            }),
+          );
+        });
+      });
+      const base = yield* Effect.promise(() => listen(remote));
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          for (const res of held) res.end();
+          remote.closeAllConnections();
+          const stopped = Promise.withResolvers<void>();
+          remote.close(() => stopped.resolve());
+          await stopped.promise;
+        }),
+      );
+      const harness = yield* makeHarness({ ...settings, startTimeoutMs: 1_000 });
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${base}/mcp` },
+        displayName: "Paged Remote",
+      });
+      const connectorId = added.connector.connectorId;
+      harness.delivered.add(connectorId);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      expect(yield* readJson(opened)).toMatchObject({
+        result: { serverInfo: { name: "paged-remote" } },
+      });
+      // The first list misses the agent's deadline; the start carries on without it.
+      yield* readText(yield* harness.proxy(connectorId, listTools(2), { session }));
+      listed = true;
+      firstPage.resolve();
+      yield* Effect.promise(() => closed.promise);
+      // regression: reading later pages of a catalog never kept ran out the start bound, and the
+      // connector cooled down despite its genuine first page.
+      expect(yield* readJson(yield* harness.proxy(connectorId, initialize(3)))).toMatchObject({
+        result: { serverInfo: { name: "paged-remote" } },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("hands out no copy whose key changed again as the retried start read it", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+      const keyed = yield* addKeyedGatedBundle(harness, gate, "ok");
+      // The key changes to B as the first start reads A, and to C as the retry reads B.
+      accounts.changeDuringLaunchReads(["key-B", "key-C"]);
+      const opened = yield* harness.proxy(keyed.connectorId, initialize(1));
+      const answered = yield* readText(opened);
+      // regression: the retry's copy, holding the replaced B, answered the initialize.
+      expect(opened.headers.get("mcp-session-id")).toBeNull();
+      expect(answered).not.toContain('"name":"keyed"');
+      expect((yield* harness.runtime.list()).connectors[0]?.local?.running).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("frees a spare a call claimed if the call is cancelled as it claims it", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      let cancelAtClaim = false;
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: (event) => {
+          // Interrupts the attach at its claim, before it starts to wait for the spare.
+          if (event.outcome === "claimed" && cancelAtClaim) {
+            cancelAtClaim = false;
+            Fiber.getCurrent()?.interruptUnsafe();
+          }
+          signals.hook(event);
+        },
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      const taking = yield* open("taking", initialize(2));
+      yield* send("taking", taking.session, callPing(3));
+      yield* signals.next("claimed");
+      yield* gate.arrived("initialize-2");
+      const [, sparePid] = yield* gated.pids;
+      const leaving = yield* open("leaving", initialize(4));
+      cancelAtClaim = true;
+      yield* send("leaving", leaving.session, callPing(5));
+      yield* signals.next("claimed");
+      yield* gate.release;
+      yield* signals.next("warm");
+      // regression: the claim outlived its attach, so the next call started a program of its own.
+      const next = yield* open("next", initialize(6));
+      expect(yield* send("next", next.session, callPing(7))).toMatchObject([
+        { result: { content: [{ text: `pong ${sparePid}` }] } },
+      ]);
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -74,6 +74,7 @@ const MAX_FOLDER_BYTES = 200 * 1024 * 1024;
 const MAX_FOLDER_FILES = 20_000;
 const MAX_EXPORT_BYTES = 50 * 1024 * 1024;
 const START_TIMEOUT_MS = 45_000;
+const MAX_TOOL_PAGES = 20;
 const CALL_TIMEOUT_MS = 60_000;
 const MAX_CALLS = 10;
 const MAX_RESULT_CHARS = 4_000;
@@ -177,19 +178,31 @@ const shownText = (text: string, credentials: CredentialSet, limit: number) => {
 type CheckCall = { readonly tool: string; readonly arguments?: unknown };
 type CheckedCall = { readonly tool: string; readonly isError: boolean; readonly text: string };
 
-/** Every page of a connected client's tools, up to 20 pages; a repeated cursor ends the list. */
+/**
+ * Every page of a connected client's tools. A list that does not end (a repeated cursor, or more
+ * than MAX_TOOL_PAGES pages) fails rather than pass as the whole list.
+ */
 export const listAllTools = async (client: Client, options?: RequestOptions) => {
   const tools: Array<Tool> = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
-  do {
-    const page = await client.listTools(cursor === undefined ? undefined : { cursor }, options);
-    tools.push(...page.tools);
-    cursor = page.nextCursor;
-    if (cursor !== undefined && seen.has(cursor)) break;
-    if (cursor !== undefined) seen.add(cursor);
-  } while (cursor !== undefined && seen.size < 20);
-  return tools;
+  for (let page = 1; ; page++) {
+    const listed = await client.listTools(cursor === undefined ? undefined : { cursor }, options);
+    tools.push(...listed.tools);
+    cursor = listed.nextCursor;
+    if (cursor === undefined) return tools;
+    if (seen.has(cursor)) {
+      throw new Error(
+        "Its tool list is incomplete: it sent the same page cursor twice, so the list never ended.",
+      );
+    }
+    if (page >= MAX_TOOL_PAGES) {
+      throw new Error(
+        `Its tool list is incomplete: it did not end within ${MAX_TOOL_PAGES} pages.`,
+      );
+    }
+    seen.add(cursor);
+  }
 };
 
 /** Makes an agent's calls on a connected client, one at a time; each answer kept from credentials. */
@@ -293,6 +306,8 @@ export interface AuthoringDeps {
   ) => Effect.Effect<string | undefined>;
   /** Told when a change reaches a connector's lock, before it waits there. */
   readonly onLock?: (connectorId: string) => void;
+  /** How long a check may take to start the program and read its whole tool list. */
+  readonly checkTimeoutMs?: number;
 }
 
 /** Script files a copied command runs from outside its folder, for the agent to bring in. */
@@ -689,15 +704,31 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
     };
     const credentials = () => started?.credentials ?? NO_CREDENTIALS;
     const shown = (text: string, limit: number) => shownText(text, credentials(), limit);
+    const checkTimeoutMs = deps.checkTimeoutMs ?? START_TIMEOUT_MS;
     const outcome = yield* Effect.tryPromise({
-      try: async () => {
+      try: async (interrupted) => {
         const transport = new StreamableHTTPClientTransport(new URL("http://scient.local/check"), {
           fetch,
         });
         const client = new Client({ name: "Scient check", version: "1" });
+        // One deadline for the start and every page of the list; it ends their requests too.
+        const timedOut = AbortSignal.timeout(checkTimeoutMs);
+        const listing = {
+          signal: AbortSignal.any([interrupted, timedOut]),
+          timeout: checkTimeoutMs,
+        };
         try {
-          await client.connect(transport as unknown as Transport, { timeout: START_TIMEOUT_MS });
-          const tools = await listAllTools(client, { timeout: START_TIMEOUT_MS });
+          let tools: Array<Tool>;
+          try {
+            await client.connect(transport as unknown as Transport, listing);
+            tools = await listAllTools(client, listing);
+          } catch (cause) {
+            throw timedOut.aborted
+              ? new Error(
+                  `${displayName} did not start and list its tools within ${checkTimeoutMs / 1000} seconds.`,
+                )
+              : cause;
+          }
           const calls = await callTools(client, listOnly ? [] : (input.calls ?? []), credentials);
           return { tools, calls };
         } finally {

@@ -244,6 +244,8 @@ export interface ConnectorRuntimeOptions {
   readonly warmStartTtlMs?: number;
   /** Overrides `CONNECTOR_DISCOVERY_CACHE_TTL_MS` (tests). */
   readonly discoveryCacheTtlMs?: number;
+  /** Overrides the 45 s a local authoring check has to start and list its tools (tests). */
+  readonly checkTimeoutMs?: number;
   /** Told when a local program starts, answers, fails or stops (tests). */
   readonly onLocalEvent?: (event: {
     readonly type: "started" | "ready" | "failed" | "stopped" | "tools-changed";
@@ -1455,22 +1457,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       registrationOutcomes.delete(oldest);
     }
   };
-  /** Where each session to a local program was opened; detached sessions keep their own. */
-  const bindingLocations = new Map<string, ConnectorForwardRequest["location"]>();
-  const MAX_BINDING_LOCATIONS = 4_096;
-  const rememberBindingLocation = (
-    record: ConnectorRecord,
-    proxySessionId: string,
-    location: ConnectorForwardRequest["location"],
-  ) => {
-    if (record.local === undefined) return;
-    bindingLocations.delete(proxySessionId);
-    bindingLocations.set(proxySessionId, location);
-    for (const [oldest] of bindingLocations) {
-      if (bindingLocations.size <= MAX_BINDING_LOCATIONS) break;
-      bindingLocations.delete(oldest);
-    }
-  };
   /** Requests from the server each upstream session still waits on a client to answer. */
   const unansweredServerRequests = new Map<string, Set<string>>();
   /** A local session's initialize reply until its first catalog, for a start that outlives it. */
@@ -1849,6 +1835,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     runTool: options.runTool ?? (yield* makeRunTool),
     unusableIn,
     ...(options.onConnectorLock === undefined ? {} : { onLock: options.onConnectorLock }),
+    ...(options.checkTimeoutMs === undefined ? {} : { checkTimeoutMs: options.checkTimeoutMs }),
   });
 
   // Undo copies of connectors removed over 30 days ago, and never brought back, are forgotten.
@@ -1975,12 +1962,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       request.sessionId === undefined ? answer.headers.get("mcp-session-id") : null;
     let issued = issuedFrom(response);
     // Accounts changed while it started: before anything it says goes out, a copy holding the
-    // keys it replaced is discarded, and the start runs once more with the current ones.
-    const stale = issued === null ? undefined : copyOf(issued);
-    if (issued !== null && stale !== undefined && !(yield* holdsCurrentKeys(stale))) {
+    // keys it replaced is discarded, and the start runs once more with the current ones. A retry
+    // whose copy is stale as well is not tried again: its caller meets the bounded fallback.
+    for (let attempt = 1; issued !== null; attempt++) {
+      const copy = copyOf(issued);
+      if (copy === undefined || (yield* holdsCurrentKeys(copy))) break;
       void response.body?.cancel().catch(() => undefined);
       yield* stopLocalSession(record, issued, reason);
       forgetDiscovery(record.connectorId);
+      if (attempt === 2) {
+        return {
+          type: "failed",
+          message: `${record.displayName} did not start because its key or sign-in kept changing in Accounts. Try again.`,
+        } satisfies SendOutcome;
+      }
       response = yield* send;
       issued = issuedFrom(response);
     }
@@ -2249,26 +2244,35 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const claimable = startsFor(detached.startKey).filter((start) => start.claimed !== true);
     const candidate = claimable.find((start) => start.warm !== undefined) ?? claimable[0];
     if (candidate !== undefined) {
-      // The claim comes with its release: an attach that stops waiting leaves the spare free.
-      candidate.claimed = true;
-      options.onStartSettled?.({ connectorId: record.connectorId, outcome: "claimed" });
-      const ready = yield* (
-        candidate.warm === undefined
-          ? Deferred.await(candidate.changed).pipe(Effect.map(() => candidate.warm))
-          : Effect.succeed(candidate.warm)
-      ).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
+      // Claimed and handed to `held` with interruption masked, so no interruption between them
+      // strands the claim: only the wait for a starting spare can be interrupted.
+      const ready = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          candidate.claimed = true;
+          options.onStartSettled?.({ connectorId: record.connectorId, outcome: "claimed" });
+          const ready = yield* restore(
+            candidate.warm === undefined
+              ? Deferred.await(candidate.changed).pipe(Effect.map(() => candidate.warm))
+              : Effect.succeed(candidate.warm),
+          ).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                candidate.claimed = false;
+              }),
+            ),
+          );
+          if (ready === undefined || !backgroundStarts.has(candidate)) {
             candidate.claimed = false;
-          }),
-        ),
+            return undefined;
+          }
+          backgroundStarts.delete(candidate);
+          candidate.adopted = true;
+          held.upstreamSessionId = ready.upstreamSessionId;
+          candidate.fiber?.interruptUnsafe();
+          return ready;
+        }),
       );
-      if (ready !== undefined && backgroundStarts.has(candidate)) {
-        // The attach owns the program before anything else can be interrupted.
-        backgroundStarts.delete(candidate);
-        candidate.adopted = true;
-        held.upstreamSessionId = ready.upstreamSessionId;
-        candidate.fiber?.interruptUnsafe();
+      if (ready !== undefined) {
         if (yield* localSessionAlive(record, detached.location, ready.upstreamSessionId, true)) {
           program = ready;
         } else {
@@ -2279,8 +2283,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             `${record.displayName} stopped.`,
           );
         }
-      } else {
-        candidate.claimed = false;
       }
     }
     if (program === undefined) {
@@ -2300,20 +2302,21 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         } satisfies AttachOutcome;
       }
     }
-    // What the program says now is what new sessions are told from here on.
-    if (program.catalog === undefined) {
-      discoveryCache.delete(detached.startKey);
-    } else {
-      yield* cacheDiscovery(
-        detached.startKey,
-        record,
-        detached.location,
-        stamp,
-        program.initializeReply,
-        program.catalog,
-        program.upstreamSessionId,
-      );
-    }
+    // What the program says now is what new sessions are told from here on. A catalog that failed
+    // that fence (its tools changed while it was listed) cannot rule out a tool either.
+    const fenced =
+      program.catalog === undefined
+        ? undefined
+        : yield* cacheDiscovery(
+            detached.startKey,
+            record,
+            detached.location,
+            stamp,
+            program.initializeReply,
+            program.catalog,
+            program.upstreamSessionId,
+          );
+    if (fenced === undefined) discoveryCache.delete(detached.startKey);
     if (
       serverHandshakeOf(program.initializeReply) !==
       serverHandshakeOf(detached.served.initializeReply)
@@ -2327,7 +2330,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return {
       type: "attached",
       upstreamSessionId: program.upstreamSessionId,
-      catalog: program.catalog,
+      catalog: fenced === undefined ? undefined : program.catalog,
     } satisfies AttachOutcome;
   });
 
@@ -4235,6 +4238,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             localLocation,
           ),
         );
+        if (outcome.type === "failed") {
+          throw new ConnectorUnavailableError({ kind: "failed", message: outcome.message });
+        }
         const sid = outcome.response.headers.get("mcp-session-id");
         if (sid !== null) localTestSessionIds.add(sid);
         applied.push(...outcome.secrets);
@@ -4686,15 +4692,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         catalogLoaded = binding.catalogLoaded;
         // A local session belongs to where it was opened (a scheduled run is elsewhere): from
         // anywhere else it is gone, and its program with it, so the client opens a new one.
-        const openedAt = bindingLocations.get(proxySessionId);
-        if (openedAt !== undefined && !sameLocation(openedAt, request.location)) {
-          bindingLocations.delete(proxySessionId);
+        const openedAt = binding.openedAt;
+        if (openedAt !== undefined && !sameLocation(openedAt.location, request.location)) {
           sessions.drop(proxySessionId);
           yield* stopLocalSession(record, upstreamSessionId, `${record.displayName} was closed.`);
           yield* recordToolCall("error", { failureClass: "session_gone" });
           return sessionNotFound;
         }
-        if (request.method === "DELETE") bindingLocations.delete(proxySessionId);
       }
 
       // A session answered from the cache: served here until a request needs its program.
@@ -5230,16 +5234,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               start.upstreamSessionId = first.upstreamSessionId ?? start.upstreamSessionId;
               const upstream = start.upstreamSessionId;
               if (first.reply?.genuine !== true) return undefined;
-              // A paged catalog is read whole on this program, which alone knows its cursors.
+              // A paged catalog is read whole on this program, which alone knows its cursors. A
+              // vendor's catalog is never kept, so its genuine first page settles its health.
               const whole = (catalog: string, protocolVersion: string | undefined) =>
-                wholeCatalog(catalog, (idToken, request) =>
-                  sendStartStep(upstream, protocolVersion, request).pipe(
-                    Effect.flatMap((page) =>
-                      readStartAnswer(page, { method: "tools/list", idToken }, upstream),
-                    ),
-                    Effect.map((page) => (page?.genuine === true ? page.document : undefined)),
-                  ),
-                );
+                record.local === undefined
+                  ? Effect.succeed<string | undefined>(catalog)
+                  : wholeCatalog(catalog, (idToken, request) =>
+                      sendStartStep(upstream, protocolVersion, request).pipe(
+                        Effect.flatMap((page) =>
+                          readStartAnswer(page, { method: "tools/list", idToken }, upstream),
+                        ),
+                        Effect.map((page) => (page?.genuine === true ? page.document : undefined)),
+                      ),
+                    );
               if (boundedDiscovery?.method !== "initialize") {
                 const initializeReply =
                   upstream === undefined ? undefined : initializeReplies.get(upstream)?.reply;
@@ -5711,9 +5718,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const bindIssuedSession = () => {
             unpublished = undefined;
             if (issuedSessionId === null) return undefined;
-            const bound = sessions.bind(record.connectorId, providerSessionId, issuedSessionId);
+            const bound = sessions.bind(
+              record.connectorId,
+              providerSessionId,
+              issuedSessionId,
+              record.local === undefined ? undefined : { location: request.location },
+            );
             headers["mcp-session-id"] = bound;
-            rememberBindingLocation(record, bound, request.location);
             return bound;
           };
 
@@ -6160,9 +6171,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
 
         if (issuedSessionId !== null) {
-          const bound = sessions.bind(record.connectorId, providerSessionId, issuedSessionId);
+          const bound = sessions.bind(
+            record.connectorId,
+            providerSessionId,
+            issuedSessionId,
+            record.local === undefined ? undefined : { location: request.location },
+          );
           headers["mcp-session-id"] = bound;
-          rememberBindingLocation(record, bound, request.location);
         }
         return {
           status: response.status,

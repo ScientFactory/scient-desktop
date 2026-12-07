@@ -7,7 +7,14 @@
  */
 import * as NodeCrypto from "node:crypto";
 
+import type { ConnectorForwardRequest } from "../ExtensionsServices.ts";
+
 const MAX_BINDINGS = 4096;
+
+/** Where a session to a local program was opened; it answers nowhere else. */
+interface OpenedAt {
+  readonly location: ConnectorForwardRequest["location"];
+}
 
 type SessionBinding =
   | {
@@ -16,6 +23,7 @@ type SessionBinding =
       readonly providerSessionId: string;
       readonly upstreamSessionId: string;
       catalogLoaded: boolean;
+      openedAt: OpenedAt | undefined;
     }
   | {
       readonly kind: "synthetic";
@@ -29,6 +37,7 @@ export type ResolvedSessionBinding =
       readonly kind: "upstream";
       readonly upstreamSessionId: string;
       readonly catalogLoaded: boolean;
+      readonly openedAt: OpenedAt | undefined;
     }
   | {
       readonly kind: "synthetic";
@@ -80,22 +89,36 @@ export class ConnectorSessionBindings {
           kind: "upstream",
           upstreamSessionId: binding.upstreamSessionId,
           catalogLoaded: binding.catalogLoaded,
+          openedAt: binding.openedAt,
         }
       : { kind: "synthetic", reason: binding.reason };
   }
 
-  /** The proxy id the caller sees for an upstream session the vendor issued to it. */
-  bind(connectorId: string, providerSessionId: string, upstreamSessionId: string): string {
+  /**
+   * The proxy id the caller sees for an upstream session the vendor issued to it. `openedAt`
+   * lives and dies with the binding, so a binding that had a place is never unfenced.
+   */
+  bind(
+    connectorId: string,
+    providerSessionId: string,
+    upstreamSessionId: string,
+    openedAt?: OpenedAt,
+  ): string {
     const binding: SessionBinding = {
       kind: "upstream",
       connectorId,
       providerSessionId,
       upstreamSessionId,
       catalogLoaded: false,
+      openedAt,
     };
     const key = ownerKey(binding);
     const existing = this.byOwner.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      const kept = this.byProxyId.get(existing);
+      if (kept?.kind === "upstream" && openedAt !== undefined) kept.openedAt = openedAt;
+      return existing;
+    }
     const proxySessionId = `scs_${NodeCrypto.randomBytes(24).toString("base64url")}`;
     this.byProxyId.set(proxySessionId, binding);
     this.byOwner.set(key, proxySessionId);

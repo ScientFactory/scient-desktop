@@ -507,10 +507,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
    * Holds a place for one start: checking and holding happen together. To find one it stops an
    * unused spare, else the least recently used session with nothing in flight; a spare never
    * makes room, so at a limit it is not started. Returns the release, or undefined when full.
+   * Runs under the caller's mask until the caller owns the release; `restore` frees the teardown.
    */
   const reserveSlot = Effect.fn("LocalConnectorHost.reserveSlot")(function* (
     connectorId: string,
     spare: boolean,
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
   ) {
     while (true) {
       const all = [...sessions.values()];
@@ -531,7 +533,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (evict === undefined) return undefined;
       // The place it frees is this start's from now, so no start takes it during its teardown.
       const release = hold(connectorId);
-      yield* stopSession(evict, "Stopped to make room for another chat.").pipe(
+      yield* restore(stopSession(evict, "Stopped to make room for another chat.")).pipe(
         Effect.onInterrupt(() => Effect.sync(release)),
       );
       return release;
@@ -822,8 +824,24 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (request.signal.aborted) {
         return new Response(null, { status: 499 });
       }
-      const releaseSlot = yield* reserveSlot(identity.connectorId, request.spare === true);
-      if (releaseSlot === undefined) {
+      // The place is held, and its release installed, with interruption masked; only the
+      // teardown it waits on and the start itself can be interrupted.
+      const reservation = yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const releaseSlot = yield* reserveSlot(
+            identity.connectorId,
+            request.spare === true,
+            restore,
+          );
+          if (releaseSlot === undefined) return undefined;
+          const generation = generations.get(identity.connectorId) ?? 0;
+          const started = yield* restore(
+            startSession(identity, start, signIn, request.signal),
+          ).pipe(Effect.result, Effect.ensuring(Effect.sync(releaseSlot)));
+          return { started, generation };
+        }),
+      );
+      if (reservation === undefined) {
         return jsonResponse(
           200,
           rpcError(
@@ -832,11 +850,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           ),
         );
       }
-      const generation = generations.get(identity.connectorId) ?? 0;
-      const started = yield* startSession(identity, start, signIn, request.signal).pipe(
-        Effect.result,
-        Effect.ensuring(Effect.sync(releaseSlot)),
-      );
+      const { started, generation } = reservation;
       if (started._tag === "Failure") {
         const message = started.failure.message;
         const aborted = "aborted" in started.failure && started.failure.aborted === true;
