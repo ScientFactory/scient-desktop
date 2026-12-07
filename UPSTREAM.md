@@ -2835,6 +2835,22 @@ never answer or remember one, and Codex's persisting answers cancel. Any other l
 elicitation cases in `ClaudeAdapterV2.test.ts` and `McpElicitationUrlDetails.browser.test.tsx`.
 When T3 shows URL elicitations itself, take its version and delete the blocks and tests.
 
+## Codex requests that Codex ends itself
+
+Codex settles an open request itself when its turn ends, or when the MCP call an elicitation came
+from ends, often without `serverRequest/resolved`. T3 leaves those cards waiting. In Scient, each
+of the seven request handlers in `CodexAdapterV2.ts` keeps T3's card, publication and response
+code and adds two marked lines: `enrollRuntimeRequest` before the card is shown, and
+`cancelOnInterrupt` on its wait. The MCP elicitation handler, which Codex can resolve while its
+card is being published, also masks interruption from enrollment until that wait. Before
+`turn.terminal`, a turn's elicitations and user-input requests are ended, and so are its
+approvals when the turn was interrupted or failed; approvals after a completed turn stay
+answerable as in T3. An elicitation also ends when the last same-server MCP call that was running
+before its card was prepared completes, and shows no card if they all completed first. Ending a request claims its answer Deferred, so its handler stops
+without replying, cancels its card, and a late answer is refused. Tests:
+`CodexAdapterV2.elicitation.scient.test.ts`. When T3 settles these cards itself, take its version
+and delete the blocks and tests.
+
 ## Usage access on by default
 
 T3's #43948 reads an agent's usage history and sign-in only after the user allows it, and asks
