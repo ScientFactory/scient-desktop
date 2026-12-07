@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
 
+import { refreshFolderIndex, type FolderIndex } from "./folderIndex.ts";
 import { readLibraryAliasesAt, resolveScientLibraryAlias } from "./libraryAliases.ts";
 import type { ScientLibraryAliases } from "./libraryAliases.ts";
 import { ScientLibraryMerge } from "./libraryMergeReceipt.ts";
@@ -90,16 +91,81 @@ export async function readScientLibraryMergeReceipts(root: string): Promise<{
   );
   for (const entry of entries) {
     if (entry.isDirectory() || !entry.name.endsWith(".json")) continue;
-    const filePath = NodePath.join(directory, entry.name);
-    try {
-      receipts.push(
-        await readBoundedJson(filePath, SCIENT_LIBRARY_MAX_MERGE_BYTES, ScientLibraryMerge),
-      );
-    } catch {
-      damaged.push({
-        mergeId: entry.name.slice(0, -".json".length),
+    const file = await readMergeReceiptFile(directory, entry.name);
+    if ("receipt" in file) receipts.push(file.receipt);
+    else damaged.push(file.damaged);
+  }
+  return { receipts, damaged };
+}
+
+type MergeReceiptFile =
+  | { readonly receipt: ScientLibraryMerge }
+  | { readonly damaged: ScientLibraryDamagedReceipt };
+
+async function readMergeReceiptFile(directory: string, name: string): Promise<MergeReceiptFile> {
+  const filePath = NodePath.join(directory, name);
+  try {
+    return {
+      receipt: await readBoundedJson(filePath, SCIENT_LIBRARY_MAX_MERGE_BYTES, ScientLibraryMerge),
+    };
+  } catch {
+    return {
+      damaged: {
+        mergeId: name.slice(0, -".json".length),
         sourceIds: await legibleSourceIds(filePath).catch(() => []),
-      });
+      },
+    };
+  }
+}
+
+type IntakeMergeReceipt = Pick<ScientLibraryMerge, "survivorId" | "loserId" | "state">;
+type IndexedMergeReceipt =
+  | { readonly receipt: IntakeMergeReceipt }
+  | { readonly damaged: ScientLibraryDamagedReceipt }
+  | { readonly unsafe: string };
+
+/** Derived from the receipt files and rebuilt from them, by merges folder. */
+const mergeReceiptIndexes = new Map<string, FolderIndex<IndexedMergeReceipt>>();
+
+/**
+ * What intake reads of `readScientLibraryMergeReceipts`, in the same order, from an index that
+ * reads only new or changed receipts again (see `refreshFolderIndex`): intake asks once per
+ * imported paper, and receipts are never pruned. Every receipt write replaces its file.
+ */
+async function indexMergeReceipts(root: string): Promise<{
+  readonly receipts: ReadonlyArray<IntakeMergeReceipt>;
+  readonly damaged: ReadonlyArray<ScientLibraryDamagedReceipt>;
+}> {
+  const directory = NodePath.join(root, SCIENT_LIBRARY_MERGES_DIRECTORY);
+  const index =
+    (await snapshot(directory)) === "directory"
+      ? await refreshFolderIndex<IndexedMergeReceipt>({
+          folder: directory,
+          previous: mergeReceiptIndexes.get(directory),
+          read: async (name) => {
+            const file = await readMergeReceiptFile(directory, name);
+            if (!("receipt" in file)) return file;
+            const { survivorId, loserId, state } = file.receipt;
+            return { receipt: { survivorId, loserId, state } };
+          },
+          unsafe: (filePath) => ({ unsafe: filePath }),
+          unsafeFolderMessage: "The Scient Library merges folder is unsafe.",
+        })
+      : null;
+  // A receipt that failed to read may have failed only for now (EBUSY, EMFILE): keep no index
+  // holding one, so the next intake reads it again, as the direct reader does.
+  if (index && ![...index.files.values()].some(({ value }) => "damaged" in value)) {
+    mergeReceiptIndexes.set(directory, index);
+  } else mergeReceiptIndexes.delete(directory);
+  const receipts: IntakeMergeReceipt[] = [];
+  const damaged: ScientLibraryDamagedReceipt[] = [];
+  const files = [...(index?.files ?? [])].toSorted(([a], [b]) => (a < b ? -1 : 1));
+  for (const [name, { value }] of files) {
+    if ("receipt" in value) receipts.push(value.receipt);
+    else if ("damaged" in value) damaged.push(value.damaged);
+    // Not a plain file: a folder is skipped, anything else names no source.
+    else if (!(await NodeFSP.lstat(value.unsafe).catch(() => null))?.isDirectory()) {
+      damaged.push({ mergeId: name.slice(0, -".json".length), sourceIds: [] });
     }
   }
   return { receipts, damaged };
@@ -174,7 +240,7 @@ export async function readScientLibraryExclusions(
 ): Promise<ScientLibraryExclusions> {
   const [distinctPairs, { receipts, damaged }, aliases] = await Promise.all([
     readScientLibraryDistinctPairs(root),
-    readScientLibraryMergeReceipts(root),
+    indexMergeReceipts(root),
     readLibraryAliasesAt(root),
   ]);
   return scientLibraryExclusionsFrom({ distinctPairs, receipts, damaged, aliases, live });
