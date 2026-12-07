@@ -122,9 +122,7 @@ import {
   credentialSet,
   type CredentialSet,
   type RedactionContext,
-  isProtectableCredential,
   MAX_SSE_EVENT_BYTES,
-  MIN_CREDENTIAL_LENGTH,
   redactEventStream,
   redactJsonStream,
   redactText,
@@ -633,14 +631,9 @@ const enteredSecrets = (strategy: string, value: string): ReadonlyArray<string> 
   return strategy === "basic" ? [value, separator >= 0 ? value.slice(separator + 1) : ""] : [value];
 };
 
-/** Every secret a session applies or holds is long enough to be told apart from text. */
-const sessionProtectable = (session: ConnectorOAuthSession): boolean =>
-  sessionSecrets(session).every(
-    (secret) => secret === undefined || isProtectableCredential(secret),
-  );
-
-const UNPROTECTABLE_GRANT =
-  "The service issued a credential shorter than Scient can keep out of agent output (16 characters), so Scient will not use it.";
+/** An empty secret cannot be told apart from none, so every entered part must have a value. */
+const hasEverySecret = (strategy: string, value: string) =>
+  enteredSecrets(strategy, value).every((secret) => secret.length > 0);
 
 const clientSecretOf = (client: Readonly<Record<string, unknown>> | undefined) =>
   typeof client?.client_secret === "string" ? client.client_secret : undefined;
@@ -1509,8 +1502,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return {
       type: "response",
       response,
-      // A program may echo its own key back; agents never receive one long enough to matter.
-      secrets: localConnectors.secretsFor(record.connectorId).filter(isProtectableCredential),
+      // A program may echo its own key back; every key it holds stays out of agent output.
+      secrets: localConnectors.secretsFor(record.connectorId),
       // A new sign-in during the exchange adds cookies; each answer is checked against all of them.
       live: () => localConnectors.credentialsFor(record.connectorId),
     } satisfies SendOutcome;
@@ -1661,7 +1654,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const borrowed = Option.getOrUndefined(lent.success);
     const token = borrowed === undefined ? "" : Redacted.value(borrowed.token);
-    if (borrowed === undefined || !isProtectableCredential(token)) {
+    if (borrowed === undefined || token.length === 0) {
       yield* markStatus(record, "needs-credential", accountGone(auth.account));
       return lost;
     }
@@ -1821,10 +1814,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* markStatus(record, "needs-auth", lastError, refusal);
           return { type: "lost", message: lostGrantMessage(record) } satisfies RefreshOutcome;
         });
-        if (Exit.isSuccess(refreshed) && !sessionProtectable(refreshed.value)) {
-          yield* revokeLater(record, refreshed.value);
-          return yield* loseGrant(UNPROTECTABLE_GRANT);
-        }
         if (Exit.isSuccess(refreshed)) return yield* commitRefresh(record, entry, refreshed.value);
         const failure = Option.getOrUndefined(Exit.findErrorOption(refreshed))?.cause;
         if (isGrantLost(failure)) {
@@ -1875,9 +1864,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const resolved = yield* plugin.authorize(scope).pipe(Effect.result);
       if (
         resolved._tag === "Failure" ||
-        !resolved.success.secrets.every(
-          (secret) => isProtectableCredential(secret) && !/[\r\n\0]/.test(secret),
-        )
+        !resolved.success.secrets.every((secret) => secret.length > 0 && !/[\r\n\0]/.test(secret))
       )
         return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
       return { type: "ok", ...resolved.success, accessToken: undefined } satisfies Credential;
@@ -1931,11 +1918,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
         const value = stored.value;
-        if (!enteredSecrets(auth.strategy, value).every(isProtectableCredential)) {
+        if (!hasEverySecret(auth.strategy, value)) {
           yield* markStatus(
             record,
             "needs-credential",
-            `The stored credential is shorter than ${MIN_CREDENTIAL_LENGTH} characters, so Scient will not use it. Remove the service and add it again with a longer key.`,
+            "The stored credential has an empty password. Add the service again with its password.",
           );
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
@@ -1969,10 +1956,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
         const held = oauthSecrets(entry?.material);
-        if (!held.every((secret) => secret === undefined || isProtectableCredential(secret))) {
-          yield* markGrantLost(record.connectorId, session.grantId, UNPROTECTABLE_GRANT);
-          return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
-        }
         if (
           sessionNeedsRefresh(session, yield* Clock.currentTimeMillis) &&
           session.refreshToken !== undefined
@@ -2028,7 +2011,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return { type: "failed", message: refusedBorrowedSignInMessage(record) } satisfies Credential;
     }
-    if (lease.status !== "ok" || !isProtectableCredential(lease.accessToken)) {
+    if (lease.status !== "ok" || lease.accessToken.length === 0) {
       return {
         type: "failed",
         message:
@@ -2439,11 +2422,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       result.type === "busy" ? `${name} is busy right now. Try again in a minute.` : result.message,
     );
 
-  const tooShort = (what: string) =>
-    extensionsError(
-      "invalid-input",
-      `The ${what} is too short to be a credential (at least ${MIN_CREDENTIAL_LENGTH} characters).`,
-    );
+  const emptySecret = (what: string) =>
+    extensionsError("invalid-input", `Enter the ${what}; it cannot be empty.`);
 
   /** GitHub with Source Control's account. Adding it again repoints the one already there. */
   const connectSourceControl = Effect.fn("ConnectorRuntime.connectSourceControl")(
@@ -2645,18 +2625,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const url = yield* checkUrl(typedUrl, policy);
     if (
       input.credential?.type === "entered" &&
-      !enteredSecrets(input.credential.strategy, input.credential.value).every(
-        isProtectableCredential,
-      )
+      !hasEverySecret(input.credential.strategy, input.credential.value)
     ) {
-      return yield* tooShort(
+      return yield* emptySecret(
         input.credential.strategy === "basic" ? "password (after the colon)" : "credential",
       );
     }
-    const ownClientSecret = input.oauthClient?.clientSecret;
-    if (ownClientSecret !== undefined && !isProtectableCredential(ownClientSecret)) {
-      return yield* tooShort("client secret");
-    }
+    if (input.oauthClient?.clientSecret === "") return yield* emptySecret("client secret");
     const snapshot = yield* store.read;
     if (snapshot.connectors.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
@@ -2746,11 +2721,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               )
             : yield* extensionsError("unsupported", "Accounts is unavailable on this server.")
           : entered.value;
-      if (
-        entered.type === "bound" &&
-        !enteredSecrets(entered.strategy, value).every(isProtectableCredential)
-      )
-        return yield* tooShort("credential");
+      if (entered.type === "bound" && !hasEverySecret(entered.strategy, value))
+        return yield* emptySecret("credential");
       const probe = yield* Effect.promise((signal) =>
         probeConnector({
           signal,
@@ -3083,13 +3055,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     const result = exchanged.value;
-    if (!sessionProtectable(result.session)) {
-      // The service now issues credentials Scient cannot protect: the connector
-      // needs a new sign-in whatever its previous status, and the grant is revoked.
-      yield* revokeLater(record, result.session);
-      yield* markStatus(record, "needs-auth", UNPROTECTABLE_GRANT);
-      return signInFailed(record.displayName, UNPROTECTABLE_GRANT, "unprotectable", record);
-    }
     // Commit under the lifecycle lock, so a refresh of the previous grant or a
     // disconnect cannot interleave; anything that loses the race is revoked.
     return yield* lifecycle(record.connectorId).withPermits(1)(
@@ -5160,8 +5125,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                         "Accounts is unavailable on this server.",
                       )
                   : input.credentialValue!;
-              if (!enteredSecrets(auth.strategy, value).every(isProtectableCredential))
-                return yield* tooShort("credential");
+              if (!hasEverySecret(auth.strategy, value)) return yield* emptySecret("credential");
               const probe = yield* Effect.promise((signal) =>
                 probeConnector({
                   signal,

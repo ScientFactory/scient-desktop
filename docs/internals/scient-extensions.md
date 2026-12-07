@@ -408,11 +408,19 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   so it can be replayed once after a refresh. Responses are redacted by a
   token-level JSON rewriter that builds no objects: every token is copied byte
   for byte, and only a string (value or key) carrying a credential Scient
-  applied becomes `"[redacted by Scient]"`. Strings are checked after JSON
-  unescaping, tolerant percent decoding (up to three rounds, plain and form) and
-  base64/base64url decoding at every alignment (runs found by a linear scan).
-  A tainted number refuses the message rather than changing its type, and a
-  message's top-level `id` is never altered: kept exactly when it equals an id
+  applied becomes `"[redacted by Scient]"`. <!-- SCIENT-FORK:START — owner Decision 2 (2026-12-07). -->Any nonempty credential
+  counts, however short, as a substring anywhere (inside words too); a very
+  short one can garble output, which is the user's choice. Strings are checked
+  after JSON unescaping, tolerant percent decoding (up to three rounds, plain and
+  form; text still encoded after the third round is withheld as unchecked) and
+  base64/base64url decoding, of the plain and each percent-decoded form, at
+  every alignment (runs found by a linear scan). Base64's decoded bytes are not
+  decoded again. The marker itself is not checked, but text that splits a
+  credential around a copy of it is. JSON-RPC framing stays: the envelope's
+  keys, those of its `error`, and `"2.0"`. What cannot be replaced and keep its
+  shape refuses the message: a tainted number, `method` name, or a second key
+  in one object that would also become the marker.<!-- SCIENT-FORK:END -->
+  A message's top-level `id` is never altered: kept exactly when it equals an id
   the agent sent in this exchange, otherwise the message is refused. Refusals
   are Scient JSON-RPC errors carrying the agent's request id exactly as the
   agent wrote it (never a re-serialized number). Untainted JSON is
@@ -430,14 +438,16 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   Response headers are rebuilt by Scient: content type, a protocol version only
   when it is a known MCP version (2024-11-05, 2025-03-26, 2025-06-18,
   2025-11-25), and the proxy session id; nothing else is forwarded.
-- Every credential Scient holds or applies is at least 16 characters (entered
-  keys, the Basic password half, issued access and refresh tokens, DCR and
-  user client secrets). Shorter ones are refused at entry; issued ones are
-  revoked and the connector marked needs-auth, whatever its previous status;
-  stored legacy material is never applied (a short own client secret must be
-  replaced; a successful sign-in retires short stored DCR registrations at
-  every issuer and redirect URI). They could not be told apart from ordinary
-  text.
+
+<!-- SCIENT-FORK:START — owner Decision 2 (2026-12-07). -->
+
+- Scient holds and applies credentials of any nonempty length (entered keys,
+  the Basic password half, bound keys, issued access and refresh tokens, DCR
+  and user client secrets, borrowed tokens, local keys and cookies) and hides
+  each one as above. An empty entered value or Basic password half is refused.
+
+<!-- SCIENT-FORK:END -->
+
 - Only MCP results pass through. 202/204, `GET` 405 and session 404 keep their
   status with server-owned bodies; every other upstream status or content type
   becomes a server-owned error, so vendor error text never reaches the agent.
@@ -640,8 +650,8 @@ unanswered key links an existing account whose `envName` matches. At start each 
 resolves through `AccountsService.resolveBound` with the `local-connector` consumer
 (no site; Off switches and the account's project scope apply against the thread's
 project; uses appear in Accounts activity). Values reach the program only through its
-environment: a manifest that puts a key in `args` is refused at Add. Values of at
-least 16 characters join the proxy's redaction set. Removing a connector keeps its
+environment: a manifest that puts a key in `args` is refused at Add. Every nonempty
+value joins the proxy's redaction set. Removing a connector keeps its
 Accounts keys.
 
 **Needs setup.** A missing required answer or key (or a linked key Accounts refuses)
@@ -803,9 +813,8 @@ sign-in's browser profile in a hidden tab, writes them as owner-only files under
 
 The program never gets the password. Every response event is checked against the connector's
 current credentials, so cookies from a new sign-in during a call are covered too, and earlier
-values stay. Keys are redacted from 16 characters wherever they appear. Cookie values are
-redacted from 6 characters, but only as whole tokens, so ordinary output is never mangled. Base64 of
-either is redacted too, and for cookies the whole-token test is applied after decoding. Every exchange checks the sign-in again: whether it exists, covers the site,
+values stay. Keys and cookie values of any length are redacted wherever they appear, in the
+encodings the proxy checks. Every exchange checks the sign-in again: whether it exists, covers the site,
 is on, has global agent access and is in the project's scope. If not, the running copies stop and
 the session files are deleted. A university's own sign-in service stays in the browser.
 

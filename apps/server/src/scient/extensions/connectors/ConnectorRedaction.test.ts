@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentRequestIds,
   credentialSet,
-  isProtectableCredential,
   MAX_JSON_DEPTH,
   MAX_SSE_EVENT_BYTES,
   REDACTED,
@@ -189,11 +188,6 @@ describe("token-level JSON redaction", () => {
   it("answers the refusal for a JSON body that cannot be verified", async () => {
     expect(await collect(redactJsonStream(streamOf(["not json"]), context()))).toBe(REFUSAL);
   });
-
-  it("refuses credentials too short to tell apart from ordinary text", () => {
-    expect(isProtectableCredential("x".repeat(15))).toBe(false);
-    expect(isProtectableCredential("x".repeat(16))).toBe(true);
-  });
 });
 
 describe("SSE re-rendering", () => {
@@ -326,33 +320,127 @@ describe("SSE re-rendering", () => {
   });
 });
 
-describe("session cookie values", () => {
-  it("are hidden as whole tokens from 6 characters, never inside other words", () => {
-    const credentials = credentialSet([], ["s6k9xq", "ab12"]);
-    expect(redactString("session s6k9xq", credentials)).toBe(REDACTED);
-    expect(redactString("sid=s6k9xq;", credentials)).toBe(REDACTED);
-    expect(redactString("s6k9xq%20", credentials)).toBe(REDACTED);
-    // Ordinary short output stays: inside a word, or a value below the cookie minimum.
-    expect(redactString("xs6k9xqy and lab12x and ab12", credentials)).toBe(
-      "xs6k9xqy and lab12x and ab12",
+// SCIENT-FORK:START — owner Decision 2 (2026-12-07): no length floor for secrets or cookies.
+describe("short credentials", () => {
+  const PASSWORD = "pa55w0rd";
+  const short = credentialSet([PASSWORD]);
+  const b64 = (text: string, url = false) =>
+    Buffer.from(text).toString(url ? "base64url" : "base64");
+
+  const forms = [
+    `mid${PASSWORD}word`,
+    encodeURIComponent(`k=${PASSWORD}&x`).replace("5", "%35"),
+    `pa%355w0rd`,
+    encodeURIComponent(encodeURIComponent(`${PASSWORD}`)),
+    ...["", "a", "ab", "abc"].flatMap((prefix) => [
+      b64(`${prefix}${PASSWORD}tail`),
+      b64(`${prefix}${PASSWORD}`, true),
+    ]),
+    `x${b64(`zz${PASSWORD}`)}y`,
+    encodeURIComponent(b64(`>>${PASSWORD}??`)),
+  ];
+
+  it("masks an 8-character password inside words, percent and base64 at every offset", () => {
+    for (const form of forms) expect(redactString(form, short), form).toBe(REDACTED);
+    const raw = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: forms } });
+    expect(JSON.parse(redactJsonText(raw, short)!)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: forms.map(() => REDACTED) },
+    });
+    expect(redactText(`error: ${forms.join(" ")} done`, short)).toBe(
+      `error: ${forms.map(() => REDACTED).join(" ")} done`,
     );
   });
 
-  it("are hidden in base64 of any length and alignment, as whole tokens after decoding", () => {
-    const short = credentialSet([], ["s6k9xq"]);
-    const long = credentialSet([], ["long-session-cookie-value-0123456789"]);
-    for (const prefix of ["", ";", "; "])
-      for (const encoding of ["base64", "base64url"] as const) {
-        const encode = (text: string) => Buffer.from(text).toString(encoding);
-        expect(redactString(encode(`${prefix}s6k9xq;`), short)).toBe(REDACTED);
-        const longText = encode(`${prefix}sid=long-session-cookie-value-0123456789 end`);
-        expect(redactString(longText, long)).toBe(REDACTED);
-      }
-    // Decoded bytes that only contain the cookie inside a word stay.
-    const inWord = Buffer.from("xs6k9xqy").toString("base64");
-    expect(redactString(inWord, short)).toBe(inWord);
+  it("masks it in SSE events split at every byte", async () => {
+    const event = `data: ${JSON.stringify({ jsonrpc: "2.0", id: 4, result: { text: `x${PASSWORD}`, b: b64(`a${PASSWORD}`), keep: "ok" } })}\n\n`;
+    for (let split = 1; split < event.length; split += 1) {
+      const output = await sse([event.slice(0, split), event.slice(split)], short);
+      expect(output).not.toContain(PASSWORD);
+      expect(eventData(output), `split ${split}`).toEqual([
+        { jsonrpc: "2.0", id: 4, result: { text: REDACTED, b: REDACTED, keep: "ok" } },
+      ]);
+    }
+  });
+
+  it("accepts and masks 1–3 character secrets and leaves text without them", () => {
+    for (const secret of ["k", "x9", "q7z"]) {
+      const set = credentialSet([secret]);
+      expect(redactString(`a${secret}b`, set)).toBe(REDACTED);
+      expect(redactString(b64(`--${secret}--`), set)).toBe(REDACTED);
+      expect(redactString("MMMM", set)).toBe("MMMM");
+    }
+  });
+
+  it("ignores empty values, which cannot be told apart from no credential", () => {
+    const empty = credentialSet(["", undefined], [""]);
+    expect(empty.secrets).toEqual([]);
+    expect(redactText("anything at all", empty)).toBe("anything at all");
+  });
+
+  it("withholds text still percent-encoded after three rounds", () => {
+    const deep = (text: string) =>
+      encodeURIComponent(encodeURIComponent(encodeURIComponent(encodeURIComponent(text))));
+    expect(redactString(deep(`${PASSWORD}!`), short)).toBe(REDACTED);
+    expect(redactString(deep("plain %"), short)).toBe(REDACTED);
+    expect(redactString(deep("plain %"), credentialSet([]))).toBe(deep("plain %"));
+  });
+
+  it("keeps JSON-RPC framing and the agent's id, and withholds what cannot keep its shape", () => {
+    // The envelope's keys and "2.0" are Scient's protocol, not upstream text.
+    const framing = credentialSet(["e", "2"]);
+    const ids = agentRequestIds('{"jsonrpc":"2.0","id":"e2","method":"tools/call"}');
+    expect(
+      JSON.parse(
+        redactJsonText(
+          '{"jsonrpc":"2.0","id":"e2","error":{"code":-1,"message":"see","data":"0"}}',
+          framing,
+          ids,
+        )!,
+      ),
+    ).toEqual({ jsonrpc: "2.0", id: "e2", error: { code: -1, message: REDACTED, data: "0" } });
+    // A method name or a number cannot be replaced and stay valid: the document is withheld.
+    expect(
+      redactJsonText('{"jsonrpc":"2.0","method":"notifications/message"}', framing),
+    ).toBeUndefined();
+    expect(redactJsonText('{"jsonrpc":"2.0","id":"e2","result":{"n":12}}', framing, ids)).toBe(
+      undefined,
+    );
+    // One tainted key becomes the marker; two would collapse into one key.
+    const k = credentialSet(["k"]);
+    expect(JSON.parse(redactJsonText('{"ak":1,"b":2}', k)!)).toEqual({ [REDACTED]: 1, b: 2 });
+    expect(redactJsonText('{"ak":1,"bk":2}', k)).toBeUndefined();
+  });
+
+  it("treats Scient's own marker as opaque, so masking a short secret settles", () => {
+    const e = credentialSet(["e"]);
+    const once = redactText("see the end, ok", e);
+    expect(once).toBe(`${REDACTED} ${REDACTED} ${REDACTED} ok`);
+    expect(redactText(once, e)).toBe(once);
+    expect(redactJsonText(JSON.stringify({ t: REDACTED }), e)).toBe(
+      JSON.stringify({ t: REDACTED }),
+    );
+    // An upstream cannot hide a secret by splitting it around a copy of the marker.
+    expect(redactText(`pa55${REDACTED}w0rd`, short)).toBe(REDACTED);
   });
 });
+
+describe("session cookie values", () => {
+  it("are hidden anywhere, however short, as text and in base64 at any alignment", () => {
+    const cookies = credentialSet([], ["ab12", "s6k9xq"]);
+    expect(redactString("lab12x", cookies)).toBe(REDACTED);
+    expect(redactString("sid=s6k9xq;", cookies)).toBe(REDACTED);
+    expect(redactString("s6k9%78q", cookies)).toBe(REDACTED);
+    for (const prefix of ["", ";", "; "])
+      for (const encoding of ["base64", "base64url"] as const)
+        expect(redactString(Buffer.from(`${prefix}xs6k9xqy`).toString(encoding), cookies)).toBe(
+          REDACTED,
+        );
+    expect(redactString("ordinary words", cookies)).toBe("ordinary words");
+  });
+});
+// SCIENT-FORK:END
 
 describe("free text a program writes", () => {
   it("hides each word carrying a key or cookie, keeps the rest, and checks past a cut", () => {

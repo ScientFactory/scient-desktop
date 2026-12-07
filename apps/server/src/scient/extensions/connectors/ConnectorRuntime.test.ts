@@ -78,7 +78,6 @@ import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
 import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../../telemetry/ScientAnalytics.ts";
 import {
-  ConnectorOAuthError,
   ConnectorOAuthFlows,
   type ConnectorOAuthMaterial,
   decodeOAuthMaterial,
@@ -90,6 +89,7 @@ import {
   egressPolicyFor,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
+import { REDACTED } from "./ConnectorRedaction.ts";
 import { probeConnector } from "./ConnectorProbe.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
@@ -163,7 +163,7 @@ interface FakeVendor {
   streamClosed: (() => void) | undefined;
   tokenSerial: number;
   revoked: (() => void) | undefined;
-  /** Issue the next access and refresh tokens shorter than Scient accepts. */
+  /** Issue the next access and refresh tokens short (under the old 16-character floor). */
   shortTokens: boolean;
   /** Access tokens in issue order, with the grant type that produced each. */
   issued: Array<{ readonly grant: string; readonly token: string }>;
@@ -1421,41 +1421,48 @@ describe("connector credential isolation, equivalent encodings", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses and revokes issued OAuth tokens too short to keep out of agent output", () =>
+  // SCIENT-FORK: owner Decision 2 (2026-12-07): short issued tokens are used and hidden.
+  it.live("uses short issued OAuth tokens and hides them in every echoed form", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.shortTokens = true;
-      const revoked = Promise.withResolvers<void>();
-      vendor.revoked = () => {
-        if (vendor.revocations.includes("short-1")) revoked.resolve();
-      };
       const added = yield* harness.addSecure();
-      const { response } = yield* harness.signIn(added.connector.connectorId);
-      expect(response.status).toBe(400);
-      expect(yield* readText(response)).toContain(
-        "shorter than Scient can keep out of agent output",
+      const connectorId = added.connector.connectorId;
+      const { response } = yield* harness.signIn(connectorId);
+      expect(response.status).toBe(200);
+      harness.delivered.add(connectorId);
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
+      expect(vendor.revocations).toEqual([]);
+
+      const echoed = yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-auth")));
+      expect(JSON.parse(echoed)).toMatchObject({
+        id: 1,
+        result: { content: [{ type: "text", text: REDACTED }] },
+      });
+      const encoded = yield* readText(
+        yield* harness.proxy(connectorId, toolCall(2, "echo-encoded")),
       );
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]?.status).toBe("needs-auth");
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
-      yield* Effect.promise(() => revoked.promise);
+      expect(JSON.parse(encoded)).toMatchObject({
+        id: 2,
+        result: { content: [{ text: REDACTED }, { text: REDACTED }, { text: REDACTED }] },
+      });
+      for (const text of [echoed, encoded]) {
+        expect(text).not.toContain("short-1");
+        expect(text).not.toContain(Buffer.from("short-1").toString("base64").slice(0, 8));
+      }
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses a short refreshed token and asks for sign-in again", () =>
+  it.live("applies a short refreshed token", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.accessTokenTtlSeconds = 30;
       const connectorId = yield* harness.connectSecure();
       vendor.shortTokens = true;
       const response = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(response)).toMatchObject({ id: 1, error: { code: -32001 } });
-      expect(vendor.upstream.map((entry) => entry.authorization)).not.toContain("Bearer short-2");
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]).toMatchObject({
-        status: "needs-auth",
-        lastError: expect.stringContaining("16 characters"),
-      });
+      expect(yield* readJson(response)).toMatchObject({ id: 1, result: {} });
+      expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer short-2");
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1470,26 +1477,21 @@ describe("connector credential isolation, equivalent encodings", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live(
-    "marks an already connected connector needs-auth when a new sign-in issues short tokens",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const connectorId = yield* harness.connectSecure();
-        vendor.shortTokens = true;
-        const { response } = yield* harness.signIn(connectorId);
-        expect(response.status).toBe(400);
-        const listed = yield* harness.runtime.list();
-        expect(listed.connectors[0]).toMatchObject({
-          status: "needs-auth",
-          lastError: expect.stringContaining("16 characters"),
-        });
-        const call = yield* harness.proxy(connectorId, toolCall(1));
-        expect(yield* readJson(call)).toMatchObject({ id: 1, error: { code: -32001 } });
-      }).pipe(Effect.provide(testLayer)),
+  it.live("keeps a connected connector connected when a new sign-in issues short tokens", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.shortTokens = true;
+      const { response } = yield* harness.signIn(connectorId);
+      expect(response.status).toBe(200);
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
+      const call = yield* harness.proxy(connectorId, toolCall(1));
+      expect(yield* readJson(call)).toMatchObject({ id: 1, result: {} });
+      expect(vendor.upstream.at(-1)?.authorization).toMatch(/^Bearer short-\d+$/);
+    }).pipe(Effect.provide(testLayer)),
   );
 
-  it("refuses a legacy short own client secret and re-registers over a legacy short DCR secret", async () => {
+  it("signs in with a short own client secret and reuses a short stored DCR secret", async () => {
     const flows = new ConnectorOAuthFlows(() => 0);
     const policy = egressPolicyFor(`${vendor.base}/secure/mcp`, { type: "url" });
     const fetch = controlFetch(policy);
@@ -1508,12 +1510,8 @@ describe("connector credential isolation, equivalent encodings", () => {
       format: 1,
       ownClient: { clientId: "legacy-client", clientSecret: "short" },
       registrations: [],
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    expect(ownClient).toBeInstanceOf(ConnectorOAuthError);
-    expect(vendor.tokenRequests).toEqual([]);
+    });
+    expect(new URL(ownClient.authorizationUrl).searchParams.get("client_id")).toBe("legacy-client");
 
     const started = await start("con_registered", {
       format: 1,
@@ -1525,8 +1523,8 @@ describe("connector credential isolation, equivalent encodings", () => {
         },
       ],
     });
-    expect(new URL(started.authorizationUrl).searchParams.get("client_id")).toBe("client-1");
-    expect(vendor.registrations).toHaveLength(1);
+    expect(new URL(started.authorizationUrl).searchParams.get("client_id")).toBe("legacy-dcr");
+    expect(vendor.registrations).toHaveLength(0);
   });
 
   it.live("keeps the agent's own tainted numeric id and refuses a retyped numeric field", () =>
@@ -1570,7 +1568,7 @@ describe("connector credential isolation, equivalent encodings", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("retires a legacy short DCR registration at another redirect URI on recovery", () =>
+  it.live("keeps using a stored short DCR secret at another redirect URI", () =>
     Effect.gen(function* () {
       const first = yield* makeHarness();
       const connectorId = yield* first.connectSecure();
@@ -1601,28 +1599,35 @@ describe("connector credential isolation, equivalent encodings", () => {
         stored.value.version,
       );
 
-      // A fresh runtime reads the legacy material: it is refused until a new sign-in.
       const second = yield* makeHarness();
       second.delivered.add(connectorId);
-      const blocked = yield* second.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(blocked)).toMatchObject({ id: 1, error: { code: -32001 } });
-      const { response } = yield* second.signIn(connectorId);
-      expect(response.status).toBe(200);
-      const call = yield* second.proxy(connectorId, toolCall(2));
-      expect(yield* readJson(call)).toMatchObject({ id: 2, result: {} });
+      const call = yield* second.proxy(connectorId, toolCall(1));
+      expect(yield* readJson(call)).toMatchObject({ id: 1, result: {} });
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses a Basic credential whose password half is short", () =>
+  it.live("accepts a short Basic password, hides it, and refuses an empty one", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const exit = yield* Effect.exit(
+      const add = (value: string) =>
         harness.runtime.add({
           target: { type: "url", url: `${vendor.base}/secure/mcp` },
-          credential: { type: "entered", strategy: "basic", value: "averylongusername:x" },
-        }),
-      );
-      expect(Exit.isFailure(exit)).toBe(true);
+          credential: { type: "entered", strategy: "basic", value },
+        });
+      const empty = yield* Effect.flip(add("averylongusername:"));
+      expect(empty.message).toContain("cannot be empty");
+
+      const password = "pa55w0rd";
+      vendor.validTokens.add(`Basic ${Buffer.from(`user:${password}`).toString("base64")}`);
+      const added = yield* add(`user:${password}`);
+      const connectorId = added.connector.connectorId;
+      harness.delivered.add(connectorId);
+      const echoed = yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-auth")));
+      expect(JSON.parse(echoed)).toMatchObject({
+        id: 1,
+        result: { content: [{ text: REDACTED }] },
+      });
+      expect(echoed).not.toContain(password);
     }).pipe(Effect.provide(testLayer)),
   );
 });
@@ -2390,9 +2395,9 @@ describe("connector token lifecycle", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live.each(["invalid_grant", "unprotectable refresh"] as const)(
-    "publishes the loss of the current grant (%s) for a request holding an older record",
-    (loss) =>
+  it.live(
+    "publishes the loss of the current grant (invalid_grant) for a request holding an older record",
+    () =>
       Effect.gen(function* () {
         let hold:
           | { skip: number; readonly arrived: () => void; readonly gate: Promise<void> }
@@ -2431,25 +2436,17 @@ describe("connector token lifecycle", () => {
         const { response } = yield* harness.signIn(connectorId);
         expect(response.status).toBe(200);
         expect(yield* current).toMatchObject({ status: "connected", authRevision: 2 });
-        if (loss === "invalid_grant") vendor.refreshMode = "invalid_grant";
-        else vendor.shortTokens = true;
+        vendor.refreshMode = "invalid_grant";
         released.resolve();
 
         // The request refreshes B (the current grant), which is lost.
-        expect(yield* readJson(yield* Fiber.join(stale))).toMatchObject(
-          loss === "invalid_grant"
-            ? {
-                id: 1,
-                result: {
-                  content: [{ type: "text", text: expect.stringContaining("reconnect") }],
-                  isError: true,
-                },
-              }
-            : {
-                id: 1,
-                error: { code: -32001 },
-              },
-        );
+        expect(yield* readJson(yield* Fiber.join(stale))).toMatchObject({
+          id: 1,
+          result: {
+            content: [{ type: "text", text: expect.stringContaining("reconnect") }],
+            isError: true,
+          },
+        });
         expect(vendor.refreshCount).toBe(1);
         expect(yield* current).toMatchObject({ status: "needs-auth", authRevision: 3 });
 
@@ -3762,7 +3759,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (message.method === "tools/call") {
     send({ jsonrpc: "2.0", id: message.id, result: { content: [
       { type: "text", text: JSON.stringify({ greeting: process.argv[2], cwd: process.cwd() }) },
-      { type: "text", text: process.env.TOKEN }] } });
+      { type: "text", text: process.env.TOKEN },
+      { type: "text", text: "in" + process.env.TOKEN + "word" }] } });
   }
 });
 `;
@@ -3873,6 +3871,34 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
 };
 
 describe("local connectors", () => {
+  // SCIENT-FORK: owner Decision 2 (2026-12-07): a short local key is kept out of output too.
+  it.live("hides a three-character key a program echoes inside a word", () =>
+    Effect.gen(function* () {
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+      const archive = NodePath.join(harness.config.stateDir, "..", "local-echo-short.mcpb");
+      yield* writeBundle(archive);
+      const added = yield* harness.runtime.add({
+        target: {
+          type: "local-bundle",
+          path: archive,
+          settings: {},
+          keys: { api_key: { type: "value", value: "k4y" } },
+        },
+      });
+      const connectorId = added.connector.connectorId;
+      harness.delivered.add(connectorId);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const called = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
+      const content = (called[0] as { result: { content: Array<{ text: string }> } }).result
+        .content;
+      expect(content.slice(1).map((item) => item.text)).toEqual([REDACTED, REDACTED]);
+      expect(JSON.stringify(called)).not.toContain("k4y");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "runs a bundle per agent session through the proxy, with its key only in its environment",
     () =>
