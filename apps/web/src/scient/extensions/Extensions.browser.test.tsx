@@ -2755,7 +2755,10 @@ describe("Detail pages", () => {
     state.commands.update.mockResolvedValueOnce({ _tag: "Success", value: undefined });
     await fixture.render(<ConnectorDetailPage connectorId="con_linear0001" />);
     await userEvent.click(buttonIn(fixture.section("Tools"), "See tools")!);
-    expect(fixture.section("Tools").textContent).toContain(`Linear moved to ${movedTo}.`);
+    // The server answered: said once, beside the button, and not as "Unreachable".
+    expect(fixture.section("Tools").textContent).toContain(`Moved to ${movedTo}.`);
+    expect(document.body.textContent).not.toContain("Unreachable");
+    expect(document.body.textContent?.split(movedTo).length).toBe(2);
     expect(state.commands.update).not.toHaveBeenCalled();
 
     await userEvent.click(buttonIn(fixture.section("Tools"), "Save new address")!);
