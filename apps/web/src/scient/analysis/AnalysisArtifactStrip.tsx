@@ -166,15 +166,14 @@ export function AnalysisArtifactStrip(props: {
     ? (cards.find((card) => card.artifact.artifactId === choiceMenu.artifactId) ?? null)
     : null;
 
+  const restoreDragCursor = useStableCallback(() => {
+    if (previousBodyCursorRef.current === null) return;
+    setArtifactDragCursor(previousBodyCursorRef.current);
+    previousBodyCursorRef.current = null;
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document cursor if the strip unmounts during a drag
-  useEffect(
-    () => () => {
-      if (previousBodyCursorRef.current === null) return;
-      setArtifactDragCursor(previousBodyCursorRef.current);
-      previousBodyCursorRef.current = null;
-    },
-    [],
-  );
+  useEffect(() => restoreDragCursor, [restoreDragCursor]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-expands the strip once per new run while keeping a collapse within the run
   useEffect(() => {
@@ -193,12 +192,6 @@ export function AnalysisArtifactStrip(props: {
       miniPlayer.updateArtifact(props.threadRef, card.staticArtifact);
     }
   }, [cards, props.threadRef]);
-
-  const restoreDragCursor = useStableCallback(() => {
-    if (previousBodyCursorRef.current === null) return;
-    setArtifactDragCursor(previousBodyCursorRef.current);
-    previousBodyCursorRef.current = null;
-  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects followed desktop browser tabs to the new run's artifacts
   useEffect(() => {
