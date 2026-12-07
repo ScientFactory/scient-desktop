@@ -6890,6 +6890,144 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "removes a released connector before shutdown when a reopened claim times out on its lock",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          let reopenedTurn = false;
+          const claiming = yield* Deferred.make<void>();
+          // Readiness is read right before the claim, which then waits on the entry lock.
+          yield* setConnectors([connector("linear", "Linear")], undefined, () =>
+            (reopenedTurn ? Deferred.succeed(claiming, undefined) : Effect.void).pipe(
+              Effect.as("ok" as const),
+            ),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          // T3's own add in each turn answers late, which delays linear's claim.
+          const serverAdding = [
+            yield* Deferred.make<void>(),
+            yield* Deferred.make<void>(),
+          ] as const;
+          const addSent = yield* Deferred.make<void>();
+          const removalStarted = yield* Deferred.make<void>();
+          const finishRemoval = yield* Deferred.make<void>();
+          const removedAgain = yield* Deferred.make<void>();
+          let serverAdds = 0;
+          let linearCalls = 0;
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(linear)],
+              }),
+              reply("session.update", null),
+              // Turn 1 at 0 s: T3's add answers at 4.5 s, so linear's first add is sent then as
+              // the turn's deferred add. It never answers: cut off at the 9 s allowance, it stays
+              // unsettled until 14.5 s.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+              reply("mcp.add", null),
+              ...turn,
+              // Unload removes T3's server; linear's removal waits for its add to settle.
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("session.get", { sessionID: SESSION }),
+              replyData("session.get", sessionInfo()),
+              ...noOpenRequests,
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(linear)],
+              }),
+              reply("session.update", null),
+              // Turn 2 at 10 s: T3's add answers at 14.8 s. At 14.5 s the delayed removal holds
+              // linear's entry lock; its DELETE fails only after the turn's claim timed out on
+              // that lock at the 19 s allowance.
+              add(server, "http://127.0.0.1:3773/mcp"),
+              reply("mcp.add", null),
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+              out("session.instructions.entry.put", {
+                sessionID: SESSION,
+                key: "t3-code",
+                value: "<any>",
+              }),
+              reply("session.instructions.entry.put", null),
+              ...turn,
+              // The claim handed the release back, so linear is removed without waiting for
+              // shutdown, which then has nothing left to remove.
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+            ],
+            {
+              beforeResponse: (path, method) => {
+                if (path.endsWith(`/${server}`) && method === "PUT") {
+                  const adding = serverAdding[serverAdds++];
+                  return adding === undefined
+                    ? Effect.void
+                    : Deferred.succeed(adding, undefined).pipe(
+                        Effect.andThen(
+                          Effect.sleep(serverAdds === 1 ? "4500 millis" : "4800 millis"),
+                        ),
+                      );
+                }
+                if (!path.endsWith(linear)) return Effect.void;
+                linearCalls += 1;
+                if (linearCalls === 1) {
+                  return Deferred.succeed(addSent, undefined).pipe(Effect.andThen(Effect.never));
+                }
+                if (linearCalls === 2) {
+                  return Deferred.succeed(removalStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishRemoval)),
+                  );
+                }
+                return Deferred.succeed(removedAgain, undefined);
+              },
+            },
+          );
+
+          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* Deferred.await(serverAdding[0]);
+          yield* TestClock.adjust("4500 millis");
+          yield* Deferred.await(addSent);
+          // The add is cut off at 9 s; the prompt leaves after the 250 ms tool settle.
+          yield* TestClock.adjust("4750 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(first))?.status, "completed");
+          yield* runtime.unloadThread!({ providerThread: thread });
+
+          const reopened = yield* runtime.resumeThread({
+            providerThread: thread,
+            threadId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+          yield* TestClock.adjust("750 millis");
+          reopenedTurn = true;
+          const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started2 = yield* runtime.startTurn(turnInput(reopened)).pipe(Effect.forkScoped);
+          yield* Deferred.await(serverAdding[1]);
+          yield* TestClock.adjust("4500 millis");
+          yield* Deferred.await(removalStarted);
+          yield* TestClock.adjust("300 millis");
+          yield* Deferred.await(claiming);
+          // The claim times out at 19 s, before the removal's own 5 s bound at 19.5 s.
+          yield* TestClock.adjust("4450 millis");
+          yield* Fiber.join(started2);
+          assert.equal((yield* Fiber.join(second))?.status, "completed");
+          assert.equal(linearCalls, 2);
+
+          yield* Deferred.succeed(finishRemoval, undefined);
+          yield* Deferred.await(removedAgain);
+          yield* runtime.unloadThread!({ providerThread: reopened });
+          assert.equal(linearCalls, 3);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("removes the rest of an unload's connectors when the session closes during it", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

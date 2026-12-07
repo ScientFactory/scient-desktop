@@ -5201,6 +5201,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           const key = mcpEntryKey(connector);
           const ownerToken = ++nextMcpEntryOwner;
           // A release this claim supersedes stays orphaned until this add holds the entry.
+          const superseded = mcpEntryOwners.get(key);
           mcpEntryOwners.set(key, { token: ownerToken, released: false });
           const isHeld = () => state.mcp.some((entry) => mcpEntryKey(entry) === key);
           const markOrphanIfUnheld = () => {
@@ -5227,11 +5228,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           // may hold, when the allowance ends; the connector then goes first on the next turn.
           const entryLock = mcpEntryLock(connector);
           const lockWaitMs = Math.max(0, allowanceDeadlineMs - (yield* nowMillis));
+          // A claim that never held the lock hands back a release it superseded, removal included.
+          const abandonClaim = Effect.suspend(() => {
+            if (mcpEntryOwners.get(key)?.token !== ownerToken) return Effect.void;
+            if (superseded?.released !== true) {
+              mcpEntryOwners.delete(key);
+              return Effect.void;
+            }
+            mcpEntryOwners.set(key, superseded);
+            return scheduleReleasedRemoval(superseded.token);
+          });
           const lockTimedOut = Effect.suspend(() => {
             markBudgetSkipped(connector.url);
             if (mcpEntryOwners.get(key)?.token !== ownerToken) return yieldToNewerClaim;
-            mcpEntryOwners.delete(key);
-            return Effect.succeed("skipped" as const);
+            return abandonClaim.pipe(Effect.as("skipped" as const));
           });
           const underLock = Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
@@ -5396,15 +5406,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               return outcome;
             }),
           );
+          // The permit's release is installed the moment it is claimed, even as the deadline wins.
+          const lockScope = yield* Scope.make();
           return yield* Effect.uninterruptibleMask((restoreLock) =>
             restoreLock(
-              entryLock.take(1).pipe(Effect.timeoutOption(Duration.millis(lockWaitMs))),
+              entryLock.takeScoped(1).pipe(
+                Scope.provide(lockScope),
+                Effect.timeoutOption(Duration.millis(lockWaitMs)),
+                Effect.onInterrupt(() => abandonClaim),
+              ),
             ).pipe(
               Effect.flatMap((taken) =>
-                Option.isNone(taken)
-                  ? lockTimedOut
-                  : restoreLock(underLock).pipe(Effect.ensuring(entryLock.release(1))),
+                Option.isNone(taken) ? lockTimedOut : restoreLock(underLock),
               ),
+              Effect.ensuring(Scope.close(lockScope, Exit.void)),
             ),
           );
         });
