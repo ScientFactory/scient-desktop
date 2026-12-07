@@ -422,6 +422,7 @@ export function makeAntigravityAcpAdapterFlavor(
         Effect.provideService(Path.Path, options.path),
       ),
     // Loading history replays tool calls; resume avoids replay.
+    preferResumeSession: true,
     subagentsIdleOnTurnCompletion: true,
     // SCIENT-FORK: Stop ends the whole agent process group, including its commands.
     terminateRuntimeProcessGroupOnInterrupt: true,

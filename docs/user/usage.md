@@ -25,6 +25,13 @@ source could be read—are sent to the client.
 This page is separate from Scient product analytics and telemetry, and it does not query a provider
 billing API unless you explicitly connect one under **Provider billing**.
 
+- **Usage access**: Scient reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent in **Settings → Providers → Usage access** (web/desktop). Grok Build, OpenCode Go, and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
+- **Retention**: Servers keep scanned usage history for **92 days** by default (preserving Claude history after Claude's 30-day cleanup). Change `usageHistoryRetentionDays` in `~/.scient-next/userdata/settings.json` (e.g. `365` or `"unlimited"`; views show up to 90 days).
+- **Legacy Grok Build ACP**: Usage history stays visible for instances previously granted usage access.
+- **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
+- **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
+- **Decimal separators**: Numbers follow the app language's decimal separator.
+
 Scient reads the local history of the agents you have turned on, unless you turn that off for an
 agent with **Usage access** under **Settings → Providers → Configuration**. Scient Agent's usage is
 part of Scient's own data, so it has no switch. Grok and OpenCode Go limits, Claude reset credits,

@@ -365,7 +365,7 @@ export function historySelectionOrder(
 export function handoffCoverage(input: {
   readonly threadId: string;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-  readonly items: ReadonlyArray<Pick<OrchestrationV2TurnItem, "id">>;
+  readonly items: ReadonlyArray<{ readonly id: string }>;
 }): string {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,

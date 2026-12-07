@@ -16,6 +16,7 @@ const catalog = (...disabledEnvironmentIds: ReadonlyArray<string>) =>
     credentials: [],
     remoteDpopTokens: [],
     disabledEnvironmentIds: disabledEnvironmentIds.map((id) => EnvironmentId.make(id)),
+    pinnedEnvironmentIds: [],
   });
 
 /** One saved catalog that this window and another window both write. */

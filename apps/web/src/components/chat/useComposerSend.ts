@@ -100,6 +100,7 @@ import {
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -1340,10 +1341,12 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           const status = await refreshLocalStatus({
             environmentId,
-            input: { cwd: activeProject.workspaceRoot },
+            input: { cwd: activeProject.workspaceRoot, omitResult: false },
           });
           assertCurrentDraft();
-          if (status._tag === "Success" && !status.value.isRepo) projectIsGitRepo = false;
+          if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+            projectIsGitRepo = false;
+          }
         }
         const { missingWorktreeBaseBranch, baseBranchForWorktree, turnDispatchMode } =
           planComposerTurn({
@@ -1929,6 +1932,12 @@ export function useComposerSend(input: ComposerSendInput) {
             failure = turnAttachmentsResult;
           }
 
+          // Snapshot the next thread now; starting a turn can move this thread in the list.
+          const advanceToNextThread =
+            submissionIntent === "next" && !isLocalDraftThread
+              ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+                handleNewThreadInActiveProject)
+              : null;
           if (failure === null && compactBeforeSend) {
             assertCurrentDraft();
             const compactResult = await startThreadTurn({
@@ -1975,7 +1984,14 @@ export function useComposerSend(input: ComposerSendInput) {
                             createdAt: activeThread.createdAt,
                           },
                         }
-                      : {}),
+                      : !isLocalDraftThread && activeProject
+                        ? {
+                            existingThread: {
+                              projectId: activeProject.id,
+                              title: activeThread.title,
+                            },
+                          }
+                        : {}),
                     ...(baseBranchForWorktree && activeProject
                       ? {
                           prepareWorktree: {
@@ -2139,11 +2155,9 @@ export function useComposerSend(input: ComposerSendInput) {
                     },
                   });
                 }
-              } else if (
-                submissionIntent === "background" &&
-                currentRouteThreadKeyRef.current === routeThreadKey
-              ) {
-                handleNewThreadInActiveProject();
+              } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+                if (submissionIntent === "background") handleNewThreadInActiveProject();
+                else advanceToNextThread?.();
               }
             }
           }

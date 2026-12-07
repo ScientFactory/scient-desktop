@@ -11,6 +11,8 @@ For behavior shared by assisted providers, see
 
 ## Assisted setup
 
+Click **Set up** next to Antigravity on the Welcome page. Scient turns Antigravity on, installs Google's Antigravity CLI, then starts Google sign-in. If Google's installer fails or your platform has none, Scient downloads its managed runtime instead. Scient prefers a compatible `agy` already on `PATH` and falls back to the managed runtime.
+
 Open **Settings > Providers**, select Antigravity, and choose **Manage**. The
 model picker can open the same compact setup flow. On mobile, open
 **Settings > Environments** and choose **Set up Antigravity** for the host
@@ -55,6 +57,11 @@ not load. Expand **Signing in on another computer?**, copy the complete URL
 from the browser address bar, and paste it into Scient. Keep the query string
 and do not replace the host with the server address.
 
+- **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
+- **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
+- **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session waits up to 5 seconds for them to start before the first turn, so a broken server delays it. While that file lists servers, Antigravity does not write titles or commit messages, so Scient uses another provider for them when one is ready.
+- **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
+
 The response must match the current sign-in attempt. Other connected clients
 can see that setup is in progress. If the attempt expires, start a new one and
 use its new URL.
@@ -83,8 +90,8 @@ account.
 
 Scient supports both app-managed and existing installations:
 
-- With **Binary path** empty, Scient prefers its verified managed ACP runtime,
-  then looks for the official ACP executable on the environment's `PATH`.
+- With **Binary path** empty, Scient uses a compatible `agy` on the environment's
+  `PATH` first, then its verified managed runtime.
 - An explicit ACP binary path takes priority. Its
   `localharness_external` helper must be beside it. Scient does not update or
   remove explicit or system installations.

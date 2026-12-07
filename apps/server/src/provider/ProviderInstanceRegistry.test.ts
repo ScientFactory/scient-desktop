@@ -881,7 +881,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(usageReads()).toBe(0);
 
         // The limits-only refresh respects the switch too.
-        yield* instance!.snapshot.refreshUsage!;
+        yield* instance!.snapshot.refreshUsage!();
         const limitsOnly = yield* instance!.snapshot.getSnapshot;
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();

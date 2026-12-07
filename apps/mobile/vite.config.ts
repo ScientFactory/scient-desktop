@@ -8,6 +8,7 @@ import { ReactCompilerFirstSequencer } from "./src/reactCompilerFirstSequencer";
 
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
+  "src/features/settings/ReadAloudSection.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/threads/useSubmitAfterNativeImages.test.tsx",
   "src/features/threads/git/GitBranchesSheet.test.tsx",
@@ -60,6 +61,7 @@ const reactTests = [
   // SCIENT-FORK:START — Scient Accounts: the home screen's sign-in waits.
   "src/features/home/HomeAccountWaits.test.tsx",
   // SCIENT-FORK:END
+  "src/widgets/SubscriptionUsageCoordinator.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

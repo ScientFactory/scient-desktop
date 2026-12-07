@@ -13,7 +13,7 @@ import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
-import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 // SCIENT-FORK:START — Scient provider marks
 import { getProviderIcon } from "@t3tools/client-runtime/scient-provider-clients";
 // SCIENT-FORK:END
@@ -115,7 +115,13 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
   const packageIcon =
-    props.provider === "openrouter" ? openRouterIcon : getProviderIcon(props.provider);
+    props.provider === "openrouter"
+      ? openRouterIcon
+      : props.provider === "xai"
+        ? xaiIcon
+        : props.provider === "elevenlabs"
+          ? elevenLabsIcon
+          : getProviderIcon(props.provider);
   // SCIENT-FORK:END
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>

@@ -47,6 +47,7 @@ const input = () => ({
   activeSection: "active" as const,
   pinnedOrder: [],
   pinnedKeysById: new Map<string, string>(),
+  reorderableKeys: new Set(["a", "b", "x", "hidden", "y", "shelf"]),
   activeOrder: ["a", "b", "x", "hidden", "y"],
   canonicalActiveOrder: ["x", "hidden", "a", "y", "b"],
   activeKeysById: new Map([

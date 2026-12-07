@@ -172,6 +172,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { CodexInstallation } from "./provider/CodexInstallation.ts";
+import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -1161,6 +1162,8 @@ export const buildAppUnderTest = (options?: {
               managedDirectory: "unused-test-antigravity-runtime",
               ...options?.layers?.antigravityInstallation,
             }),
+            // T3's vendor installs back provider setup; these tests never run one.
+            Layer.mock(VendorCliInstallation.VendorCliInstallation)({}),
             Layer.mock(DeviceService.DeviceService)({
               state: Effect.succeed(EMPTY_DEVICE_STATE),
               currentReadiness: () => Effect.succeed(null),

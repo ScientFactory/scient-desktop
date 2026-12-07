@@ -236,6 +236,8 @@ const getAutoBootstrapThreadModelSelection = (): ModelSelection => ({
 interface AutoBootstrapWelcomeTargets {
   readonly bootstrapProjectId?: ProjectId;
   readonly bootstrapThreadId?: ThreadId;
+  // True when this start made the project or thread. The web first-run gate opens the Welcome
+  // page only for a workspace whose one project and thread it can prove are that new.
   readonly bootstrapProjectCreated?: boolean;
   readonly bootstrapThreadCreated?: boolean;
 }

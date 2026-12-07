@@ -24,6 +24,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -44,6 +45,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 // SCIENT-FORK: Scient projects can contain more than one repository.
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -155,8 +157,10 @@ const make = Effect.gen(function* () {
     }
   });
   // SCIENT-FORK:END
+  const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const crypto = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
@@ -497,6 +501,36 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      // The other repositories the thread works in: its task folder's worktrees, or the
+      // project's folders when it runs in the project folder itself. A retry confirming an
+      // import skips them: the attempt that sent it already found them clean.
+      const taskFolder =
+        thread.worktreePath === null || handoff.confirmingImport === true
+          ? null
+          : yield* taskFolders
+              .find(thread.worktreePath)
+              .pipe(
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
+      const trackedFolders =
+        handoff.confirmingImport === true
+          ? []
+          : taskFolder !== null
+            ? taskFolder.repositories.map(({ worktreePath, name }) => ({
+                path: worktreePath,
+                name,
+              }))
+            : project !== undefined && cwd === project.workspaceRoot
+              ? yield* WorkspaceFolders.projectFolders({
+                  workspaceRoot: project.workspaceRoot,
+                  trackedFolders: project.trackedFolders ?? [],
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                )
+              : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -516,6 +550,7 @@ const make = Effect.gen(function* () {
                 projectRoot: project?.workspaceRoot ?? cwd,
                 handoffId: handoff.handoffId,
                 outDir: tempDir,
+                trackedFolders,
               })
               .pipe(
                 Effect.catchTags({
@@ -571,7 +606,11 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
+      if (reply.failure.code !== "orchestration_error") {
+        // A retried import returns the thread an earlier one created, so a refusal means none landed.
+        uncertain = false;
+        return yield* fromRemote(reply.failure);
+      }
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);

@@ -191,7 +191,6 @@ async function renderSetup(
       mode={options.mode ?? "managed"}
       enabled
       readOnly={options.readOnly}
-      presentation="onboarding"
       {...(options.autoStart === undefined ? {} : { autoStart: options.autoStart })}
       {...(options.onAutoStartConsumed === undefined
         ? {}
@@ -335,7 +334,6 @@ describe("CodexSetupSection provider-management scope", () => {
           mode="existing"
           enabled
           readOnly
-          presentation="onboarding"
           onModeChange={onModeChange}
         />,
       );

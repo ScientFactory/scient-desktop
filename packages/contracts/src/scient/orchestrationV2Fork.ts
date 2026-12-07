@@ -52,6 +52,12 @@ export const makeTurnItemBaseFields = (
         cursor: TrimmedNonEmptyString,
         itemCount: PositiveInt,
         lastOrdinal: NonNegativeInt,
+        /**
+         * Present when the deferred range omits assistant messages or subagents (checkpoint-only
+         * folds may omit a non-work row without setting it). The cursor independently encodes the
+         * expansion mode (`dt`) used when loading the deferred range.
+         */
+        deferredTurn: Schema.optionalKey(Schema.Literal(true)),
       }),
     ),
     toolNonExecutionKind: Schema.optional(Schema.String),
@@ -91,6 +97,7 @@ interface OrchestrationV2TurnItemBaseFields {
       readonly cursor: typeof TrimmedNonEmptyString;
       readonly itemCount: typeof PositiveInt;
       readonly lastOrdinal: typeof NonNegativeInt;
+      readonly deferredTurn: Schema.optionalKey<Schema.Literal<true>>;
     }>
   >;
   readonly toolNonExecutionKind: Schema.optional<typeof Schema.String>;
