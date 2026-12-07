@@ -1392,7 +1392,6 @@ function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOption
 const validLauncherId = (launcherId: string | null | undefined) =>
   typeof launcherId === "string" && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
 
-// SCIENT-FORK: exported for Scient's remote-home tests.
 function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
     T3_STATE_KEY: stateKey,
