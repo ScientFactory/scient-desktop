@@ -38,7 +38,7 @@ const GREETING_DOMAINS: ReadonlyArray<readonly [string, ReadonlyArray<McpCapabil
 
 /** One line clients show for this server (Codex as its namespace, Scient Agent as its catalog
  * row), naming only the domains this session is granted. */
-export function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string {
+function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string {
   const domains = GREETING_DOMAINS.filter(([, grants]) =>
     grants.some((grant) => capabilities.has(grant)),
   ).map(([domain]) => domain);
