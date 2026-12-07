@@ -158,7 +158,10 @@ export interface CuratedServer {
   readonly address?: DiscoverEntry["address"];
 }
 
-export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
+/** A curated server as written below; its bundled icon is looked up by its id. */
+type CuratedServerEntry = Omit<CuratedServer, "icon"> & { readonly id: keyof typeof CURATED_ICONS };
+
+const CURATED_SERVER_ENTRIES: ReadonlyArray<CuratedServerEntry> = [
   // ── Research ────────────────────────────────────────────────────────────
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (7 tools).
@@ -171,7 +174,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://pubmed.mcp.claude.com/mcp",
     categories: ["most-used", "papers", "biology"],
     websiteUrl: "https://pubmed.ncbi.nlm.nih.gov",
-    icon: CURATED_ICONS["pubmed"],
   },
   {
     // open: 200 "Asta Scientific Corpus Tool" 1.9.4
@@ -184,7 +186,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://api.semanticscholar.org/mcp",
     categories: ["most-used", "papers"],
     websiteUrl: "https://www.semanticscholar.org",
-    icon: CURATED_ICONS["semantic-scholar"],
   },
   {
     // sign-in: 401 OAuth (free OpenAlex account)
@@ -198,7 +199,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "org.openalex/openalex", version: "0.5.0" },
     categories: ["papers", "data"],
     websiteUrl: "https://openalex.org",
-    icon: CURATED_ICONS["openalex"],
   },
   {
     // sign-in: 401 OAuth
@@ -211,7 +211,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://connector.scholargateway.ai/mcp",
     categories: ["papers"],
     websiteUrl: "https://scholargateway.ai",
-    icon: CURATED_ICONS["scholar-gateway"],
   },
   {
     // sign-in: 401 OAuth (scope "search")
@@ -224,7 +223,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.consensus.app/mcp",
     categories: ["papers"],
     websiteUrl: "https://consensus.app",
-    icon: CURATED_ICONS["consensus"],
   },
   {
     // sign-in: 401 OAuth
@@ -239,7 +237,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "ai.scite/mcp", version: "1.0.0" },
     categories: ["papers"],
     websiteUrl: "https://scite.ai",
-    icon: CURATED_ICONS["scite"],
   },
   {
     // sign-in: 401 OAuth
@@ -252,7 +249,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.synapse.org/mcp",
     categories: ["biology", "data"],
     websiteUrl: "https://www.synapse.org",
-    icon: CURATED_ICONS["synapse"],
   },
   {
     // open: 200 "huggingface.co/mcp" 0.4.31
@@ -267,7 +263,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "co.huggingface/hf-mcp-server", version: "0.2.33" },
     categories: ["most-used", "ai-ml", "code", "data"],
     websiteUrl: "https://huggingface.co",
-    icon: CURATED_ICONS["hugging-face"],
   },
   {
     // open: 200 "Kaggle.Web" 1.0.0.0
@@ -280,7 +275,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://www.kaggle.com/mcp",
     categories: ["data", "ai-ml"],
     websiteUrl: "https://www.kaggle.com",
-    icon: CURATED_ICONS["kaggle"],
   },
   {
     // Verified 2026-11-23: 401 without a key;
@@ -299,7 +293,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
       fieldLabel: "W&B API key",
       helpUrl: "https://wandb.ai/authorize",
     },
-    icon: CURATED_ICONS["wandb"],
   },
   {
     // Verified 2026-11-23: OAuth (protected resource metadata, dynamic client registration);
@@ -314,7 +307,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://replicate.com",
     accountRequired: true,
     accessNote: "Running models is billed by Replicate",
-    icon: CURATED_ICONS["replicate"],
   },
 
   // ── Biology & genetics ──────────────────────────────────────────────────
@@ -329,7 +321,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://hcls.mcp.claude.com/biorxiv/mcp",
     categories: ["papers", "biology"],
     websiteUrl: "https://www.biorxiv.org",
-    icon: CURATED_ICONS["biorxiv"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (6 tools).
@@ -342,7 +333,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://hcls.mcp.claude.com/clinical_trials/mcp",
     categories: ["biology", "papers"],
     websiteUrl: "https://clinicaltrials.gov",
-    icon: CURATED_ICONS["clinical-trials"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (6 tools).
@@ -355,7 +345,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://hcls.mcp.claude.com/chembl/mcp",
     categories: ["chemistry", "biology"],
     websiteUrl: "https://www.ebi.ac.uk/chembl",
-    icon: CURATED_ICONS["chembl"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (7 tools); exact registry remote.
@@ -369,7 +358,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.cyanheads/ensembl-mcp-server", version: "0.6.2" },
     categories: ["biology"],
     websiteUrl: "https://github.com/cyanheads/ensembl-mcp-server",
-    icon: CURATED_ICONS["ensembl-community"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (6 tools); exact registry remote.
@@ -383,7 +371,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.cyanheads/uniprot-mcp-server", version: "0.3.0" },
     categories: ["biology"],
     websiteUrl: "https://github.com/cyanheads/uniprot-mcp-server",
-    icon: CURATED_ICONS["uniprot-community"],
   },
   {
     // open: 200 Open Targets Platform 2026.7.1
@@ -396,7 +383,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.platform.opentargets.org/mcp",
     categories: ["biology", "chemistry"],
     websiteUrl: "https://platform.opentargets.org",
-    icon: CURATED_ICONS["open-targets"],
   },
 
   // ── Math & computer science ─────────────────────────────────────────────
@@ -412,7 +398,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.wolfram/mcp", version: "1.0.1" },
     categories: ["data"],
     websiteUrl: "https://www.wolfram.com/ai/mcp/cloud/",
-    icon: CURATED_ICONS["wolfram"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (4 tools); exact registry remote.
@@ -426,7 +411,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.cyanheads/arxiv-mcp-server", version: "1.8.0" },
     categories: ["papers"],
     websiteUrl: "https://github.com/cyanheads/arxiv-mcp-server",
-    icon: CURATED_ICONS["arxiv-community"],
   },
   {
     // Verified 2026-10-26: no auth, initialize + tools/list (6 tools); exact registry remote.
@@ -440,7 +424,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.cyanheads/oeis-mcp-server", version: "0.1.3" },
     categories: ["data"],
     websiteUrl: "https://github.com/cyanheads/oeis-mcp-server",
-    icon: CURATED_ICONS["oeis-community"],
   },
 
   // ── Data ────────────────────────────────────────────────────────────────
@@ -456,7 +439,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://app.hex.tech/mcp",
     categories: ["data"],
     websiteUrl: "https://hex.tech",
-    icon: CURATED_ICONS["hex"],
   },
   {
     // sign-in: 401 OAuth
@@ -470,7 +452,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://api.motherduck.com/mcp",
     categories: ["data"],
     websiteUrl: "https://motherduck.com",
-    icon: CURATED_ICONS["motherduck"],
   },
   {
     // sign-in: 401 OAuth
@@ -489,7 +470,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.supabase/mcp", version: "0.14.0" },
     categories: ["data", "code"],
     websiteUrl: "https://supabase.com",
-    icon: CURATED_ICONS["supabase"],
   },
   {
     // sign-in: 401 OAuth
@@ -504,7 +484,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.neon/mcp", version: "1.0.0" },
     categories: ["data", "code"],
     websiteUrl: "https://neon.com",
-    icon: CURATED_ICONS["neon"],
   },
   {
     // sign-in: 401 OAuth
@@ -519,7 +498,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.airtable/mcp", version: "0.1.0" },
     categories: ["projects", "data"],
     websiteUrl: "https://www.airtable.com",
-    icon: CURATED_ICONS["airtable"],
   },
 
   // ── Code ────────────────────────────────────────────────────────────────
@@ -536,7 +514,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.github/github-mcp-server", version: "2.0.2" },
     categories: ["most-used", "code"],
     websiteUrl: "https://github.com",
-    icon: CURATED_ICONS["github"],
   },
   {
     // open: 200 "DeepWiki" 2.14.3
@@ -549,7 +526,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.deepwiki.com/mcp",
     categories: ["code"],
     websiteUrl: "https://deepwiki.com",
-    icon: CURATED_ICONS["deepwiki"],
   },
   {
     // sign-in: 401 OAuth
@@ -564,7 +540,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.gitlab/mcp", version: "0.0.1" },
     categories: ["code"],
     websiteUrl: "https://gitlab.com",
-    icon: CURATED_ICONS["gitlab"],
   },
   {
     // open: 200 "Context7" 4.4.3
@@ -582,7 +557,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.upstash/context7", version: "4.4.4" },
     categories: ["code"],
     websiteUrl: "https://context7.com",
-    icon: CURATED_ICONS["context7"],
   },
   {
     // sign-in: 401 OAuth
@@ -601,7 +575,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.getsentry/sentry-mcp", version: "0.42.0" },
     categories: ["cloud", "code"],
     websiteUrl: "https://sentry.io",
-    icon: CURATED_ICONS["sentry"],
   },
   {
     // sign-in: 401 OAuth
@@ -620,7 +593,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.vercel/vercel-mcp", version: "0.0.3" },
     categories: ["most-used", "cloud", "code"],
     websiteUrl: "https://vercel.com",
-    icon: CURATED_ICONS["vercel"],
   },
   {
     // sign-in: 401 OAuth, dynamic client registration (verified 2026-11-14)
@@ -638,7 +610,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.cloudflare.com/mcp",
     categories: ["most-used", "cloud", "code"],
     websiteUrl: "https://www.cloudflare.com",
-    icon: CURATED_ICONS["cloudflare"],
   },
   {
     // local: npx @playwright/mcp 0.0.85, no keys (verified 2026-11-14)
@@ -658,7 +629,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     },
     categories: ["most-used", "code"],
     websiteUrl: "https://playwright.dev",
-    icon: CURATED_ICONS["playwright"],
   },
   {
     // local: npx @ghostpaw/telegram 0.7.9 mcp, 4 tools, no dependencies; MCP Registry
@@ -686,7 +656,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     },
     categories: ["communication"],
     websiteUrl: "https://github.com/GhostPawJS/telegram",
-    icon: CURATED_ICONS["telegram"],
   },
   {
     // open: 200 "docs-ai-search" 0.4.14
@@ -700,7 +669,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.cloudflare.mcp/mcp", version: "1.0.0" },
     categories: ["cloud", "code"],
     websiteUrl: "https://developers.cloudflare.com",
-    icon: CURATED_ICONS["cloudflare-docs"],
   },
   {
     // open: 200 "Microsoft Learn MCP Server" 1.0.0
@@ -714,7 +682,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.microsoft/microsoft-learn-mcp", version: "1.0.0" },
     categories: ["cloud", "code"],
     websiteUrl: "https://learn.microsoft.com",
-    icon: CURATED_ICONS["microsoft-learn"],
   },
 
   // ── Writing ─────────────────────────────────────────────────────────────
@@ -735,7 +702,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.notion/mcp", version: "1.0.1" },
     categories: ["most-used", "files", "projects"],
     websiteUrl: "https://www.notion.com",
-    icon: CURATED_ICONS["notion"],
   },
   {
     // sign-in: 401 OAuth
@@ -752,7 +718,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.atlassian.com/v1/mcp",
     categories: ["projects", "files"],
     websiteUrl: "https://www.atlassian.com",
-    icon: CURATED_ICONS["atlassian"],
   },
   {
     // sign-in: 401 OAuth
@@ -765,7 +730,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://coda.io/apis/mcp",
     categories: ["files", "projects"],
     websiteUrl: "https://coda.io",
-    icon: CURATED_ICONS["coda"],
   },
 
   // ── Communication ───────────────────────────────────────────────────────
@@ -786,7 +750,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "app.linear/linear", version: "1.0.1" },
     categories: ["most-used", "projects", "code"],
     websiteUrl: "https://linear.app",
-    icon: CURATED_ICONS["linear"],
   },
   {
     // sign-in: 401 OAuth
@@ -801,7 +764,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.monday/monday.com", version: "0.0.1" },
     categories: ["projects"],
     websiteUrl: "https://monday.com",
-    icon: CURATED_ICONS["monday"],
   },
   {
     // sign-in: 401 OAuth
@@ -815,7 +777,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.clickup.com/mcp",
     categories: ["projects"],
     websiteUrl: "https://clickup.com",
-    icon: CURATED_ICONS["clickup"],
   },
   {
     // sign-in: 401 OAuth
@@ -830,7 +791,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "ai.fireflies/fireflies", version: "1.1.0" },
     categories: ["communication"],
     websiteUrl: "https://fireflies.ai",
-    icon: CURATED_ICONS["fireflies"],
   },
   {
     // sign-in: 401 OAuth
@@ -844,7 +804,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.granola.ai/mcp",
     categories: ["communication"],
     websiteUrl: "https://www.granola.ai",
-    icon: CURATED_ICONS["granola"],
   },
   {
     // Verified 2026-11-28: GET 405; initialize 401 with an OAuth challenge (resource metadata,
@@ -858,7 +817,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.facebook.com/whatsapp_business_tools",
     categories: ["communication"],
     websiteUrl: "https://business.whatsapp.com",
-    icon: CURATED_ICONS["whatsapp-business"],
   },
   {
     // sign-in: 401 OAuth
@@ -872,7 +830,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "net.todoist/mcp", version: "1.0.0" },
     categories: ["projects"],
     websiteUrl: "https://www.todoist.com",
-    icon: CURATED_ICONS["todoist"],
   },
 
   // ── Design ──────────────────────────────────────────────────────────────
@@ -888,7 +845,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.services.biorender.com/mcp",
     categories: ["figures", "biology"],
     websiteUrl: "https://www.biorender.com",
-    icon: CURATED_ICONS["biorender"],
   },
   {
     // sign-in: 401 OAuth
@@ -907,7 +863,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.canva.mcp/mcp", version: "1.0.0" },
     categories: ["most-used", "figures"],
     websiteUrl: "https://www.canva.com",
-    icon: CURATED_ICONS["canva"],
   },
   {
     // sign-in: 401 OAuth
@@ -922,7 +877,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "io.github.miroapp/mcp-server", version: "1.0.2" },
     categories: ["figures", "projects"],
     websiteUrl: "https://miro.com",
-    icon: CURATED_ICONS["miro"],
   },
   {
     // open: 200 "Excalidraw" 1.0.0
@@ -935,7 +889,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     url: "https://mcp.excalidraw.com/mcp",
     categories: ["figures"],
     websiteUrl: "https://excalidraw.com",
-    icon: CURATED_ICONS["excalidraw"],
   },
   {
     // sign-in: 401 OAuth
@@ -949,7 +902,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     registry: { name: "com.mermaidchart/mermaid-mcp", version: "1.0.0" },
     categories: ["figures"],
     websiteUrl: "https://www.mermaidchart.com",
-    icon: CURATED_ICONS["mermaid-chart"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (7 tools).
@@ -963,7 +915,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.crossref.org",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["crossref"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (4 tools).
@@ -977,7 +928,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://europepmc.org",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["europe-pmc"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (8 tools).
@@ -991,7 +941,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://inspirehep.net",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["inspire"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (6 tools).
@@ -1005,7 +954,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://datacite.org",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["datacite"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://support.elicit.com/en/articles/14757404-use-elicit-via-mcp-server.
@@ -1019,7 +967,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://elicit.com",
     accountRequired: true,
     paidPlan: true,
-    icon: CURATED_ICONS["elicit"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (36 tools).
@@ -1033,7 +980,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.rcsb.org",
     accountRequired: false,
     beta: true,
-    icon: CURATED_ICONS["rcsb-pdb"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (6 tools).
@@ -1047,7 +993,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.ebi.ac.uk/interpro",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["interpro"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://apidoc.protocols.io/.
@@ -1060,7 +1005,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["biology", "papers"],
     websiteUrl: "https://www.protocols.io",
     accountRequired: true,
-    icon: CURATED_ICONS["protocols-io"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://help.pluto.bio/articles/3533751735-pluto-bio-mcp-connector.
@@ -1073,7 +1017,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["biology", "data"],
     websiteUrl: "https://pluto.bio",
     accountRequired: true,
-    icon: CURATED_ICONS["pluto-bio"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://mavenbio.com/integrations/mcp.
@@ -1087,7 +1030,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://mavenbio.com",
     accountRequired: true,
     paidPlan: true,
-    icon: CURATED_ICONS["maven-bio"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://help.benchling.com/hc/en-us/articles/40342713479437-Benchling-MCP.
@@ -1106,7 +1048,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
       fieldLabel: "Your Benchling address",
       placeholder: "https://your-lab.mcp.benchling.com/mcp",
     },
-    icon: CURATED_ICONS["benchling-lab"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (1 tools).
@@ -1119,7 +1060,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["biology", "code"],
     websiteUrl: "https://docs.benchling.com",
     accountRequired: false,
-    icon: CURATED_ICONS["benchling-docs"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (10 tools).
@@ -1133,7 +1073,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://pubchem.ncbi.nlm.nih.gov",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["pubchem"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (3 tools).
@@ -1146,7 +1085,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["chemistry", "code"],
     websiteUrl: "https://docs.materialsproject.org",
     accountRequired: false,
-    icon: CURATED_ICONS["materials-project-docs"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (7 tools).
@@ -1159,7 +1097,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["data"],
     websiteUrl: "https://www.earthdata.nasa.gov",
     accountRequired: false,
-    icon: CURATED_ICONS["nasa-earthdata"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (4 tools).
@@ -1173,7 +1110,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://earthquake.usgs.gov",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["earthquakes"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (10 tools).
@@ -1187,7 +1123,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.inaturalist.org",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["inaturalist"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (6 tools).
@@ -1201,7 +1136,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.fao.org/faostat",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["faostat"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (16 tools).
@@ -1214,7 +1148,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["social-science", "data"],
     websiteUrl: "https://data360.worldbank.org",
     accountRequired: false,
-    icon: CURATED_ICONS["world-bank"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://fred.stlouisfed.org/help/data/connecting-fred-to-ai-services/FRED-MCP-Connector.
@@ -1228,7 +1161,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://fred.stlouisfed.org",
     accountRequired: true,
     accessNote: "Free MCP Connector account",
-    icon: CURATED_ICONS["fred"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (8 tools).
@@ -1242,7 +1174,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.census.gov",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["us-census"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (8 tools).
@@ -1256,7 +1187,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://ec.europa.eu/eurostat",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["eurostat"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (3 tools).
@@ -1270,7 +1200,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.grants.gov",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["grants-gov"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (3 tools).
@@ -1284,7 +1213,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://osf.io",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["osf"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (6 tools).
@@ -1298,7 +1226,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://zenodo.org",
     accountRequired: false,
     hosting: "Community",
-    icon: CURATED_ICONS["zenodo"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (9 tools).
@@ -1312,7 +1239,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://cloud.google.com/bigquery",
     accountRequired: true,
     accessNote: "Google Cloud sign-in; query costs apply",
-    icon: CURATED_ICONS["bigquery"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://docs.datacommons.org/mcp/run_tools.html.
@@ -1331,7 +1257,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
       fieldLabel: "Data Commons API key",
       helpUrl: "https://apikeys.datacommons.org",
     },
-    icon: CURATED_ICONS["data-commons"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://docs.dimensions.ai/dsl/mcp.html.
@@ -1350,7 +1275,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
       fieldLabel: "Dimensions API key",
       helpUrl: "https://docs.dimensions.ai/dsl/mcp.html",
     },
-    icon: CURATED_ICONS["dimensions"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://developer.box.com/guides/box-mcp/.
@@ -1366,7 +1290,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     accountRequired: true,
     accessNote: "Registered OAuth client needed",
     oauthClientRequired: true,
-    icon: CURATED_ICONS["box"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://help.dropbox.com/integrations/connect-dropbox-mcp-server.
@@ -1384,7 +1307,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     websiteUrl: "https://www.dropbox.com",
     accountRequired: true,
     accessNote: "Vendor-supported OAuth clients only",
-    icon: CURATED_ICONS["dropbox"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://docs.slack.dev/ai/slack-mcp-server/.
@@ -1400,7 +1322,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     accountRequired: true,
     accessNote: "Registered OAuth client needed",
     oauthClientRequired: true,
-    icon: CURATED_ICONS["slack"],
   },
   {
     // Verified 2026-10-28: vendor setup: https://developers.asana.com/docs/using-asanas-mcp-server.
@@ -1416,7 +1337,6 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     accountRequired: true,
     accessNote: "Registered OAuth client needed",
     oauthClientRequired: true,
-    icon: CURATED_ICONS["asana"],
   },
   {
     // Verified 2026-10-28: initialize + tools/list (2 tools).
@@ -1430,9 +1350,12 @@ export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = [
     categories: ["most-used", "papers", "code"],
     websiteUrl: "https://exa.ai",
     accountRequired: false,
-    icon: CURATED_ICONS["exa"],
   },
 ];
+
+export const CURATED_SERVERS: ReadonlyArray<CuratedServer> = CURATED_SERVER_ENTRIES.map(
+  (server) => ({ ...server, icon: CURATED_ICONS[server.id] }),
+);
 
 /** A URL compared as a connector address: parsed, without a trailing path slash. */
 export const canonicalConnectorUrl = (url: string): string => {
