@@ -263,26 +263,17 @@ export function useScientVoiceController({
     onTranscript,
     onRequestSubmit,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps completionCallbacksRef holding the latest completion callbacks
-  useLayoutEffect(() => {
-    completionCallbacksRef.current = { onTranscript, onRequestSubmit };
-  });
   const draftOriginRef = useRef(draftOrigin);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps draftOriginRef holding the current draft origin
-  useLayoutEffect(() => {
-    draftOriginRef.current = draftOrigin;
-  });
   const localFieldKeyRef = useRef(localFieldKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps localFieldKeyRef holding the current field key
-  useLayoutEffect(() => {
-    localFieldKeyRef.current = localFieldKey;
-  });
   // Where this control's text would go now. A recording belongs to the
   // destination it started with; if that changes first, it is cancelled.
   const destinationKey = draftOrigin ? `draft:${draftOrigin.key}` : `field:${localFieldKey ?? ""}`;
   const destinationKeyRef = useRef(destinationKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps destinationKeyRef holding the current destination key
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the completion callbacks, draft origin, field key and destination refs current
   useLayoutEffect(() => {
+    completionCallbacksRef.current = { onTranscript, onRequestSubmit };
+    draftOriginRef.current = draftOrigin;
+    localFieldKeyRef.current = localFieldKey;
     destinationKeyRef.current = destinationKey;
   });
   const recordingDestinationRef = useRef<string | null>(null);
