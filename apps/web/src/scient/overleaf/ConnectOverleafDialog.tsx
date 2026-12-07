@@ -40,7 +40,6 @@ import {
 import { reportOverleafSync, runOverleafSync, unlinkOverleaf } from "./overleafActions";
 import {
   folderNameProblem,
-  newFolderPath,
   OVERLEAF_TOKEN_PAGE_URL,
   operationErrorText,
   overleafResultView,
@@ -49,6 +48,7 @@ import {
   refusalText,
   workspaceFolderPath,
   workspaceFolderProblem,
+  workspacePathOf,
 } from "./overleafModel";
 import {
   forgetOverleafConnection,
@@ -236,7 +236,7 @@ export function ConnectOverleafDialog(props: {
         workspaceRoot,
         folder:
           mode === "new"
-            ? newFolderPath(newProject ? folder : chosenPath, name)
+            ? workspacePathOf(newProject ? folder : chosenPath, name)
             : newProject
               ? folder
               : chosenPath,
@@ -544,7 +544,7 @@ export function ConnectOverleafDialog(props: {
                               className="min-w-0 [overflow-wrap:anywhere] text-foreground/80"
                             >
                               <WrappingPath
-                                path={fullPath(newFolderPath(chosenPath, name.trim()))}
+                                path={fullPath(workspacePathOf(chosenPath, name.trim()))}
                               />
                             </span>
                           </p>
