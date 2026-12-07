@@ -209,19 +209,18 @@ export function installMathSelectionSession(
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
       reset();
   };
-  math.addEventListener("keydown", keydown);
-  math.addEventListener("selection-change", changed);
-  math.addEventListener("input", input);
-  math.addEventListener("pointerdown", reset, true);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  math.addEventListener("keydown", keydown, { signal });
+  math.addEventListener("selection-change", changed, { signal });
+  math.addEventListener("input", input, { signal });
+  math.addEventListener("pointerdown", reset, { capture: true, signal });
   return {
     refresh: session.refresh,
     dispose: () => {
       session.dispose();
       selectionStyle.remove();
-      math.removeEventListener("keydown", keydown);
-      math.removeEventListener("selection-change", changed);
-      math.removeEventListener("input", input);
-      math.removeEventListener("pointerdown", reset, true);
+      listeners.abort();
     },
   };
 }

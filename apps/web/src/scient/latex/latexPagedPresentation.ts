@@ -1789,8 +1789,10 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             };
             resume();
           }
-          view.dom.addEventListener("scient-latex-math-preview", invalidate);
-          view.dom.addEventListener("scient-latex-content-resized", invalidate);
+          const listeners = new AbortController();
+          const { signal } = listeners;
+          view.dom.addEventListener("scient-latex-math-preview", invalidate, { signal });
+          view.dom.addEventListener("scient-latex-content-resized", invalidate, { signal });
           const visibilityChanged = (event: Event) => {
             const skipped = (event as Event & { skipped?: boolean }).skipped;
             if (!(event.target instanceof HTMLElement)) return;
@@ -1825,8 +1827,11 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               /* A replaced view no longer owns a document position. */
             }
           };
-          view.dom.addEventListener("contentvisibilityautostatechange", visibilityChanged, true);
-          view.dom.addEventListener("load", invalidate, true);
+          view.dom.addEventListener("contentvisibilityautostatechange", visibilityChanged, {
+            capture: true,
+            signal,
+          });
+          view.dom.addEventListener("load", invalidate, { capture: true, signal });
           const configurationChanged = () => {
             resetNaturalMeasurement(view);
             cache = new WeakMap();
@@ -1835,8 +1840,8 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             frozenUnits = new WeakMap();
             schedule();
           };
-          document.fonts?.addEventListener("loadingdone", configurationChanged);
-          view.dom.addEventListener("scient-latex-layout-config", configurationChanged);
+          document.fonts?.addEventListener("loadingdone", configurationChanged, { signal });
+          view.dom.addEventListener("scient-latex-layout-config", configurationChanged, { signal });
           const stopWidth = observeResize(view.dom, () => {
             const width = view.dom.offsetWidth;
             if (layer.dataset.width === String(width)) return;
@@ -1868,16 +1873,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
               stopWidth();
               layer.remove();
               resetNaturalMeasurement(view);
-              view.dom.removeEventListener("scient-latex-math-preview", invalidate);
-              view.dom.removeEventListener("scient-latex-content-resized", invalidate);
-              view.dom.removeEventListener(
-                "contentvisibilityautostatechange",
-                visibilityChanged,
-                true,
-              );
-              view.dom.removeEventListener("load", invalidate, true);
-              document.fonts?.removeEventListener("loadingdone", configurationChanged);
-              view.dom.removeEventListener("scient-latex-layout-config", configurationChanged);
+              listeners.abort();
             },
           };
         },
