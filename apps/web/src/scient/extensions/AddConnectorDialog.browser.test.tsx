@@ -269,6 +269,21 @@ describe("AddConnectorDialog validation", () => {
     expect(state.onOpenChange).not.toHaveBeenCalled();
   });
 
+  it("shows why Scient's store is closed without telling the person to retry the key", async () => {
+    await using fixture = setup();
+    const away =
+      "Scient Accounts opens only with the person at this computer. Try again once they're back.";
+    state.add.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new ExtensionsError({ reason: "state-unavailable", message: away })),
+    });
+    await fixture.render();
+    await fillApiKey("sk-away");
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(away);
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+  });
+
   it("offers the address a typed server moved to, keeping the typed query, and adds nothing", async () => {
     await using fixture = setup();
     state.add.mockResolvedValueOnce({
