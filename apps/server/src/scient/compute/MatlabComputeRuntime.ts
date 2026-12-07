@@ -30,7 +30,7 @@ import { ScientificRuntimePreferences } from "./ScientificRuntimePreferences.ts"
 import { makeMatlabConnectionHelper } from "./MatlabConnectionHelper.ts";
 import { ComputeRecipeNetwork, makeComputeRecipeSource } from "./ComputeRecipeSource.ts";
 import { resolveManagedPythonSpecPath } from "./ManagedPythonProvisioner.ts";
-import { sanitizeComputeEnvironment } from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeHostEnvironment } from "./ComputeEnvironmentPolicy.ts";
 import type { ComputeRuntimeBinding } from "./ComputeSessionService.ts";
 import { makeComputeBridgeTransport } from "./ComputeBridgeTransport.ts";
 import {
@@ -83,14 +83,6 @@ function runtimeError(message: string, cause?: unknown): ComputeRuntimeError {
     message,
     ...(cause === undefined ? {} : { cause }),
   });
-}
-
-function definedEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 }
 
 export function pathIsInside(directory: string, candidate: string): boolean {
@@ -161,7 +153,7 @@ export const makeMatlabEngineInspector = Effect.fn("makeMatlabEngineInspector")(
 ) {
   const processes = yield* ExecutionProcess;
   const hostEnvironment = yield* HostProcess.Environment;
-  const { environment } = sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const runCounter = yield* Ref.make(0);
 
   const probeHost = Effect.fn("probeMatlabEngineHost")(function* (
@@ -348,7 +340,7 @@ export const matlabRuntimeBinding: Effect.Effect<
   const arch = yield* HostProcess.Architecture;
   const recipeNetwork = yield* ComputeRecipeNetwork;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  const { environment } = sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const helper = yield* Effect.tryPromise({
     try: async () => {
       const specDirectory = await resolveManagedPythonSpecPath(

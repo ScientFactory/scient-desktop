@@ -120,3 +120,14 @@ export function sanitizeComputeEnvironment(
 
   return { environment: env, removedKeys: removed };
 }
+
+/** {@link sanitizeComputeEnvironment} for the server's own environment, minus unset variables. */
+export function sanitizeHostEnvironment(
+  hostEnv: NodeJS.ProcessEnv,
+): ReturnType<typeof sanitizeComputeEnvironment> {
+  return sanitizeComputeEnvironment(
+    Object.fromEntries(
+      Object.entries(hostEnv).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ),
+  );
+}

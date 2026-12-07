@@ -116,7 +116,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import { beginResultAttempt, recordFailedResultAttempt } from "../results/resultAttempts.ts";
 import { prepareResultRun, writeResultRunSetup } from "../results/resultRevisions.ts";
-import { sanitizeComputeEnvironment, validateProjectRoot } from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeHostEnvironment, validateProjectRoot } from "./ComputeEnvironmentPolicy.ts";
 import {
   ComputeProjectOutputObserver,
   disabledLayer as disabledProjectOutputObserverLayer,
@@ -375,14 +375,6 @@ function positiveHostLimit(value: string | undefined, fallback: number): number 
   if (value === undefined || !/^[1-9][0-9]*$/u.test(value)) return fallback;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : fallback;
-}
-
-function definedEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 }
 
 function codeHash(code: string): string {
@@ -718,7 +710,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const runtimeEnvironment = () => sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const runtimeEnvironment = () => sanitizeHostEnvironment(hostEnvironment);
 
   const runtimeDirectory = (
     operation: "inspect" | "verify" | "start",
@@ -2919,9 +2911,7 @@ const make = Effect.gen(function* () {
           cause,
         ),
     });
-    const { environment: hostRuntimeEnvironment } = sanitizeComputeEnvironment(
-      definedEnvironment(hostEnvironment),
-    );
+    const { environment: hostRuntimeEnvironment } = runtimeEnvironment();
     const once = input.runOnce;
     const environment = { ...hostRuntimeEnvironment };
     if (
