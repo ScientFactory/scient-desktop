@@ -1061,6 +1061,10 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   // A username step is kept for the password step that follows, in this process: a page's own
   // memory ends with the page. It is never sent on its own.
   if (step === "username" && !newPassword) {
+    // A step past its window is never carried (below), so it is not kept either.
+    for (const [stale, { at }] of earlierUsernames) {
+      if (now - at >= USERNAME_STEP_MS) earlierUsernames.delete(stale);
+    }
     if (username) earlierUsernames.set(key, { username, at: now });
     return;
   }
