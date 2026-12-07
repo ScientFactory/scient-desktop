@@ -43,7 +43,6 @@ import { ComputeFileActions, type ComputeFileActionsHandle } from "./ComputeFile
 import {
   createComputeContextId,
   ensureComputeContext,
-  getComputeContext,
   useComputeContextStore,
   type ComputeContextId,
 } from "./computeContextStore";
@@ -247,15 +246,13 @@ function BatchComputeFileSurface(props: ScientComputeFileSurfaceProps) {
     {
       runId: batchRunId,
       onRunReserved: (runId) => {
-        const parent =
-          getComputeContext(props.contextId) ??
-          ensureComputeContext({
-            contextId: props.contextId,
-            environmentId: props.environmentId,
-            cwd: props.cwd,
-            relativePath: props.relativePath,
-            ownerKey: props.contextId,
-          });
+        const parent = ensureComputeContext({
+          contextId: props.contextId,
+          environmentId: props.environmentId,
+          cwd: props.cwd,
+          relativePath: props.relativePath,
+          ownerKey: props.contextId,
+        });
         if (parent.lifecycle === "closing" || parent.lifecycle === "close-failed") return false;
         const childId = createComputeContextId();
         ensureComputeContext({

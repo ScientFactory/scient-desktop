@@ -573,14 +573,13 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       const currentBinding =
         props.contextId === undefined
           ? null
-          : (getComputeContext(props.contextId) ??
-            ensureComputeContext({
+          : ensureComputeContext({
               contextId: props.contextId,
               environmentId: props.environmentId,
               cwd: props.cwd,
               ownerKey: `${props.environmentId}:${props.cwd}:${props.relativePath}`,
               relativePath: props.relativePath,
-            }));
+            });
       if (
         currentBinding?.lifecycle === "closing" ||
         currentBinding?.lifecycle === "close-failed" ||
@@ -863,15 +862,13 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         matlabFileCapability?.runnableAsFile === false
       )
         return;
-      const parent =
-        getComputeContext(props.contextId) ??
-        ensureComputeContext({
-          contextId: props.contextId,
-          environmentId: props.environmentId,
-          cwd: props.cwd,
-          relativePath: props.relativePath,
-          ownerKey: props.contextId,
-        });
+      const parent = ensureComputeContext({
+        contextId: props.contextId,
+        environmentId: props.environmentId,
+        cwd: props.cwd,
+        relativePath: props.relativePath,
+        ownerKey: props.contextId,
+      });
       if (parent.lifecycle === "closing" || parent.lifecycle === "close-failed") return;
       const childId = createComputeContextId();
       const sessionId = ComputeSessionId.make(randomUUID());

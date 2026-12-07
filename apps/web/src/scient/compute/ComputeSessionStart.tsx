@@ -120,13 +120,12 @@ export function useComputeSessionStart(input: {
     const context =
       input.contextId === undefined
         ? null
-        : (getComputeContext(input.contextId) ??
-          ensureComputeContext({
+        : ensureComputeContext({
             contextId: input.contextId,
             environmentId: input.environmentId,
             cwd: input.cwd,
             ownerKey: `${input.environmentId}:${input.cwd}:${input.contextId}`,
-          }));
+          });
     if (
       (context?.lifecycle === "starting" && !capacityBlocked && !canRetry) ||
       context?.lifecycle === "live" ||
