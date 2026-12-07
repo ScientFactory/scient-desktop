@@ -803,11 +803,6 @@ function whenPresent<T extends object>(
   return value === undefined ? {} : build(value);
 }
 
-// These events have a closed payload even though the wire supports inherited properties.
-function restrictProperties(input: Readonly<Record<string, unknown>>) {
-  for (const key of Object.keys(input)) readKeys?.add(key);
-}
-
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/u;
 
 function isIdentifier(value: unknown): value is string {
@@ -822,10 +817,6 @@ function shortLabel(value: unknown, maxLength = 64): string | undefined {
   if (typeof value !== "string") return undefined;
   const label = value.replace(/\s+/gu, " ").trim().slice(0, maxLength);
   return label === "" || isPrivateLooking(label) ? undefined : label;
-}
-
-function normalizedRuntimeMode(value: unknown): string {
-  return isIdentifier(value) ? value : "other";
 }
 
 function normalizedBoolean(value: unknown): boolean {
@@ -1444,7 +1435,7 @@ function normalizeEvent(
         toInstalled: normalizedBoolean(property(input, "toInstalled")),
       });
     case "provider.readiness.observed": {
-      restrictProperties(input);
+      closedEvent(input);
       const state = closedCategory(property(input, "state"), ["ready", "warning", "error"]);
       const failure = property(input, "checkFailure");
       return event(name, "product", "core", {
@@ -1671,7 +1662,7 @@ function normalizeEvent(
           targetProvider: normalizedProvider(value),
         })),
         ...whenPresent(input, "targetRuntimeMode", (value) => ({
-          targetRuntimeMode: normalizedRuntimeMode(value),
+          targetRuntimeMode: normalizedIdentifier(value, "other"),
         })),
         ...optionalProperties(input, {
           callerOrigin: TOOL_CALLER_ORIGINS,
@@ -1712,7 +1703,7 @@ function normalizeEvent(
     case "provider.session.started":
       return event(name, "product", "core", {
         provider,
-        runtimeMode: normalizedRuntimeMode(property(input, "runtimeMode")),
+        runtimeMode: normalizedIdentifier(property(input, "runtimeMode"), "other"),
         hasResumeCursor: normalizedBoolean(property(input, "hasResumeCursor")),
         hasCwd: normalizedBoolean(property(input, "hasCwd")),
         hasModel: normalizedBoolean(property(input, "hasModel")),
@@ -1734,8 +1725,8 @@ function normalizeEvent(
     case "provider.runtime_mode.changed":
       return event(name, "product", "core", {
         provider,
-        from: normalizedRuntimeMode(property(input, "from")),
-        to: normalizedRuntimeMode(property(input, "to")),
+        from: normalizedIdentifier(property(input, "from"), "other"),
+        to: normalizedIdentifier(property(input, "to"), "other"),
       });
     case "provider.turn.sent":
       return event(name, "product", "core", {
@@ -1743,7 +1734,7 @@ function normalizeEvent(
         modelFamily: modelFamily(provider, property(input, "model")),
         modelKey: modelKey(property(input, "model")),
         interactionMode: normalizedInteractionMode(property(input, "interactionMode")),
-        runtimeMode: normalizedRuntimeMode(property(input, "runtimeMode")),
+        runtimeMode: normalizedIdentifier(property(input, "runtimeMode"), "other"),
         attachmentCountBucket: countBucket(property(input, "attachmentCount")),
         ...(typeof property(input, "hasInput") === "boolean"
           ? { hasInput: property(input, "hasInput") as boolean }
@@ -1767,7 +1758,7 @@ function normalizeEvent(
     }
     case "latex.visual.opened":
     case "latex.visual.source-fallback": {
-      restrictProperties(input);
+      closedEvent(input);
       const outcome = closedCategory(
         property(input, "outcome"),
         name === "latex.visual.opened"
