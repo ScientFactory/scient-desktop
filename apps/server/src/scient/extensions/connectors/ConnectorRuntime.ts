@@ -3658,9 +3658,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         return result("unreachable", error.message);
       }
       // SCIENT-FORK: owner Decision 8 (2026-12-07): offered, saved only when the person chooses.
-      // Shown beside Test only, not kept as its error: the server answered. "unreachable" is
-      // for clients that predate `movedTo`.
+      // Shown beside Test only; the server answered, so an earlier error is cleared. "unreachable"
+      // is for clients that predate `movedTo`.
       if (isConnectorMoved(error)) {
+        yield* updateRecord(record.connectorId, (current, updatedAt) =>
+          discoveryHealthGeneration(record.connectorId) !== startGeneration ||
+          current.lastError === undefined
+            ? current
+            : { ...current, lastError: undefined, updatedAt },
+        ).pipe(Effect.ignore);
         const message = `${record.displayName} moved to ${error.url}.`;
         return { ...result("unreachable", message), movedTo: error.url };
       }

@@ -7658,6 +7658,22 @@ describe("same-origin connector moves", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("clears the error an earlier Test kept once the server answers with its move", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.moves.set("/secure/mcp", { status: 503, location: "/secure/mcp" });
+      expect((yield* harness.runtime.test({ connectorId })).outcome).not.toBe("ok");
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeDefined();
+
+      vendor.moves.set("/secure/mcp", { status: 308, location: "/secure/mcp/" });
+      expect((yield* harness.runtime.test({ connectorId })).movedTo).toBe(
+        `${vendor.base}/secure/mcp/`,
+      );
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "asks for a new sign-in, without sending the old token, where its resource does not reach",
     () =>
