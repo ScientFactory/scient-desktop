@@ -2437,6 +2437,45 @@ describe("Detail pages", () => {
     });
   });
 
+  // Live finding D3 (2026-12-07): a refused Undo used to leave the row as it was, with no reason.
+  it("says why an Undo was refused, on its Recently removed row and from the toast", async () => {
+    await using fixture = setup();
+    const refusal = "This service is already connected as Notion (work).";
+    state.commands.remove.mockResolvedValue({ _tag: "Success", value: inventory({ removed: [] }) });
+    state.commands.undo.mockResolvedValue(extensionsError(refusal));
+    const notion = ConnectorId.make("con_notion0001");
+    state.inventory = inventory({
+      removed: [
+        {
+          connectorId: notion,
+          displayName: "Notion",
+          serverName: "notion",
+          kind: "hosted",
+          removedAt: "2026-12-01T10:00:00.000Z",
+          expiresAt: "2026-12-31T10:00:00.000Z",
+          removedBy: "you",
+        },
+      ],
+    });
+    await fixture.render(<InstalledPage />);
+    const row = fixture.row("Notion");
+    await userEvent.click(buttonIn(row, "Undo")!);
+    await vi.waitFor(() => expect(row.querySelector('[role="alert"]')?.textContent).toBe(refusal));
+
+    await fixture.render(<ConnectorDetailPage connectorId="con_linear0001" />);
+    await userEvent.click(buttonIn(fixture.header(), "Remove")!);
+    const removedToast = state.toast.mock.calls.at(-1)?.[0];
+    expect(removedToast).toMatchObject({ title: "Removed Linear" });
+    removedToast.actionProps.onClick();
+    await vi.waitFor(() =>
+      expect(state.toast.mock.calls.at(-1)?.[0]).toMatchObject({
+        type: "error",
+        title: "Couldn't bring back Linear",
+        description: refusal,
+      }),
+    );
+  });
+
   it("removes a local connector without asking, keeps it for Undo, and undoes the last change", async () => {
     await using fixture = setup();
     const moodle = connector("moodle0001", {

@@ -292,7 +292,16 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
           title: m(msg`Removed ${{ name: connector.displayName }}`),
           actionProps: {
             children: m(msg("Undo")),
-            onClick: () => void undoChange({ environmentId, input: { connectorId } }),
+            onClick: () =>
+              void undoChange({ environmentId, input: { connectorId } }).then((result) => {
+                const message = commandFailureMessage(result);
+                if (message === null) return;
+                toastManager.add({
+                  type: "error",
+                  title: m(msg`Couldn't bring back ${{ name: connector.displayName }}`),
+                  description: message,
+                });
+              }),
           },
         });
         return true;
