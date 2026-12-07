@@ -402,21 +402,23 @@ const sourceNoteUpdateTool = (mode: SourcesBackendMode) =>
 
 const ScientSourceNoteUpdateTool = sourceNoteUpdateTool("project");
 
+const SourceDuplicateCheck = Schema.Struct({
+  kind: Schema.Literals([
+    "same-origin",
+    "same-identifier",
+    "same-pdf",
+    "possible-metadata-match",
+    "new",
+  ]),
+  matchingSourceIds: Schema.Array(NonEmptyString),
+  reason: NonEmptyString,
+});
+
 const ScientSourceMetadataUpdateToolResult = Schema.Struct({
   outcome: Schema.Literals(["updated", "unchanged", "stale", "duplicate"]),
   sourceId: NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
-  duplicate: Schema.Struct({
-    kind: Schema.Literals([
-      "same-origin",
-      "same-identifier",
-      "same-pdf",
-      "possible-metadata-match",
-      "new",
-    ]),
-    matchingSourceIds: Schema.Array(NonEmptyString),
-    reason: NonEmptyString,
-  }),
+  duplicate: SourceDuplicateCheck,
   validationIssues: Schema.Array(ScientSourceMetadataValidationIssue),
   citationKeyRenamedIn: Schema.optionalKey(Schema.Array(NonEmptyString)),
   citationKeyRenameSkipped: Schema.optionalKey(
@@ -654,17 +656,7 @@ export const ScientSourceAddResult = Schema.Struct({
   ]),
   sourceId: Schema.NullOr(NonEmptyString),
   revision: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
-  duplicate: Schema.Struct({
-    kind: Schema.Literals([
-      "same-origin",
-      "same-identifier",
-      "same-pdf",
-      "possible-metadata-match",
-      "new",
-    ]),
-    matchingSourceIds: Schema.Array(NonEmptyString),
-    reason: NonEmptyString,
-  }),
+  duplicate: SourceDuplicateCheck,
   validationIssues: Schema.Array(ScientSourceMetadataValidationIssue),
   verification: Schema.optionalKey(ScientSourceVerification.fields.state),
   editorialStatus: Schema.optionalKey(ScientSourceEditorialStatus.fields.state),
@@ -1004,15 +996,7 @@ export const ScientSourcesZoteroImportResult = Schema.Struct({
     Schema.Struct({
       itemKey: NonEmptyString,
       outcome: Schema.Literals(["imported", "skipped", "failed", "pending"]),
-      duplicate: Schema.optionalKey(
-        Schema.Literals([
-          "same-origin",
-          "same-identifier",
-          "same-pdf",
-          "possible-metadata-match",
-          "new",
-        ]),
-      ),
+      duplicate: Schema.optionalKey(SourceDuplicateCheck.fields.kind),
       sourceId: NullableText,
       message: NullableText,
     }),
