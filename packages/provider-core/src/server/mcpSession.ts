@@ -132,6 +132,14 @@ export interface McpProviderSessionConfig {
   readonly readConnectorDiscoveryState?: (
     connectorId: string,
   ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">;
+  /**
+   * What this credential's newest MCP session for the connector got from discovery: its real
+   * catalog (from a program or the broker's cache), the empty fallback server, or nothing yet.
+   * Unlike readiness, this says whether the registration already made needs replacing.
+   */
+  readonly readConnectorRegistrationOutcome?: (
+    connectorId: string,
+  ) => Effect.Effect<"real" | "fallback" | "none">;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the

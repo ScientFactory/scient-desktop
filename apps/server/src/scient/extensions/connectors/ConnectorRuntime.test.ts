@@ -682,6 +682,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly sessionCleanupTimeoutMs?: number;
     readonly startTimeoutMs?: number;
     readonly onStartSettled?: ConnectorRuntimeOptions["onStartSettled"];
+    readonly onLocalEvent?: ConnectorRuntimeOptions["onLocalEvent"];
   } = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -713,6 +714,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       : { sessionCleanupTimeoutMs: options.sessionCleanupTimeoutMs }),
     ...(options.startTimeoutMs === undefined ? {} : { startTimeoutMs: options.startTimeoutMs }),
     ...(options.onStartSettled === undefined ? {} : { onStartSettled: options.onStartSettled }),
+    ...(options.onLocalEvent === undefined ? {} : { onLocalEvent: options.onLocalEvent }),
   }).pipe(
     Effect.provideService(
       ConnectorCredentialStore.ConnectorCredentialStore,
@@ -827,17 +829,21 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const forward = (
     connectorId: string,
     body: unknown,
-    init: { readonly providerSessionId?: string; readonly session?: string } = {},
+    init: {
+      readonly providerSessionId?: string;
+      readonly session?: string;
+      readonly method?: "POST" | "DELETE";
+    } = {},
   ) =>
     runtime.forward({
       connectorId: ConnectorId.make(connectorId),
-      method: "POST",
+      method: init.method ?? "POST",
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         ...(init.session === undefined ? {} : { "mcp-session-id": init.session }),
       },
-      body: new TextEncoder().encode(JSON.stringify(body)),
+      body: init.method === "DELETE" ? undefined : new TextEncoder().encode(JSON.stringify(body)),
       scope: scope(init.providerSessionId ?? "provider-session-a"),
       location: { projectId: threadProject, worktreePath: null },
     });
@@ -3803,6 +3809,7 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
       }),
     remove: (accountId) =>
       Effect.sync(() => {
+        revision += 1;
         keys.delete(accountId);
         return { removalId: "synthetic-removal" };
       }),
@@ -6121,6 +6128,9 @@ rl.on("line", async (line) => {
   if (${options.notifyOnStart === true} && msg.method === "initialize") {
     send({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "warming up" } });
   }
+  if (variantOf() === "announce-init" && msg.method === "initialize") {
+    send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+  }
   const set = fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
   const mode = set === "hold-init" ? (msg.method === "initialize" ? "hold" : "ok") : set;
   if (mode !== "ok") {
@@ -6132,16 +6142,30 @@ rl.on("line", async (line) => {
     const protocolVersion = variant === "protocol" ? "2025-06-18" : "2025-11-25";
     send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "gated", version: "1" } } });
   } else if (msg.method === "tools/list") {
-    if (variant === "ask-roots" && msg.id !== "scient-start") {
+    if ((variant === "ask-roots" && msg.id !== "scient-start") || variant === "ask-roots-start") {
       const answered = new Promise((resolve) => answers.set("roots-1", resolve));
       send({ jsonrpc: "2.0", id: "roots-1", method: "roots/list" });
       await answered;
-      await fetch(${JSON.stringify(gate.base)} + "/hold?name=listing-" + msg.id);
+      if (variant === "ask-roots") {
+        await fetch(${JSON.stringify(gate.base)} + "/hold?name=listing-" + msg.id);
+      }
+    }
+    if (variant === "paged") {
+      const cursor = msg.params?.cursor;
+      if (cursor === undefined) {
+        send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping", inputSchema: { type: "object" } }], nextCursor: process.pid + ":2" } });
+      } else if (cursor === process.pid + ":2") {
+        send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "late", inputSchema: { type: "object" } }] } });
+      } else {
+        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unknown cursor " + cursor } });
+      }
+      return;
     }
     const name = variant === "renamed" ? "pong" : "ping";
     send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name, inputSchema: { type: "object" } }] } });
   } else if (msg.method === "tools/call") {
     if (variant === "announce") send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    if (variant === "mention") send({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "not a notifications/tools/list_changed" } });
     send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "pong " + process.pid }] } });
   }
 });
@@ -6156,8 +6180,18 @@ rl.on("line", async (line) => {
   return {
     connectorId: added.connector.connectorId,
     setMode: (next: GateMode) => Effect.promise(() => NodeFSP.writeFile(modeFile, next)),
-    setVariant: (next: "" | "protocol" | "renamed" | "announce" | "ask-roots") =>
-      Effect.promise(() => NodeFSP.writeFile(variantFile, next)),
+    setVariant: (
+      next:
+        | ""
+        | "protocol"
+        | "renamed"
+        | "announce"
+        | "ask-roots"
+        | "ask-roots-start"
+        | "paged"
+        | "announce-init"
+        | "mention",
+    ) => Effect.promise(() => NodeFSP.writeFile(variantFile, next)),
     spawns: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
       Effect.map((log) => log.split("\n").filter(Boolean).length),
     ),
@@ -6177,20 +6211,33 @@ rl.on("line", async (line) => {
 const startSignals = () => {
   const seen: Array<string> = [];
   const waiting: Array<{ readonly outcome: string; readonly resolve: () => void }> = [];
+  const hook = (event: { readonly outcome: string }) => {
+    const index = waiting.findIndex((entry) => entry.outcome === event.outcome);
+    if (index >= 0) waiting.splice(index, 1)[0]!.resolve();
+    else seen.push(event.outcome);
+  };
   return {
-    hook: (event: { readonly outcome: string }) => {
-      const index = waiting.findIndex((entry) => entry.outcome === event.outcome);
-      if (index >= 0) waiting.splice(index, 1)[0]!.resolve();
-      else seen.push(event.outcome);
+    hook,
+    /** The host's own milestone for a program that ended, read as `exited`. */
+    local: (event: { readonly type: string }) => {
+      if (event.type === "stopped") hook({ outcome: "exited" });
     },
-    next: (outcome: "warm" | "failed" | "stopped") =>
-      Effect.promise(() => {
+    next: (outcome: "warm" | "failed" | "stopped" | "exited") =>
+      Effect.promise((signal) => {
         const index = seen.indexOf(outcome);
         if (index >= 0) {
           seen.splice(index, 1);
           return Promise.resolve();
         }
-        return new Promise<void>((resolve) => waiting.push({ outcome, resolve }));
+        return new Promise<void>((resolve) => {
+          const entry = { outcome, resolve };
+          waiting.push(entry);
+          // A waiter that stopped waiting (a lost race) leaves the signal to the next one.
+          signal.addEventListener("abort", () => {
+            const at = waiting.indexOf(entry);
+            if (at >= 0) waiting.splice(at, 1);
+          });
+        });
       }).pipe(Effect.timeout("5 seconds")),
   };
 };
@@ -7359,7 +7406,11 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
-      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
       const gated = yield* addGatedConnector(harness, gate, "hold-init");
       const { open, send } = opener(harness, gated.connectorId);
       expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
@@ -7369,7 +7420,7 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       // The warm program dies without the broker hearing of it (host eviction, crash).
       const [pid] = yield* gated.pids;
       process.kill(pid!, "SIGKILL");
-      yield* eventually(runningOf(harness), (count) => count === 0);
+      yield* signals.next("exited");
 
       // regression: the dead program was handed over, and the session's calls found nothing.
       const fresh = yield* open("second", initialize(2));
@@ -7390,6 +7441,7 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
         const harness = yield* makeHarness({
           ...settings,
           onStartSettled: signals.hook,
+          onLocalEvent: signals.local,
         });
         const gated = yield* addGatedConnector(harness, gate, "hold-init");
         const { open, send } = opener(harness, gated.connectorId);
@@ -7422,6 +7474,7 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       const harness = yield* makeHarness({
         ...settings,
         onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
       });
       const gated = yield* addGatedConnector(harness, gate, "hold-init");
       const { open } = opener(harness, gated.connectorId);
@@ -7442,8 +7495,8 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       const again = yield* open("slow-a-again", initialize(3));
       expect(again.message).toMatchObject(real);
       yield* opener(harness, gated.connectorId).send("slow-a-again", again.session, callPing(4));
-      yield* eventually(gated.spawns, (spawns) => spawns === 3);
       yield* gate.arrived("initialize-3");
+      expect(yield* gated.spawns).toBe(3);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7454,6 +7507,7 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       const harness = yield* makeHarness({
         ...settings,
         onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
       });
       const gated = yield* addGatedConnector(harness, gate, "hold-init", { notifyOnStart: true });
       const { open, send } = opener(harness, gated.connectorId);
@@ -7482,7 +7536,8 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
   it.live("stops a program whose initialize was cancelled before the broker published it", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
-      const harness = yield* makeHarness(settings);
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onLocalEvent: signals.local });
       const gated = yield* addGatedConnector(harness, gate, "arrive");
       const opening = yield* harness
         .forward(gated.connectorId, initialize(1), { providerSessionId: "cancelled" })
@@ -7491,7 +7546,7 @@ describe("bounded discovery: clients, handshakes and start ownership", () => {
       expect(yield* runningOf(harness)).toBe(1);
       yield* Fiber.interrupt(opening);
       // regression: the permit was freed and the program kept running with no owner.
-      yield* eventually(runningOf(harness), (count) => count === 0);
+      yield* signals.next("exited");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7668,7 +7723,11 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
   const warmedUp = Effect.fn("warmedUp")(function* () {
     const gate = yield* childGate();
     const signals = startSignals();
-    const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+    const harness = yield* makeHarness({
+      ...settings,
+      onStartSettled: signals.hook,
+      onLocalEvent: signals.local,
+    });
     const gated = yield* addGatedConnector(harness, gate, "hold-init");
     const { open, send } = client(harness, gated.connectorId);
     expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
@@ -7682,7 +7741,11 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
-      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
       const gated = yield* addGatedConnector(harness, gate, "hold-init");
       const { open, send } = client(harness, gated.connectorId);
       // Chat 1: a session before the turn, the turn's own, and a status sample after it.
@@ -7748,11 +7811,11 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
 
   it.live("lets a first call wait out a cold start longer than the discovery deadline", () =>
     Effect.gen(function* () {
-      const { gate, gated, open, send, harness } = yield* warmedUp();
+      const { gate, gated, open, send, signals } = yield* warmedUp();
       // The ready program is gone, so the call needs a cold start.
       const [pid] = yield* gated.pids;
       process.kill(pid!, "SIGKILL");
-      yield* eventually(runningOf(harness), (count) => count === 0);
+      yield* signals.next("exited");
       const opened = yield* open("cold", initialize(2));
       expect(opened.message).toMatchObject(real);
       const call = yield* send("cold", opened.session, callPing(3)).pipe(Effect.forkChild);
@@ -7774,10 +7837,10 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
     "fails a call clearly when the program now starts differently, and stops serving the old answer",
     () =>
       Effect.gen(function* () {
-        const { gate, gated, open, send, harness } = yield* warmedUp();
+        const { gate, gated, open, send, signals } = yield* warmedUp();
         const [pid] = yield* gated.pids;
         process.kill(pid!, "SIGKILL");
-        yield* eventually(runningOf(harness), (count) => count === 0);
+        yield* signals.next("exited");
         yield* gated.setVariant("protocol");
         yield* gate.release;
         const opened = yield* open("changed", initialize(2));
@@ -7796,10 +7859,10 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
     "fails a call to a tool the program no longer has, and stops serving the old catalog",
     () =>
       Effect.gen(function* () {
-        const { gate, gated, open, send, harness } = yield* warmedUp();
+        const { gate, gated, open, send, signals } = yield* warmedUp();
         const [pid] = yield* gated.pids;
         process.kill(pid!, "SIGKILL");
-        yield* eventually(runningOf(harness), (count) => count === 0);
+        yield* signals.next("exited");
         yield* gated.setVariant("renamed");
         yield* gate.release;
         const opened = yield* open("renamed", initialize(2));
@@ -7883,7 +7946,11 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
-      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
       const gated = yield* addGatedConnector(harness, gate, "hold-init");
       const { open, send } = client(harness, gated.connectorId);
       const first = yield* Effect.forEach([1, 2], (id) => open("overlap", initialize(id)), {
@@ -7927,7 +7994,8 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
   it.live("stops a program whose SSE initialize was cancelled after its first notification", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
-      const harness = yield* makeHarness(settings);
+      const signals = startSignals();
+      const harness = yield* makeHarness({ ...settings, onLocalEvent: signals.local });
       const gated = yield* addGatedConnector(harness, gate, "hold-init", { notifyOnStart: true });
       const answer = yield* harness.forward(gated.connectorId, initialize(1), {
         providerSessionId: "leaving",
@@ -7935,7 +8003,7 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
       // The client reads the log line and goes away.
       expect(yield* Stream.runCollect(Stream.take(answer.body, 1))).toHaveLength(1);
       // regression: the program kept running with no one to own it.
-      yield* eventually(runningOf(harness), (count) => count === 0);
+      yield* signals.next("exited");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7943,7 +8011,11 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
-      const harness = yield* makeHarness({ ...settings, onStartSettled: signals.hook });
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
       const gated = yield* addGatedConnector(harness, gate, "ok");
       yield* gated.setVariant("ask-roots");
       const { open } = client(harness, gated.connectorId);
@@ -7967,6 +8039,496 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
       yield* gate.release;
       yield* signals.next("warm");
       expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+/**
+ * A slow local bundle whose key comes from Accounts and whose tool is named after that key's
+ * hash (never the key), like the stress-keyed fixture: a catalog made with another key shows.
+ */
+const addKeyedGatedBundle = Effect.fn("addKeyedGatedBundle")(function* (
+  harness: Harness,
+  gate: { readonly base: string },
+) {
+  const folder = NodePath.join(harness.config.stateDir, "..");
+  const archive = NodePath.join(folder, "keyed.mcpb");
+  const modeFile = NodePath.join(folder, "keyed-mode.txt");
+  const spawnLog = NodePath.join(folder, "keyed-spawns.txt");
+  const server = `
+import * as fs from "node:fs";
+import * as readline from "node:readline";
+import { createHash } from "node:crypto";
+fs.appendFileSync(${JSON.stringify(spawnLog)}, process.pid + "\\n");
+const tool = "keyed_" + createHash("sha256").update(process.env.FIXTURE_KEY ?? "").digest("hex").slice(0, 6);
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id === undefined || msg.method === undefined) return;
+  if (msg.method === "initialize" && fs.readFileSync(${JSON.stringify(modeFile)}, "utf8").trim() === "hold") {
+    await fetch(${JSON.stringify(gate.base)} + "/hold?name=keyed-" + msg.id);
+  }
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "keyed", version: "1" } } });
+  } else if (msg.method === "tools/list") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: tool, inputSchema: { type: "object" } }] } });
+  } else {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`;
+  yield* Effect.promise(async () => {
+    await NodeFSP.writeFile(modeFile, "hold");
+    await NodeFSP.writeFile(spawnLog, "");
+    const zip = new yazl.ZipFile();
+    zip.addBuffer(
+      Buffer.from(
+        JSON.stringify({
+          manifest_version: "0.3",
+          name: "stress-keyed",
+          display_name: "Keyed",
+          version: "0.1.0",
+          description: "Names its tool after its key.",
+          author: { name: "Scient tests" },
+          server: {
+            type: "node",
+            entry_point: "server.mjs",
+            mcp_config: {
+              command: "node",
+              args: ["${__dirname}/server.mjs"],
+              env: { FIXTURE_KEY: "${user_config.api_key}" },
+            },
+          },
+          user_config: {
+            api_key: { type: "string", title: "API key", sensitive: true, required: true },
+          },
+        }),
+      ),
+      "manifest.json",
+    );
+    zip.addBuffer(Buffer.from(server), "server.mjs");
+    zip.end();
+    await NodeStreamPromises.pipeline(zip.outputStream, NodeFS.createWriteStream(archive));
+  });
+  const added = yield* harness.runtime.add({
+    target: {
+      type: "local-bundle",
+      path: archive,
+      settings: {},
+      keys: { api_key: { type: "value", value: "key-A" } },
+    },
+  });
+  harness.delivered.add(added.connector.connectorId);
+  return {
+    connectorId: added.connector.connectorId,
+    pids: Effect.promise(() => NodeFSP.readFile(spawnLog, "utf8")).pipe(
+      Effect.map((log) => log.split("\n").filter(Boolean).map(Number)),
+    ),
+  };
+});
+
+const keyHash = (key: string) =>
+  `keyed_${NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 6)}`;
+
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("bounded discovery: cache identity, scope, pages and ownership", () => {
+  const settings = { discoveryTimeoutMs: 300, startTimeoutMs: 20_000, discoveryCooldownMs: 30_000 };
+  const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+  const real = { result: { serverInfo: { name: "gated" } } };
+  const pinged = [{ result: { tools: [{ name: "ping" }] } }];
+  const ponged = [{ result: { content: [{ text: expect.stringContaining("pong") }] } }];
+  const client = (harness: Harness, connectorId: string) => ({
+    open: Effect.fn("open")(function* (providerSessionId: string, body: unknown) {
+      const answer = yield* harness.forward(connectorId, body, { providerSessionId });
+      const [message] = yield* forwardedMessages(answer);
+      return { message, session: answer.headers["mcp-session-id"] };
+    }),
+    send: (providerSessionId: string, session: string | undefined, body: unknown) =>
+      harness
+        .forward(connectorId, body, {
+          providerSessionId,
+          ...(session === undefined ? {} : { session }),
+        })
+        .pipe(Effect.flatMap(forwardedMessages)),
+  });
+  const runningOf = (harness: Harness) =>
+    harness.runtime.list().pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
+
+  it.live("never answers from a catalog made with an Accounts key replaced or switched off", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness({
+        ...settings,
+        // A start that meets the key change's restart of every copy may be tried again at once.
+        discoveryCooldownMs: 1,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      }).pipe(Effect.provide(accounts.layer));
+      const keyed = yield* addKeyedGatedBundle(harness, gate);
+      const { open, send } = client(harness, keyed.connectorId);
+      const saveKey = (value: string) =>
+        AccountsService.pipe(
+          Effect.flatMap((service) =>
+            service.save({
+              accountId: AccountId.make([...accounts.keys.keys()][0]!),
+              name: "Keyed API key",
+              details: { kind: "api-key", sites: [], auth: { type: "bearer" } },
+              secrets: { token: { type: "scient", value } },
+            }),
+          ),
+          Effect.provide(accounts.layer),
+        );
+
+      // Key A: the first chat pays the slow start, the second is answered from it.
+      expect((yield* open("a-1", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      const [pidA] = yield* keyed.pids;
+      const second = yield* open("a-2", initialize(2));
+      expect(yield* send("a-2", second.session, listTools(3))).toMatchObject([
+        { result: { tools: [{ name: keyHash("key-A") }] } },
+      ]);
+
+      // regression: after the key was replaced, the next chat was told key A's tools.
+      yield* saveKey("key-B");
+      expect((yield* open("b-1", initialize(4))).message).toMatchObject({
+        result: { serverInfo: { name: "scient-connector-unavailable" } },
+      });
+      yield* signals.next("stopped");
+      expect(isRunning(pidA!)).toBe(false);
+      // Key B's program comes up (its first start may be stopped by the restart of every copy
+      // that a key change causes, and then the next chat starts it again).
+      yield* gate.release;
+      const firstB = yield* Effect.raceFirst(
+        signals.next("warm").pipe(Effect.as("warm" as const)),
+        signals.next("failed").pipe(Effect.as("failed" as const)),
+      );
+      if (firstB === "failed") {
+        yield* gate.hold;
+        expect(JSON.stringify(yield* open("b-retry", initialize(8)))).not.toContain(
+          keyHash("key-A"),
+        );
+        yield* gate.release;
+        yield* signals.next("warm");
+      }
+      yield* gate.hold;
+      const withB = yield* open("b-2", initialize(5));
+      expect(yield* send("b-2", withB.session, listTools(6))).toMatchObject([
+        { result: { tools: [{ name: keyHash("key-B") }] } },
+      ]);
+
+      // A key switched off: no chat is told either key's tools.
+      yield* AccountsService.pipe(
+        Effect.flatMap((service) => service.remove(AccountId.make([...accounts.keys.keys()][0]!))),
+        Effect.provide(accounts.layer),
+      );
+      const off = yield* harness.forward(keyed.connectorId, initialize(7), {
+        providerSessionId: "off",
+      });
+      expect(JSON.stringify(yield* forwardedMessages(off))).not.toContain("keyed_");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("finds a cached session gone when its chat's run turns scheduled or unknown", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      let records: () => Effect.Effect<unknown, string> = () =>
+        Effect.succeed({ runs: [], messages: [] });
+      const scheduled = {
+        runs: [{ id: "run-1", ordinal: 1, status: "running", userMessageId: "message-1" }],
+        messages: [{ id: "message-1", scheduledTaskId: "task-1" }],
+      };
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+        threadRecords: () => records(),
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      expect(yield* readJson(yield* harness.proxy(gated.connectorId, initialize(1)))).toMatchObject(
+        unavailable,
+      );
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+
+      // An interactive turn opens a session from the cache.
+      const opened = yield* harness.proxy(gated.connectorId, initialize(2));
+      const session = opened.headers.get("mcp-session-id")!;
+      expect(yield* readJson(opened)).toMatchObject(real);
+      expect(
+        yield* readJson(yield* harness.proxy(gated.connectorId, listTools(3), { session })),
+      ).toMatchObject({ result: { tools: [{ name: "ping" }] } });
+
+      // regression: the same chat's scheduled turn was served the interactive catalog.
+      records = () => Effect.succeed(scheduled);
+      expect((yield* harness.proxy(gated.connectorId, listTools(4), { session })).status).toBe(404);
+      // There it opens a session of its own, which the interactive cache does not answer.
+      expect(yield* readJson(yield* harness.proxy(gated.connectorId, initialize(5)))).toMatchObject(
+        unavailable,
+      );
+
+      // A run whose records can't be read is another place too.
+      records = () => Effect.succeed({ runs: [], messages: [] });
+      const again = yield* harness.proxy(gated.connectorId, initialize(6));
+      const interactive = again.headers.get("mcp-session-id")!;
+      expect(yield* readJson(again)).toMatchObject(real);
+      records = () => Effect.fail("unreadable");
+      expect(
+        (yield* harness.proxy(gated.connectorId, listTools(7), { session: interactive })).status,
+      ).toBe(404);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a paged catalog's cursors with the program that issued them", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      yield* gated.setVariant("paged");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      // A catalog in pages is not kept for later chats, nor is its program.
+      yield* signals.next("stopped");
+
+      // regression: a cold chat's first call was refused as a tool the program no longer had.
+      const cold = yield* open("cold", initialize(2));
+      expect(cold.message).toMatchObject(real);
+      expect(yield* send("cold", cold.session, callPing(3, "late"))).toMatchObject(ponged);
+
+      // Another chat pages through its own program's catalog.
+      const paging = yield* open("paging", initialize(4));
+      const [first] = yield* send("paging", paging.session, listTools(5));
+      const cursor = (first as { result: { nextCursor: string } }).result.nextCursor;
+      expect(
+        yield* send("paging", paging.session, {
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/list",
+          params: { cursor },
+        }),
+      ).toMatchObject([{ result: { tools: [{ name: "late" }] } }]);
+      expect(yield* send("paging", paging.session, callPing(7, "late"))).toMatchObject(ponged);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("reports what a credential's newest MCP session got, not an older one's", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      const outcome = () =>
+        harness.runtime.sessionRegistrationOutcome!("credential", gated.connectorId);
+      expect(yield* outcome()).toBe("none");
+      const empty = yield* open("credential", initialize(1));
+      expect(empty.message).toMatchObject(unavailable);
+      expect(yield* outcome()).toBe("fallback");
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      // Readiness says a new session would be served; the outcome says this one still was not.
+      expect(yield* harness.runtime.sessionDiscoveryState!("credential", gated.connectorId)).toBe(
+        "warm",
+      );
+      expect(yield* outcome()).toBe("fallback");
+
+      // regression: a real catalog from the cache read as the empty fallback.
+      const cached = yield* open("credential", initialize(2));
+      expect(yield* send("credential", cached.session, listTools(3))).toMatchObject(pinged);
+      expect(yield* outcome()).toBe("real");
+      // The older, empty session listing again does not overwrite the newer one's outcome.
+      yield* send("credential", empty.session, listTools(4));
+      expect(yield* outcome()).toBe("real");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("reads readiness for the place the next request runs from, its cooldown included", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      const interactive = { projectId: PROJECT, worktreePath: null };
+      const fresh = (location: unknown) =>
+        harness.runtime.sessionDiscoveryState!("fresh", gated.connectorId, {
+          location: location as typeof interactive,
+          providerInstanceId: "codex",
+        });
+      expect(yield* fresh(interactive)).toBe("warm");
+      // A scheduled run of the chat is another place, with nothing ready there.
+      expect(yield* fresh({ ...interactive, scheduledTaskId: "task-1" })).toBe("ok");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("tells a fresh credential its place is cooling down", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        discoveryTimeoutMs: 150,
+        startTimeoutMs: 400,
+        discoveryCooldownMs: 30_000,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold");
+      const { open } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* signals.next("failed");
+      // regression: a credential that never connected read "ok" and spent an add on the fallback.
+      expect(
+        yield* harness.runtime.sessionDiscoveryState!("fresh", gated.connectorId, {
+          location: { projectId: PROJECT, worktreePath: null },
+          providerInstanceId: "codex",
+        }),
+      ).toBe("cooldown");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("ends a session's attach when it is closed, keeping it while another call waits", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      // The ready program is gone, so the session's first calls need a start (held).
+      const [pid] = yield* gated.pids;
+      process.kill(pid!, "SIGKILL");
+      yield* signals.next("exited");
+      const opened = yield* open("closing", initialize(2));
+      const left = yield* send("closing", opened.session, callPing(3)).pipe(Effect.forkChild);
+      const staying = yield* send("closing", opened.session, callPing(4)).pipe(Effect.forkChild);
+      yield* gate.arrived("initialize-2");
+      // One caller leaves: the start goes on for the other.
+      yield* Fiber.interrupt(left);
+      expect(yield* runningOf(harness)).toBe(1);
+      // regression: closing the session left its start running and publishing afterwards.
+      const closed = yield* harness.forward(gated.connectorId, undefined, {
+        providerSessionId: "closing",
+        session: opened.session!,
+        method: "DELETE",
+      });
+      expect(closed.status).toBe(204);
+      expect(yield* Fiber.join(staying)).toMatchObject([
+        { error: { message: expect.stringContaining("closed") } },
+      ]);
+      yield* signals.next("exited");
+      expect(yield* gated.spawns).toBe(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("declines a program's request during a start no client waits on", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      yield* gated.setVariant("ask-roots-start");
+      const { open } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      // regression: the start's own catalog request waited on a roots answer until its bound.
+      yield* signals.next("warm");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps nothing a program listed before it announced new tools while starting", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      yield* gated.setVariant("announce-init");
+      const first = yield* harness.forward(gated.connectorId, initialize(1), {
+        providerSessionId: "first",
+      });
+      expect(yield* forwardedMessages(first)).toMatchObject([
+        { method: "notifications/tools/list_changed" },
+        unavailable,
+      ]);
+      yield* gate.release;
+      // regression: the start published what it listed, so the next chat was answered from it.
+      yield* signals.next("stopped");
+      yield* gate.hold;
+      const next = yield* harness.forward(gated.connectorId, initialize(2), {
+        providerSessionId: "next",
+      });
+      expect((yield* forwardedMessages(next)).at(-1)).toMatchObject(unavailable);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the cache when a program only mentions a tools change in a log line", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open, send } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gated.setVariant("mention");
+      const caller = yield* open("caller", initialize(2));
+      expect(yield* send("caller", caller.session, callPing(3))).toMatchObject([
+        { method: "notifications/message" },
+        ...ponged,
+      ]);
+      // regression: the words in a log line retired the cache, as if the tools had changed.
+      yield* gate.hold;
+      expect((yield* open("later", initialize(4))).message).toMatchObject(real);
     }).pipe(Effect.provide(testLayer)),
   );
 });

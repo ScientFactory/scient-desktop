@@ -44,6 +44,8 @@ export interface LocalExchange {
   readonly signal: AbortSignal;
   /** Started ahead for a later chat: it only takes a free place and is the first to give one up. */
   readonly spare?: boolean;
+  /** A chat takes this spare session as its own: from now on it is not given up first. */
+  readonly claim?: boolean;
 }
 
 export interface LocalStart {
@@ -474,34 +476,50 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   const countFor = (connectorId: string) =>
     [...sessions.values()].filter((session) => session.identity.connectorId === connectorId).length;
 
+  /** Places held by starts still being prepared, so two starts never both take the last one. */
+  const reserved = new Map<string, number>();
+  let reservedTotal = 0;
+
   /**
-   * Frees a slot by stopping an unused spare, else the least recently used session with nothing
-   * in flight. A spare never makes room: at a limit it is not started.
+   * Holds a place for one start: checking and holding happen together. To find one it stops an
+   * unused spare, else the least recently used session with nothing in flight; a spare never
+   * makes room, so at a limit it is not started. Returns the release, or undefined when full.
    */
-  const makeRoom = Effect.fn("LocalConnectorHost.makeRoom")(function* (
+  const reserveSlot = Effect.fn("LocalConnectorHost.reserveSlot")(function* (
     connectorId: string,
     spare: boolean,
   ) {
-    const all = [...sessions.values()];
-    const limits = [
-      [
-        all.filter((session) => session.identity.connectorId === connectorId),
-        MAX_LOCAL_SESSIONS_PER_CONNECTOR,
-      ],
-      [all, MAX_LOCAL_SESSIONS],
-    ] as const;
-    for (const [candidates, limit] of limits) {
-      if (candidates.length < limit) continue;
-      if (spare) return false;
-      const evict = candidates
+    while (true) {
+      const all = [...sessions.values()];
+      const mine = all.filter((session) => session.identity.connectorId === connectorId);
+      const full =
+        mine.length + (reserved.get(connectorId) ?? 0) >= MAX_LOCAL_SESSIONS_PER_CONNECTOR
+          ? mine
+          : all.length + reservedTotal >= MAX_LOCAL_SESSIONS
+            ? all
+            : undefined;
+      if (full === undefined) {
+        reserved.set(connectorId, (reserved.get(connectorId) ?? 0) + 1);
+        reservedTotal += 1;
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          reservedTotal -= 1;
+          const left = (reserved.get(connectorId) ?? 1) - 1;
+          if (left > 0) reserved.set(connectorId, left);
+          else reserved.delete(connectorId);
+        };
+      }
+      if (spare) return undefined;
+      const evict = full
         .filter((session) => !session.stopping && session.posts.size === 0)
         .toSorted(
           (a, b) => Number(b.spare) - Number(a.spare) || a.lastActivity - b.lastActivity,
         )[0];
-      if (evict === undefined) return false;
+      if (evict === undefined) return undefined;
       yield* stopSession(evict, "Stopped to make room for another chat.");
     }
-    return true;
   });
 
   /** Starts the program in a scope of its own. */
@@ -786,7 +804,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (request.signal.aborted) {
         return new Response(null, { status: 499 });
       }
-      if (!(yield* makeRoom(identity.connectorId, request.spare === true))) {
+      const releaseSlot = yield* reserveSlot(identity.connectorId, request.spare === true);
+      if (releaseSlot === undefined) {
         return jsonResponse(
           200,
           rpcError(
@@ -798,6 +817,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       const generation = generations.get(identity.connectorId) ?? 0;
       const started = yield* startSession(identity, start, signIn, request.signal).pipe(
         Effect.result,
+        Effect.ensuring(Effect.sync(releaseSlot)),
       );
       if (started._tag === "Failure") {
         const message = started.failure.message;
@@ -831,8 +851,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         return new Response(null, { status: 499 });
       }
       owner.lastActivity = now();
-      // A chat's first own message makes a spare its program; an empty liveness batch does not.
-      if (!issued && messages.length > 0) owner.spare = false;
+      // Only an explicit claim makes a spare a chat's: the broker's own start requests keep it one.
+      if (request.claim === true) owner.spare = false;
       const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
       if (requests.length === 0) {
         yield* write(owner, messages).pipe(Effect.ignore);

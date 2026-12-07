@@ -458,3 +458,114 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }).pipe(Effect.provide(layer)),
   );
 });
+
+describe("local host places", () => {
+  /** A host for the site program, whose starts can be held until several are being prepared. */
+  const placesHost = Effect.fn("placesHost")(function* () {
+    const root = yield* scratch;
+    const host = yield* makeLocalConnectorHost({ onEvent: () => Effect.void });
+    const identity = { connectorId: "con_places", displayName: "Places" };
+    let holding = 0;
+    let preparing = 0;
+    const allPreparing = yield* Deferred.make<void>();
+    const start = Effect.gen(function* () {
+      if (holding > 0) {
+        preparing += 1;
+        if (preparing === holding) yield* Deferred.succeed(allPreparing, undefined);
+        yield* Deferred.await(allPreparing);
+      }
+      return {
+        launch: {
+          executable: process.execPath,
+          args: [NodePath.join(root, "server.mjs")],
+          shell: false,
+          cwd: root,
+          environment: {
+            SESSION_FILE: NodePath.join(root, "session"),
+            STARTS_FILE: NodePath.join(root, "starts"),
+            WRITES_FILE: NodePath.join(root, "writes"),
+          },
+        },
+        credentials: credentialSet([]),
+      };
+    });
+    const post = (
+      sessionId: string | undefined,
+      message: unknown,
+      flags: { readonly spare?: boolean; readonly claim?: boolean } = {},
+    ) =>
+      host.exchange(
+        identity,
+        { method: "POST", sessionId, body: encode(message), signal: openSignal(), ...flags },
+        start,
+      );
+    const open = Effect.fn("open")(function* (flags: { readonly spare?: boolean } = {}) {
+      const opened = yield* post(
+        undefined,
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+        flags,
+      );
+      yield* readEvents(opened);
+      return opened.headers.get("mcp-session-id")!;
+    });
+    const alive = (sessionId: string) =>
+      post(sessionId, []).pipe(Effect.map((answer) => answer.status === 202));
+    return {
+      host,
+      identity,
+      post,
+      open,
+      alive,
+      holdNext: (count: number) => {
+        holding = count;
+      },
+    };
+  });
+
+  it.live("never runs more programs than its limit when starts are prepared together", () =>
+    Effect.gen(function* () {
+      const places = yield* placesHost();
+      for (let chat = 0; chat < 7; chat += 1) yield* places.open();
+      // Two starts are prepared at once with one place left.
+      places.holdNext(2);
+      yield* Effect.all([places.open(), places.open()], { concurrency: "unbounded" });
+      // regression: both saw the free place before either took it, so nine ran.
+      expect(places.host.running(places.identity.connectorId)).toBe(8);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("gives up an unused spare before a chat's program, until a chat claims it", () =>
+    Effect.gen(function* () {
+      const places = yield* placesHost();
+      const chats: Array<string> = [];
+      for (let chat = 0; chat < 7; chat += 1) chats.push(yield* places.open());
+      // A spare started last, whose own handshake and catalog keep it a spare.
+      const spare = yield* places.open({ spare: true });
+      for (const message of [
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: "scient-start", method: "tools/list" },
+      ]) {
+        yield* readEvents(yield* places.post(spare, message, { spare: true }));
+      }
+      // A chat's start at the limit stops the spare, not the oldest chat.
+      yield* places.open();
+      // regression: the spare's own requests made it a chat's, so the oldest chat was stopped.
+      expect(yield* places.alive(spare)).toBe(false);
+      expect(yield* places.alive(chats[0]!)).toBe(true);
+
+      // At the limit a spare is not started at all; with a place free, a claimed spare is a
+      // chat's program like any other.
+      expect(yield* places.open({ spare: true }).pipe(Effect.flatMap(places.alive))).toBe(false);
+      yield* places.host.exchange(
+        places.identity,
+        { method: "DELETE", sessionId: chats[1]!, body: undefined, signal: openSignal() },
+        Effect.die("not started"),
+      );
+      const claimed = yield* places.open({ spare: true });
+      expect(yield* places.alive(claimed)).toBe(true);
+      yield* places.post(claimed, [], { claim: true });
+      yield* places.open();
+      expect(yield* places.alive(claimed)).toBe(true);
+    }).pipe(Effect.provide(layer)),
+  );
+});

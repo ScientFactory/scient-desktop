@@ -137,6 +137,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { scientSkillDeliveryForProvider } from "../scient/skills/ScientSkillSession.ts";
 // SCIENT-FORK:START Scient Extensions connector delivery
 import * as ConnectorSessionDelivery from "../scient/extensions/ConnectorSessionDelivery.ts";
+import { connectorLocationOf } from "../scient/accounts/agent/scope.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — awareness names only the tools the session's list can show.
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
@@ -1368,13 +1369,27 @@ export const layerWithOptions = (
                       readConnectorDiscoveryState: connectorDelivery.discoveryStateFor({
                         providerSessionId: credential.config.providerSessionId,
                         providerInstanceId,
-                        location: yield* projectionStore.getThread(threadId).pipe(
-                          Effect.map((thread) => ({
-                            projectId: thread.projectId,
-                            worktreePath: thread.worktreePath,
-                          })),
-                          Effect.orElseSucceed(() => undefined),
-                        ),
+                        // Read at each check: a scheduled run of this thread is another place.
+                        location: projectionStore
+                          .getThreadRecords(threadId, ["runs", "messages"])
+                          .pipe(
+                            Effect.map((records) =>
+                              connectorLocationOf(threadId, records.thread, Option.some(records)),
+                            ),
+                            Effect.catch(() =>
+                              projectionStore
+                                .getThread(threadId)
+                                .pipe(
+                                  Effect.map((thread) =>
+                                    connectorLocationOf(threadId, thread, Option.none()),
+                                  ),
+                                ),
+                            ),
+                            Effect.orElseSucceed(() => undefined),
+                          ),
+                      }),
+                      readConnectorRegistrationOutcome: connectorDelivery.registrationOutcomeFor({
+                        providerSessionId: credential.config.providerSessionId,
                       }),
                     }),
               });

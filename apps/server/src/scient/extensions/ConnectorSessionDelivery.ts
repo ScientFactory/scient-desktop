@@ -324,25 +324,48 @@ export const make = Effect.gen(function* () {
     return begin;
   };
 
-  /** Reads broker discovery recovery state for one connector in a provider session. */
+  /**
+   * Reads broker discovery readiness for one connector in a provider session. `location` is read
+   * at each check, placed as the connector proxy places the thread's requests (a scheduled run
+   * included), so readiness speaks for the place the next request comes from.
+   */
   const discoveryStateFor = (credential: {
     readonly providerSessionId: string;
     readonly providerInstanceId?: string;
-    readonly location?: ConnectorForwardRequest["location"];
+    readonly location?: Effect.Effect<ConnectorForwardRequest["location"] | undefined>;
   }): ((connectorId: string) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">) => {
     const readState = Option.isSome(runtime) ? runtime.value.sessionDiscoveryState : undefined;
     if (readState === undefined) return () => Effect.succeed("ok");
-    const hint =
-      credential.location === undefined
-        ? undefined
-        : {
-            location: credential.location,
-            ...(credential.providerInstanceId === undefined
-              ? {}
-              : { providerInstanceId: credential.providerInstanceId }),
-          };
-    return (connectorId) => readState(credential.providerSessionId, connectorId, hint);
+    const locate = credential.location ?? Effect.undefined;
+    return (connectorId) =>
+      locate.pipe(
+        Effect.flatMap((location) =>
+          readState(
+            credential.providerSessionId,
+            connectorId,
+            location === undefined
+              ? undefined
+              : {
+                  location,
+                  ...(credential.providerInstanceId === undefined
+                    ? {}
+                    : { providerInstanceId: credential.providerInstanceId }),
+                },
+          ),
+        ),
+      );
   };
 
-  return { plan, record, registrationTrackerFor, discoveryStateFor };
+  /** Reads what one provider session's newest MCP session for a connector got from discovery. */
+  const registrationOutcomeFor = (credential: {
+    readonly providerSessionId: string;
+  }): ((connectorId: string) => Effect.Effect<"real" | "fallback" | "none">) => {
+    const readOutcome = Option.isSome(runtime)
+      ? runtime.value.sessionRegistrationOutcome
+      : undefined;
+    if (readOutcome === undefined) return () => Effect.succeed("none");
+    return (connectorId) => readOutcome(credential.providerSessionId, connectorId);
+  };
+
+  return { plan, record, registrationTrackerFor, discoveryStateFor, registrationOutcomeFor };
 });

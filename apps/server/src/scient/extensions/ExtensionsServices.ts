@@ -246,6 +246,14 @@ export interface ConnectorRuntimeShape {
       readonly providerInstanceId?: string;
     },
   ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">;
+  /**
+   * What one provider session's newest MCP session for a connector got from discovery: the real
+   * catalog (from a program or the cache), the empty fallback server, or nothing yet.
+   */
+  readonly sessionRegistrationOutcome?: (
+    providerSessionId: string,
+    connectorId: string,
+  ) => Effect.Effect<"real" | "fallback" | "none">;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {
     readonly workingFolder: string;

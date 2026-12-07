@@ -816,3 +816,45 @@ describe("ConnectorSessionDelivery equivalent-connection dedupe", () => {
       ),
   );
 });
+
+describe("ConnectorSessionDelivery broker readers", () => {
+  it.effect("reads readiness for where the thread's next request runs, at each check", () => {
+    const asked: Array<unknown> = [];
+    let place: { readonly projectId: ProjectId; readonly worktreePath: null } & {
+      readonly scheduledTaskId?: string;
+    } = { projectId: ProjectId.make("project-a"), worktreePath: null };
+    return Effect.gen(function* () {
+      const delivery = yield* ConnectorSessionDelivery.make;
+      const read = delivery.discoveryStateFor({
+        providerSessionId: "credential",
+        providerInstanceId: "codex",
+        location: Effect.sync(() => place),
+      });
+      assert.equal(yield* read("con_a"), "warm");
+      // The same credential's next check comes from a scheduled run of the thread.
+      place = { ...place, scheduledTaskId: "task-1" };
+      assert.equal(yield* read("con_a"), "ok");
+      assert.deepEqual(asked, [
+        { location: { projectId: "project-a", worktreePath: null }, providerInstanceId: "codex" },
+        {
+          location: { projectId: "project-a", worktreePath: null, scheduledTaskId: "task-1" },
+          providerInstanceId: "codex",
+        },
+      ]);
+      const outcome = delivery.registrationOutcomeFor({ providerSessionId: "credential" });
+      assert.equal(yield* outcome("con_a"), "fallback");
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ConnectorRuntime)({
+          sessionDiscoveryState: (_session, _connector, hint) =>
+            Effect.sync(() => {
+              asked.push(hint);
+              return hint?.location?.scheduledTaskId === undefined ? "warm" : "ok";
+            }),
+          sessionRegistrationOutcome: (session, connector) =>
+            Effect.succeed(session === "credential" && connector === "con_a" ? "fallback" : "none"),
+        }),
+      ),
+    );
+  });
+});
