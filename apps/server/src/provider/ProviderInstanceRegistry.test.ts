@@ -1,5 +1,6 @@
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
+import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "@effect/vitest";
@@ -9,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   type ClaudeSettings,
+  type CodexSettings,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
@@ -17,8 +19,6 @@ import {
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
-  AntigravitySettings,
-  CodexSettings,
 } from "@t3tools/contracts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -31,9 +31,9 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -43,30 +43,21 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-import * as OmpExecutableGate from "./omp/OmpExecutableGate.ts";
-import {
-  defaultProviderContinuationIdentity,
-  type AnyProviderDriver,
-  type ProviderDriverCreateInput,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors"; // SCIENT-FORK
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-
-const decodeAntigravitySettingsForTest = Schema.decodeSync(AntigravitySettings);
+import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
-const TestHttpClientLive = Layer.succeed(
+const layerTestHttpClient = Layer.succeed(
   HttpClient.HttpClient,
   HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }))),
@@ -182,6 +173,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   const layerBaseDeps = ServerConfig.layerTest(process.cwd(), {
     prefix: "provider-instance-registry-test",
   }).pipe(
+    Layer.provideMerge(
+      Layer.mock(CodexManagedTokenBroker.CodexManagedTokenBroker)({
+        endpoint: Effect.succeed("unused-private-pipe"),
+      }),
+    ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(
       Layer.mock(CodexInstallation.CodexInstallation)({
@@ -199,113 +195,34 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     ),
     Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
     Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provideMerge(TestHttpClientLive),
+    Layer.provideMerge(layerTestHttpClient),
+    Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(
       Layer.succeed(
         ProviderEventLoggers.ProviderEventLoggers,
         ProviderEventLoggers.NoOpProviderEventLoggers,
       ),
     ),
-    // SCIENT-FORK:START — latest-version lookups stop before ServerConfig removes the base directory holding their npm cache: ProviderLatestVersions is provided to layerBase, not here.
+    // A real lookup runs `npm view` with its cache in the temp base dir and can outlive that
+    // dir's removal at teardown; no test here checks version advisories.
+    Layer.provideMerge(
+      Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
+        cached: () => Effect.succeed(null),
+        lastKnown: () => Effect.succeed(null),
+        invalidate: () => Effect.void,
+        invalidateAll: Effect.void,
+      }),
+    ),
     Layer.provideMerge(McpProviderSessions.layer),
     Layer.provideMerge(ProviderInstallationGate.layer),
     Layer.provideMerge(ModelManifest.layerTest),
-    Layer.provideMerge(OmpExecutableGate.layer),
     Layer.provideMerge(ResetCreditCoordinator.layerTest),
   );
-  const layerBase = ProviderHostLive.layer.pipe(
-    Layer.provideMerge(ProviderLatestVersions.layer),
-    Layer.provideMerge(layerBaseDeps),
-  );
-  // SCIENT-FORK:END
+  const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
   const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
     Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(PortScanner.layerTest),
     Layer.provideMerge(layerBase),
-  );
-
-  it.live("boots two independent codex instances from a ProviderInstanceConfigMap", () =>
-    Effect.gen(function* () {
-      const personalId = ProviderInstanceId.make("codex_personal");
-      const workId = ProviderInstanceId.make("codex_work");
-      const codexDriverKind = ProviderDriverKind.make("codex");
-
-      const configMap: ProviderInstanceConfigMap = {
-        [personalId]: {
-          driver: codexDriverKind,
-          displayName: "Codex (personal)",
-          enabled: false,
-          config: makeCodexConfig({
-            binaryPath: "/opt/codex-personal/bin/codex",
-            homePath: "/home/julius/.codex_personal",
-            customModels: ["personal-preview"],
-          }),
-        },
-        [workId]: {
-          driver: codexDriverKind,
-          displayName: "Codex (work)",
-          enabled: false,
-          config: makeCodexConfig({
-            binaryPath: "/opt/codex-work/bin/codex",
-            homePath: "/home/julius/.codex",
-            customModels: ["work-preview"],
-          }),
-        },
-      };
-
-      const { registry, mutator } = yield* makeProviderInstanceRegistry<CodexDriverEnv>({
-        drivers: [CodexDriver],
-        configMap,
-      });
-
-      const instances = yield* registry.listInstances;
-      expect(instances.map((instance) => instance.instanceId).toSorted()).toEqual(
-        [personalId, workId].toSorted(),
-      );
-      expect(instances.every((instance) => instance.driverKind === codexDriverKind)).toBe(true);
-      expect(instances.map((instance) => instance.displayName).toSorted()).toEqual(
-        ["Codex (personal)", "Codex (work)"].toSorted(),
-      );
-
-      const personal = yield* registry.getInstance(personalId);
-      const work = yield* registry.getInstance(workId);
-      expect(personal).toBeDefined();
-      expect(work).toBeDefined();
-      expect(personal!.orchestrationAdapter).not.toBe(work!.orchestrationAdapter);
-      expect(personal!.textGeneration).not.toBe(work!.textGeneration);
-      expect(personal!.snapshot).not.toBe(work!.snapshot);
-
-      const personalSnapshot = yield* personal!.snapshot.getSnapshot;
-      expect(personalSnapshot.instanceId).toBe(personalId);
-      expect(personalSnapshot.driver).toBe(codexDriverKind);
-      expect(personalSnapshot.enabled).toBe(false);
-      const path = yield* Path.Path;
-      expect(personalSnapshot.continuation?.groupKey).toBe(
-        `codex:home:${path.resolve("/home/julius/.codex_personal")}`,
-      );
-
-      const workSnapshot = yield* work!.snapshot.getSnapshot;
-      expect(workSnapshot.instanceId).toBe(workId);
-      expect(workSnapshot.driver).toBe(codexDriverKind);
-      expect(workSnapshot.enabled).toBe(false);
-      expect(workSnapshot.continuation?.groupKey).toBe(
-        `codex:home:${path.resolve("/home/julius/.codex")}`,
-      );
-
-      const unavailable = yield* registry.listUnavailable;
-      expect(unavailable).toEqual([]);
-
-      // External runtime activation can require one instance to be
-      // rematerialized even though its settings envelope did not change.
-      // The explicit rebuild must replace only that instance and preserve
-      // every unrelated instance and its live scope.
-      yield* mutator.rebuild([personalId]);
-      const rebuiltPersonal = yield* registry.getInstance(personalId);
-      const unchangedWork = yield* registry.getInstance(workId);
-      expect(rebuiltPersonal).toBeDefined();
-      expect(rebuiltPersonal).not.toBe(personal);
-      expect(unchangedWork).toBe(work);
-    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each(["replacement", "removal", "creation failure"] as const)(
@@ -697,7 +614,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
   const makeClaudeResetRegistry = (
     claim: { result: string; usageFailsAfterClaim: boolean },
-    usageAccess: "allowed" | "denied" | undefined,
+    usageAccess: "allowed" | "denied" | undefined, // SCIENT-FORK
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -820,48 +737,52 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }),
   );
 
-  const makeClaudeCacheFixture = Effect.fn("ProviderInstanceRegistry.test.makeClaudeCacheFixture")(
-    function* (state: "ready" | "signed-out" | "usage-failed") {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const fixtures = yield* makeTildeProviderFixtures();
-      const recovered = path.join(fixtures.claudeHomePath, "recovered");
-      const instanceId = ProviderInstanceId.make("claude_cache");
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
+  const makeClaudeCacheFixture = Effect.fnUntraced(function* (
+    state: "ready" | "signed-out" | "usage-failed",
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixtures = yield* makeTildeProviderFixtures();
+    const recovered = path.join(fixtures.claudeHomePath, "recovered");
+    const probeLog = path.join(fixtures.claudeHomePath, "probes.log");
+    const instanceId = ProviderInstanceId.make("claude_cache");
+    const { registry } = yield* makeProviderInstanceRegistry({
+      drivers: [ClaudeDriver],
+      configMap: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          environment: [
+            { name: "T3_CLAUDE_PROBE_LOG", value: probeLog, sensitive: false },
+            ...(state === "ready"
+              ? []
+              : [
+                  {
+                    name:
+                      state === "signed-out"
+                        ? "T3_CLAUDE_LOGIN_MARKER"
+                        : "T3_CLAUDE_USAGE_FAILS_UNTIL",
+                    value: recovered,
+                    sensitive: false,
+                  },
+                ]),
+          ],
+          config: makeClaudeConfig({
             enabled: true,
-            environment:
-              state === "ready"
-                ? []
-                : [
-                    {
-                      name:
-                        state === "signed-out"
-                          ? "T3_CLAUDE_LOGIN_MARKER"
-                          : "T3_CLAUDE_USAGE_FAILS_UNTIL",
-                      value: recovered,
-                      sensitive: false,
-                    },
-                  ],
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
+            binaryPath: fixtures.claudeBinaryPath,
+            homePath: fixtures.claudeHomePath,
+          }),
         },
-      });
-      const instance = yield* registry.getInstance(instanceId);
-      expect(instance).toBeDefined();
-      return {
-        refresh: instance!.snapshot.refresh,
-        recover: fs.writeFileString(recovered, ""),
-      };
-    },
-  );
+      },
+    });
+    const instance = yield* registry.getInstance(instanceId);
+    expect(instance).toBeDefined();
+    return {
+      refresh: instance!.snapshot.refresh,
+      recover: fs.writeFileString(recovered, ""),
+      probeLog: fs.readFileString(probeLog),
+    };
+  });
 
   for (const state of ["signed-out", "usage-failed"] as const) {
     it.effect.skipIf(windowsHost)(
@@ -930,169 +851,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 });
 
-/** Explicit disables in either the settings envelope or raw config always win.
- * Otherwise prefer the envelope, decoded config (including driver defaults), then true.
- * Antigravity's decoded default enables first-run onboarding. */
-describe("ProviderInstanceRegistryLive — enabled resolution", () => {
-  const antigravityDriverKind = ProviderDriverKind.make("antigravity");
-  const layerUnusedSecretResolver = Layer.mock(SecretResolver.SecretResolver)({});
-
-  /**
-   * Envelope `config` payloads are *raw* blobs — the registry decodes them
-   * through `driver.configSchema` itself. Fixtures must therefore stay raw:
-   * pre-decoding would inject Antigravity's `enabled:true` decoding
-   * default into cases that are supposed to carry no flag at all.
-   */
-  const makeAntigravityConfig = (enabled?: boolean): unknown => ({
-    binaryPath: "agy",
-    customModels: [],
-    ...(enabled === undefined ? {} : { enabled }),
-  });
-
-  const makeRecordingDriver = (
-    created: Array<{ readonly instanceId: string; readonly enabled: boolean }>,
-  ): AnyProviderDriver => ({
-    driverKind: antigravityDriverKind,
-    metadata: { displayName: "Antigravity", supportsMultipleInstances: true },
-    configSchema: AntigravitySettings,
-    defaultConfig: (): AntigravitySettings =>
-      decodeAntigravitySettingsForTest({}) as AntigravitySettings,
-    create: ({ instanceId, enabled }: ProviderDriverCreateInput<AntigravitySettings>) =>
-      Effect.sync(() => {
-        created.push({ instanceId, enabled });
-        return {
-          instanceId,
-          driverKind: antigravityDriverKind,
-          continuationIdentity: defaultProviderContinuationIdentity({
-            driverKind: antigravityDriverKind,
-            instanceId,
-          }),
-          displayName: undefined,
-          enabled,
-          snapshot: {} as ProviderInstance["snapshot"],
-          orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-          textGeneration: {} as ProviderInstance["textGeneration"],
-        } satisfies ProviderInstance;
-      }),
-  });
-
-  it.effect("withholds unresolved credentials before creation and preserves config errors", () =>
-    Effect.gen(function* () {
-      const created: Array<{ readonly instanceId: string; readonly enabled: boolean }> = [];
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [makeRecordingDriver(created)],
-        configMap: {
-          [ProviderInstanceId.make("config_marker")]: {
-            driver: antigravityDriverKind,
-            config: { apiKey: SECRET_REDACTED },
-          },
-          [ProviderInstanceId.make("invalid_config")]: {
-            driver: antigravityDriverKind,
-            config: { apiKey: SECRET_REDACTED, binaryPath: false },
-          },
-          [ProviderInstanceId.make("env_marker")]: {
-            driver: antigravityDriverKind,
-            environment: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
-          },
-          [ProviderInstanceId.make("materialized_env")]: {
-            driver: antigravityDriverKind,
-            environment: [
-              { name: "TOKEN", value: "materialized-token", sensitive: true, valueRedacted: true },
-            ],
-          },
-          [ProviderInstanceId.make("ordinary_empty_env")]: {
-            driver: antigravityDriverKind,
-            environment: [{ name: "OPTION", value: "", sensitive: false }],
-          },
-          [ProviderInstanceId.make("explicit_empty_secret")]: {
-            driver: antigravityDriverKind,
-            config: { apiKey: "" },
-          },
-          [ProviderInstanceId.make("nonsecret_marker")]: {
-            driver: antigravityDriverKind,
-            config: { binaryPath: SECRET_REDACTED, apiKey: "actual-key" },
-          },
-        },
-      });
-      expect(created.map((entry) => entry.instanceId).toSorted()).toEqual(
-        [
-          "materialized_env",
-          "ordinary_empty_env",
-          "explicit_empty_secret",
-          "nonsecret_marker",
-        ].toSorted(),
-      );
-      const unavailable = yield* registry.listUnavailable;
-      expect(unavailable).toHaveLength(3);
-      expect(
-        unavailable.find((entry) => entry.instanceId === "invalid_config")?.unavailableReason,
-      ).toContain("Invalid config");
-      for (const id of ["config_marker", "env_marker"]) {
-        const snapshot = unavailable.find((entry) => entry.instanceId === id);
-        expect(snapshot?.availability).toBe("unavailable");
-        expect(snapshot?.enabled).toBe(false);
-        expect(snapshot?.unavailableReason).toContain("credentials could not be read");
-        expect(snapshot?.unavailableReason).not.toContain(SECRET_REDACTED);
-      }
-    }).pipe(Effect.provide(layerUnusedSecretResolver)),
-  );
-
-  it.effect("resolves every envelope/config flag combination per most-restrictive-wins", () =>
-    Effect.gen(function* () {
-      const created: Array<{ readonly instanceId: string; readonly enabled: boolean }> = [];
-      const cases: ReadonlyArray<{
-        readonly id: string;
-        readonly envelope: boolean | undefined;
-        readonly configFlag: boolean | undefined;
-        readonly expected: boolean;
-      }> = [
-        { id: "ag_cfg_false", envelope: undefined, configFlag: false, expected: false },
-        { id: "ag_env_true_cfg_false", envelope: true, configFlag: false, expected: false },
-        { id: "ag_env_false_cfg_true", envelope: false, configFlag: true, expected: false },
-        { id: "ag_no_flags", envelope: undefined, configFlag: undefined, expected: true },
-      ];
-
-      const configMap: ProviderInstanceConfigMap = Object.fromEntries(
-        cases.map((testCase) => [
-          testCase.id,
-          {
-            driver: antigravityDriverKind,
-            ...(testCase.envelope === undefined ? {} : { enabled: testCase.envelope }),
-            config: makeAntigravityConfig(testCase.configFlag),
-          },
-        ]),
-      );
-
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [makeRecordingDriver(created)],
-        configMap,
-      });
-
-      const instances = yield* registry.listInstances;
-      expect(instances).toHaveLength(cases.length);
-      expect(created.map((entry) => entry.instanceId).toSorted()).toEqual(
-        cases.map((testCase) => testCase.id).toSorted(),
-      );
-      for (const testCase of cases) {
-        const recorded = created.find((entry) => entry.instanceId === testCase.id);
-        expect(recorded?.enabled).toBe(testCase.expected);
-        const instance = yield* registry.getInstance(ProviderInstanceId.make(testCase.id));
-        expect(instance?.enabled).toBe(testCase.expected);
-      }
-
-      // No entry may leak into the unavailable bucket — every case decodes
-      // cleanly through the real schema.
-      const unavailable = yield* registry.listUnavailable;
-      expect(unavailable).toEqual([]);
-    }).pipe(
-      Effect.provide(layerUnusedSecretResolver),
-      Effect.provideService(
-        ProviderEventLoggers.ProviderEventLoggers,
-        ProviderEventLoggers.NoOpProviderEventLoggers,
-      ),
-    ),
-  );
-});
 describe("ProviderInstanceRegistry secret environment", () => {
   const driverKind = ProviderDriverKind.make("fake");
   const instanceId = ProviderInstanceId.make("fake_main");

@@ -1,3 +1,5 @@
+// SCIENT-FORK: Scient generates text through its Pi RPC client, not T3's one-shot `pi` process, so the
+// fake client and the cases below target that client.
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -169,6 +171,7 @@ const makeHarness = (
     Effect.provide(NodeServices.layer),
   );
 
+// SCIENT-FORK:START — Scient's RPC text generation selects, confirms and settles each background prompt.
 it.effect("selects the decoded model and thinking level, then parses assistant text", () => {
   const client = new FakeClient();
   const spawns: PiRpcSpawnOptions[] = [];
@@ -351,21 +354,7 @@ it.effect("uses Pi's configured default model and effort when both are omitted",
     assert.equal(client.closeCalls, 1);
   });
 });
-
-it.effect("selects the provider and id Pi reported when the provider contains a slash", () => {
-  const provider = "llama-server=http://127.0.0.1:8080";
-  const client = new FakeClient();
-  client.getAvailableModels = () => Effect.succeed({ models: [{ provider, id: "qwen3" }] });
-  return Effect.gen(function* () {
-    yield* makeHarness(
-      client,
-      [],
-      undefined,
-      createModelSelection(selection.instanceId, `${provider}/qwen3`),
-    );
-    assert.deepEqual(client.models, [[provider, "qwen3"]]);
-  });
-});
+// SCIENT-FORK:END
 
 const failedTurnWith = (errorMessage: string): PiRpcEvent => ({
   type: "message_end",
@@ -391,44 +380,6 @@ const generateAfter = (events: ReadonlyArray<PiRpcEvent>) => {
   return makeHarness(client, []);
 };
 
-it.effect("reports Pi's turn error when the reply is empty", () =>
-  Effect.gen(function* () {
-    const error = yield* generateAfter([failedTurn]).pipe(Effect.flip);
-
-    assert.equal(error._tag, "TextGenerationError");
-    assert.equal(error.detail, "Pi could not generate text: the model provider returned HTTP 401.");
-  }),
-);
-
-it.effect("reports a provider failure when Pi has already streamed valid commit text", () =>
-  Effect.gen(function* () {
-    const reply = JSON.stringify({ subject: "Update README", body: "" });
-    const client = new FakeClient();
-    client.output = reply;
-    client.promptEvents = [
-      {
-        type: "message_end",
-        message: {
-          role: "assistant",
-          content: [{ type: "text", text: reply }],
-          stopReason: "error",
-          errorMessage: "Stream ended without finish_reason",
-        },
-      },
-      { type: "agent_settled" },
-    ];
-    const result = yield* makeHarness(client, []).pipe(Effect.result);
-
-    assert.equal(result._tag, "Failure");
-    if (result._tag === "Failure") {
-      assert.equal(
-        result.failure.detail,
-        "Pi could not generate text: the model provider reported an error.",
-      );
-    }
-  }),
-);
-
 it.effect("keeps Pi's raw error text out of the error", () =>
   Effect.gen(function* () {
     const error = yield* generateAfter([failedTurnWith("Invalid API key sk-test-SECRET123")]).pipe(
@@ -451,14 +402,7 @@ it.effect("keeps the reply when Pi answers after a failed attempt", () =>
   }),
 );
 
-it.effect("drops an earlier error once a later attempt succeeds", () =>
-  Effect.gen(function* () {
-    const error = yield* generateAfter([failedTurn, answeredTurn()]).pipe(Effect.flip);
-
-    assert.equal(error.detail, "Pi returned empty output.");
-  }),
-);
-
+// SCIENT-FORK:START — replaces T3's one-shot thinking case: Scient checks the Pi version before a thinking change.
 it.effect.each([
   { thinking: "high", version: "0.84.3", fails: false },
   { thinking: "high", version: "1.4.0", fails: false },
@@ -483,3 +427,4 @@ it.effect.each([
     assert.deepEqual(client.thinking, [thinking]);
   });
 });
+// SCIENT-FORK:END

@@ -6,11 +6,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+// SCIENT-FORK:START
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+// SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http"; // SCIENT-FORK
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -25,6 +27,7 @@ import { AntigravityDriver } from "./AntigravityDriver.ts";
 const dependencies = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-antigravity-runtime-health-",
 }).pipe(
+  // SCIENT-FORK: a stubbed HttpClient below replaces FetchHttpClient (no live version lookups).
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
@@ -39,6 +42,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
     ),
   ),
   Layer.provideMerge(ModelManifest.layerTest),
+  // SCIENT-FORK:START — Scient's Antigravity driver looks up versions and may start a PTY.
   Layer.provideMerge(
     Layer.succeed(
       HttpClient.HttpClient,
@@ -55,9 +59,10 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
       }),
     ),
   ),
+  // SCIENT-FORK:END
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(ProviderLatestVersions.layer),
+  Layer.provideMerge(ProviderLatestVersions.layer), // SCIENT-FORK
 );
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -147,7 +152,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
       { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
       { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
-  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, testInstallation));
+  }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, testInstallation)); // SCIENT-FORK
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,

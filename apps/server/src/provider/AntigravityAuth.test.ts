@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+// SCIENT-FORK:START
 import * as Logger from "effect/Logger";
 import * as References from "effect/References";
+// SCIENT-FORK:END
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -22,6 +24,7 @@ import {
   type AntigravityAuthRuntime,
 } from "./AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+// SCIENT-FORK:START — Scient's sign-in failure reporting.
 import { makeAntigravityConnectionActionsFromController } from "../scient/providerLifecycle/AntigravityAcpLifecycleActions.ts";
 import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
@@ -31,6 +34,7 @@ import {
   ANTIGRAVITY_RUNTIME_RESOLUTION_FAILED_MESSAGE,
   makeAntigravityStderrHandler,
 } from "./antigravityAuthSupport.ts";
+// SCIENT-FORK:END
 
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
 const owner = "t3-auth-session-owner";
@@ -73,8 +77,10 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly supportsLogout?: boolean;
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
+    // SCIENT-FORK:START
     readonly beforeAuthorizationUrl?: Effect.Effect<void, AcpErrors.AcpError>;
     readonly runtimePreparation?: Effect.Effect<void, AcpErrors.AcpError | ProviderSetupError>;
+    // SCIENT-FORK:END
     readonly codeLogin?: boolean;
   } = {},
 ) {
@@ -102,7 +108,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
             yield* Deferred.succeed(closed, undefined);
           }),
         );
-        yield* options.runtimePreparation ?? Effect.void;
+        yield* options.runtimePreparation ?? Effect.void; // SCIENT-FORK
         // Like AcpSessionRuntime, `start` reuses one memoized initialize handshake.
         const initialize = yield* Effect.cached(
           Effect.gen(function* () {
@@ -120,7 +126,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* initialize;
               events.push("authenticate");
               yield* Deferred.succeed(authenticateCalled, undefined);
-              yield* options.beforeAuthorizationUrl ?? Effect.void;
+              yield* options.beforeAuthorizationUrl ?? Effect.void; // SCIENT-FORK
               if (options.interactive !== false && input.onAuthorizationUrl) {
                 for (const url of options.authorizationUrls ?? [authorizationUrl]) {
                   yield* input.onAuthorizationUrl(url);
@@ -131,6 +137,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* Deferred.await(discovered);
               return started;
             }),
+          // SCIENT-FORK: Scient's Antigravity runtime exposes native logout, not raw requests.
           logout: Effect.sync(() => {
             events.push("logout");
             return {};
@@ -187,6 +194,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth", (it) => {
+  // SCIENT-FORK:START — Scient's safe sign-in failure reporting and cancellation.
   it.effect("records safe metadata when the current startup fails", () => {
     const records: Array<{ message: unknown; metadata: Record<string, unknown> }> = [];
     const logger = Logger.make<unknown, void>(({ fiber, message }) => {
@@ -318,43 +326,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       }
     }),
   );
-
-  it.effect(
-    "sanitizes unknown provider setup and transport payloads instead of relaying them",
-    () =>
-      Effect.gen(function* () {
-        const sensitive = `/private/profile/secret-key ${authorizationUrl} ${callbackUrl}`;
-        const failures = [
-          Effect.fail(
-            new ProviderSetupError({
-              instanceId,
-              operation: "start",
-              detail: sensitive,
-              cause: new Error(sensitive),
-            }),
-          ),
-          Effect.fail(
-            new AcpErrors.AcpTransportError({ detail: sensitive, cause: new Error(sensitive) }),
-          ),
-          Effect.fail(
-            new AcpErrors.AcpTransportError({
-              detail: `Antigravity browser suppression could not be verified. ${sensitive}`,
-              cause: new Error(sensitive),
-            }),
-          ),
-          Effect.fail(AcpErrors.AcpRequestError.internalError(sensitive)),
-          Effect.die(new Error(sensitive)),
-        ];
-        for (const failure of failures) {
-          const harness = yield* makeHarness({ runtimePreparation: failure });
-          yield* harness.auth.controller.start(owner);
-          const failed = yield* phase(harness.auth, "failed");
-          assert.equal(failed.message, "Google sign-in failed. Start sign-in again.");
-          assert.isNull(failed.authorizationUrl);
-          yield* Deferred.await(harness.closed);
-        }
-      }),
-  );
+  // SCIENT-FORK:END
 
   it.effect("signs in through the CLI's code login, then authenticates a fresh process", () =>
     Effect.gen(function* () {

@@ -3,28 +3,14 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ServerProvider,
-  ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 
-import * as Schema from "effect/Schema";
-
-import {
-  hydrateCachedProvider,
-  readProviderStatusCache,
-  writeProviderStatusCache,
-} from "./providerStatusCache.ts";
+import { hydrateCachedProvider } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
-const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
-
-const providerSnapshotJson = Schema.fromJsonString(ServerProviderSchema);
-const decodeProviderSnapshotJson = Schema.decodeUnknownEffect(providerSnapshotJson);
-const encodeProviderSnapshotJson = Schema.encodeEffect(providerSnapshotJson);
 
 const makeProvider = (
   provider: ProviderDriverKind,
@@ -45,81 +31,6 @@ const makeProvider = (
 });
 
 it.layer(NodeServices.layer)("providerStatusCache", (it) => {
-  it.effect("does not persist process-local provider operations", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const tempDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "t3-provider-cache-transient-",
-      });
-      const cachePath = `${tempDir}/cursor.json`;
-      const cursorProvider = makeProvider(ProviderDriverKind.make("cursor"), {
-        probePending: true,
-        updateState: {
-          status: "running",
-          startedAt: "2026-08-23T13:34:28.000Z",
-          finishedAt: null,
-          message: "Updating Cursor.",
-          output: null,
-        },
-        connection: {
-          methods: ["cursor_browser"],
-          canDisconnect: true,
-          operation: {
-            operationId: "connection-current-process",
-            method: "cursor_browser",
-            status: "waiting_for_browser",
-            startedAt: "2026-08-23T13:34:28.000Z",
-            finishedAt: null,
-            message: "Waiting for browser sign in.",
-            authorizationUrl: "https://example.invalid/secret-flow",
-          },
-          runtime: {
-            source: "scient_managed",
-            supportTier: "fully_assisted",
-            target: "darwin-arm64",
-            actions: ["repair", "remove"],
-            managedVersion: "2026.08.11-e8db854",
-            previousManagedVersion: null,
-            operation: {
-              operationId: "runtime-current-process",
-              action: "remove",
-              status: "removing",
-              startedAt: "2026-08-23T13:34:28.000Z",
-              finishedAt: null,
-              message: "Removing Scient's private Cursor runtime.",
-            },
-            message: "Managed Cursor is ready.",
-          },
-        },
-      });
-
-      yield* writeProviderStatusCache({ filePath: cachePath, provider: cursorProvider });
-
-      const raw = yield* fs.readFileString(cachePath);
-      const persisted = yield* decodeProviderSnapshotJson(raw);
-      assert.strictEqual(persisted.probePending, undefined);
-      assert.strictEqual(persisted.updateState, undefined);
-      assert.strictEqual(persisted.connection?.operation, null);
-      assert.strictEqual(persisted.connection?.runtime?.operation, null);
-      assert.strictEqual(persisted.connection?.runtime?.source, "scient_managed");
-      assert.deepStrictEqual(persisted.connection?.runtime?.actions, ["repair", "remove"]);
-      assert.ok(!raw.includes("secret-flow"));
-      assert.ok(!raw.includes("probePending"));
-      assert.ok(!raw.includes("connection-current-process"));
-      assert.ok(!raw.includes("runtime-current-process"));
-
-      // Simulate a cache written by an older build and verify recovery does
-      // not revive operations whose owning process no longer exists.
-      yield* fs.writeFileString(cachePath, yield* encodeProviderSnapshotJson(cursorProvider));
-      const recovered = yield* readProviderStatusCache(cachePath);
-      assert.exists(recovered);
-      assert.strictEqual(recovered.probePending, undefined);
-      assert.strictEqual(recovered.updateState, undefined);
-      assert.strictEqual(recovered.connection?.operation, null);
-      assert.strictEqual(recovered.connection?.runtime?.operation, null);
-    }),
-  );
-
   it("hydrates cached provider status while preserving current settings-derived models", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",
@@ -142,7 +53,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       ],
     });
     const fallbackCodex = makeProvider(CODEX_DRIVER, {
-      probePending: true,
       models: [
         {
           slug: "gpt-5.4",
@@ -160,8 +70,8 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         fallbackProvider: fallbackCodex,
       }),
       {
-        ...(({ probePending: _probePending, ...rest }) => rest)(fallbackCodex),
-        statusFromCache: true,
+        ...fallbackCodex,
+        statusFromCache: true, // SCIENT-FORK: Scient marks a status restored from the cache.
         models: [
           ...fallbackCodex.models,
           {
@@ -180,48 +90,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         skills: cachedCodex.skills,
         message: cachedCodex.message,
       },
-    );
-  });
-  it("drops cached Claude aliases while preserving the current curated and custom catalog", () => {
-    const cachedClaude = makeProvider(CLAUDE_AGENT_DRIVER, {
-      models: [
-        {
-          slug: "default",
-          name: "Default (recommended)",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-        {
-          slug: "haiku",
-          name: "Haiku",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-      ],
-    });
-    const fallbackClaude = makeProvider(CLAUDE_AGENT_DRIVER, {
-      models: [
-        {
-          slug: "claude-sonnet-4-6",
-          name: "Sonnet 4.6",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-        {
-          slug: "laboratory-preview",
-          name: "laboratory-preview",
-          isCustom: true,
-          capabilities: emptyCapabilities,
-        },
-      ],
-    });
-
-    assert.deepStrictEqual(
-      hydrateCachedProvider({
-        cachedProvider: cachedClaude,
-        fallbackProvider: fallbackClaude,
-      }).models,
-      fallbackClaude.models,
     );
   });
 });

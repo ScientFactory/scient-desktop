@@ -14,6 +14,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+// SCIENT-FORK: workspace discovery inherits the host environment.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -33,6 +34,7 @@ const layerTest = Layer.mergeAll(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("Unexpected HTTP")),
   ),
+  // SCIENT-FORK: workspace discovery inherits the host environment.
   Layer.succeed(HostProcess.Environment, {}),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -57,6 +59,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
       const version = command.args.includes("--version");
+      // SCIENT-FORK: Scient's models-refresh extension is listed unless extensions are off.
       const extensionsDisabled = command.args.includes("--no-extensions");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
@@ -80,6 +83,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
             request.type === "get_commands"
               ? {
                   commands: [
+                    // SCIENT-FORK: Scient's models-refresh extension.
                     ...(extensionsDisabled
                       ? []
                       : [{ name: "scient-models-refresh", source: "extension" }]),
@@ -104,6 +108,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
                 : request.type === "get_state"
                   ? (discovery.state ?? {})
                   : {};
+          // SCIENT-FORK: Scient's RPC client matches each response to its command.
           return Queue.offer(
             stdout,
             encoder.encode(
@@ -111,6 +116,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
             ),
           ).pipe(Effect.asVoid);
         }),
+        // SCIENT-FORK: Scient's version probe reads the bare version Pi prints.
         stdout: version ? Stream.succeed(encoder.encode("1.0.2\n")) : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
@@ -122,6 +128,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
   return { spawner, launches, pendingCommand };
 });
 
+// SCIENT-FORK: the host environment is an input of workspace discovery.
 const create = (
   config: Partial<PiSettings> = {},
   enabled = true,
@@ -140,6 +147,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();
+      // SCIENT-FORK: a host-only variable must reach the workspace launch.
       const instance = yield* create({ launchArgs: '--approve --skill "extra skill"' }, true, {
         HOST_ONLY_VALUE: "preserved-from-host",
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
@@ -179,9 +187,11 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.equal(workspaceLaunch!.command, "custom-pi");
       assert.includeMembers(
         [...workspaceLaunch!.args],
+        // SCIENT-FORK: workspace discovery runs without extensions.
         ["--approve", "--skill", "extra skill", "--no-session", "--no-extensions"],
       );
       assert.equal(workspaceLaunch!.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
+      // SCIENT-FORK: the host environment reaches the workspace launch.
       assert.equal(workspaceLaunch!.options.env?.HOST_ONLY_VALUE, "preserved-from-host");
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
       // network refresh at launch.
@@ -198,6 +208,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           ["--offline"],
         );
       }
+      // SCIENT-FORK: workspace discovery inherits the host environment.
     }).pipe(Effect.provideService(HostProcess.Environment, {})),
   );
 

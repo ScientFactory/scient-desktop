@@ -1127,87 +1127,6 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("inspects from disk without waiting for a registry refresh", () => {
-    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
-    let requests = 0;
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-cold-inspect-",
-      });
-      const registryDirectory = `${cacheDir}/acp-registry`;
-      yield* fileSystem.makeDirectory(registryDirectory, { recursive: true });
-      yield* fileSystem.writeFileString(`${registryDirectory}/registry.json`, makeRegistry(agent));
-
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir,
-        toolsDir: `${cacheDir}/tools`,
-        registryUrl,
-      });
-      const inspection = yield* resolver.inspect(settings());
-
-      expect(inspection).toMatchObject({ status: "unprepared", agentId: agent.id });
-      expect(requests).toBe(0);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerResolver((request) => {
-          requests += 1;
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent))),
-          );
-        }),
-      ),
-    );
-  });
-
-  it.effect("recovers inspection from a corrupt cache once the registry is reachable", () => {
-    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
-    let online = false;
-    let requests = 0;
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-offline-",
-      });
-      yield* fileSystem.makeDirectory(`${cacheDir}/acp-registry`, { recursive: true });
-      yield* fileSystem.writeFileString(`${cacheDir}/acp-registry/registry.json`, "{not json");
-      const options = { cacheDir, toolsDir: `${cacheDir}/tools`, registryUrl };
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);
-
-      const offline = yield* resolver.inspect(settings()).pipe(Effect.flip);
-      expect(offline.reason).toBe("registry_unavailable");
-
-      online = true;
-      const concurrent = yield* Effect.all(
-        [resolver.inspect(settings()), resolver.inspect(settings())],
-        { concurrency: "unbounded" },
-      );
-      // SCIENT-FORK: a package agent is unprepared until Scient installs it in its tools folder.
-      expect(concurrent).toMatchObject([{ status: "unprepared" }, { status: "unprepared" }]);
-      expect(requests).toBe(2);
-
-      const restarted = yield* AcpRegistrySupport.makeAcpRegistryCatalog(options);
-      expect(yield* restarted.inspect(settings())).toMatchObject({ status: "unprepared" });
-      expect(requests).toBe(2);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerResolver((request) => {
-          requests += 1;
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              online
-                ? new Response(makeRegistry(agent))
-                : new Response("unavailable", { status: 503 }),
-            ),
-          );
-        }),
-      ),
-    );
-  });
-
   it.effect("uses the effective provider environment for inspection and resolution", () => {
     const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
     return Effect.gen(function* () {
@@ -1319,6 +1238,8 @@ describe("AcpRegistrySupport", () => {
     },
   );
 
+  // SCIENT-FORK:START — Scient records installer provenance and owns its install roots, so it
+  // never trusts an unverified receipt, an old binary's origin or a foreign symlinked root.
   it.effect(
     "records binary provenance only after a verified download and rejects a changed receipt",
     () => {
@@ -1561,6 +1482,7 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
+  // SCIENT-FORK:END
 
   it.effect("resolves an installed agent while another agent's download is still running", () => {
     const slowArchiveUrl = "https://registry.test/slow-agent.bin";

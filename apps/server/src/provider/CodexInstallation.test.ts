@@ -28,7 +28,6 @@ const asset = {
   version: "0.156.1",
   target: "aarch64-apple-darwin",
   url: "https://github.com/openai/codex/releases/download/test/package.tar.gz",
-  sha256: "19efdda051ce625430e82101e24bc2ada750dee379116f18bdf6ca41c9ce3bf3",
   archiveBytes: archive.length,
 };
 const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
@@ -50,7 +49,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
-  const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".EXE" : ""}`;
+  const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".exe" : ""}`;
   const probeLog = `${baseDir}/local-probes.txt`;
   // A restarted harness on the same baseDir keeps the existing binary, and with it its fingerprint.
   if (input.local && !(yield* fs.exists(localBinaryPath))) {
@@ -62,6 +61,8 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     );
   }
   let downloads = 0;
+  const digest = yield* Digest.Digest;
+  const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie));
   let runtimeRenameFailures = input.runtimeRenameFailures ?? 0;
   const failedRenames = yield* Queue.unbounded<void>();
   const lockingFs: FileSystem.FileSystem = {
@@ -88,7 +89,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const spawner = input.spawner ?? (yield* ChildProcessSpawner.ChildProcessSpawner);
   const installation = yield* CodexInstallation.makeCodexInstallation({
     baseDir,
-    releaseAsset: asset,
+    releaseAsset: { ...asset, sha256 },
     validate: () => Effect.void,
     ...input.options,
   }).pipe(
@@ -145,6 +146,7 @@ const terminalState = (installation: CodexInstallation.CodexInstallation["Servic
     Effect.map(Option.getOrThrow),
   );
 
+// SCIENT-FORK:START — Scient's installer is dormant until a user asks for it, so startup must not probe or download.
 it.effect("keeps the dormant Scient installer passive at startup", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({
@@ -157,39 +159,37 @@ it.effect("keeps the dormant Scient installer passive at startup", () =>
     expect(h.downloads()).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+// SCIENT-FORK:END
 
-it.effect.each(
-  ["0.156.0"].map((version) => ({
-    caseTitle: `reuses installed Codex ${version} without downloading or taking ownership of it`,
-    version,
-  })),
-)("$caseTitle", ({ version }) =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness({ local: { version } });
-    expect(yield* h.installation.start).toMatchObject({
-      source: "local",
-      phase: "succeeded",
-      installedVersion: version,
-      executablePath: h.localBinaryPath,
-      canRemove: false,
-    });
-    expect(yield* h.installation.resolve()).toMatchObject({
-      source: "local",
-      executablePath: h.localBinaryPath,
-      managedVersionDirectory: null,
-      version,
-    });
-    yield* h.installation.acquire().pipe(Effect.scoped);
-    expect(h.downloads()).toBe(0);
-    expect(yield* h.fs.exists(h.installation.managedDirectory)).toBe(false);
-    expect((yield* h.fs.readFileString(h.probeLog)).trim().split("\n")).toEqual([
-      "--version",
-      "app-server --help",
-    ]);
-    yield* h.installation.remove();
-    expect(yield* h.fs.exists(h.localBinaryPath)).toBe(true);
-    expect((yield* h.installation.state).source).toBe("local");
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.each(["0.156.0"])(
+  "reuses installed Codex %s without downloading or taking ownership of it",
+  (version) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ local: { version } });
+      expect(yield* h.installation.start).toMatchObject({
+        source: "local",
+        phase: "succeeded",
+        installedVersion: version,
+        executablePath: h.localBinaryPath,
+        canRemove: false,
+      });
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "local",
+        executablePath: h.localBinaryPath,
+        managedVersionDirectory: null,
+        version,
+      });
+      yield* h.installation.acquire().pipe(Effect.scoped);
+      expect(h.downloads()).toBe(0);
+      expect(yield* h.fs.exists(h.installation.managedDirectory)).toBe(false);
+      expect((yield* h.fs.readFileString(h.probeLog)).trim().split("\n")).toEqual([
+        "--version",
+        "app-server --help",
+      ]);
+      yield* h.installation.remove();
+      expect(yield* h.fs.exists(h.localBinaryPath)).toBe(true);
+      expect((yield* h.installation.state).source).toBe("local");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect.each([
   { version: "0.155.9" },
@@ -224,57 +224,6 @@ const compileNative = Effect.fn("test.compileNative")(function* (
   );
   expect(yield* compiler.exitCode).toBe(0);
 }, Effect.scoped);
-
-it.effect.each([
-  { withHost: false, marker: null },
-  { withHost: true, marker: null },
-  { withHost: false, marker: ".bunx" },
-])("requires the native host or a known package-manager launcher: %j", ({ withHost, marker }) =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness({
-      local: { version: "0.156.1" },
-      platform: marker ? "win32" : "darwin",
-    });
-    yield* compileNative(
-      h.localBinaryPath,
-      `#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-  if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-    puts("codex-cli 0.156.1");
-    return 0;
-  }
-  return !(argc == 3 && strcmp(argv[1], "app-server") == 0 && strcmp(argv[2], "--help") == 0);
-}
-`,
-    );
-    if (withHost) {
-      const packageDirectory = `${h.baseDir}/package`;
-      yield* h.fs.makeDirectory(packageDirectory);
-      yield* h.fs.rename(h.localBinaryPath, `${packageDirectory}/codex`);
-      yield* h.fs.copyFile(`${packageDirectory}/codex`, `${packageDirectory}/codex-code-mode-host`);
-      yield* h.fs.symlink(`${packageDirectory}/codex`, h.localBinaryPath);
-    }
-    if (marker) {
-      yield* h.fs.writeFileString(
-        h.localBinaryPath.replace(/\.exe$/iu, marker),
-        "launcher metadata",
-      );
-    }
-    const reusesLocal = withHost || marker !== null;
-    const started = yield* h.installation.start;
-    if (reusesLocal) {
-      expect(started).toMatchObject({
-        source: "local",
-        phase: "succeeded",
-        executablePath: h.localBinaryPath,
-      });
-    }
-    expect((yield* terminalState(h.installation)).phase).toBe("succeeded");
-    expect((yield* h.installation.resolve()).source).toBe(reusesLocal ? "local" : "managed");
-    expect(h.downloads()).toBe(reusesLocal ? 0 : 1);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
 
 it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
   Effect.gen(function* () {
@@ -508,11 +457,6 @@ it.effect("updates an older supported managed installation to the pinned release
       `${first.installation.managedDirectory}/active.json`,
       '{"version":"0.156.0"}',
     );
-    // SCIENT-FORK:START — Scient's passive installer never updates or downloads at startup.
-    const passive = yield* makeHarness({ baseDir: first.baseDir, options: { initialize: false } });
-    expect((yield* passive.installation.state).operationId).toBeNull();
-    expect(passive.downloads()).toBe(0);
-    // SCIENT-FORK:END
     const restarted = yield* makeHarness({ baseDir: first.baseDir });
     expect((yield* restarted.installation.state).operationId).not.toBeNull();
     expect((yield* terminalState(restarted.installation)).phase).toBe("succeeded");

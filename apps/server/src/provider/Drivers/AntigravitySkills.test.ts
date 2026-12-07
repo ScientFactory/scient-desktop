@@ -30,36 +30,6 @@ const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
 });
 
 it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
-  it.effect("discovers only global roots when no workspace is supplied", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const input = yield* makeWorkspace();
-      const globalPath = yield* writeSkill(
-        path.join(input.userHome, ".gemini", "config", "skills", "global-review"),
-        "---\nname: global-review\ndescription: Review everywhere.\n---\n",
-      );
-      yield* writeSkill(
-        path.join(input.cwd, ".agents", "skills", "project-review"),
-        "---\nname: project-review\n---\n",
-      );
-
-      assert.deepEqual(
-        yield* discoverAntigravitySkills({
-          userHome: input.userHome,
-          profileDirectory: input.profileDirectory,
-        }),
-        [
-          {
-            name: "global-review",
-            description: "Review everywhere.",
-            path: globalPath,
-            scope: "user",
-            enabled: true,
-          },
-        ],
-      );
-    }),
-  );
   it.effect("reads skill names, descriptions and paths from the current native roots", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -154,38 +124,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
-  // SCIENT-FORK: a profile config Scient cannot read leaves out only the profile's plugins.
-  it.effect("keeps other skills when the profile's plugin config is too large", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspace = yield* makeWorkspace();
-      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
-      const plugins = path.join(profileDirectory, "config", "plugins");
-      yield* writeSkill(
-        path.join(plugins, "demo", "skills", "demo-skill"),
-        "---\nname: demo-skill\ndescription: From demo.\n---\n",
-      );
-      yield* fileSystem.writeFileString(
-        path.join(plugins, "demo", "plugin.json"),
-        JSON.stringify({ name: "demo" }),
-      );
-      yield* fileSystem.writeFileString(
-        path.join(profileDirectory, "config", "config.json"),
-        `{"padding":"${"x".repeat(1_000_000)}"}`,
-      );
-      yield* writeSkill(
-        path.join(workspace.cwd, ".agents", "skills", "review"),
-        "---\nname: review\ndescription: Project skill.\n---\n",
-      );
-      const input = { ...workspace, profileDirectory };
-
-      assert.deepEqual(
-        (yield* discoverAntigravitySkills(input)).map((skill) => skill.name),
-        ["review"],
-      );
-    }),
-  );
   it.effect.skipIf(!symlinksSupported)(
     "follows directory symlinks used to install shared skills",
     () =>

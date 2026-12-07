@@ -384,6 +384,45 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         );
       });
 
+      // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+      it("drops stale ACP Registry models missing from a completed discovery probe", () => {
+        const previousProvider = {
+          instanceId: ProviderInstanceId.make("acpRegistry_codex"),
+          driver: ProviderDriverKind.make("acpRegistry"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-08-13T00:00:00.000Z",
+          version: "1.2.0",
+          models: [
+            { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
+            {
+              slug: "gpt-5.6-sol[low]",
+              name: "GPT-5.6-Sol (low)",
+              isCustom: false,
+              capabilities: null,
+            },
+            { slug: "default", name: "Default", isCustom: false, capabilities: null },
+          ],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        const refreshedProvider = {
+          ...previousProvider,
+          checkedAt: "2026-08-13T00:01:00.000Z",
+          nativeSessions: { canList: false, canLoad: false, canResume: false },
+          models: [
+            { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
+          ],
+        } satisfies ServerProvider;
+
+        assert.deepStrictEqual(mergeProviderSnapshot(previousProvider, refreshedProvider).models, [
+          ...refreshedProvider.models,
+        ]);
+      });
+
       describe("Codex model inventories", () => {
         const cachedProvider = {
           instanceId: ProviderInstanceId.make("codex-personal"),
@@ -864,6 +903,163 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
           ),
         ),
       );
+
+      it.effect("retains unknown first-party authentication after malformed CLI status", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            () => Effect.die("SDK initialization must not bypass unknown CLI status"),
+            {},
+          );
+          assert.strictEqual(status.status, "warning");
+          assert.strictEqual(status.installed, true);
+          assert.deepStrictEqual(status.auth, { status: "unknown", required: true });
+          assert.deepStrictEqual(status.models, []);
+          assert.strictEqual(status.message, "Could not verify Claude account status.");
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "auth status --json")
+                return { stdout: '{"authenticated":true}\n', stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
+
+      it.effect("refuses signed-out first-party readiness before SDK initialization", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            () => Effect.die("SDK initialization must not bypass signed-out CLI status"),
+            {},
+          );
+          assert.strictEqual(status.status, "warning");
+          assert.strictEqual(status.installed, true);
+          assert.deepStrictEqual(status.auth, { status: "unauthenticated", required: true });
+          assert.deepStrictEqual(status.models, []);
+          assert.strictEqual(status.message, "Claude is installed but not signed in.");
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "auth status --json")
+                return { stdout: '{"loggedIn":false}\n', stderr: "", code: 1 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
     });
   },
 );
+
+// regression: logout clears stale OpenCode models, commands, and skills.
+it("classifies pending, logout, uninstall, and reconnect OpenCode inventories", () => {
+  const previousProvider = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: ProviderDriverKind.make("opencode"),
+    status: "ready",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-07-17T00:00:00.000Z",
+    version: "1.0.0",
+    models: [
+      {
+        slug: "github/gpt-5",
+        name: "GPT-5",
+        subProvider: "GitHub",
+        isCustom: false,
+        capabilities: null,
+      },
+      {
+        slug: "removed-plugin/model",
+        name: "Removed Plugin Model",
+        subProvider: "Removed Plugin",
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    slashCommands: [{ name: "review", description: "Review changes" }],
+    skills: [
+      {
+        name: "typescript",
+        description: "TypeScript help",
+        path: "/skills/typescript/SKILL.md",
+        enabled: true,
+      },
+    ],
+  } as const satisfies ServerProvider;
+  const loggedOutProvider = {
+    ...previousProvider,
+    status: "warning",
+    auth: { status: "unknown" },
+    checkedAt: "2026-07-17T00:02:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    message: "OpenCode is available, but it did not report any connected upstream providers.",
+  } satisfies ServerProvider;
+  assert.deepStrictEqual(mergeProviderSnapshot(previousProvider, loggedOutProvider).models, []);
+  assert.deepStrictEqual(
+    mergeProviderSnapshot(previousProvider, loggedOutProvider).slashCommands,
+    [],
+  );
+  assert.deepStrictEqual(mergeProviderSnapshot(previousProvider, loggedOutProvider).skills, []);
+});
+
+// regression: authenticated warning refreshes authoritatively remove unavailable models.
+describe("Antigravity model inventories", () => {
+  const previousProvider = {
+    instanceId: ProviderInstanceId.make("antigravity-personal"),
+    driver: ProviderDriverKind.make("antigravity"),
+    status: "ready",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-09-02T00:00:00.000Z",
+    version: "0.1.3",
+    models: [
+      {
+        slug: "gemini-3.1-pro-high",
+        name: "Gemini 3.1 Pro High",
+        isCustom: false,
+        capabilities: null,
+      },
+      {
+        slug: "gemini-3-flash",
+        name: "Gemini 3 Flash",
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+  } as const satisfies ServerProvider;
+
+  it("removes unavailable models after a successful refresh", () => {
+    for (const status of ["warning"] as const) {
+      const refreshedProvider = {
+        ...previousProvider,
+        status,
+        checkedAt: "2026-09-02T00:01:00.000Z",
+        models: [previousProvider.models[1]],
+      } satisfies ServerProvider;
+      const afterRefresh = mergeProviderSnapshot(previousProvider, refreshedProvider);
+
+      assert.deepStrictEqual(afterRefresh.models, refreshedProvider.models);
+
+      const afterFailure = mergeProviderSnapshot(afterRefresh, {
+        ...refreshedProvider,
+        status: "error",
+        auth: { status: "unknown" },
+        models: [],
+      });
+      assert.deepStrictEqual(afterFailure.models, refreshedProvider.models);
+    }
+  });
+});

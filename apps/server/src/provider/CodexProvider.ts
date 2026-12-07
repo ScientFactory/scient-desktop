@@ -633,7 +633,7 @@ export const openCodexAppServerConnection = Effect.fn("openCodexAppServerConnect
   },
 );
 
-export const writeCodexSkillConfig = Effect.fn("writeCodexSkillConfig")(function* (
+const writeCodexSkillConfig = Effect.fn("writeCodexSkillConfig")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
   input: { readonly path: string; readonly enabled: boolean },
 ) {

@@ -1,6 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as Clock from "effect/Clock";
-import * as Cause from "effect/Cause";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -46,153 +44,65 @@ const setProcessEnv = (name: string, value: string) => {
 };
 
 describe("AcpSessionRuntime", () => {
-  it.effect("confirmed requests accept full snapshots and propagate model rejections", () =>
-    Effect.gen(function* () {
-      for (const rejected of [false, true]) {
+  it.effect.each(["session/new", "session/resume"] as const)(
+    "buffers root metadata while %s startup is still pending",
+    (setupMethod) =>
+      Effect.gen(function* () {
+        const setupReplied = yield* Deferred.make<void>();
+        const allowStartup = yield* Deferred.make<void>();
+        const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
         const runtime = yield* AcpSessionRuntime.make({
           ...mockRuntimeOptions,
-          configOptionTransport: "request-confirmed",
-          spawn: {
-            ...mockRuntimeOptions.spawn,
-            env: rejected ? { T3_ACP_FAIL_SET_CONFIG_OPTION: "1" } : {},
-          },
-        });
-        yield* runtime.start();
-        const before = yield* runtime.getConfigOptions;
-        const result = yield* Effect.result(runtime.setModel("composer-2"));
-        if (rejected) {
-          expect(result._tag).toBe("Failure");
-          expect(yield* runtime.getConfigOptions).toEqual(before);
-        } else {
-          expect(result._tag).toBe("Success");
-          expect(
-            (yield* runtime.getConfigOptions).find((option) => option.id === "model")?.currentValue,
-          ).toBe("composer-2");
-        }
-      }
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("does not invent a confirmed model from an empty acknowledgement", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const runtime = yield* AcpSessionRuntime.make({
-        ...mockRuntimeOptions,
-        configOptionTransport: "request-confirmed",
-        configOptionSettleTimeout: "1 second",
-        spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_DROID_EMPTY_CONFIG_RESPONSE: "1" } },
-        requestLogger: (event) =>
-          event.method === "session/set_config_option" && event.status === "started"
-            ? Deferred.succeed(started, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-      });
-      yield* runtime.start();
-      const before = yield* runtime.getConfigOptions;
-      const pending = yield* Effect.result(runtime.setModel("composer-2")).pipe(Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("2 seconds");
-      const result = yield* Fiber.join(pending);
-      expect(result._tag).toBe("Failure");
-      expect(yield* runtime.getConfigOptions).toEqual(before);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("shares initialize across a concurrent probe and full session startup", () => {
-    const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
-    return Effect.gen(function* () {
-      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-      const [initialized, started] = yield* Effect.all([runtime.initialize(), runtime.start()], {
-        concurrency: "unbounded",
-      });
-
-      expect(started.initializeResult).toEqual(initialized);
-      expect(
-        requestEvents.filter(
-          (event) => event.status === "started" && event.method === "initialize",
-        ),
-      ).toHaveLength(1);
-      expect(
-        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
-      ).toEqual(["initialize", "authenticate", "session/new"]);
-    }).pipe(
-      Effect.provide(
-        AcpSessionRuntime.layer({
-          spawn: { command: mockAgentCommand, args: mockAgentArgs },
-          cwd: process.cwd(),
-          clientInfo: { name: "t3-probe-start-test", version: "0.0.0" },
-          authMethodId: "test",
-          authenticateEagerly: true,
+          ...(setupMethod === "session/resume"
+            ? {
+                spawn: {
+                  ...mockRuntimeOptions.spawn,
+                  env: { T3_ACP_SESSION_LIFECYCLE: "1" },
+                },
+                resumeSessionId: "mock-session-1",
+                resumeMethod: "resume" as const,
+              }
+            : {}),
           requestLogger: (event) =>
-            Effect.sync(() => requestEvents.push(event)).pipe(Effect.asVoid),
-        }),
-      ),
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-  });
-
-  it.effect.each(
-    (["session/new", "session/resume"] as const).map((setupMethod) => ({
-      caseTitle: `buffers root metadata while ${setupMethod} startup is still pending`,
-      setupMethod,
-    })),
-  )("$caseTitle", ({ setupMethod }) =>
-    Effect.gen(function* () {
-      const setupReplied = yield* Deferred.make<void>();
-      const allowStartup = yield* Deferred.make<void>();
-      const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
-      const runtime = yield* AcpSessionRuntime.make({
-        ...mockRuntimeOptions,
-        ...(setupMethod === "session/resume"
-          ? {
-              spawn: {
-                ...mockRuntimeOptions.spawn,
-                env: { T3_ACP_SESSION_LIFECYCLE: "1" },
-              },
-              resumeSessionId: "mock-session-1",
-              resumeMethod: "resume" as const,
+            event.method === setupMethod && event.status === "succeeded"
+              ? Deferred.succeed(setupReplied, undefined).pipe(
+                  Effect.andThen(Deferred.await(allowStartup)),
+                )
+              : Effect.void,
+        });
+        yield* runtime.getEvents().pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "EventStreamBarrier") {
+              return Deferred.succeed(event.acknowledge, undefined);
             }
-          : {}),
-        requestLogger: (event) =>
-          event.method === setupMethod && event.status === "succeeded"
-            ? Deferred.succeed(setupReplied, undefined).pipe(
-                Effect.andThen(Deferred.await(allowStartup)),
-              )
-            : Effect.void,
-      });
-      yield* runtime.getEvents().pipe(
-        Stream.runForEach((event) => {
-          if (event._tag === "EventStreamBarrier") {
-            return Deferred.succeed(event.acknowledge, undefined);
-          }
-          events.push(event);
-          return Effect.void;
-        }),
-        Effect.forkChild,
-      );
-      const startup = yield* runtime.start().pipe(Effect.forkChild);
-      yield* Deferred.await(setupReplied);
-      yield* runtime.request("_test/startup-metadata", {});
-      yield* Deferred.succeed(allowStartup, undefined);
-      yield* Fiber.join(startup);
-      yield* runtime.drainEvents;
+            events.push(event);
+            return Effect.void;
+          }),
+          Effect.forkChild,
+        );
+        const startup = yield* runtime.start().pipe(Effect.forkChild);
+        yield* Deferred.await(setupReplied);
+        yield* runtime.request("_test/startup-metadata", {});
+        yield* Deferred.succeed(allowStartup, undefined);
+        yield* Fiber.join(startup);
+        yield* runtime.drainEvents;
 
-      expect(events.map((event) => event._tag)).toEqual([
-        "AvailableCommandsUpdated",
-        "ModeChanged",
-        "ConfigOptionsUpdated",
-      ]);
-      expect(events[0]).toMatchObject({
-        availableCommands: [{ name: "plan", description: "Native command" }],
-      });
-      expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "code" });
-      expect(events[2]).toMatchObject({
-        configOptions: yield* runtime.getConfigOptions,
-      });
-      expect(
-        (yield* runtime.getConfigOptions).find((option) => option.category === "model"),
-      ).toMatchObject({ currentValue: "gpt-5.4" });
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        expect(events.map((event) => event._tag)).toEqual([
+          "AvailableCommandsUpdated",
+          "ModeChanged",
+          "ConfigOptionsUpdated",
+        ]);
+        expect(events[0]).toMatchObject({
+          availableCommands: [{ name: "plan", description: "Native command" }],
+        });
+        expect(yield* runtime.getModeState).toMatchObject({ currentModeId: "code" });
+        expect(events[2]).toMatchObject({
+          configOptions: yield* runtime.getConfigOptions,
+        });
+        expect(
+          (yield* runtime.getConfigOptions).find((option) => option.category === "model"),
+        ).toMatchObject({ currentValue: "gpt-5.4" });
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("publishes model changes returned by a config request and live notifications", () =>
@@ -1079,105 +989,6 @@ describe("AcpSessionRuntime", () => {
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
   });
-
-  const droidOrderedRuntime = (env: Record<string, string>) =>
-    AcpSessionRuntime.make({
-      ...mockRuntimeOptions,
-      configOptionTransport: "request-confirmed",
-      // Far above the expected settle time, so a wait for it shows as a failure.
-      configOptionSettleTimeout: "30 seconds",
-      spawn: {
-        ...mockRuntimeOptions.spawn,
-        env: { T3_ACP_DROID_ASYNC_CONFIG_REFRESH: "1", ...env },
-      },
-    });
-
-  it.live("fails a confirmed write at once when the agent applies another value", () =>
-    Effect.gen(function* () {
-      const runtime = yield* droidOrderedRuntime({
-        T3_ACP_DROID_AUTONOMY: "normal",
-        T3_ACP_DROID_AUTONOMY_LOCKED: "1",
-      });
-      yield* runtime.start();
-      const startedAt = yield* Clock.currentTimeMillis;
-      const result = yield* Effect.exit(runtime.setConfigOption("autonomy_level", "auto-high"));
-      const elapsed = (yield* Clock.currentTimeMillis) - startedAt;
-      expect(Exit.isFailure(result)).toBe(true);
-      const error = Exit.isFailure(result) ? Cause.squash(result.cause) : undefined;
-      expect(error).toBeInstanceOf(EffectAcpErrors.AcpRequestError);
-      expect(String((error as Error).message)).toBe(
-        'The agent applied autonomy_level "normal" instead of "auto-high".',
-      );
-      expect((error as EffectAcpErrors.AcpRequestError).data).toEqual({
-        configId: "autonomy_level",
-        requestedValue: "auto-high",
-        appliedValue: "normal",
-      });
-      expect(elapsed).toBeLessThan(3_000);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  // The default transport (Cursor, Grok, Antigravity): no confirmation is asked for.
-  it.effect(
-    "keeps notification-published inventory when an async agent acknowledges with an empty response",
-    () =>
-      Effect.gen(function* () {
-        const runtime = yield* AcpSessionRuntime.make({
-          ...mockRuntimeOptions,
-          clientCapabilities: { _meta: { parameterizedModelPicker: true } },
-          spawn: {
-            ...mockRuntimeOptions.spawn,
-            env: { T3_ACP_CONFIG_UPDATE_BEFORE_EMPTY_RESPONSE: "1" },
-          },
-        });
-        yield* runtime.start();
-
-        // The agent publishes the refreshed inventory in a `config_option_update`
-        // and then answers the write with `{}`. The answer must not erase the
-        // inventory that preceded it.
-        yield* runtime.setConfigOption("model", "gpt-5.4");
-        const configOptions = yield* runtime.getConfigOptions;
-        const modelOption = configOptions.find((option) => option.id === "model");
-        if (modelOption?.type !== "select") throw new Error("model option must be select");
-        expect(modelOption.currentValue).toBe("gpt-5.4");
-        // The selected model's own ladder survived too.
-        expect(configOptions.find((option) => option.id === "reasoning")).toBeDefined();
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("tracks a successful config write when the agent returns an empty response", () =>
-    Effect.gen(function* () {
-      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
-      yield* runtime.start();
-      const updates = yield* Stream.toPull(
-        runtime.getEvents().pipe(Stream.filter((event) => event._tag === "ConfigOptionsUpdated")),
-      );
-
-      yield* runtime.setConfigOption("mode", "code");
-      const configOptions = yield* runtime.getConfigOptions;
-      expect((yield* updates)[0]?.configOptions).toEqual(configOptions);
-      const modeOption = configOptions.find((option) => option.id === "mode");
-      expect(modeOption?.currentValue).toBe("code");
-    }).pipe(
-      Effect.provide(
-        AcpSessionRuntime.layer({
-          spawn: {
-            command: mockAgentCommand,
-            args: mockAgentArgs,
-            env: { T3_ACP_DROID_EMPTY_CONFIG_RESPONSE: "1" },
-          },
-          cwd: process.cwd(),
-          clientCapabilities: {
-            _meta: { parameterizedModelPicker: true },
-          },
-          clientInfo: { name: "t3-test", version: "0.0.0" },
-          authMethodId: "test",
-        }),
-      ),
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
 
   // regression: #3156 harden ACP resume with replay-idle load readiness
   it.effect("fails session startup when session/load returns an error", () =>

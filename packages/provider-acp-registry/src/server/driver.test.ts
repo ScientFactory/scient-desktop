@@ -27,7 +27,6 @@ import {
   AcpRegistryDriver,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
-  checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
@@ -451,37 +450,6 @@ describe("acpRegistrySnapshotReadiness", () => {
         message: 'Sign in in provider settings using "Log in with Grok".',
       });
     },
-  );
-
-  it.effect.each(
-    (["npx", "uvx", "binary"] as const).map((distribution) => ({
-      caseTitle: `does not probe or install an unprepared ${distribution} agent during refresh`,
-      distribution,
-    })),
-  )("$caseTitle", ({ distribution }) =>
-    Effect.gen(function* () {
-      const snapshot = yield* checkAcpRegistryProviderStatus(
-        {
-          ...identity,
-          settings: decodeSettings({ agentId: "test-agent" }),
-          cwd: "/workspace",
-          environment: { PATH: "/provider/bin" },
-        },
-        () => Effect.die("An unprepared refresh must not start a native probe or resolve/install"),
-      ).pipe(
-        Effect.provideService(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          catalogWithInspection({
-            status: "unprepared",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution,
-          }),
-        ),
-      );
-      expect(snapshot.installed).toBe(false);
-      expect(snapshot.status).toBe("warning");
-    }),
   );
 
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {

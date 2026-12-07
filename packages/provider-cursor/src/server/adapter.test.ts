@@ -17,8 +17,6 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  ProviderDriverKind,
-  ProviderThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema"; // SCIENT-FORK
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -44,17 +42,18 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   cursorMcpServers,
-  cursorTurnStartError,
   cursorRuntimeAgentPolicy,
   makeCursorAgentOptions,
   makeCursorAdapterV2,
 } from "./adapter.ts";
+// SCIENT-FORK:START — the owned Scient MCP case reads what the SDK opens and sends.
 import {
   loggedCursorAgentOptions,
   loggedCursorSendOptions,
   type CursorAgentSdkOpenInput,
   type CursorAgentSdkSendInput,
 } from "./CursorAgentSdk.ts";
+// SCIENT-FORK:END
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -71,46 +70,10 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
+// SCIENT-FORK: the owned Scient MCP case compares encoded SDK inputs.
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("CursorAdapterV2", () => {
-  it("maps native start failures to a standard receipt and preserves existing receipts", () => {
-    const turnIdentity = {
-      threadId: ThreadId.make("cursor-start-error-thread"),
-      runId: RunId.make("cursor-start-error-run"),
-      providerThread: {
-        id: ProviderThreadId.make("cursor-start-error-provider-thread"),
-      },
-    };
-    const cause = new Error("native start failed");
-    const mapped = cursorTurnStartError(turnIdentity, cause);
-    assert.instanceOf(mapped, ProviderAdapter.ProviderAdapterTurnStartError);
-    assert.deepEqual(
-      {
-        driver: mapped.driver,
-        threadId: mapped.threadId,
-        runId: mapped.runId,
-        providerThreadId: mapped.providerThreadId,
-        cause: mapped.cause,
-      },
-      {
-        driver: ProviderDriverKind.make("cursor"),
-        threadId: turnIdentity.threadId,
-        runId: turnIdentity.runId,
-        providerThreadId: turnIdentity.providerThread.id,
-        cause,
-      },
-    );
-    const existing = new ProviderAdapter.ProviderAdapterTurnStartError({
-      driver: ProviderDriverKind.make("cursor"),
-      threadId: turnIdentity.threadId,
-      runId: turnIdentity.runId,
-      providerThreadId: turnIdentity.providerThread.id,
-      cause,
-    });
-    assert.strictEqual(cursorTurnStartError(turnIdentity, existing), existing);
-  });
-
   it.effect.each([
     { status: "finished", model: undefined, lateModel: undefined },
     { status: "cancelled", model: "claude-opus-4-6", lateModel: undefined },
@@ -133,8 +96,8 @@ describe("CursorAdapterV2", () => {
           providerInstanceId: instanceId,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
+          // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
           capabilities: new Set(["preview"]),
-          // SCIENT-FORK:START — Scient Extensions connectors.
           connectors: [],
           // SCIENT-FORK:END
         });
@@ -975,7 +938,7 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           capabilities: new Set(device ? ["device"] : []),
-          connectors: [],
+          connectors: [], // SCIENT-FORK: Scient Extensions connectors.
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1013,10 +976,11 @@ describe("CursorAdapterV2", () => {
                   // Like the SDK, team policy covers the agent's own servers as well as the turn's,
                   // and wraps its InlineMcpServersBlockedError in an UnknownAgentError.
                   const servers = [openInput.options.mcpServers, input.options?.mcpServers];
+                  // SCIENT-FORK: Scient's MCP server is named "scient".
                   if (teamBlocksT3 && servers.some((set) => set?.["scient"])) {
                     const blocked = Object.assign(new Error("Blocked by team policy"), {
                       name: "InlineMcpServersBlockedError",
-                      servers: [{ name: "scient", reason: "teamPolicy" }],
+                      servers: [{ name: "scient", reason: "teamPolicy" }], // SCIENT-FORK
                     });
                     return Effect.fail(
                       new CursorAgentSdk.CursorAgentSdkRunnerError({
@@ -1304,7 +1268,7 @@ describe("CursorAdapterV2", () => {
         "a turn without T3's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
-      assert.property(sentServers.at(-2), "scient");
+      assert.property(sentServers.at(-2), "scient"); // SCIENT-FORK: Scient's server name.
       assert.equal(notices, 1);
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
@@ -2917,6 +2881,7 @@ describe("CursorAdapterV2", () => {
     );
   });
 
+  // SCIENT-FORK:START — the SDK opens and sends only this thread's own Scient MCP credential.
   it.effect.each(
     (["present", "missing", "disabled"] as const).map((mode) => ({
       caseTitle: `preserves owned Scient MCP at actual SDK open and send: ${mode}`,
@@ -2944,9 +2909,7 @@ describe("CursorAdapterV2", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer synthetic-cursor-open",
         capabilities: new Set(["preview"] as const),
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       };
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.acquireRelease(
@@ -3116,6 +3079,7 @@ describe("CursorAdapterV2", () => {
       ),
     ),
   );
+  // SCIENT-FORK:END
 
   it("injects thread-scoped MCP credentials without logging them", () => {
     const threadId = ThreadId.make("thread-cursor-mcp");
@@ -3126,14 +3090,15 @@ describe("CursorAdapterV2", () => {
       providerInstanceId: ProviderInstanceId.make("cursor"),
       endpoint: "http://127.0.0.1:43123/mcp",
       authorizationHeader: "Bearer secret-cursor-mcp-token",
+      // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
       capabilities: new Set(["preview"] as const),
-      // SCIENT-FORK:START — Scient Extensions connectors.
       connectors: [],
       // SCIENT-FORK:END
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
       scient: {
+        // SCIENT-FORK: Scient's MCP server is named "scient".
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: {

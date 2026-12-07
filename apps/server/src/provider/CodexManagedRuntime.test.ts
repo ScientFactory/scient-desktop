@@ -4,9 +4,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
+// SCIENT-FORK:START — Scient refuses ChatGPT subscription sharing through the Codex helper.
 import * as Protocol from "./CodexManagedTokenProtocol.ts";
 import { brokerClient } from "./CodexManagedToken.testkit.ts";
 import { CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE } from "../scient/providerLifecycle/codexSubscriptionSharingPolicy.ts";
+// SCIENT-FORK:END
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -33,6 +35,7 @@ const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
 );
+// SCIENT-FORK:START
 const decodeTokenSelector = Schema.decodeUnknownSync(
   Schema.Tuple([
     Schema.NonEmptyString,
@@ -41,6 +44,7 @@ const decodeTokenSelector = Schema.decodeUnknownSync(
     Protocol.Request.fields.profileKey,
   ]),
 );
+// SCIENT-FORK:END
 it.live.each(
   (["managed", "local"] as const).flatMap((source) =>
     (["primary", "additional"] as const).map((account) => ({ source, account })),
@@ -165,7 +169,8 @@ it.live.each(
           assert.isAbove(refreshIntervalMs, 0);
           assert.isAtMost(refreshIntervalMs, 60_000);
           assert.isBelow(refreshIntervalMs, TOKEN_RENEWAL_MARGIN_MS);
-          // The CLI remains held, while the retained broker still renews its synthetic credential.
+          // SCIENT-FORK: the CLI helper refuses the owned token (subscription sharing is off), while
+          // the retained broker still renews its synthetic credential.
           if (source === "managed" && account === "primary") {
             const commandMatch = /auth=\{command=(.*),args=(\[.*\]),timeout_ms=/u.exec(provider);
             assert.isNotNull(commandMatch);
@@ -190,6 +195,7 @@ it.live.each(
               );
               return { stdout, stderr, code: Number(code) };
             }).pipe(Effect.scoped);
+            // SCIENT-FORK:START
             assert.deepEqual(yield* runHelper, {
               stdout: "",
               stderr: `${CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE}\n`,
@@ -208,6 +214,7 @@ it.live.each(
               Effect.scoped,
             );
             assert.deepEqual(JSON.parse(yield* exchange), { token: "dummy-owned-access" });
+            // SCIENT-FORK:END
             const saved = Option.getOrThrow(yield* runtime.auth.read);
             // Inside the renewal margin (2 min left, outside the old 60 s window) so Codex
             // never caches a token that can expire before its next helper refresh.
@@ -216,7 +223,7 @@ it.live.each(
               expiresAt: (yield* Clock.currentTimeMillis) + 120_000,
             });
             yield* store.set(new TextEncoder().encode(nearExpiry));
-            assert.deepEqual(JSON.parse(yield* exchange), { token: "renewed-access" });
+            assert.deepEqual(JSON.parse(yield* exchange), { token: "renewed-access" }); // SCIENT-FORK
             assert.equal(renewals, 1);
             assert.equal(
               Option.getOrThrow(yield* runtime.auth.read).refreshToken,
@@ -225,7 +232,7 @@ it.live.each(
             assert.equal((yield* runtime.resolve).revision, effective.revision);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
-            assert.equal(yield* exchange, "");
+            assert.equal(yield* exchange, ""); // SCIENT-FORK
             assert.isFalse(yield* fs.exists(ambient.T3CODE_HOME));
           }
           assert.include(args, "features.api_key_model_discovery=true");

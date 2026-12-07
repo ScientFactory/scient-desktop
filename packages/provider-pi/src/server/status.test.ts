@@ -342,6 +342,7 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // SCIENT-FORK:START — Scient reads Pi's models, commands and skills over its RPC inventory.
   it.effect("reports a missing binary as not installed", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
@@ -473,6 +474,7 @@ describe("PiProvider", () => {
       ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+  // SCIENT-FORK:END
 
   it.effect.each([
     {
@@ -694,4 +696,5 @@ describe("PiProvider", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+  // SCIENT-FORK:END
 });

@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -140,12 +139,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly globalSkills?: ReadonlyArray<{
-      readonly name: string;
-      readonly path: string;
-      readonly scope: string;
-      readonly enabled: boolean;
-    }>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -174,9 +167,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
       ),
-      ...(options.globalSkills
-        ? { discoverGlobalSkills: Effect.succeed(Result.succeed(options.globalSkills)) }
-        : {}),
       supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
@@ -834,8 +824,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
       }),
   );
-
-  // SCIENT-FORK:END
 
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {

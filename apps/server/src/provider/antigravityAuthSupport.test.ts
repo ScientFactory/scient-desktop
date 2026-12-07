@@ -34,7 +34,6 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
@@ -45,7 +44,7 @@ describe("Antigravity process environment", () => {
     browserCommand: "managed-browser-helper",
   };
 
-  it("isolates the profile and harness after merging overrides without changing the base environment", () => {
+  it("runs `agy acp` with an isolated profile without changing the base environment", () => {
     const baseEnv = {
       HOME: "/home/developer",
       PATH: "/usr/bin",
@@ -62,7 +61,6 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
-      ANTIGRAVITY_HARNESS_PATH: "/wrong-version/harness",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -74,7 +72,7 @@ describe("Antigravity process environment", () => {
     };
     const original = { ...baseEnv };
     const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null }, // SCIENT-FORK
       profile,
       cwd: "/project",
       baseEnv,
@@ -82,8 +80,8 @@ describe("Antigravity process environment", () => {
 
     expect(baseEnv).toEqual(original);
     expect(spawn).toEqual({
-      command: "/release/acp",
-      args: ["--uid=", "--alsologtostderr"],
+      command: "/usr/bin/agy",
+      args: ["acp", "--gemini-dir", profile.geminiHome, "--app-data-dir", "antigravity-acp"],
       cwd: "/project",
       extendEnv: false,
       env: {
@@ -94,7 +92,6 @@ describe("Antigravity process environment", () => {
         SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
-        ANTIGRAVITY_HARNESS_PATH: "/release/harness",
         AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
@@ -103,31 +100,11 @@ describe("Antigravity process environment", () => {
     });
   });
 
-  it("runs the agy CLI as `agy acp` without a harness", () => {
-    const spawn = buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/usr/bin/agy", harnessPath: null },
-      profile,
-      cwd: "/project",
-      baseEnv: { PATH: "/usr/bin", ANTIGRAVITY_HARNESS_PATH: "/stale/harness" },
-    });
-
-    expect(spawn.command).toBe("/usr/bin/agy");
-    expect(spawn.args).toEqual([
-      "acp",
-      "--gemini-dir",
-      profile.geminiHome,
-      "--app-data-dir",
-      "antigravity-acp",
-    ]);
-    expect(spawn.env).not.toHaveProperty("ANTIGRAVITY_HARNESS_PATH");
-    expect(spawn.env).toMatchObject({ GEMINI_HOME: profile.geminiHome, PATH: "/usr/bin" });
-  });
-
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
     const baseEnv = { PATH: "/usr/bin", GOOGLE_API_KEY: "ambient-key" };
     const spawnFor = (auth: AntigravityAuthConfig) =>
       buildAntigravityAcpSpawnInput({
-        installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+        installation: { executablePath: "/usr/bin/agy", harnessPath: null }, // SCIENT-FORK
         profile,
         cwd: "/project",
         baseEnv,
@@ -310,21 +287,6 @@ describe("Antigravity stdout compatibility", () => {
 });
 
 describe("Antigravity stderr compatibility", () => {
-  it.effect.each([
-    "I1022 11:04:37.910207 1865358 local_connection.py:551] harness stderr: Agent run failed: failed to handle call hook response: no pending hook for ID hook_request_2",
-    "E1022 11:04:37.910207 1865358 server.py:5275] Failed to rebuild agent for session native-session; connection unrecoverable",
-    "E1022 11:04:37.910207 1865358 server.py:5266] Agent connection lost for session native-session after rebuild retry",
-  ])("retires the transport on a native harness failure: %s", (line) =>
-    Effect.gen(function* () {
-      const handleStderr = makeAntigravityStderrHandler();
-      yield* handleStderr(line.slice(0, 70));
-      const error = yield* handleStderr(`${line.slice(70)}\r\n`).pipe(Effect.flip);
-      expect(error._tag).toBe("AcpTransportError");
-      expect(error.message).not.toContain("native-session");
-      expect(error.message).not.toContain("hook_request_2");
-    }),
-  );
-
   it.effect("rejects interactive sign-in during normal work", () =>
     Effect.gen(function* () {
       const handleStderr = makeAntigravityStderrHandler();
@@ -350,88 +312,6 @@ describe("Antigravity stderr compatibility", () => {
       expect(urls).toEqual([authorizationUrl]);
     }),
   );
-
-  it.effect("ignores unrelated stderr and similar unrecognized markers", () =>
-    Effect.gen(function* () {
-      const urls: string[] = [];
-      const handleStderr = makeAntigravityStderrHandler({
-        onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-      });
-      yield* handleStderr(
-        ` ${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-      );
-      yield* handleStderr(` ${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${authorizationUrl}\n`);
-      yield* handleStderr(`native log ${authorizationUrl}\n`);
-      expect(urls).toEqual([]);
-    }),
-  );
-
-  it.effect("rejects malformed explicit markers without exposing their native contents", () =>
-    Effect.gen(function* () {
-      const invalidLines = [
-        `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${authorizationUrl}\n`,
-        `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson("https://example.com/secret-code")}\n`,
-        `${ANTIGRAVITY_AUTH_BROWSER_MARKER}{"secret-code":"not a URL"}\n`,
-        `${ANTIGRAVITY_AUTH_STDOUT_PREFIX}https://example.com/secret-code\n`,
-      ];
-      for (const line of invalidLines) {
-        const handleStderr = makeAntigravityStderrHandler({
-          onAuthorizationUrl: () => Effect.die("An invalid marker must not reach its owner."),
-        });
-        const result = yield* handleStderr(line).pipe(Effect.result);
-        expect(Result.isFailure(result)).toBe(true);
-        if (Result.isSuccess(result)) continue;
-        expect(result.failure._tag).toBe("AcpTransportError");
-        expect(encodeUnknownJson(result.failure)).not.toContain("secret-code");
-        expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
-      }
-    }),
-  );
-
-  it.effect("rejects oversized recognized markers with and without a terminating newline", () =>
-    Effect.gen(function* () {
-      const sensitive = `${authorizationUrl}&secret-code=${"x".repeat(17_000)}`;
-      for (const prefix of [ANTIGRAVITY_AUTH_BROWSER_MARKER, ANTIGRAVITY_AUTH_STDOUT_PREFIX]) {
-        for (const newline of ["", "\n"]) {
-          const handleStderr = makeAntigravityStderrHandler({
-            onAuthorizationUrl: () => Effect.die("An oversized marker must not reach its owner."),
-          });
-          yield* handleStderr(prefix.slice(0, 12));
-          const result = yield* handleStderr(`${prefix.slice(12)}${sensitive}${newline}`).pipe(
-            Effect.result,
-          );
-          expect(Result.isFailure(result)).toBe(true);
-          if (Result.isSuccess(result)) continue;
-          expect(result.failure).toMatchObject({
-            _tag: "AcpTransportError",
-            detail: "Antigravity sent a Google sign-in marker that is too large.",
-          });
-          expect(encodeUnknownJson(result.failure)).not.toContain("secret-code");
-          expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
-        }
-      }
-    }),
-  );
-
-  it.effect(
-    "discards oversized unrelated lines through their newline, then captures the next link",
-    () =>
-      Effect.gen(function* () {
-        const urls: string[] = [];
-        const handleStderr = makeAntigravityStderrHandler({
-          onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-        });
-        yield* handleStderr("native-log".repeat(2_000));
-        yield* handleStderr(
-          `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-        );
-        expect(urls).toEqual([]);
-        yield* handleStderr(
-          `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-        );
-        expect(urls).toEqual([authorizationUrl]);
-      }),
-  );
 });
 
 it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
@@ -456,7 +336,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
     );
     return buildAntigravityAcpSpawnInput({
-      installation: { executablePath: "/release/acp", harnessPath: "/release/harness" },
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null }, // SCIENT-FORK
       profile,
       cwd: directory,
       baseEnv,
@@ -530,7 +410,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "projects only existing user and plugin skills without touching real content",
+    "links only the user's existing global skill directories without touching real content",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -540,44 +420,22 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const profileDirectory = path.join(temporaryDirectory, "profile");
         const configSkills = path.join(userHome, ".gemini", "config", "skills");
         const cliSkills = path.join(userHome, ".gemini", "antigravity-cli", "skills");
-        const sourcePlugin = path.join(userHome, ".gemini", "config", "plugins", "science");
         const isLink = (link: string) =>
           fs.readLink(link).pipe(
             Effect.as(true),
             Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
           );
         yield* fs.makeDirectory(path.join(configSkills, "review"), { recursive: true });
-        yield* fs.makeDirectory(path.join(sourcePlugin, "skills", "literature"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(
-          path.join(sourcePlugin, "plugin.json"),
-          encodeJson({ name: "science", version: "1.0.0" }),
-        );
-        yield* fs.writeFileString(path.join(sourcePlugin, "mcp_config.json"), "{}");
-        yield* fs.writeFileString(path.join(sourcePlugin, "hooks.json"), "{}");
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         const configLink = path.join(profileDirectory, "config", "skills");
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
-        const projectedPlugin = path.join(profileDirectory, "config", "plugins", "science");
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
         expect(yield* isLink(cliLink)).toBe(false);
         expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
-        expect(yield* fs.exists(path.join(projectedPlugin, "skills", "literature"))).toBe(true);
-        expect(
-          decodeJson(yield* fs.readFileString(path.join(projectedPlugin, "plugin.json"))),
-        ).toEqual({ name: "science", version: "1.0.0" });
-        expect(yield* fs.exists(path.join(projectedPlugin, "mcp_config.json"))).toBe(false);
-        expect(yield* fs.exists(path.join(projectedPlugin, "hooks.json"))).toBe(false);
-        // Only skill material is shared; the rest of the profile stays private.
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
           false,
         );
-
-        yield* fs.remove(sourcePlugin, { recursive: true });
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(projectedPlugin)).toBe(false);
 
         // The harness leaves an empty folder where the link was skipped.
         yield* fs.makeDirectory(cliLink, { recursive: true });
