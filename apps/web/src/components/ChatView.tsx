@@ -235,6 +235,8 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+// SCIENT-FORK: skills turned off for the thread leave its menus and messages.
+import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -2520,6 +2522,10 @@ function ChatViewContent(props: ChatViewProps) {
     setResumeCompactionPermanentlyDismissed,
   ]);
   // SCIENT-FORK:START — messages present active Scient skills beside provider-native ones.
+  const disabledSkills = applyThreadToolOverrides(
+    activeProjectSettings.settings,
+    serverProjection?.thread.toolOverrides,
+  ).disabledSkills;
   const effectiveActiveProviderSkills = useEffectiveActiveProviderSkills({
     environmentId,
     routeKind,
@@ -2528,6 +2534,7 @@ function ChatViewContent(props: ChatViewProps) {
     selectedProvider,
     activeProviderStatus,
     gitCwd,
+    disabledSkills,
   });
   // SCIENT-FORK:END
   const [dismissedFallbackWindow, setDismissedFallbackWindow] = useLocalStorage(
@@ -5209,8 +5216,9 @@ function ChatViewContent(props: ChatViewProps) {
                                 activeThreadShell={activeThreadShell}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 readPromptHistory={readPromptHistory}
-                                // SCIENT-FORK:START — conversation fork availability.
+                                // SCIENT-FORK:START — conversation fork availability and turned-off skills.
                                 hasConversationMessages={hasConversationMessages}
+                                disabledSkills={disabledSkills}
                                 // SCIENT-FORK:END
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState

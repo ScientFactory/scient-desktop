@@ -20,7 +20,10 @@ import * as Layer from "effect/Layer";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
-import { BUILT_IN_SKILL_RELEASES } from "./BuiltInSkillReleases.ts";
+import {
+  BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+  BUILT_IN_SKILL_RELEASES,
+} from "./BuiltInSkillReleases.ts";
 import { BUILT_IN_DRIVERS } from "../../provider/builtInDrivers.ts";
 
 const fixtures: string[] = [];
@@ -441,6 +444,66 @@ describe("Scient skill session planning", () => {
       expect(plan.diagnostics).toEqual([
         expect.objectContaining({ code: "project-skill-collision" }),
       ]);
+    }),
+  );
+
+  it.effect(
+    "leaves out turned-off skills and natively named ones unless the user selected them",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* resolvePlan(
+          { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] },
+          { userSkills: [], projectSkills: [], trustedProjects: [] },
+          {
+            provider: ProviderDriverKind.make("codex"),
+            disabledSkills: ["Grill-Me"],
+            nativeSkillNames: ["REFERENCES", "latex-authoring"],
+            selectedSkillNames: ["latex-authoring", "grill-me"],
+          },
+          BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+        );
+        const names = plan.skills.map((skill) => skill.name);
+        expect(names).not.toContain("grill-me");
+        expect(names).not.toContain("references");
+        expect(names).toContain("latex-authoring");
+        expect([...plan.releases.values()].map((release) => release.name)).not.toContain(
+          "grill-me",
+        );
+      }),
+  );
+
+  it.effect("reuses a project's skills until a nested skill file changes", () =>
+    Effect.gen(function* () {
+      const projectRoot = yield* Effect.promise(() => fixture("scient-project-skill-cache-"));
+      yield* Effect.promise(() => initializeScientProject({ root: projectRoot }));
+      yield* Effect.promise(() => writeOwnedProjectSkill(projectRoot, "project-method"));
+      const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
+        Effect.provide(
+          ScientSkillSession.layer.pipe(
+            Layer.provide(
+              Layer.merge(
+                ScientSkillRegistry.layerFromCatalog({ releases: [], diagnostics: [] }),
+                ScientSkillPolicy.layerFromSnapshot({
+                  userSkills: [],
+                  projectSkills: [],
+                  trustedProjects: [],
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const resolve = planner.resolve({ provider: ProviderDriverKind.make("codex"), projectRoot });
+      const first = [...(yield* resolve).releases.values()][0];
+      expect([...(yield* resolve).releases.values()][0]).toBe(first);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(projectRoot, ".scient", "skills", "project-method", "SKILL.md"),
+          "---\nname: project-method\ndescription: Edited in place.\n---\n\n# Edited\n",
+          "utf8",
+        ),
+      );
+      expect((yield* resolve).skills[0]?.description).toBe("Edited in place.");
     }),
   );
 });

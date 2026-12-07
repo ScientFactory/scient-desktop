@@ -111,6 +111,10 @@
       "types": "./src/scientSessionDelivery.ts",
       "import": "./src/scientSessionDelivery.ts"
     },
+    "./scientNativeSkills": {
+      "types": "./src/scientNativeSkills.ts",
+      "import": "./src/scientNativeSkills.ts"
+    },
     "./scientPublicationArtifact": {
       "types": "./src/scientPublicationArtifact.ts",
       "import": "./src/scientPublicationArtifact.ts"

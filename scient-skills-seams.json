@@ -11,6 +11,8 @@
     "apps/server/src/mcp/ScientMcpInvocation.ts",
     "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",
+    "packages/shared/src/scientNativeSkills.ts",
+    "packages/shared/src/scientNativeSkills.test.ts",
     "apps/server/src/provider/ScientAwareness.ts",
     "apps/server/src/provider/ScientToolProjection.ts",
     "apps/server/src/provider/Drivers/DroidDriver.ts",

@@ -47,8 +47,10 @@ import {
   AttachmentReservationReconciliation,
   reconcileReservationsBestEffort,
 } from "./AttachmentReservationReconciliation.ts";
-// SCIENT-FORK:START — the turn-start workspace binding survives adapter row updates.
+// SCIENT-FORK:START — the turn-start workspace binding survives adapter row updates, and a
+// compaction leaves no earlier Scient skill index in view.
 import { withRecordedWorkspace } from "./scient-provider/RecordedWorkspace.ts";
+import { invalidateDeliveredSkillIndex } from "../scient/skills/ScientV2SkillTurn.ts";
 // SCIENT-FORK:END
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
@@ -658,6 +660,13 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated":
+              // SCIENT-FORK:START
+              if (
+                input.event.turnItem.type === "compaction" &&
+                input.event.turnItem.status === "completed"
+              )
+                invalidateDeliveredSkillIndex(input.event.turnItem.threadId);
+              // SCIENT-FORK:END
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",

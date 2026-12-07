@@ -762,6 +762,7 @@ it.effect(
           projectRoot: undefined,
           text: "Prepare selected skill",
           selectedScientSkillNames: [release.name],
+          disabledSkills: [],
         }).pipe(
           Effect.provideService(ScientSkillSessionPlanner, planner),
           Effect.flatMap((prepared) => prepared.publish),
@@ -784,6 +785,7 @@ it.effect(
           projectRoot: undefined,
           text: "Clear selection",
           selectedScientSkillNames: [],
+          disabledSkills: [],
         }).pipe(
           Effect.provideService(ScientSkillSessionPlanner, planner),
           Effect.flatMap((prepared) => prepared.publish),
