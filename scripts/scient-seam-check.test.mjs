@@ -510,11 +510,11 @@ describe("Scient seam snapshot verification", () => {
           [signals]: ["ScientFeature"],
         }),
       );
-      const script = new URL(`./verify-scient-${name}-seams.mjs`, import.meta.url);
+      const script = new URL("./scient-seam-check.mjs", import.meta.url);
       const run = () =>
         NodeChildProcess.spawnSync(
           process.execPath,
-          [script.pathname, "--base", f.base, "--format", "json"],
+          [script.pathname, "--seam", name, "--base", f.base, "--format", "json"],
           { cwd: f.cwd, encoding: "utf8" },
         );
       const good = run();
