@@ -24,7 +24,7 @@ import type { ResolvedComputeOutputResource } from "../scient/compute/LocalCompu
 import type { ResolvedGeneratedDocumentRevision } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { decodeRelativePath, type ResolvedAsset } from "./AssetAccess.ts";
 import { optionOnNotFound } from "../project/ProjectFaviconResolver.ts";
-import type { ScientAssetClaims } from "./ScientAssetClaims.ts";
+import { ScientAssetClaimsSchemas, type ScientAssetClaims } from "./ScientAssetClaims.ts";
 
 /**
  * Names the file's bytes apart from its signed URL, like statFingerprint does for media: a
@@ -42,13 +42,9 @@ export const fileInfoRevision = (info: FileSystem.File.Info) =>
 const ENVIRONMENT_HTML_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const ENVIRONMENT_HTML_EXTENSIONS = new Set([".html", ".htm", ".xhtml"]);
 
-const SCIENT_ASSET_CLAIM_KINDS: ReadonlySet<string> = new Set<ScientAssetClaims["kind"]>([
-  "generated-document",
-  "analysis-artifact",
-  "compute-output",
-  "environment-file-exact",
-  "environment-html-document",
-]);
+const SCIENT_ASSET_CLAIM_KINDS: ReadonlySet<string> = new Set(
+  ScientAssetClaimsSchemas.map((schema) => schema.fields.kind.literal),
+);
 
 export const isScientAssetClaims = (claims: {
   readonly kind: string;
