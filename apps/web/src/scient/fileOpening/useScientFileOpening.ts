@@ -1,4 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { FileTabMode } from "~/rightPanelStore";
 import { useRef } from "react";
 import {
   isAtomCommandInterrupted,
@@ -23,8 +24,8 @@ import { shouldOpenInBrowserByDefault } from "./fileOpeningPolicy";
 export function useScientFileOpening(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly workspaceRoot: string | null;
-  readonly openSource: (relativePath: string) => void;
-}): (relativePath: string) => void {
+  readonly openSource: (relativePath: string, tabMode?: FileTabMode) => void;
+}): (relativePath: string, tabMode?: FileTabMode) => void {
   const { threadRef, workspaceRoot, openSource } = input;
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef?.environmentId ?? null);
   // Each open mints a new URL: the tab would otherwise load the cached copy of an edited file.
@@ -38,7 +39,7 @@ export function useScientFileOpening(input: {
   // A later open supersedes an earlier one still minting its URL, so it cannot take focus.
   const latestOpen = useRef(0);
 
-  return (relativePath: string) => {
+  return (relativePath: string, tabMode?: FileTabMode) => {
     if (!threadRef || !workspaceRoot) return;
     const open = ++latestOpen.current;
     const isCurrent = () => latestOpen.current === open;
@@ -48,7 +49,7 @@ export function useScientFileOpening(input: {
       !isPreviewAvailableFor(threadRef.environmentId) ||
       environmentHttpBaseUrl === null
     ) {
-      openSource(relativePath);
+      openSource(relativePath, tabMode);
       return;
     }
 

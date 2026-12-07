@@ -11,8 +11,12 @@ export const browserApiCorsAllowedHeaders = [
   "content-type",
   "dpop",
   "range",
+  "if-none-match",
+  "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
+export const browserApiCorsExposedHeaders = ["etag"] as const;
+
 // SCIENT-FORK:START desktop-renderer-identity
 export const DESKTOP_RENDERER_ORIGINS = [
   `${SCIENT_DESKTOP_IDENTITY.productionScheme}://app`,

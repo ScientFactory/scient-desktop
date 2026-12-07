@@ -27,6 +27,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",

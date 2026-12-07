@@ -1,14 +1,17 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  DEFAULT_SERVER_SETTINGS,
+  type CustomModelsSettings,
   ProjectId,
   type ProviderAuthState,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSetupError,
-  type ServerLifecycleStreamEvent,
   type ServerProvider,
+  type ServerLifecycleStreamEvent,
   ThreadId,
   UsageLimitSourceId,
   WS_METHODS,
@@ -24,11 +27,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import { type ChildProcess, ChildProcessSpawner } from "effect/process";
 import { HttpBody, HttpClient } from "effect/http";
 import { type ProviderAuthController } from "./provider/ProviderAuthService.ts";
+import { AntigravityInstallationError } from "./provider/AntigravityInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
@@ -45,8 +50,10 @@ import {
   getAuthenticatedSessionCookieHeader,
   getHttpServerUrl,
   getWsServerUrl,
+  jsonRequestBody,
   providerSetupAuthState,
   providerSetupDriver,
+  providerSetupInstallState,
   providerSetupInstance,
   providerSetupInstanceId,
   readAuthAccessSnapshot,
@@ -55,9 +62,342 @@ import {
   withWsRpcClient,
 } from "./server.testkit.ts";
 
+const isVmStat = (command: ChildProcess.Command) =>
+  command._tag === "StandardCommand" && command.command === "/usr/bin/vm_stat";
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "server router seam: rpc",
   (it) => {
+    it.effect.each([
+      {
+        caseTitle: "rejects browser OTLP exports from an undeclared origin by default",
+        trustedDevOrigin: false,
+      },
+      {
+        caseTitle: "proxies browser OTLP trace exports through the server",
+        trustedDevOrigin: true,
+      },
+    ])("$caseTitle", ({ trustedDevOrigin }) =>
+      Effect.gen(function* () {
+        const clientOrigin = "http://localhost:5733";
+        const upstreamRequests: Array<{
+          readonly body: string;
+          readonly contentType: string | null;
+        }> = [];
+        const localTraceRecords: Array<unknown> = [];
+        const payload = {
+          resourceSpans: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "t3code-web" },
+                  },
+                ],
+              },
+              scopeSpans: [
+                {
+                  scope: {
+                    name: "effect",
+                    version: "4.0.0-beta.43",
+                  },
+                  spans: [
+                    {
+                      traceId: "11111111111111111111111111111111",
+                      spanId: "2222222222222222",
+                      parentSpanId: "3333333333333333",
+                      name: "RpcClient.server.getSettings",
+                      kind: 3,
+                      startTimeUnixNano: "1000000",
+                      endTimeUnixNano: "2000000",
+                      attributes: [
+                        {
+                          key: "rpc.method",
+                          value: { stringValue: "server.getSettings" },
+                        },
+                      ],
+                      events: [
+                        {
+                          name: "http.request",
+                          timeUnixNano: "1500000",
+                          attributes: [
+                            {
+                              key: "http.status_code",
+                              value: { intValue: "200" },
+                            },
+                          ],
+                        },
+                      ],
+                      links: [],
+                      status: {
+                        code: "STATUS_CODE_OK",
+                      },
+                      flags: 1,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+
+        const collector = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const NodeHttp = await import("node:http");
+
+            return await new Promise<{
+              readonly close: () => Promise<void>;
+              readonly url: string;
+            }>((resolve, reject) => {
+              const server = NodeHttp.createServer((request, response) => {
+                const chunks: Buffer[] = [];
+                request.on("data", (chunk) => {
+                  chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                });
+                request.on("end", () => {
+                  upstreamRequests.push({
+                    body: Buffer.concat(chunks).toString("utf8"),
+                    contentType: request.headers["content-type"] ?? null,
+                  });
+                  response.statusCode = 204;
+                  response.end();
+                });
+              });
+
+              server.on("error", reject);
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                if (!address || typeof address === "string") {
+                  reject(new Error("Expected TCP collector address"));
+                  return;
+                }
+
+                resolve({
+                  url: `http://127.0.0.1:${address.port}/v1/traces`,
+                  close: () =>
+                    new Promise<void>((resolveClose, rejectClose) => {
+                      server.close((error) => {
+                        if (error) {
+                          rejectClose(error);
+                          return;
+                        }
+                        resolveClose();
+                      });
+                    }),
+                });
+              });
+            });
+          }),
+          ({ close }) => Effect.promise(close),
+        );
+
+        yield* buildAppUnderTest({
+          config: {
+            otlpTracesUrl: collector.url,
+            ...(trustedDevOrigin ? { devUrl: new URL(clientOrigin) } : {}),
+          },
+          layers: {
+            browserTraceCollector: {
+              record: (records) =>
+                Effect.sync(() => {
+                  localTraceRecords.push(...records);
+                }),
+            },
+          },
+        });
+
+        const cookie = yield* getAuthenticatedSessionCookieHeader();
+        const rejected = yield* HttpClient.post("/api/observability/v1/traces", {
+          headers: {
+            cookie,
+            "content-type": "application/json",
+            origin: trustedDevOrigin ? "http://localhost:5734" : clientOrigin,
+          },
+          body: HttpBody.text(JSON.stringify(payload), "application/json"),
+        });
+        assert.equal(rejected.status, 401);
+        assert.propertyVal(yield* rejected.json, "reason", "invalid_credential");
+        assert.deepEqual(localTraceRecords, []);
+        assert.deepEqual(upstreamRequests, []);
+        if (!trustedDevOrigin) return;
+
+        const response = yield* HttpClient.post("/api/observability/v1/traces", {
+          headers: {
+            cookie,
+            "content-type": "application/json",
+            origin: clientOrigin,
+          },
+          body: HttpBody.text(JSON.stringify(payload), "application/json"),
+        });
+
+        assert.equal(response.status, 204, yield* response.text);
+        assert.equal(response.headers["access-control-allow-origin"], clientOrigin);
+        assert.equal(response.headers["access-control-allow-credentials"], "true");
+        assert.deepEqual(localTraceRecords, [
+          {
+            type: "otlp-span",
+            name: "RpcClient.server.getSettings",
+            traceId: "11111111111111111111111111111111",
+            spanId: "2222222222222222",
+            parentSpanId: "3333333333333333",
+            sampled: true,
+            kind: "client",
+            startTimeUnixNano: "1000000",
+            endTimeUnixNano: "2000000",
+            durationMs: 1,
+            attributes: {
+              "rpc.method": "server.getSettings",
+            },
+            resourceAttributes: {
+              "service.name": "t3code-web",
+            },
+            scope: {
+              name: "effect",
+              version: "4.0.0-beta.43",
+              attributes: {},
+            },
+            events: [
+              {
+                name: "http.request",
+                timeUnixNano: "1500000",
+                attributes: {
+                  "http.status_code": "200",
+                },
+              },
+            ],
+            links: [],
+            status: {
+              code: "STATUS_CODE_OK",
+            },
+          },
+        ]);
+        assert.deepEqual(upstreamRequests, [
+          {
+            body: jsonRequestBody(payload),
+            contentType: "application/json",
+          },
+        ]);
+      }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
+
+    it.effect.each(
+      [false, true].map((missingCapacity) => ({
+        caseTitle: missingCapacity
+          ? "delegates an explicit automatic-model test to Droid without requiring Scient limits"
+          : "reports a missing custom model key before starting a paid test",
+        missingCapacity,
+      })),
+    )("$caseTitle", ({ missingCapacity }) =>
+      Effect.gen(function* () {
+        const driver = missingCapacity ? "droid" : "pi";
+        let generated = 0;
+        const id = ProviderInstanceId.make(driver);
+        const catalog: CustomModelsSettings = {
+          revision: 1,
+          connections: [
+            {
+              id: "broken",
+              name: "Broken",
+              baseUrl: "https://example.test/v1",
+              protocol: "openai-completions",
+              credentialId: "missing",
+              models: [
+                {
+                  id: "one",
+                  modelId: "one",
+                  name: "One",
+                  ...(missingCapacity ? { configurationMode: "automatic" as const } : {}),
+                  contextWindow: 32000,
+                  maxOutputTokens: 128,
+                  images: false,
+                  reasoning: false,
+                  instanceIds: [id],
+                },
+              ],
+            },
+          ],
+        };
+        const message = "Re-enter the API key for Broken in Custom models.";
+        const instance: ProviderInstance = {
+          instanceId: id,
+          driverKind: ProviderDriverKind.make(driver),
+          enabled: true,
+          displayName: "Pi",
+          continuationIdentity: {
+            driverKind: ProviderDriverKind.make(driver),
+            continuationKey: id,
+          },
+          get orchestrationAdapter(): never {
+            throw new Error("This fixture must not start a V2 chat session");
+          },
+          get snapshot(): never {
+            throw new Error("Must not probe");
+          },
+          get textGeneration() {
+            if (!missingCapacity) throw new Error("Must not make a paid request");
+            return {
+              generateThreadTitle: () =>
+                Effect.sync(() => {
+                  generated += 1;
+                  return { title: "Synthetic test" };
+                }),
+              generateBranchName: (): never => {
+                throw new Error("Unexpected generation");
+              },
+              generateCommitMessage: (): never => {
+                throw new Error("Unexpected generation");
+              },
+              generateReviewGuide: (): never => {
+                throw new Error("Unexpected review guide generation");
+              },
+              generateTranscriptionPostProcessing: (): never => {
+                throw new Error("Unexpected transcript cleanup");
+              },
+              generatePrContent: (): never => {
+                throw new Error("Unexpected generation");
+              },
+            };
+          },
+        };
+        yield* buildAppUnderTest({
+          layers: {
+            serverSettings: {
+              getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, customModels: catalog }),
+            },
+            scientServerSettings: {
+              resolveCustomModels: () =>
+                Effect.succeed([
+                  missingCapacity
+                    ? { ...catalog.connections[0]!, apiKey: Redacted.make("synthetic-key") }
+                    : { ...catalog.connections[0]!, credentialError: message },
+                ]),
+            },
+            providerInstanceRegistry: { getInstance: () => Effect.succeed(instance) },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        const result = yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            client[WS_METHODS.serverTestCustomModel]({
+              revision: 1,
+              connectionId: "broken",
+              modelId: "one",
+              instanceId: id,
+            }).pipe(Effect.result),
+          ),
+        );
+        if (missingCapacity) {
+          assert.equal(result._tag, "Success");
+          assert.equal(generated, 1);
+          return;
+        }
+        if (result._tag !== "Failure" || result.failure._tag !== "CustomModelError")
+          assert.fail("Expected a credential setup error");
+        assert.equal(result.failure.message, message);
+      }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
+
     it.effect("uploads image bytes through a signed URL issued by websocket rpc", () =>
       Effect.gen(function* () {
         const config = yield* buildAppUnderTest();
@@ -370,6 +710,84 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
+    it.effect(
+      "provider setup routes installation operations and returns only safe typed errors",
+      () =>
+        Effect.gen(function* () {
+          const calls: string[] = [];
+          let state = providerSetupInstallState;
+          yield* buildAppUnderTest({
+            layers: {
+              providerInstanceRegistry: {
+                getInstance: (instanceId) =>
+                  Effect.succeed(
+                    instanceId === providerSetupInstanceId ? providerSetupInstance : undefined,
+                  ),
+              },
+              antigravityInstallation: {
+                start: Effect.sync(() => {
+                  calls.push("start");
+                  return state;
+                }),
+                cancel: (operationId) =>
+                  Effect.gen(function* () {
+                    calls.push(`cancel:${operationId}`);
+                    if (operationId !== state.operationId) {
+                      return yield* new AntigravityInstallationError({
+                        operation: "cancel",
+                        detail: "This installation is no longer running.",
+                        cause: new Error("Private download diagnostics."),
+                      });
+                    }
+                    state = { ...state, phase: "cancelled" };
+                    return state;
+                  }),
+                // An installed managed runtime keeps its own installs instead of Google's script.
+                state: Effect.sync(() => ({ ...state, canRemove: true })),
+                changes: Stream.fromEffect(Effect.sync(() => state)),
+              },
+            },
+          });
+          const wsUrl = yield* getWsServerUrl("/ws");
+          yield* Effect.scoped(
+            withWsRpcClient(wsUrl, (client) =>
+              Effect.gen(function* () {
+                const unknownInstance = yield* client[WS_METHODS.providerInstallStart]({
+                  instanceId: ProviderInstanceId.make("unknown-instance"),
+                }).pipe(Effect.flip);
+                assert.equal(unknownInstance._tag, "ProviderSetupError");
+                assert.deepEqual(calls, []);
+                const started = yield* client[WS_METHODS.providerInstallStart]({
+                  instanceId: providerSetupInstanceId,
+                });
+                assert.deepEqual(started, providerSetupInstallState);
+                const stale = yield* client[WS_METHODS.providerInstallCancel]({
+                  instanceId: providerSetupInstanceId,
+                  operationId: "old-operation",
+                }).pipe(Effect.flip);
+                assert.equal(stale._tag, "ProviderSetupError");
+                if (stale._tag === "ProviderSetupError") {
+                  assert.equal(stale.instanceId, providerSetupInstanceId);
+                  assert.equal(stale.operation, "cancel");
+                  assert.equal(stale.detail, "This installation is no longer running.");
+                  assert.notProperty(stale, "cause");
+                }
+                const cancelled = yield* client[WS_METHODS.providerInstallCancel]({
+                  instanceId: providerSetupInstanceId,
+                  operationId: "install-operation",
+                });
+                assert.equal(cancelled.phase, "cancelled");
+                const observed = yield* client[WS_METHODS.providerInstallSubscribe]({
+                  instanceId: providerSetupInstanceId,
+                }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+                assert.deepEqual(observed, cancelled);
+              }),
+            ),
+          );
+          assert.deepEqual(calls, ["start", "cancel:old-operation", "cancel:install-operation"]);
+        }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
+
     it.effect("counts macOS reclaimable memory once and shares concurrent samples", () =>
       Effect.gen(function* () {
         const commandCalls = yield* Ref.make(0);
@@ -378,14 +796,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           Effect.provide(
             Layer.mergeAll(
               Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
-                string: () =>
-                  Ref.update(commandCalls, (count) => count + 1).pipe(
-                    Effect.as(
-                      "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
-                        "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
-                        "Pages purgeable: 999.\n",
-                    ),
-                  ),
+                // Disk discovery also lists mounts; only vm_stat samples memory.
+                string: (command) =>
+                  isVmStat(command)
+                    ? Ref.update(commandCalls, (count) => count + 1).pipe(
+                        Effect.as(
+                          "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
+                            "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
+                            "Pages purgeable: 999.\n",
+                        ),
+                      )
+                    : Effect.succeed(""),
               }),
               // Pressure reads the sidecar; disk space reads the server's folders.
               NativeTelemetryClient.layerTest(),
@@ -412,8 +833,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           Effect.provide(
             Layer.mergeAll(
               Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
-                string: () =>
+                string: (command) =>
                   Effect.gen(function* () {
+                    if (!isVmStat(command)) return "";
                     const call = yield* Ref.updateAndGet(commandCalls, (count) => count + 1);
                     if (call === 1) {
                       yield* Deferred.succeed(started, undefined);

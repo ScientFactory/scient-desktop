@@ -5,7 +5,7 @@ import {
   previewStaticImageDescriptorKey,
   type PreviewStaticImageSurfaceDescriptor,
 } from "~/previewStaticImageSurface";
-import type { RightPanelSurface, ThreadRightPanelState } from "~/rightPanelStore";
+import type { FileTabMode, RightPanelSurface, ThreadRightPanelState } from "~/rightPanelStore";
 
 import { scientArtifactSurface, type ScientRightPanelSurface } from "./surfaces";
 
@@ -20,6 +20,8 @@ export interface HtmlFilePresentationRequest {
 }
 
 export interface OpenFileOptions {
+  /** A preview tab is replaced by the next preview; omitted means a kept tab. */
+  readonly tabMode?: FileTabMode;
   readonly fileCitation?: FileCitation;
   readonly htmlPreviewMode?: HtmlFilePresentationRequest["mode"];
   readonly latexPreviewMode?: LatexFilePresentationRequest["mode"];

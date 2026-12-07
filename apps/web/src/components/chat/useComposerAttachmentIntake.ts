@@ -49,6 +49,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import { type RefObject, useRef } from "react";
@@ -61,6 +62,11 @@ import {
   movedPreparingImageThread,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
+
+export interface LocalFilePathFallbackEntry {
+  readonly path: string;
+  readonly fallbackError: string;
+}
 
 /**
  * Takes files into the draft: validates and reserves slots, compresses images, inserts
@@ -100,6 +106,18 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
+  readonly createLocalFileFallbackPathResolver?: () => ((file: File) => string | null) | null;
+  readonly insertLocalFileFallbackPaths?: (
+    entries: ReadonlyArray<LocalFilePathFallbackEntry>,
+    options: {
+      readonly originTargetKey: string;
+      readonly selection?: { start: number; end: number };
+      readonly focus?: boolean;
+    },
+  ) => Promise<{
+    readonly insertedCount: number;
+    readonly failedEntries: ReadonlyArray<LocalFilePathFallbackEntry>;
+  }>;
 }) {
   const {
     activeThreadId,
@@ -124,6 +142,8 @@ export function useComposerAttachmentIntake(input: {
     addComposerFilesToDraft,
     removeComposerImageFromDraft,
     insertAttachmentReferences,
+    createLocalFileFallbackPathResolver,
+    insertLocalFileFallbackPaths,
   } = input;
   const { environmentId, attachmentDraftTarget } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
@@ -191,6 +211,8 @@ export function useComposerAttachmentIntake(input: {
     // the capacity error before the replacement path could run.
     const reattachMarkers = composerFilesRef.current.filter(composerFileNeedsReattach);
     const replacedReattachMarkerIds = new Set<string>();
+    const localPathFallbacks: LocalFilePathFallbackEntry[] = [];
+    let resolveFallbackPath: ((file: File) => string | null) | null | undefined;
     const acceptedImages: File[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
@@ -198,6 +220,33 @@ export function useComposerAttachmentIntake(input: {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
+      // Rejected before it reserves a slot that a readable image later in the batch needs.
+      if (attachmentKind === "image" && file.size === 0) {
+        error = m(msg`'${{ name: file.name }}' could not be read as an image.`);
+        continue;
+      }
+      const normalizedImage =
+        attachmentKind === "image" ? normalizeComposerImageFileMimeType(file) : null;
+      const unstageableError =
+        attachmentKind === "file" && fileStagingLimit === null
+          ? m(msg("This server does not support file attachments."))
+          : attachmentKind === "file" && fileStagingLimit !== null && file.size > fileStagingLimit
+            ? fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m)
+            : // SCIENT-FORK: non-vision image formats are files here, so no unsupported-image kind.
+              normalizedImage !== null && file.size > MAX_COMPRESSIBLE_SOURCE_BYTES
+              ? m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`)
+              : null;
+      let localFallbackPath: string | null = null;
+      if (unstageableError !== null && insertLocalFileFallbackPaths && file.size > 0) {
+        if (resolveFallbackPath === undefined) {
+          resolveFallbackPath = createLocalFileFallbackPathResolver?.() ?? null;
+        }
+        localFallbackPath = resolveFallbackPath?.(file) ?? null;
+      }
+      if (localFallbackPath !== null && unstageableError !== null) {
+        localPathFallbacks.push({ path: localFallbackPath, fallbackError: unstageableError });
+        continue;
+      }
       const matchingReattachMarker =
         attachmentKind === "file"
           ? reattachMarkers.find(
@@ -213,22 +262,17 @@ export function useComposerAttachmentIntake(input: {
       if (matchingReattachMarker) {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
-      // Rejected before it reserves a slot that a readable image later in the batch needs.
-      if (attachmentKind === "image" && file.size === 0) {
-        error = m(msg`'${{ name: file.name }}' could not be read as an image.`);
-        continue;
-      }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = m(
           msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
         );
         continue;
       }
-      if (attachmentKind === "image") {
-        acceptedImages.push(normalizeComposerImageFileMimeType(file));
+      if (normalizedImage !== null) {
+        acceptedImages.push(normalizedImage);
       } else {
         if (fileStagingLimit === null) {
-          error = m(msg("This server does not support file attachments."));
+          error = unstageableError;
           continue;
         }
         if (file.size <= 0) {
@@ -236,7 +280,7 @@ export function useComposerAttachmentIntake(input: {
           continue;
         }
         if (file.size > fileStagingLimit) {
-          error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
+          error = unstageableError;
           continue;
         }
         const attachmentFile =
@@ -440,6 +484,22 @@ export function useComposerAttachmentIntake(input: {
       const errors = [staged.error, unrestoredImagesError].filter(
         (message): message is string => message !== null,
       );
+      // SCIENT-FORK:START — files too large to stage go in as local paths once the batch lands.
+      let inserted = staged.inserted;
+      if (localPathFallbacks.length > 0 && insertLocalFileFallbackPaths) {
+        const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
+          originTargetKey: attachmentTargetKey,
+          ...(inserted || options?.selection === undefined ? {} : { selection: options.selection }),
+          ...(options?.focus === undefined ? {} : { focus: options.focus }),
+        }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks }));
+        if (fallbackResult.insertedCount > 0) {
+          inserted = true;
+          stagedCount += fallbackResult.insertedCount;
+        }
+        const lastFailed = fallbackResult.failedEntries.at(-1);
+        if (lastFailed) errors.push(lastFailed.fallbackError);
+      }
+      // SCIENT-FORK:END
       if (errors.length > 0) setThreadError(threadId, errors.join("\n"));
       if (movedImages) {
         // Only a mounted composer re-serializes images, so save the moved ones for a reload.
@@ -449,7 +509,7 @@ export function useComposerAttachmentIntake(input: {
           .getState()
           .appendPersistedAttachments(thread, images, serialized);
       }
-      return { inserted: staged.inserted, staged: stagedCount };
+      return { inserted, staged: stagedCount };
     };
     return await stageAttachments().finally(() => {
       pendingInsertion?.dispose();

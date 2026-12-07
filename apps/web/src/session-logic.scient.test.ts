@@ -11,7 +11,10 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  findRevertCheckpoint,
+  type ThreadCheckpointSummary,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,7 +23,6 @@ import {
   createMessageAttachmentPreviewProjector,
   deriveRevertTurnCountByUserMessageId,
   deriveTimelineEntriesFromVisibleTurnItems,
-  findRevertCheckpoint,
   isLatestRunSettled,
   workEntrySignalsSevereFailure,
   type TimelineEntry,

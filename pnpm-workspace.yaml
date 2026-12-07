@@ -26,7 +26,7 @@ allowBuilds:
   objc-js: false
   # Ships N-API prebuilds; its install script only builds a missing platform from source.
   "@parcel/watcher": false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f770272a.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz": true
   sharp: true
   # Its only install script asks for donations.
   tesseract.js: false

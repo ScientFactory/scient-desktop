@@ -28,6 +28,7 @@ import {
   EventId,
   type PreviewEvent,
   type ProviderAuthState,
+  type ProviderInstallState,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -137,6 +138,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { CodexInstallation } from "./provider/CodexInstallation.ts";
+import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -295,6 +297,28 @@ export const nativeAdmissionInstance: ProviderInstance = {
 
 export const providerSetupInstanceId = ProviderInstanceId.make("antigravity-custom-profile");
 export const providerSetupDriver = ProviderDriverKind.make("antigravity");
+const idleVendorInstallState = (driver: string): ProviderInstallState => ({
+  driver: ProviderDriverKind.make(driver),
+  operationId: null,
+  phase: "idle",
+  downloadedBytes: 0,
+  totalBytes: null,
+  version: null,
+  installedVersion: null,
+  canRemove: false,
+  message: null,
+});
+export const providerSetupInstallState: ProviderInstallState = {
+  driver: providerSetupDriver,
+  operationId: "install-operation",
+  phase: "downloading",
+  downloadedBytes: 128,
+  totalBytes: 256,
+  version: "test-release",
+  installedVersion: null,
+  canRemove: false,
+  message: null,
+};
 export const providerSetupAuthState: ProviderAuthState = {
   instanceId: providerSetupInstanceId,
   phase: "idle",
@@ -904,7 +928,21 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(AntigravityInstallation)({
               managedDirectory: "unused-test-antigravity-runtime",
+              supported: true,
               ...options?.layers?.antigravityInstallation,
+            }),
+            // T3's vendor installs back provider setup; none is running, so it owns no operation.
+            Layer.mock(VendorCliInstallation.VendorCliInstallation)({
+              state: (driver) => Effect.succeed(idleVendorInstallState(driver)),
+              changes: (driver) => Stream.succeed(idleVendorInstallState(driver)),
+              cancel: (driver) =>
+                Effect.fail(
+                  new VendorCliInstallation.VendorCliInstallationError({
+                    driver,
+                    operation: "cancel",
+                    detail: "This installation is no longer current.",
+                  }),
+                ),
             }),
             Layer.mock(DeviceService.DeviceService)({
               state: Effect.succeed(EMPTY_DEVICE_STATE),

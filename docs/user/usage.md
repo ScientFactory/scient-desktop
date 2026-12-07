@@ -17,7 +17,7 @@ from your connected environments. It shows token use, cache savings, model break
 cost, split by token type and by speed. These estimates are not your subscription bill.
 **Premium** is what Fast and Ultrafast requests cost above standard rates. Cost that cannot be
 split, such as a provider-reported cost for a model without public rates, shows as **Other**.
-Select a model under **Breakdown** to see its trend, cache hit rate, and cost per million tokens.
+Select a model under **Breakdown** to see its trend, cache hit rate, and cost per million tokens. Numbers follow the app language's decimal separator.
 
 The scan happens inside each connected environment. Raw transcript records stay there; only
 summarized time, provider, model, token, and cost totals—plus whether each
@@ -30,7 +30,8 @@ agent with **Usage access** under **Settings → Providers → Configuration**. 
 part of Scient's own data, so it has no switch. Grok and OpenCode Go limits, Claude reset credits,
 and matching Claude limits to your account read the agent's sign-in, so they also stop when Usage
 access is off. On the welcome page, clearing **Also show my usage stats** before **Find my
-projects** turns Usage access off for those agents.
+projects** turns Usage access off for those agents. Instances of the legacy Grok Build ACP
+provider that were granted usage access keep their usage history visible.
 
 Cost is an estimate with explicit provenance. A saved custom price takes precedence. Otherwise,
 Scient uses a cost reported in the transcript when one exists, or prices a recognized model with

@@ -308,15 +308,20 @@ describe("Restored bin.test.ts", () => {
           );
           const aliasPath = `${workspaceRoot}-alias`;
           NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
-          const error = yield* runCliWithRuntime([
+          // A path that resolves to a project's folder finds that project, as in T3.
+          yield* runCliWithRuntime([
             "project",
-            "remove",
+            "rename",
             aliasPath,
-            "--force",
+            "Through alias",
             "--base-dir",
             baseDir,
-          ]).pipe(Effect.flip);
-          assert.include(error.message, "No active project found");
+          ]);
+          const renamedThroughAlias = yield* readPersistedSnapshot(baseDir);
+          assert.equal(
+            renamedThroughAlias.projects.find((candidate) => candidate.id === project.id)!.title,
+            "Through alias",
+          );
           yield* runCliWithRuntime(["project", "add", aliasPath, "--base-dir", baseDir]);
           const added = yield* readPersistedSnapshot(baseDir);
           const aliasProject = added.projects.find(

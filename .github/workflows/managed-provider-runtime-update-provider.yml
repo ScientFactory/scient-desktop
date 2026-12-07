@@ -331,6 +331,7 @@ jobs:
             packages/tailscale \
             packages/provider-fx \
             apps/server/src/provider/AntigravityInstallation.ts \
+            apps/server/src/provider/localBinaryProbe.ts \
             apps/server/src/provider/runtimeFilesystem.ts \
             apps/server/src/provider/antigravityRelease.ts \
             apps/server/src/provider/antigravityCliRelease.ts \

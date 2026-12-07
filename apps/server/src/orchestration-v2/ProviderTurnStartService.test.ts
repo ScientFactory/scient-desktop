@@ -158,6 +158,7 @@ function startWithMissingWorktree(
     attempts: [{ id: attemptId }],
     providerThreads: [{ id: providerThreadId, providerSessionId }],
     messages: [{ id: messageId, text: "Continue", attachments: [] }],
+    providerTurns: [],
     checkpointScopes: [{ id: checkpointScopeId }],
     contextHandoffs: [],
     contextTransfers: [],
@@ -234,6 +235,15 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              routableSubagents: (projection.subagents ?? [])
+                .filter(
+                  (subagent) =>
+                    subagent.origin === "provider_native" && subagent.status === "completed",
+                )
+                .map(({ childThreadId, providerThreadId }) => ({
+                  childThreadId,
+                  providerThreadId,
+                })),
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -241,7 +251,7 @@ function startWithMissingWorktree(
               ),
             });
           },
-          getRuntimeRecoveryProjection: () => {
+          getInheritedBackgroundTurnItems: () => {
             projectionReadCount += 1;
             return Effect.fail(
               new ProjectionStore.ProjectionStoreReadError({
@@ -250,6 +260,7 @@ function startWithMissingWorktree(
               }),
             );
           },
+          getThread: () => Effect.succeed(projection.thread),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -1455,6 +1466,14 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
+      routableSubagents: (projection.subagents ?? [])
+        .filter(
+          (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
+        )
+        .map(({ childThreadId, providerThreadId }) => ({
+          childThreadId,
+          providerThreadId,
+        })),
       hasConversation: projection.messages.some(
         (m) =>
           m.role === "user" &&
@@ -1465,9 +1484,8 @@ function makeLocalCommandHarness(input: {
   const getContextHistoryCandidates = vi.fn<
     ProjectionStore.ProjectionStoreV2Shape["getContextHistoryCandidates"]
   >(() => Effect.succeed([]));
-  const getRuntimeRecoveryProjection = vi.fn<
-    ProjectionStore.ProjectionStoreV2Shape["getRuntimeRecoveryProjection"]
-  >(() =>
+  // SCIENT-FORK:START — Scient's reads fail once the running run commits, so recovery cannot read.
+  const failReadIfRunning = Effect.suspend(() =>
     input.recoveryReadFailure !== undefined || recoveryReadsFailed
       ? Effect.fail(
           new ProjectionStore.ProjectionStoreReadError({
@@ -1475,14 +1493,25 @@ function makeLocalCommandHarness(input: {
             cause: input.recoveryReadFailure ?? "database unavailable after running commit",
           }),
         )
-      : Effect.succeed({
-          ...projection,
-          hasConversation: projection.messages.some(
-            (m) =>
-              m.role === "user" &&
-              (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
-          ),
-        }),
+      : Effect.void,
+  );
+  // SCIENT-FORK:END
+  const getInheritedBackgroundTurnItems = vi.fn<
+    ProjectionStore.ProjectionStoreV2Shape["getInheritedBackgroundTurnItems"]
+  >((params) =>
+    Effect.as(
+      failReadIfRunning,
+      RunExecutionService.selectInheritedBackgroundTurnItems({
+        threadId: params.threadId,
+        currentProviderThreadId: params.currentProviderThreadId,
+        currentRunOrdinal: params.currentRunOrdinal,
+        runs: projection.runs,
+        turnItems: projection.turnItems,
+      }),
+    ),
+  );
+  const getThread = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
+    Effect.as(failReadIfRunning, projection.thread),
   );
   const getRun = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getRun"]>((_threadId, id) =>
     recoveryReadsFailed
@@ -1563,7 +1592,9 @@ function makeLocalCommandHarness(input: {
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getThreadRecords,
           getTurnStartContext,
-          getRuntimeRecoveryProjection,
+          getTurnItem: () => Effect.succeed(null),
+          getInheritedBackgroundTurnItems,
+          getThread,
           getRun,
           hasUnpairedRunInterruptRequest: () => Effect.succeed(false),
           getTurnStartHistory: () =>
@@ -1626,7 +1657,8 @@ function makeLocalCommandHarness(input: {
     settledRuns,
     getThreadRecords,
     getTurnStartContext,
-    getRuntimeRecoveryProjection,
+    getInheritedBackgroundTurnItems,
+    getThread,
     getRun,
     setProjection: (next: OrchestrationV2ThreadProjection) => {
       projection = next;

@@ -60,7 +60,7 @@
  */
 [data-sidebar-control][data-over-rail] {
   left: calc(
-    var(--workspace-controls-left) + var(--sidebar-nav-rail-width) / 2 - 0.75rem -
-      var(--workspace-titlebar-control-size) / 2 - 1px
+    var(--workspace-controls-left) + var(--sidebar-nav-rail-width) / 2 -
+      var(--workspace-controls-left-inset) - var(--workspace-titlebar-control-size) / 2 - 1px
   );
 }

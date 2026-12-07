@@ -155,7 +155,8 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     const root = await mount(_fixture, "Hello **world**.\n\n- one\n- two");
     const { payload } = copyAll(root);
     expect(payload.html).toBe(
-      '<meta charset="utf-8"><p dir="ltr">Hello <strong>world</strong>.</p>\n<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n</ul>',
+      // Read aloud's markdown ranges are part of the rendered list items, as in T3's copy.
+      '<meta charset="utf-8"><p dir="ltr">Hello <strong>world</strong>.</p>\n<ul dir="ltr">\n<li data-speech-start="18" data-speech-end="23">one</li>\n<li data-speech-start="24" data-speech-end="29">two</li>\n</ul>',
     );
     expect(payload.text).toBe("Hello **world**.\n\n- one\n- two");
     expect(directionMarking.calls).toBe(0);

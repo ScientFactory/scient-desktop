@@ -38,6 +38,7 @@ import {
   nativeSessionFailure,
 } from "./Adapters/NativeSessionAdapterV2.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import { ProjectionStoreReadError } from "./ProjectionStore.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import {
@@ -77,6 +78,8 @@ it.live.each(
       let nativeOffers = 0;
       let nativeResumeFailures = 0;
       let observeResume = false;
+      // The recovery read selects ids without decoding payloads, so only a store failure fails it.
+      let recoveryReadFails = false;
       const stoppedDelegatedTaskParents: Array<ThreadId> = [];
       const admissionReads: Array<{
         operation: "readiness" | "records";
@@ -139,6 +142,10 @@ it.live.each(
           },
           wrapProjectionStore: (store) => ({
             ...store,
+            getInheritedBackgroundTurnItems: (input) =>
+              recoveryReadFails
+                ? Effect.fail(new ProjectionStoreReadError({ threadId: input.threadId }))
+                : store.getInheritedBackgroundTurnItems(input),
             canStartQueuedRun: (threadId) =>
               Effect.onExit(store.canStartQueuedRun(threadId), (exit) =>
                 Effect.sync(() => {
@@ -417,10 +424,7 @@ it.live.each(
             }),
         );
         observeResume = false;
-        if (recoveryRead) {
-          yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
-        WHERE thread_id = ${threadId} AND turn_item_id = ${history.turn_item_id}`;
-        }
+        recoveryReadFails = recoveryRead;
         const [start] = yield* sql<{ effect_id: string }>`
         SELECT effect_id FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.start' AND status = 'pending'`;
@@ -540,6 +544,7 @@ it.live.each(
           assert.ok(Option.isSome(pending));
           assert.equal(pending.value.attemptCount, 0);
           assert.equal(pending.value.status, "pending");
+          recoveryReadFails = false;
           yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = ${history.payload_json}
                 WHERE thread_id = ${threadId} AND turn_item_id = ${history.turn_item_id}`;
           yield* sql`UPDATE orchestration_v2_effect_outbox SET available_at = created_at WHERE effect_id = ${replacementEffectId}`;
@@ -645,6 +650,7 @@ it.live.each(
         assert.deepEqual(retained.attachments, [attachment]);
         assert.deepEqual(retained.selectedScientSkillNames, ["retained-selection"]);
         assert.equal(yield* fs.readFileString(path), "evidence");
+        recoveryReadFails = false;
         yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = ${history.payload_json}
         WHERE thread_id = ${threadId} AND turn_item_id = ${history.turn_item_id}`;
         yield* orchestrator.dispatch({

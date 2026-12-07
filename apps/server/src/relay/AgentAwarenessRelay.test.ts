@@ -7,6 +7,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type Project,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
@@ -194,10 +195,14 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly failSecretRead?: (name: string) => boolean;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
+    /** Serves the project from this source instead of the default project. */
+    readonly readProject?: (projectId: ProjectId) => Option.Option<Project>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     // SCIENT-FORK:START — Scient Accounts: what Accounts says waits for the person.
     readonly accounts?: AccountsService["Service"];
+    /** Runs after a secret's value is read and before it is returned, as a slow store does. */
+    readonly beforeSecretReturns?: (name: string) => Effect.Effect<void>;
     // SCIENT-FORK:END
   } = {},
 ) {
@@ -224,7 +229,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
             }),
           );
         }
-        return Effect.succeed(Option.fromUndefinedOr(values.get(name)));
+        // SCIENT-FORK:START — Scient Accounts: a read can return its value after a relink.
+        const value = Option.fromUndefinedOr(values.get(name));
+        return (options.beforeSecretReturns?.(name) ?? Effect.void).pipe(Effect.as(value));
+        // SCIENT-FORK:END
       }),
     create: (name, value) => Effect.sync(() => void values.set(name, value)),
     set: (name, value) => Effect.sync(() => void values.set(name, value)),
@@ -269,6 +277,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getThreadRecords: () => Effect.die("unused record read"),
     getWorkspaceMoveBlocker: unused,
     hasUnsettledCheckpointCapture: unused,
+    awaitActiveSteerDelivery: unused,
     getThreadProjection: unused,
     getCheckpointContext: unused,
     getThreadSnapshot: unused,
@@ -361,7 +370,9 @@ const makeTestRelay = Effect.fnUntraced(function* (
       listPage: unused,
       getShell: unused,
       listShells: unused,
-      getById: () => Effect.succeedSome(project),
+      topologyRevision: Effect.succeed(0),
+      getById: (projectId) =>
+        Effect.succeed(options.readProject?.(projectId) ?? Option.some(project)),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
@@ -971,4 +982,5 @@ it.effect("commits no acknowledgement from the old relay once the link changed u
     assert.deepEqual(committed, []);
   }),
 );
+
 // SCIENT-FORK:END

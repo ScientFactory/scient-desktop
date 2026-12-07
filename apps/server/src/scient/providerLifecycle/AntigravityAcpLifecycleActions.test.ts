@@ -222,6 +222,12 @@ it.effect("classifies system, custom, and managed ACP runtimes without taking ow
     const source = { current: "path" as "path" | "override" | "managed" };
     const installation = AntigravityInstallation.of({
       managedDirectory: "/managed/antigravity",
+      // T3's newer installation surface; these lifecycle actions never read it.
+      supported: true,
+      resolveCompatiblePath: () => Effect.succeed(null),
+      latestVersion: Effect.succeed(null),
+      latestVersionChanges: Stream.never,
+      fetchChannelVersion: Effect.succeed(null),
       compatibility: () => Effect.undefined,
       latestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
       refreshLatestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
@@ -295,6 +301,12 @@ it.effect("never removes a managed runtime when its repair download or verificat
     };
     const installation = AntigravityInstallation.of({
       managedDirectory: "/managed/antigravity",
+      // T3's newer installation surface; these lifecycle actions never read it.
+      supported: true,
+      resolveCompatiblePath: () => Effect.succeed(null),
+      latestVersion: Effect.succeed(null),
+      latestVersionChanges: Stream.never,
+      fetchChannelVersion: Effect.succeed(null),
       compatibility: () => Effect.undefined,
       latestRelease: Effect.sync(() => current),
       refreshLatestRelease: Effect.sync(() => {
@@ -416,6 +428,12 @@ it.effect("offers the agy CLI as the update for a paired runtime and never back 
     const started: AntigravityManagedRelease[] = [];
     const installation = AntigravityInstallation.of({
       managedDirectory: "/managed/antigravity",
+      // T3's newer installation surface; these lifecycle actions never read it.
+      supported: true,
+      resolveCompatiblePath: () => Effect.succeed(null),
+      latestVersion: Effect.succeed(null),
+      latestVersionChanges: Stream.never,
+      fetchChannelVersion: Effect.succeed(null),
       compatibility: () => Effect.undefined,
       latestRelease: Effect.sync(() => state.latest),
       refreshLatestRelease: Effect.sync(() => state.latest),

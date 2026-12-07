@@ -666,7 +666,11 @@ describe("MuseAdapterV2", () => {
           runtimePolicy,
           {
             createHost: async (options) => {
-              assert.deepStrictEqual(options.environment, { PATH: "/fake/bin" });
+              // SCIENT-FORK: the opt-out withholds device and MCP authority, not T3's thread id.
+              assert.deepStrictEqual(options.environment, {
+                PATH: "/fake/bin",
+                T3CODE_THREAD_ID: THREAD_ID,
+              });
               return fake.host;
             },
           },

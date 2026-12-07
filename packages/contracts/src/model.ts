@@ -162,7 +162,7 @@ export const PREFERRED_DEFAULT_ANTIGRAVITY_MODELS: ReadonlyArray<string> = [
   "gemini-3.5-flash",
 ];
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
-/** Keep the official Antigravity session's current model. Never send this ID to ACP. */
+/** The model an Antigravity instance advertises as its default. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
 /**
  * Keep the model Droid starts a session with (its default, which Droid's

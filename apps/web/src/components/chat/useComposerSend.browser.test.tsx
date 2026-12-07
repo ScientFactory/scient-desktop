@@ -203,6 +203,8 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       throw new Error("This queue operation is not part of the fixture");
     };
     const handle: ChatComposerHandle = {
+      // SCIENT-FORK: Scient's handle reports active dictation.
+      isVoiceInputActive: () => false,
       focusAtEnd: noop,
       focusAt: noop,
       addDroppedFiles: noop,

@@ -44,6 +44,7 @@ const workspaceFiles = [
   "infra/scient-feedback/package.json",
   "infra/task-cache/package.json",
   "oxlint-plugin-t3code/package.json",
+  "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
   "packages/scient-analysis/package.json",

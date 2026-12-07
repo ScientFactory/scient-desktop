@@ -285,7 +285,12 @@ describe("ClaudeAdapterV2 background wake turns (Admission)", () => {
 });
 
 describe("ClaudeAdapterV2 Auto-accept edits (Approvals)", () => {
-  it.effect("asks before a command and delivers actual session awareness with grants", () =>
+  it.effect.each(
+    [false, true].map((granted) => ({
+      caseTitle: `asks before a command and delivers actual session awareness with grants ${granted}`,
+      granted,
+    })),
+  )("$caseTitle", ({ granted }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -343,17 +348,19 @@ describe("ClaudeAdapterV2 Auto-accept edits (Approvals)", () => {
         const threadId = ThreadId.make("thread-claude-accept-edits");
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const capabilities = new Set(["documents:build", "compute", "skills:read"] as const);
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("claude-native-awareness"),
-          threadId,
-          providerSessionId: "claude-native-awareness",
-          providerInstanceId: CLAUDE_TEST_MODEL_SELECTION.instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-claude",
-          capabilities,
-          connectors: [],
-        });
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        if (granted) {
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("claude-native-awareness"),
+            threadId,
+            providerSessionId: "claude-native-awareness",
+            providerInstanceId: CLAUDE_TEST_MODEL_SELECTION.instanceId,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer synthetic-claude",
+            capabilities,
+            connectors: [],
+          });
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        }
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-claude-accept-edits"),
@@ -388,10 +395,16 @@ describe("ClaudeAdapterV2 Auto-accept edits (Approvals)", () => {
           return yield* Effect.die("Missing native Claude system prompt");
         assert.include(
           systemPrompt.append ?? "",
-          buildScientAwareness(capabilities, CLAUDE_SCIENT_TOOL_PROJECTION),
+          buildScientAwareness(granted ? capabilities : undefined, CLAUDE_SCIENT_TOOL_PROJECTION),
         );
-        assert.isTrue((systemPrompt.append ?? "").includes("mcp__scient__scient_pdf_build"));
-        assert.isTrue((systemPrompt.append ?? "").includes("mcp__scient__scient_skill_load"));
+        assert.equal(
+          (systemPrompt.append ?? "").includes("mcp__scient__scient_pdf_build"),
+          granted,
+        );
+        assert.equal(
+          (systemPrompt.append ?? "").includes("mcp__scient__scient_skill_load"),
+          granted,
+        );
         assert.notInclude(systemPrompt.append ?? "", "preview_status");
         const canUseTool = openedOptions?.canUseTool;
         assert.isFunction(canUseTool);
@@ -593,71 +606,72 @@ describe("ClaudeAdapterV2 attachments (Attachments)", () => {
 });
 
 describe("ClaudeAdapterV2 background wake turns (Errors)", () => {
-  it.effect.each(["OAuth access token has been revoked"])(
-    "retires the exact native query after authoritative auth failure: %s",
-    (error) =>
-      Effect.gen(function* () {
-        const closed = yield* Deferred.make<void>();
-        let closeCount = 0;
-        const harness = yield* makeWakeHarnessWithOptions({
-          close: () =>
-            Effect.sync(() => {
-              closeCount += 1;
-            }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
-        });
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("auth-revoked"),
-            text: "Continue",
-            attachments: [],
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000000608",
-            result: "",
-            subtype: "error_during_execution",
-            isError: true,
-            errors: [error],
-            terminalReason: "api_error",
-          }),
-        );
-        const terminal = yield* Queue.take(harness.terminalReceipts);
-        assert.equal(terminal.status, "failed");
-        yield* Deferred.await(closed);
-        yield* awaitUntil(
-          () =>
-            harness.events.some(
-              (event) =>
-                event.type === "provider_session.updated" &&
-                event.providerSession.status === "stopped",
-            ),
-          "retired native session",
-        );
-        const controls = harness.events.filter(
-          (event) => event.type === "authentication.invalidated",
-        );
-        assert.equal(controls.length, 1);
-        assert.equal(harness.terminalEvents().length, 1);
-        const terminalIndex = harness.events.indexOf(terminal);
-        assert.isBelow(
-          terminalIndex,
-          harness.events.findIndex((event) => event.type === "authentication.invalidated"),
-        );
-        assert.isBelow(
-          harness.events.findIndex((event) => event.type === "authentication.invalidated"),
-          harness.events.findIndex(
+  it.effect.each([
+    "OAuth access token has been revoked",
+    "OAuth session expired and could not be refreshed",
+    "Failed to authenticate. API Error: 401 OAuth access token has been revoked.",
+  ])("retires the exact native query after authoritative auth failure: %s", (error) =>
+    Effect.gen(function* () {
+      const closed = yield* Deferred.make<void>();
+      let closeCount = 0;
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: () =>
+          Effect.sync(() => {
+            closeCount += 1;
+          }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("auth-revoked"),
+          text: "Continue",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000608",
+          result: "",
+          subtype: "error_during_execution",
+          isError: true,
+          errors: [error],
+          terminalReason: "api_error",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      yield* Deferred.await(closed);
+      yield* awaitUntil(
+        () =>
+          harness.events.some(
             (event) =>
               event.type === "provider_session.updated" &&
               event.providerSession.status === "stopped",
           ),
-        );
-        assert.equal(closeCount, 1);
-      }).pipe(Effect.provide(adapterServices)),
+        "retired native session",
+      );
+      const controls = harness.events.filter(
+        (event) => event.type === "authentication.invalidated",
+      );
+      assert.equal(controls.length, 1);
+      assert.equal(harness.terminalEvents().length, 1);
+      const terminalIndex = harness.events.indexOf(terminal);
+      assert.isBelow(
+        terminalIndex,
+        harness.events.findIndex((event) => event.type === "authentication.invalidated"),
+      );
+      assert.isBelow(
+        harness.events.findIndex((event) => event.type === "authentication.invalidated"),
+        harness.events.findIndex(
+          (event) =>
+            event.type === "provider_session.updated" && event.providerSession.status === "stopped",
+        ),
+      );
+      assert.equal(closeCount, 1);
+    }).pipe(Effect.provide(adapterServices)),
   );
 
   it.effect.each([
@@ -1079,6 +1093,7 @@ describe("ClaudeAdapterV2 session permissions (Policy)", () => {
       feedback: "  Use a dry run.  ",
       message: "The user declined this tool call and said:\nUse a dry run.",
     },
+    { decision: "decline", feedback: "   ", message: "User declined tool execution." },
     {
       decision: "cancel",
       feedback: "Stop here.",
@@ -2932,7 +2947,7 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it.effect.each([429, 401])(
+  it.effect.each([429, 401, 529])(
     "classifies the current Claude API status %s after rate-limit evidence",
     (apiErrorStatus) =>
       Effect.gen(function* () {
@@ -3030,6 +3045,8 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
       }).pipe(Effect.provide(adapterServices)),
     ),
   );
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it("keys live-query reuse on the MCP-derived pre-approvals", () => {
@@ -3224,6 +3241,8 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
   it.effect("terminalizes a zero-turn task-notification result in a provider continuation", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3368,6 +3387,8 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
       }).pipe(Effect.provide(adapterServices)),
     ),
   );
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect("a subagent re-run in the foreground does not join a later wake", () =>
@@ -4080,6 +4101,8 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
   it.effect("drops a zero-turn task-notification result while awaiting a prompt echo", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -4175,6 +4198,14 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
       }).pipe(Effect.provide(adapterServices)),
     ),
   );
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it("maps canonical read-only on-request policy to Claude default with callbacks", () => {
@@ -4689,8 +4720,17 @@ describe("Restored ClaudeAdapterV2.Mcp.test.ts", () => {
 
 // regression: success-shaped provider failures must not become assistant answers.
 const successShapedClaudeFailureReasons: ReadonlyArray<
-  NonNullable<Parameters<typeof makeResultFrame>[0]["terminalReason"]>
-> = ["budget_exhausted", "image_error"];
+  NonNullable<Parameters<typeof makeResultFrame>[0]["terminalReason"]> | "overloaded_status"
+> = [
+  "malformed_tool_use_exhausted",
+  "budget_exhausted",
+  "structured_output_retry_exhausted",
+  "tool_deferred_unavailable",
+  "turn_setup_failed",
+  "rapid_refill_breaker",
+  "image_error",
+  "model_error",
+];
 it.effect.each(
   successShapedClaudeFailureReasons.map((terminalReason) => ({
     caseTitle: `fails a success-shaped Claude result with ${terminalReason}`,
@@ -4717,7 +4757,9 @@ it.effect.each(
           uuid: "00000000-0000-4000-8000-000000000205",
           result: "Provider failure details.",
           isError: false,
-          terminalReason,
+          ...(terminalReason === "overloaded_status"
+            ? { apiErrorStatus: 529 }
+            : { terminalReason }),
         }),
       );
       const terminal = yield* Queue.take(harness.terminalReceipts);
@@ -4732,7 +4774,10 @@ it.effect.each(
             event.type === "message.updated" && event.message.text === "Provider failure details.",
         ),
       );
-      assert.equal(terminal.failure.code, terminalReason);
+      assert.equal(
+        terminal.failure.code,
+        terminalReason === "overloaded_status" ? "api_error_529" : terminalReason,
+      );
     }).pipe(Effect.provide(adapterServices)),
   ),
 );
