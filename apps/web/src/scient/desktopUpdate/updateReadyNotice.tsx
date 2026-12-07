@@ -128,7 +128,7 @@ function ReleaseNotesLink({ shell, releaseUrl }: { shell: UpdateNoticeShell; rel
       <T>Read more</T>
       <ArrowRightIcon
         aria-hidden
-        className="ms-1 inline size-3 -rotate-45 align-[-0.125em]"
+        className="ms-1 inline size-3 -rotate-45 align-[-0.125em] rtl:-rotate-135"
         strokeWidth={2.25}
       />
     </button>

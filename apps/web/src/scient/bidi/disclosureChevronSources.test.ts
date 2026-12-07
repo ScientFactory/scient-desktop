@@ -33,3 +33,20 @@ it("gives every quarter-turned down chevron its right-to-left turn", () => {
   }
   expect(missing).toEqual([]);
 });
+
+// A right arrow tilted up ("Read more ↗") marks a page that opens elsewhere, like the arrow-up-right
+// icon that the icon direction rule mirrors; the rule skips rotated icons, so the tilt itself turns
+// to the other diagonal right to left (`rtl:-rotate-135`).
+it("tilts every diagonal arrow toward the reading direction", () => {
+  const missing: string[] = [];
+  for (const file of componentFiles(sourceRoot)) {
+    const source = NodeFS.readFileSync(file, "utf8");
+    for (const match of source.matchAll(/<ArrowRightIcon\b[\s\S]*?\/>/gu)) {
+      if (match[0].includes("-rotate-45") && !match[0].includes("rtl:-rotate-135")) {
+        const line = source.slice(0, match.index).split("\n").length;
+        missing.push(`${NodePath.relative(sourceRoot, file)}:${line}`);
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+});

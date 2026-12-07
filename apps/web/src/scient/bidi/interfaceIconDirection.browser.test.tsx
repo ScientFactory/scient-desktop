@@ -1,4 +1,5 @@
 import {
+  ArrowRightIcon,
   ArrowUpRightIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
@@ -120,4 +121,17 @@ it("turns a layout arrow character around in a right-to-left interface only", as
   using _direction = interfaceDirection("ltr");
   await using _screen = await render(arrows);
   expect(scaleOf("arrow")).toBe("none");
+});
+
+// "Read more ↗" tilts a right arrow up; right to left it tilts to the other diagonal, as the
+// arrow-up-right icon mirrors.
+it.each([
+  ["ltr", "-45deg"],
+  ["rtl", "-135deg"],
+] as const)("tilts a diagonal arrow toward the reading direction (%s)", async (direction, turn) => {
+  using _direction = interfaceDirection(direction);
+  await using _screen = await render(
+    <ArrowRightIcon data-testid="tilted" className="-rotate-45 rtl:-rotate-135" />,
+  );
+  expect(getComputedStyle(document.querySelector('[data-testid="tilted"]')!).rotate).toBe(turn);
 });

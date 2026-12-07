@@ -39,7 +39,9 @@ function ReleaseNotesLink({
       <T>Read more</T>
       <ArrowRightIcon
         aria-hidden
-        className="ms-1 inline size-3 -rotate-45 align-[-0.125em]"
+        // SCIENT-FORK:START
+        className="ms-1 inline size-3 -rotate-45 align-[-0.125em] rtl:-rotate-135"
+        // SCIENT-FORK:END
         strokeWidth={2.25}
       />
     </button>
