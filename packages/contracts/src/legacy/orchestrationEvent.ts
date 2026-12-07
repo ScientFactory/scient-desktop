@@ -144,7 +144,6 @@ export type OrchestrationForkWorkspaceStatus = typeof OrchestrationForkWorkspace
 
 export const OrchestrationAggregateKind = Schema.Literals(["project", "thread"]);
 export type OrchestrationAggregateKind = typeof OrchestrationAggregateKind.Type;
-export const OrchestrationActorKind = Schema.Literals(["client", "server", "provider"]);
 
 export const ProjectCreatedPayload = Schema.Struct({
   projectId: ProjectId,
