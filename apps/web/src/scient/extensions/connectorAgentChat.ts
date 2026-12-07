@@ -1,13 +1,9 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { useScratchProject } from "../../hooks/useScratchProject";
-import { readPreparedConnection, useEnvironmentScope } from "../../state/session";
-import { recordScientAnalytics } from "../analytics/client";
+import { useScratchAgentChat } from "../chat/useScratchAgentChat";
 
 /** Scient's built-in guide for making connectors, selected by name in the first message. */
 const AUTHORING = "$connector-authoring";
@@ -15,34 +11,14 @@ const AUTHORING = "$connector-authoring";
 /** Why a chat about a connector was opened. */
 export type ConnectorChatPurpose = "make" | "fix" | "improve";
 
-/**
- * Opens a new chat, outside any project, with a first message written for the user. They read
- * it, can add to it, and send it; the default agent then works on the connector.
- */
+/** Opens a scratch chat about a connector; tells the user when it could not open. */
 export function useConnectorAgentChat(environmentId: EnvironmentId) {
-  const newThread = useNewThreadHandler();
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  if (!canOperate || scratchWorkspaceRootFor(environmentId) === null) return undefined;
-  const record = (purpose: ConnectorChatPurpose, outcome: "ok" | "error") =>
-    recordScientAnalytics(readPreparedConnection(environmentId), {
-      name: "feature.used",
-      properties: { feature: "connectors.agent_chat", variant: purpose, outcome },
-    });
+  const start = useScratchAgentChat<ConnectorChatPurpose>(environmentId, "connectors.agent_chat");
+  if (!start) return undefined;
   return async (prompt: string, purpose: ConnectorChatPurpose) => {
-    try {
-      const project = await openScratchProject(environmentId);
-      const opened = project
-        ? await newThread(scopeProjectRef(project.environmentId, project.id), { prompt })
-        : null;
-      record(purpose, opened ? "ok" : "error");
-      if (!opened) toastManager.add({ type: "error", title: m(msg("Could not open a new chat")) });
-      return opened !== null;
-    } catch {
-      record(purpose, "error");
-      toastManager.add({ type: "error", title: m(msg("Could not open a new chat")) });
-      return false;
-    }
+    const opened = await start(prompt, purpose).catch(() => false);
+    if (!opened) toastManager.add({ type: "error", title: m(msg("Could not open a new chat")) });
+    return opened;
   };
 }
 
