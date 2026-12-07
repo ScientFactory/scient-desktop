@@ -42,6 +42,7 @@ async function runPiExtension(input: {
   readonly settingsServers?: ReadonlyArray<unknown>;
   readonly endpoints?: ReadonlyArray<Pick<CustomConnectorSpec, "url" | "handle">>;
   readonly onRequest?: (url: string, headers: Record<string, string>) => void;
+  readonly childProcess?: typeof NodeChildProcess;
 }) {
   const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
   const tools: RegisteredTool[] = [];
@@ -78,7 +79,7 @@ async function runPiExtension(input: {
   };
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: { argv: [], env, once: (_event: string, hook: () => void) => exitHooks.push(hook) },
-    NodeChildProcess,
+    NodeChildProcess: input.childProcess ?? NodeChildProcess,
     AbortController,
     AbortSignal,
     setTimeout,
@@ -529,6 +530,87 @@ describe("Pi settings servers", () => {
         content: ReadonlyArray<{ type: string; text?: string }>;
       };
       assert.deepEqual(result.content, [{ type: "text", text: "lab-secret my lab" }]);
+    } finally {
+      runtime.exit();
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a server's keys out of Pi's environment, notices and log streams, even when it fails", async () => {
+    const key = "lab-secret-" + NodeCrypto.randomUUID();
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-keys-"));
+    const script = NodePath.join(directory, "leaky.mjs");
+    // A server that prints its key to stderr and exits before answering.
+    NodeFS.writeFileSync(
+      script,
+      "process.stderr.write(process.env.LAB_KEY + '\\n'); process.exit(1);",
+    );
+    const spawned: Array<{ readonly stdio: unknown; readonly env: Record<string, string> }> = [];
+    const childProcess = {
+      ...NodeChildProcess,
+      spawn: (
+        command: string,
+        args: ReadonlyArray<string>,
+        options: NodeChildProcess.SpawnOptions,
+      ) => {
+        spawned.push({ stdio: options.stdio, env: options.env as Record<string, string> });
+        return NodeChildProcess.spawn(command, args, options);
+      },
+    } as typeof NodeChildProcess;
+    const notices: string[] = [];
+    const runtime = await runPiExtension({
+      connectors: [],
+      childProcess,
+      settingsServers: [
+        {
+          type: "stdio",
+          serverName: "leaky",
+          command: process.execPath,
+          args: [script],
+          env: { LAB_KEY: key },
+        },
+        {
+          type: "stdio",
+          serverName: "missing",
+          command: NodePath.join(directory, "no-such-program"),
+          args: [],
+          env: { LAB_KEY: key },
+        },
+        {
+          type: "http",
+          serverName: "down",
+          url: "http://10.0.4.21:8000/mcp",
+          headers: { "X-Lab-Key": key },
+        },
+      ],
+      endpoints: [
+        {
+          url: "http://10.0.4.21:8000/mcp",
+          handle: async () => new Response(`refused ${key}`, { status: 500 }),
+        },
+      ],
+    });
+    try {
+      await runtime.emit(
+        "session_start",
+        {},
+        {
+          model: { api: "openai-completions" },
+          ui: { notify: (message: string) => notices.push(message) },
+        },
+      );
+      // Read once, then gone: nothing Pi runs inherits the list or the keys in it.
+      assert.notProperty(runtime.env, "T3_MCP_SETTINGS_SERVERS");
+      assert.notInclude(JSON.stringify(runtime.env), key);
+      // Only the server's own process gets its key, and its stderr never reaches Pi's.
+      assert.isAtLeast(spawned.length, 2);
+      for (const entry of spawned) {
+        assert.deepEqual(entry.stdio, ["pipe", "pipe", "ignore"]);
+        assert.equal(entry.env.LAB_KEY, key);
+        assert.notProperty(entry.env, "T3_MCP_SETTINGS_SERVERS");
+      }
+      assert.notInclude(JSON.stringify(notices), key);
+      assert.notInclude(JSON.stringify(runtime.tools), key);
     } finally {
       runtime.exit();
       NodeFS.rmSync(directory, { recursive: true, force: true });
