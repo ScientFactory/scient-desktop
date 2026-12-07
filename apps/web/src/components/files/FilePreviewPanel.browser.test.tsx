@@ -9,12 +9,10 @@ import { AsyncResult } from "effect/reactivity";
 import { StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
-import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
+import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
-import { ToastProvider } from "~/components/ui/toast";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 
 // SCIENT-FORK:START — Scient's read result has a revision and its URL state a refresh, which T3's
@@ -31,7 +29,6 @@ const state = vi.hoisted(() => ({
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as TestAssetUrl,
   assetUrlForRevision: null as ((revision: string | null | undefined) => TestAssetUrl) | null,
-  assetRenewed: null as TestAssetUrl | null,
   // SCIENT-FORK:END
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -97,9 +94,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     const refresh = useStableCallback(() =>
       setRenewed({
         key,
-        value:
-          state.assetRenewed ??
-          (state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl),
+        value: state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl,
       }),
     );
     if (resource) state.assetResources.push(resource);
@@ -250,7 +245,6 @@ function setup() {
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
-  state.assetRenewed = null;
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
@@ -390,30 +384,7 @@ describe("source file focus", () => {
     expect(findField.value).toBe("server");
     editorHasFocus();
   });
-  it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
-    using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-    const file = (contents: string) => {
-      state.file = {
-        relativePath: "server.ts",
-        contents,
-        byteLength: contents.length,
-        truncated: false,
-      };
-      return filePreview("server.ts");
-    };
-    const editor = () =>
-      [...document.querySelectorAll("*")]
-        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
-        .find((content) => content != null);
 
-    await using screen = await render(file("const server = 1;\n"));
-    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
-    // The editor reports one line ending for the whole file.
-    await screen.rerender(file("const server = 2;\r\nconst port = 3;\n"));
-    await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
-    expect(state.optimistic).toBeNull();
-  });
   it("does not undo a reload from disk back over the reloaded file", async () => {
     using _settings = setup();
     // SCIENT-FORK: its own path, since an editor's retained undo outlives each test's mount.
@@ -443,6 +414,31 @@ describe("source file focus", () => {
     );
     expect(state.optimistic?.contents ?? "const server = 2;\n").toBe("const server = 2;\n");
     expect(editor()?.textContent).toContain("server = 2");
+  });
+
+  it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    // The editor reports one line ending for the whole file.
+    await screen.rerender(file("const server = 2;\r\nconst port = 3;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
+    expect(state.optimistic).toBeNull();
   });
 
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
@@ -479,7 +475,6 @@ describe("source file focus", () => {
       .toBeInTheDocument();
   });
 });
-
 describe("source file scroll", () => {
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
@@ -772,8 +767,6 @@ describe("workspace document previews", () => {
     expect(screen.container.contains(loaded), "an unchanged document was remounted").toBe(true);
   });
 
-  // SCIENT-FORK: a failed revision check keeps the document as it was read; tested in
-  // scient/fileSurfaces/ScientFileRevisionBoundary.browser.test.tsx.
   it("loads the new bytes when the document itself changes", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
@@ -819,15 +812,20 @@ describe("workspace browser preview refresh", () => {
     },
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
+    using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const v1Url = "data:text/html,v1";
-    const v2Url = "data:text/html,v2";
-    state.file = {
-      relativePath,
-      contents: "<h1>v1</h1>",
-      byteLength: 11,
-      truncated: false,
-    };
+    const isPdf = relativePath.endsWith(".pdf");
+    const mediaType = isPdf ? "application/pdf" : "text/html";
+    const v1Url = `data:${mediaType},v1`;
+    const v2Url = `data:${mediaType},v2`;
+    if (!isPdf) {
+      state.file = {
+        relativePath,
+        contents: "<h1>v1</h1>",
+        byteLength: 11,
+        truncated: false,
+      };
+    }
     const seenRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
       seenRevisions.push(revision);
@@ -852,123 +850,18 @@ describe("workspace browser preview refresh", () => {
 
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
-    expect(state.fileRefresh).toHaveBeenCalledOnce();
-  });
-});
-
-// SCIENT-FORK:START — the PDF renders through PDF.js; the iframe route is retired.
-describe("workspace PDF preview refresh", () => {
-  it("replaces a PDF preview with the renewed document on refresh", async () => {
-    using _settings = setup();
-    using _style = withAppCss();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const pdfUrl = (text: string) =>
-      URL.createObjectURL(
-        new Blob([pdfBytes([[text]]).slice().buffer], { type: "application/pdf" }),
-      );
-    const v1Url = pdfUrl("Report v1");
-    const v2Url = pdfUrl("Report v2");
-    try {
-      state.assetUrl = { _tag: "Success", url: v1Url, expiresAt: Number.MAX_SAFE_INTEGER };
-      state.assetRenewed = { _tag: "Success", url: v2Url, expiresAt: Number.MAX_SAFE_INTEGER };
-      await using screen = await render(sized(filePreview("report.pdf")));
-      await waitForText(screen.container, "Report v1");
-
-      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
-
-      await waitForText(screen.container, "Report v2");
-      expect(screen.container.textContent).not.toContain("Report v1");
-      expect(state.fileRefresh).not.toHaveBeenCalled();
-    } finally {
-      URL.revokeObjectURL(v1Url);
-      URL.revokeObjectURL(v2Url);
-    }
-  });
-});
-// SCIENT-FORK:END
-
-describe("binary file previews", () => {
-  it("switches a CSV that is not UTF-8 to source with its one table toggle", async () => {
-    using _settings = setup();
-    using _style = withAppCss();
-    // "张三" in GBK, which the server cannot read as text.
-    const csv = new Blob(["Name,Role\n", new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]), ",Engineer\n"]);
-    const url = URL.createObjectURL(csv);
-    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
-    state.mintUrl.mockResolvedValue(url);
-    state.readError = new ProjectReadFileError({
-      cwd: "/workspace",
-      relativePath: "people.csv",
-      failure: "binary_file",
-    });
-    state.assetUrl = {
-      _tag: "Success",
-      url,
-      expiresAt: Number.MAX_SAFE_INTEGER,
-    };
-    // SCIENT-FORK:START — Scient's table view of a CSV is the paged data grid (stubbed in this
-    // file), not the preview's own table; the preview shows only the source, its actions in the
-    // panel's one header.
-    const renderTable = localStorage.getItem("t3code.renderTable");
-    localStorage.removeItem("t3code.renderTable");
-    using _renderTable = {
-      [Symbol.dispose]: () =>
-        renderTable === null
-          ? localStorage.removeItem("t3code.renderTable")
-          : localStorage.setItem("t3code.renderTable", renderTable),
-    };
-    await using screen = await render(sized(filePreview("people.csv")));
-    const grid = screen.getByText("Data grid", { exact: true });
-    await expect.element(grid).toBeVisible();
-
-    const showSource = screen.getByRole("button", { name: "Show source", exact: true });
-    expect(showSource.elements()).toHaveLength(1);
-    await userEvent.click(showSource.first());
-    await expect.element(grid).not.toBeInTheDocument();
-    const showTable = screen.getByRole("button", { name: "Show table", exact: true });
-    await expect.element(showTable).toBeVisible();
-    expect(showTable.elements()).toHaveLength(1);
-    // The bytes are not UTF-8, so the source shows replacement characters before the comma.
-    await expect.element(screen.getByText(/,Engineer$/)).toBeVisible();
-    const headers = screen.container.querySelectorAll("[data-surface-subheader]");
-    expect(headers).toHaveLength(1);
-    const copy = screen.getByRole("button", { name: "Copy contents", exact: true });
-    await expect.element(copy).toBeVisible();
-    expect(headers[0]!.contains(copy.element())).toBe(true);
-    // SCIENT-FORK:END
+    if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
+    else expect(state.fileRefresh).toHaveBeenCalledOnce();
   });
 });
 
 describe("rendered Markdown select all", () => {
-  // SCIENT-FORK:START — writable Markdown uses the editor and has its own Mod+A test.
-  it("selects only the rendered file of a read-only document", async () => {
-    using _settings = setup();
-    await using screen = await render(
-      <>
-        <p>Transcript text from the chat thread.</p>
-        {markdownPreview(
-          false,
-          "- [ ] Task item\n\nRendered file body.\n",
-          "/outside/notes.md",
-          true,
-        )}
-      </>,
-    );
-    await userEvent.click(screen.getByText("Rendered file body."));
-    await userEvent.keyboard(
-      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
-    );
-    const selection = window.getSelection()?.toString() ?? "";
-    expect(selection).toContain("Rendered file body.");
-    expect(selection).not.toContain("Transcript text from the chat thread.");
-  });
-  // SCIENT-FORK:END
-
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {/* SCIENT-FORK: a read-only file renders in the upstream viewer */}
         {markdownPreview(false, contents, "/outside/cr.md", true)}
       </div>,
     );
@@ -1008,118 +901,3 @@ describe("rendered Markdown relative images", () => {
     );
   });
 });
-
-describe("rendered Markdown image refresh", () => {
-  it.each([false, true])(
-    "re-mints embedded workspace images when files refresh (read-only=%s)",
-    async (readOnly) => {
-      using _settings = setup();
-      localStorage.setItem("t3code.fileExplorerOpen", "true");
-      state.assetUrl = {
-        _tag: "Success",
-        url: "/apple-touch-icon.png",
-        expiresAt: Number.MAX_SAFE_INTEGER,
-      };
-      const preview = markdownPreview(false, "![diagram](diagram.png)\n", "notes.mdx");
-      state.file = { ...state.file!, readOnly };
-      await using screen = await render(preview);
-      const image = () => screen.container.querySelector<HTMLImageElement>('img[alt="diagram"]');
-      await vi.waitFor(() => expect(image()?.naturalWidth).toBe(180));
-      state.assetRenewed = {
-        _tag: "Success",
-        url: "/icon-512x512.png",
-        expiresAt: Number.MAX_SAFE_INTEGER,
-      };
-
-      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
-
-      await vi.waitFor(() => {
-        expect(image()?.src).toContain("/icon-512x512.png");
-        expect(image()?.naturalWidth).toBe(512);
-      });
-    },
-  );
-});
-
-function withAppCss() {
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  return { [Symbol.dispose]: () => style.remove() };
-}
-
-function sized(children: ReactNode) {
-  return (
-    <div style={{ width: 500, height: 400, display: "flex", flexDirection: "column" }}>
-      {children}
-    </div>
-  );
-}
-
-it("reports a denied clipboard write for a CSV past the 1 MB preview", async () => {
-  using _settings = setup();
-  const csv = "Event,Status\nEvent 1,done\nEvent 2,done\n";
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
-  state.file = {
-    relativePath: "events.csv",
-    contents: "Event,Status\n",
-    byteLength: 1_200_000,
-    truncated: true,
-  };
-  // The fragment keeps the panel's appended revision query out of the blob URL.
-  state.assetUrl = { _tag: "Success", url: `${url}#`, expiresAt: Number.MAX_SAFE_INTEGER };
-  // SCIENT-FORK:START — Scient's table view of a CSV is the paged data grid, read on the server,
-  // which has no Copy contents of its own. The source view loads the whole file and copies it.
-  const renderTable = localStorage.getItem("t3code.renderTable");
-  localStorage.setItem("t3code.renderTable", "false");
-  using _renderTable = {
-    [Symbol.dispose]: () =>
-      renderTable === null
-        ? localStorage.removeItem("t3code.renderTable")
-        : localStorage.setItem("t3code.renderTable", renderTable),
-  };
-  // SCIENT-FORK:END
-  await using screen = await render(
-    <ToastProvider timeout={0}>{sized(filePreview("events.csv"))}</ToastProvider>,
-  );
-  using write = vi
-    .spyOn(navigator.clipboard, "writeText")
-    .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
-  // SCIENT-FORK: the source view shows the full file's rows rather than the table's row count.
-  await expect.element(screen.getByText(/Event 2,done/), { timeout: 10_000 }).toBeVisible();
-
-  await screen.getByRole("button", { name: "Copy contents" }).click();
-  await expect.element(page.getByText("Could not copy file")).toBeVisible();
-  expect(write).toHaveBeenCalledWith(csv);
-  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
-});
-
-// SCIENT-FORK:START — a saved thread's project video is signed as a media file. The rooted
-// workspace-file locator only covers pages and images, so the server refused every video.
-describe("workspace video preview", () => {
-  it("asks for a saved thread's project video as a media file", async () => {
-    using _settings = setup();
-    await using _screen = await render(filePreview("artifacts/clip.mp4"));
-    await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
-    expect(state.assetResources).toContainEqual({
-      _tag: "media-file",
-      threadId: threadRef.threadId,
-      path: "/workspace/artifacts/clip.mp4",
-    });
-    expect(state.assetResources).not.toContainEqual(
-      expect.objectContaining({ _tag: "workspace-file" }),
-    );
-  });
-});
-
-// The grid reads through the workspace RPC; a stub marks where it is.
-vi.mock(import("~/scient/fileSurfaces/scientLazyFileSurfaces"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    ScientDataFileTable: () => <div>Data grid</div>,
-  } as unknown as Partial<typeof actual>;
-});
-
-// SCIENT-FORK:END

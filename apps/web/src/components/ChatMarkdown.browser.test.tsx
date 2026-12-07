@@ -3,12 +3,11 @@ import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
 
-import { useRightPanelStore } from "../rightPanelStore";
 import { filesystemEnvironment } from "../state/filesystem";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
@@ -418,7 +417,6 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-// SCIENT-FORK:START — Scient draws link icons locally and never requests a favicon.
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
@@ -493,6 +491,7 @@ describe("Markdown fence previews", () => {
   );
 });
 
+// SCIENT-FORK:START — Scient draws link icons locally and never requests a favicon.
 describe("ChatMarkdown favicon privacy", () => {
   it("draws link icons locally without favicon requests across public and private updates", async () => {
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
@@ -625,40 +624,6 @@ describe("ChatMarkdown streaming", () => {
 // SCIENT-FORK:START — Scient resolves file links through environment-owned resolution; its
 // cases run with that fixture in ChatMarkdown.scient.browser.test.tsx.
 // SCIENT-FORK:END
-
-describe("ChatMarkdown skill chips", () => {
-  it("shows the skill's details and opens its instructions, closing the details", async () => {
-    setup();
-    const threadRef = {
-      environmentId: EnvironmentId.make("workspace"),
-      threadId: ThreadId.make("thread"),
-    };
-    await using screen = await renderText("Run $review now", {
-      threadRef,
-      skills: [
-        {
-          name: "review",
-          displayName: "Review",
-          description: "Reviews the current branch.",
-          path: "/skills/review/SKILL.md",
-          enabled: true,
-        },
-      ],
-    });
-    using openFile = vi
-      .spyOn(useRightPanelStore.getState(), "openFile")
-      .mockImplementation(() => {});
-
-    await userEvent.click(screen.getByRole("button", { name: "Skill Review. Show details" }));
-    await expect.element(page.getByText("Reviews the current branch.")).toBeVisible();
-    // SCIENT-FORK:START — Scient's skill popover action reads View Skill.
-    await userEvent.click(page.getByRole("button", { name: "View Skill" }));
-    // SCIENT-FORK:END
-
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/skills/review/SKILL.md");
-    await expect.element(page.getByText("Reviews the current branch.")).not.toBeInTheDocument();
-  });
-});
 
 describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {

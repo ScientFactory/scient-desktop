@@ -411,7 +411,7 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
   },
 );
 
-// Scient has no hosted origin, so a pasted T3 app link stays plain text.
+// SCIENT-FORK: Scient has no hosted origin, so a pasted T3 app link stays plain text.
 it("keeps a pasted T3 app link as text beside a web link", async () => {
   await using screen = await render(
     <Composer
@@ -434,9 +434,11 @@ it("keeps a pasted T3 app link as text beside a web link", async () => {
     );
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
+  // SCIENT-FORK:START
   expect(serializeEditorDoc(editor.state.doc).value).toBe(
     "https://app.t3.codes/threads/env-1/thread-1 and [Setup guide](https://example.com/setup)",
   );
+  // SCIENT-FORK:END
 });
 
 async function focusAt(editor: Editor, position: number | "end") {

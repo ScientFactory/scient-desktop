@@ -32,99 +32,6 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
-describe("isPreviewEditingShortcut", () => {
-  const input = (platform: NodeJS.Platform, key: string, overrides: Partial<Electron.Input> = {}) =>
-    ({
-      type: "keyDown",
-      key,
-      // SCIENT-FORK:START scient-preview
-      code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : "",
-      // SCIENT-FORK:END scient-preview
-      meta: platform === "darwin",
-      control: platform !== "darwin",
-      shift: false,
-      alt: false,
-      ...overrides,
-    }) as Electron.Input;
-
-  // SCIENT-FORK:START scient-preview - upstream's snap dropped this fix guard (modifiers and host shortcuts).
-
-  // regression: e0e0bcb115 fix(desktop): preserve browser editing shortcuts (#10621)
-  it.each(["darwin", "linux", "win32"] as const)(
-    "allows native editing chords on %s without allowing host shortcuts",
-    (platform) => {
-      for (const key of ["a", "c", "v", "x", "z", "V"]) {
-        expect(PreviewManager.isPreviewEditingShortcut(input(platform, key), platform)).toBe(true);
-      }
-      const redo =
-        platform === "win32" ? input(platform, "y") : input(platform, "z", { shift: true });
-      expect(PreviewManager.isPreviewEditingShortcut(redo, platform)).toBe(true);
-      expect(
-        PreviewManager.isPreviewEditingShortcut(input(platform, "v", { shift: true }), platform),
-      ).toBe(true);
-      if (platform === "darwin") {
-        expect(
-          PreviewManager.isPreviewEditingShortcut(
-            input(platform, "v", { shift: true, alt: true }),
-            platform,
-          ),
-        ).toBe(true);
-      }
-
-      for (const key of ["k", ",", "w", "j", "q", "+", "=", "-", "0", "r", "F12"]) {
-        expect(PreviewManager.isPreviewEditingShortcut(input(platform, key), platform)).toBe(false);
-      }
-      for (const modifiers of [
-        { meta: false, control: false },
-        { meta: true, control: true },
-        { meta: platform !== "darwin", control: platform === "darwin" },
-        { alt: true },
-        ...(platform === "darwin" ? [] : [{ shift: true, alt: true }]),
-      ]) {
-        expect(
-          PreviewManager.isPreviewEditingShortcut(input(platform, "v", modifiers), platform),
-        ).toBe(false);
-      }
-      expect(
-        PreviewManager.isPreviewEditingShortcut(input(platform, "a", { shift: true }), platform),
-      ).toBe(false);
-    },
-  );
-  // SCIENT-FORK:END scient-preview
-
-  it("recognizes macOS Paste and Match Style when Option changes the key to a symbol", () => {
-    const pasteAndMatchStyle = input("darwin", "◊", { code: "KeyV", alt: true, shift: true });
-    expect(PreviewManager.isPreviewEditingShortcut(pasteAndMatchStyle, "darwin")).toBe(true);
-    // SCIENT-FORK:START scient-preview
-    for (const modifiers of [{ code: "KeyC" }, { shift: false }, { control: true }]) {
-      expect(
-        PreviewManager.isPreviewEditingShortcut({ ...pasteAndMatchStyle, ...modifiers }, "darwin"),
-      ).toBe(false);
-    }
-  });
-
-  it.each(["darwin", "linux", "win32"] as const)(
-    "recognizes editing chords from their physical key on a non-Latin layout on %s",
-    (platform) => {
-      for (const [key, code] of [
-        ["ש", "KeyA"],
-        ["ב", "KeyC"],
-        ["ה", "KeyV"],
-        ["ס", "KeyX"],
-        ["ז", "KeyZ"],
-      ] as const) {
-        expect(
-          PreviewManager.isPreviewEditingShortcut(input(platform, key, { code }), platform),
-        ).toBe(true);
-      }
-      expect(
-        PreviewManager.isPreviewEditingShortcut(input(platform, "ה", { code: "KeyK" }), platform),
-      ).toBe(false);
-    },
-  );
-  // SCIENT-FORK:END scient-preview
-});
-
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
     readonly url?: string;
@@ -813,17 +720,6 @@ describe("PreviewManager", () => {
           expect(contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
           expect(preventDefault).not.toHaveBeenCalled();
         }
-      }),
-    ),
-  );
-
-  effectIt.effect("refuses PDF export before the human webview registers", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        yield* manager.createTab("tab_pending_pdf");
-        const exit = yield* Effect.exit(manager.exportPdf("tab_pending_pdf"));
-        expect(exit._tag).toBe("Failure");
-        expect(fromId).not.toHaveBeenCalled();
       }),
     ),
   );

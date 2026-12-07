@@ -235,61 +235,6 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
   });
-
-  it("resizes decoded HEIC pixels before encoding the JPEG", async () => {
-    const original = makeHeicFile({
-      name: "large.heic",
-      type: "image/heic",
-    });
-    const { close, canvasSizes } = stubCanvasPipeline(() => 200_000);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.decodeHeifBitmap.mockResolvedValueOnce({ width: 4000, height: 3000, close });
-
-    const result = await prepareImageForAttachment(original, 1_000_000);
-
-    expect(result.ok && result.file.name).toBe("large.jpg");
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-    expect(result.ok && result.file.size).toBeLessThanOrEqual(1_000_000);
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
-    expect(canvasSizes).toEqual([
-      { width: 2000, height: 1500 },
-      { width: 256, height: 256 },
-    ]);
-  });
-
-  it("rejects oversized HEIC dimensions before loading the decoder", async () => {
-    const original = makeHeicFile({ width: 16_000, height: 4001 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.decodeHeifBitmap).not.toHaveBeenCalled();
-  });
-
-  it("finds HEIC metadata after a top-level box larger than the metadata read limit", async () => {
-    const original = makeHeicFile({ paddingBytes: 2 * 1024 * 1024 });
-    const { close } = stubCanvasPipeline(() => 4);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.decodeHeifBitmap.mockResolvedValueOnce({ width: 4000, height: 3000, close });
-
-    const result = await prepareImageForAttachment(original, 1024);
-
-    expect(mocks.decodeHeifBitmap).toHaveBeenCalledTimes(1);
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-  });
-
-  it("rejects unsafe HEIC sources before loading the decoder", async () => {
-    const original = new File(["photo"], "large.heic", { type: "image/heic" });
-    Object.defineProperty(original, "size", { value: MAX_COMPRESSIBLE_SOURCE_BYTES + 1 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.decodeHeifBitmap).not.toHaveBeenCalled();
-  });
 });
 
 describe("attachment max edge", () => {

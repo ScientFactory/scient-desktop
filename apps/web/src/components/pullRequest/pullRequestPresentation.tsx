@@ -275,9 +275,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
   );
 }
 
-export function pullRequestCheckStatusPresentation(
-  check: Pick<PullRequestCheck, "status" | "outcome">,
-) {
+function pullRequestCheckStatusPresentation(check: Pick<PullRequestCheck, "status" | "outcome">) {
   return check.outcome === "warning"
     ? WARNING_CHECK_PRESENTATION
     : CHECK_STATUS_PRESENTATION[check.status];

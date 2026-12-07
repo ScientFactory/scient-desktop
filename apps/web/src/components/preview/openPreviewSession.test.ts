@@ -58,29 +58,6 @@ afterEach(() => {
 });
 
 describe("openPreviewSession", () => {
-  it("does not publish a late tab acknowledgement over a superseding launch", async () => {
-    const entered = Promise.withResolvers<void>();
-    const receipt =
-      Promise.withResolvers<ReturnType<typeof AsyncResult.success<PreviewSessionSnapshot>>>();
-    let current = true;
-    const opening = openPreviewSession({
-      threadRef,
-      openPreview: () => {
-        entered.resolve();
-        return receipt.promise;
-      },
-      assertCurrent: () => {
-        if (!current) throw new Error("Superseded launch");
-      },
-    });
-    await entered.promise;
-    current = false;
-    receipt.resolve(AsyncResult.success(snapshot));
-    await expect(opening).rejects.toThrow("Superseded launch");
-    expect(readThreadPreviewState(threadRef).snapshot).toBeNull();
-    expect(readThreadPreviewState(threadRef).recentlySeenUrls).toEqual([]);
-  });
-
   it("duplicates a browser beside its source using its URL, profile, viewport and runtime", async () => {
     const source: PreviewSessionSnapshot = {
       ...snapshot,

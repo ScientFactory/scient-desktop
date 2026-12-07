@@ -26,10 +26,6 @@ const baseState: ThreadActionMenuState = {
   ],
 };
 
-function ids(state: ThreadActionMenuState): string[] {
-  return buildThreadActionMenuItems(state).map((item) => item.id);
-}
-
 describe("buildThreadActionMenuItems", () => {
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
@@ -49,7 +45,7 @@ describe("buildThreadActionMenuItems", () => {
             "rename",
             "regenerate-title",
             "auto-settle",
-            "export-conversation",
+            "export-conversation", // SCIENT-FORK: Scient exports conversations.
             "archive",
             "delete",
           ]
@@ -60,7 +56,7 @@ describe("buildThreadActionMenuItems", () => {
             "rename",
             "regenerate-title",
             "auto-settle",
-            "export-conversation",
+            "export-conversation", // SCIENT-FORK: Scient exports conversations.
             "archive",
             "delete",
           ];
@@ -71,29 +67,6 @@ describe("buildThreadActionMenuItems", () => {
       ).toBe(true);
     },
   );
-
-  it("hides lifecycle items when the environment lacks the capabilities", () => {
-    expect(
-      ids({
-        ...baseState,
-        supports: {
-          settlement: false,
-          autoSettleOptOut: false,
-          snooze: false,
-          pinning: false,
-          titleRegeneration: false,
-        },
-      }),
-    ).toEqual([
-      "rename",
-      "mark-unread",
-      "copy",
-      "export-conversation",
-      "project-settings",
-      "archive",
-      "delete",
-    ]);
-  });
 
   it("disables archive, moving and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({

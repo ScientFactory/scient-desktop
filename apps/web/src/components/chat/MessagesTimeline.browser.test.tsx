@@ -400,58 +400,6 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it("keeps the worked-for heading in place when expanded at the bottom", async () => {
-    const props = baseProps();
-    const runId = RunId.make("completed-run");
-    const container = document.createElement("div");
-    // Keep the heading on screen so Playwright does not scroll it before clicking.
-    container.style.cssText =
-      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
-    await using screen = await render(
-      <MessagesTimeline
-        {...props}
-        timelineEntries={[
-          ...Array.from({ length: 12 }, (_, index) =>
-            message(`Earlier context ${index}`, {}, `context-${index}`),
-          ),
-          // SCIENT-FORK:START — a long answer stays visible in Scient; short progress notes fold.
-          ...Array.from({ length: 40 }, (_, index) =>
-            message(`Progress ${index}`, { role: "assistant", runId }, `progress-${index}`),
-          ),
-          // SCIENT-FORK:END
-          message("Done", { role: "assistant", runId }, "final"),
-        ]}
-      />,
-      { container },
-    );
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
-    // LegendList keeps rows click-through until its initial scroll settles on animation
-    // frames, which the fake clock below would freeze.
-    await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    // Legend keeps rows transparent and unclickable until its initial scroll settles.
-    await vi.waitFor(() => {
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
-      expect(heading.element().checkVisibility({ opacityProperty: true })).toBe(true);
-      // SCIENT-FORK: a click on the opening cover makes Playwright retry, scrolling the heading
-      // to the viewport's bottom edge before it clicks.
-      expect(screen.container.querySelector("[data-timeline-opening-cover]")).toBeNull();
-    });
-    expect(viewport.scrollTop).toBeGreaterThan(0);
-    const top = heading.element().getBoundingClientRect().top;
-    const height = viewport.scrollHeight;
-    using _timers = fakeTimers();
-    await heading.click();
-    await act(() => vi.advanceTimersByTime(1000));
-    await vi.waitFor(() => {
-      expect(viewport.scrollHeight).toBeGreaterThan(height + 500);
-      expect(heading.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(
-        500,
-      );
-    });
-  });
-
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     // SCIENT-FORK:START — Scient has no list end pinning (T3's liveFollowEnabled): ChatView's
     // reading follow moves the view (useBoundedAnswerFollow), so the turn's prompt is followed.

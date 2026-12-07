@@ -1,3 +1,5 @@
+// SCIENT-FORK:START — Scient's Files panel lists each folder lazily through a command and has no
+// useDirectoryEntries hook, so upstream's harness cannot mock it; its two cases run on this harness.
 import "~/index.css";
 
 import {
@@ -9,14 +11,10 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
-import { RightPanelSheet } from "~/components/RightPanelSheet";
-import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { act, render } from "../../../test/render";
 
 import FileBrowserPanel from "./FileBrowserPanel";
-import { refreshProjectFiles } from "./projectFilesQueryState";
 
 const files = vi.hoisted(() => ({
   directories: {} as Record<string, ProjectDirectoryEntry[]>,
@@ -41,12 +39,10 @@ vi.mock("~/state/queries", () => ({
     refresh: files.refresh,
   }),
 }));
-// SCIENT-FORK:START — the file actions reach modules that read the theme's other exports
 vi.mock("~/hooks/useTheme", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/hooks/useTheme")>()),
   useTheme: () => ({ resolvedTheme: "dark" }),
 }));
-// SCIENT-FORK:END
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: vi.fn() }));
 vi.mock("~/composerHandleContext", () => ({ useComposerHandleContext: () => null }));
 vi.mock("~/fileContextMenu", () => ({
@@ -54,7 +50,6 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 vi.mock("~/localApi", () => ({ readLocalApi: () => files.localApi }));
 vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
-// SCIENT-FORK:START — Overleaf links of the workspace, for the Connect dialog and the marks
 const overleaf = vi.hoisted(() => ({ folders: [] as string[] }));
 vi.mock("~/scient/overleaf/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/scient/overleaf/client")>()),
@@ -77,7 +72,6 @@ vi.mock("~/scient/overleaf/client", async (importOriginal) => ({
   },
   readOverleafToken: async () => ({ saved: true }),
 }));
-// SCIENT-FORK:END
 vi.mock("~/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: ReactNode }) => children,
   Tooltip: ({ children }: { children: ReactNode }) => children,
@@ -95,7 +89,7 @@ function entry(
   return { name: relativePath.split("/").at(-1)!, relativePath, kind, readOnly: false };
 }
 
-describe("Files panel search", () => {
+describe("FileBrowserPanel", () => {
   const props = {
     environmentId: EnvironmentId.make("test-environment"),
     cwd: "/workspace",
@@ -176,192 +170,6 @@ describe("Files panel search", () => {
     props.onOpenFile.mockReset();
   }
 
-  it("catches up with changes made in other apps on coming back to the window", async () => {
-    setup();
-    await using screen = await renderPanel();
-    await expect.poll(screen.visiblePaths).toEqual(["src/", "package.json"]);
-    files.directories[""]!.push(entry("from-elsewhere.tex"));
-    window.dispatchEvent(new Event("focus"));
-    await act(async () => undefined);
-    expect(screen.visiblePaths()).not.toContain("from-elsewhere.tex");
-    window.dispatchEvent(new Event("blur"));
-    window.dispatchEvent(new Event("focus"));
-    await expect.poll(screen.visiblePaths).toContain("from-elsewhere.tex");
-  });
-
-  it("shows no matching files instead of the full tree when a filename is absent", async () => {
-    setup();
-    await using screen = await renderPanel();
-    const { searchInput, search, visiblePaths, hasMessage } = screen;
-    expect(visiblePaths()).toEqual(["src/", "package.json"]);
-
-    await search(".env.local");
-    await expect.poll(visiblePaths).toEqual([]);
-    expect(hasMessage(`No files or folders match “${searchInput().value.trim()}”.`)).toBe(true);
-
-    await search("package");
-    await expect.poll(visiblePaths).toEqual(["package.json"]);
-    expect(hasMessage(`No files or folders match “${searchInput().value.trim()}”.`)).toBe(false);
-
-    await search("");
-    await expect.poll(visiblePaths).toEqual(["src/", "package.json"]);
-  });
-
-  it("waits for remote matches without showing unrelated files or a premature empty result", async () => {
-    setup();
-    files.directories[""]!.push(entry("config", "directory"));
-    await using screen = await renderPanel();
-    const { searchInput, search, visiblePaths, hasMessage } = screen;
-    files.searchPending = true;
-    await search("settings.ts");
-    await expect.poll(visiblePaths).toEqual([]);
-    expect(hasMessage("Searching…")).toBe(true);
-    expect(hasMessage(`No files or folders match “${searchInput().value.trim()}”.`)).toBe(false);
-
-    files.directories.config = [entry("config/settings.ts")];
-    files.searchEntries = [{ path: "config/settings.ts", kind: "file" }];
-    files.searchPending = false;
-    await screen.rerender();
-    await expect.poll(visiblePaths).toEqual(["config/", "config/settings.ts"]);
-    expect(hasMessage(`No files or folders match “${searchInput().value.trim()}”.`)).toBe(false);
-  });
-
-  it("does not report an empty result when the search failed", async () => {
-    setup();
-    await using screen = await renderPanel();
-    const { container, searchInput, search, visiblePaths, hasMessage } = screen;
-    files.searchError = "Workspace search failed.";
-    await search("missing-file");
-    await expect.poll(visiblePaths).toEqual([]);
-    expect(hasMessage(`No files or folders match “${searchInput().value.trim()}”.`)).toBe(false);
-    expect(container!.textContent).toContain("Couldn’t search unopened folders.");
-  });
-
-  describe("a very large folder", () => {
-    const LARGE_FOLDER_SIZE = 50_000;
-    // Out of sort order, because inserting in order hides the cost of each insert.
-    const largeFolder = () =>
-      Array.from({ length: LARGE_FOLDER_SIZE }, (_, index) =>
-        entry(`big/f${String((index * 7_919) % LARGE_FOLDER_SIZE).padStart(5, "0")}.txt`),
-      );
-    it("keeps an open search accurate when the folder's listing arrives", async () => {
-      setup();
-      files.directories[""] = [entry("big", "directory"), ...files.directories[""]!];
-      files.directories.big = largeFolder();
-      await using screen = await renderPanel({ cwd: "/large-folder-search" });
-      await expect.poll(screen.visiblePaths).toContain("big/");
-      files.searchEntries = [{ path: "big/f49999.txt", kind: "file" }];
-      await screen.search("f49999");
-      await expect.poll(screen.visiblePaths).toEqual(["big/", "big/f49999.txt"]);
-      expect(screen.searchInput().value).toBe("f49999");
-      await screen.search("");
-      await expect.poll(screen.visiblePaths).toEqual(["big/", "src/", "package.json"]);
-    });
-  });
-
-  it.each(["a folder listing", "coming back to the window"] as const)(
-    "keeps naming a new file while %s refreshes the tree",
-    async (refresh) => {
-      setup();
-      files.localApi = { contextMenu: { show: showContextMenuFallback } };
-      const cwd = `/naming-${refresh.replaceAll(" ", "-")}`;
-      await using screen = await renderPanel({ cwd });
-      using _menu = {
-        [Symbol.dispose]: () => {
-          dismissContextMenu();
-          files.localApi = undefined;
-        },
-      };
-      await expect.poll(screen.visiblePaths).toEqual(["src/", "package.json"]);
-      const tree = () => screen.container.querySelector("file-tree-container")!.shadowRoot!;
-      tree()
-        .querySelector<HTMLElement>('[data-item-path="src/"]')!
-        .dispatchEvent(
-          new MouseEvent("contextmenu", {
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-            button: 2,
-          }),
-        );
-      const newFile = page.getByRole("menuitem", { name: "New File", exact: true });
-      await expect.element(newFile).toBeVisible();
-      await userEvent.click(newFile);
-      const field = () => tree().querySelector("input");
-      await expect.poll(() => field() !== null && tree().activeElement === field()).toBe(true);
-      await userEvent.keyboard("draft");
-      expect(field()!.value).toBe("draft");
-      const listings = files.listDirectory.mock.calls.length;
-      // Another app adds a file meanwhile, so the listing changes the tree.
-      files.directories["src"]!.push(entry("src/from-elsewhere.tex"));
-      if (refresh === "a folder listing") {
-        await act(() => refreshProjectFiles(props.environmentId, cwd));
-      } else {
-        window.dispatchEvent(new Event("blur"));
-        window.dispatchEvent(new Event("focus"));
-      }
-      await expect.poll(() => files.listDirectory.mock.calls.length).toBeGreaterThan(listings);
-      await expect.poll(screen.visiblePaths).toContain("src/from-elsewhere.tex");
-      const changes = () =>
-        files.listDirectory.mock.calls.flatMap(([request]) =>
-          "change" in request.input ? [request.input.change] : [],
-        );
-      expect(changes()).toEqual([]);
-      expect(field()?.value).toBe("draft");
-      expect(tree().activeElement).toBe(field());
-      await userEvent.keyboard("{Enter}");
-      await expect
-        .poll(changes)
-        .toEqual([expect.objectContaining({ _tag: "create-file", relativePath: "src/draft" })]);
-    },
-  );
-
-  it("offers Open preview for markdown files and opens them rendered", async () => {
-    // SCIENT-FORK:START — Scient's lazy tree lists each folder through the mocked command, its
-    // menu shows through the mocked local API, and it files Copy mention under Copy.
-    setup();
-    files.directories = { "": [entry("src", "directory"), entry("README.md")], src: [] };
-    files.localApi = { contextMenu: { show: showContextMenuFallback } };
-    const onOpenFilePreview = vi.fn();
-    const container = document.createElement("div");
-    // The tree virtualizes its rows, so it needs a real viewport to render any.
-    container.style.cssText = "display: flex; flex-direction: column; width: 320px; height: 480px;";
-    await using screen = await render(
-      <FileBrowserPanel {...props} cwd="/open-preview" onOpenFilePreview={onOpenFilePreview} />,
-      { container },
-    );
-    const findTreeRow = (path: string) =>
-      screen.container
-        .querySelector("file-tree-container")
-        ?.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`) ?? null;
-    using _menu = {
-      [Symbol.dispose]: () => {
-        dismissContextMenu();
-        files.localApi = undefined;
-      },
-    };
-    // SCIENT-FORK:END
-    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
-    const action = page.getByRole("menuitem", { name: "Open preview", exact: true });
-
-    findTreeRow("src/")!.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
-    );
-    // SCIENT-FORK:START — Add to chat is on every row's menu.
-    await expect
-      .element(page.getByRole("menuitem", { name: "Add to chat", exact: true }))
-      .toBeVisible();
-    // SCIENT-FORK:END
-    await expect.element(action).not.toBeInTheDocument();
-    await userEvent.keyboard("{Escape}");
-
-    findTreeRow("README.md")!.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
-    );
-    await userEvent.click(action);
-    expect(onOpenFilePreview).toHaveBeenCalledWith("README.md");
-  });
-
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     setup();
     files.directories = { "": [entry("README.md")] };
@@ -393,42 +201,24 @@ describe("Files panel search", () => {
     await expect.poll(() => props.onOpenFile.mock.calls.length).toBe(2);
   });
 
-  it("Escape in the file search clears it without closing the panel sheet", async () => {
-    setup();
-    const onCloseSheet = vi.fn();
-    await using _screen = await render(
-      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
-        <FileBrowserPanel {...props} />
-      </RightPanelSheet>,
+  const LARGE_FOLDER_SIZE = 50_000;
+  // Out of sort order, because inserting in order hides the cost of each insert.
+  const largeFolder = () =>
+    Array.from({ length: LARGE_FOLDER_SIZE }, (_, index) =>
+      entry(`big/f${String((index * 7_919) % LARGE_FOLDER_SIZE).padStart(5, "0")}.txt`),
     );
-    const search = page.getByRole("searchbox", { name: "Search Test project files" });
-    await userEvent.fill(search, "read");
-    for (const composition of [
-      { key: "Escape", isComposing: true, keyCode: 27 },
-      { key: "Escape", isComposing: false, keyCode: 229 },
-    ]) {
-      // Safari ends the composition just before the Escape keydown.
-      await act(() => {
-        search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-        search
-          .element()
-          .dispatchEvent(new KeyboardEvent("keydown", { ...composition, bubbles: true }));
-      });
-      await expect.element(search).toHaveValue("read");
-    }
-    expect(search.element().getAttribute("type")).toBe("text");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(search).toHaveValue("");
-    await expect.element(search).toHaveFocus();
-    await act(() => {
-      document.activeElement?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }),
-      );
-    });
-    expect(onCloseSheet).not.toHaveBeenCalled();
-
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledOnce());
+  it("keeps an open search accurate when a very large folder listing arrives", async () => {
+    setup();
+    files.directories[""] = [entry("big", "directory"), ...files.directories[""]!];
+    files.directories.big = largeFolder();
+    await using screen = await renderPanel({ cwd: "/large-folder-search" });
+    await expect.poll(screen.visiblePaths).toContain("big/");
+    files.searchEntries = [{ path: "big/f49999.txt", kind: "file" }];
+    await screen.search("f49999");
+    await expect.poll(screen.visiblePaths).toEqual(["big/", "big/f49999.txt"]);
+    expect(screen.searchInput().value).toBe("f49999");
+    await screen.search("");
+    await expect.poll(screen.visiblePaths).toEqual(["big/", "src/", "package.json"]);
   });
 });
+// SCIENT-FORK:END

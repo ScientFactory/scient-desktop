@@ -5,9 +5,6 @@ import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
-  // SCIENT-FORK:START
-  INCOGNITO_BROWSER_PROFILE_ID,
-  // SCIENT-FORK:END
   ThreadId,
 } from "@t3tools/contracts";
 import { type ComponentProps } from "react";
@@ -15,15 +12,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
-  // SCIENT-FORK:START
-  profileId: undefined as string | undefined,
-  noTab: false,
-  // SCIENT-FORK:END
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
@@ -113,18 +106,14 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
   ...(await original()),
   rememberPreviewUrl: mocks.rememberPreviewUrl,
   useThreadPreviewState: (() => ({
-    // SCIENT-FORK:START — the panel can be open before its first tab exists.
-    activeTabId: mocks.noTab ? null : "tab-1",
-    // SCIENT-FORK:END
+    activeTabId: "tab-1",
     serverEpoch: mocks.serverEpoch,
     desktopByTabId: {
       "tab-1": {
         hasWebContents: true,
-        // SCIENT-FORK: an empty tab's desktop view is idle too, for Scient's start page tests.
-        navStatus:
-          mocks.idleDesktopOverlay || mocks.showEmptyState
-            ? { _tag: "Idle" }
-            : { _tag: "Success", url: "http://example.com/", title: "Example" },
+        navStatus: mocks.idleDesktopOverlay
+          ? { _tag: "Idle" }
+          : { _tag: "Success", url: "http://example.com/", title: "Example" },
         canGoBack: false,
         canGoForward: false,
         loading: mocks.loading,
@@ -133,6 +122,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
         colorScheme: "system",
         audioMuted: false,
         audible: false,
+        controller: "none",
       },
     },
     recentlySeenUrls: [],
@@ -156,9 +146,6 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
               tabId: "tab-1",
               runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
               navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-              // SCIENT-FORK:START — profile cases choose the tab's browser profile.
-              ...(mocks.profileId ? { profileId: mocks.profileId } : {}),
-              // SCIENT-FORK:END
               canGoBack: false,
               canGoForward: false,
               updatedAt: "2026-07-13T00:00:00.000Z",
@@ -202,9 +189,6 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
-// SCIENT-FORK:START — the empty page's links name the profile they open in.
-vi.mock(import("./openPreviewSession"), { spy: true });
-// SCIENT-FORK:END
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
@@ -217,17 +201,10 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
-// SCIENT-FORK:START
-import { useBrowserShortcuts } from "~/scient/browser/browserShortcuts";
-import { openPreviewSession } from "./openPreviewSession";
-// SCIENT-FORK:END
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
-
-const visits = () =>
-  useBrowserShortcuts.getState().profiles[DEFAULT_BROWSER_PROFILE_ID]?.visits ?? {};
 
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -246,15 +223,6 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
   );
 }
 
-// SCIENT-FORK:START — fixtures for restored behavior guards.
-async function submitAddress(text: string) {
-  const input = page.getByPlaceholder("Search or enter URL");
-  await userEvent.click(input);
-  await userEvent.fill(input, text);
-  await userEvent.keyboard("{Enter}");
-}
-// SCIENT-FORK:END
-
 // The mocked modules and stores are shared by the whole file, so every test starts by
 // resetting them.
 function setup() {
@@ -262,9 +230,6 @@ function setup() {
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
-  mocks.profileId = undefined;
-  mocks.noTab = false;
-  useBrowserShortcuts.setState({ profiles: {}, unclaimed: null });
   mocks.pictureInPicture = false;
   mocks.showEmptyState = false;
   mocks.idleServerTab = false;
@@ -286,135 +251,6 @@ function setup() {
 }
 
 describe("PreviewView", () => {
-  // SCIENT-FORK:START — the empty page's Gmail link, and what shortcuts count.
-  it("opens Gmail in the profile the toolbar shows when there is no tab yet", async () => {
-    setup();
-    mocks.showEmptyState = true;
-    mocks.noTab = true;
-    vi.mocked(openPreviewSession).mockResolvedValueOnce({
-      _tag: "Success",
-      value: { tabId: "tab-1" },
-    } as never);
-    await using _screen = await render(
-      <PreviewView threadRef={TEST_THREAD_REF} tabId={null} visible />,
-    );
-    await page.getByRole("button", { name: "Gmail" }).click();
-    await vi.waitFor(() =>
-      expect(openPreviewSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          url: "https://mail.google.com/mail/",
-          profileId: DEFAULT_BROWSER_PROFILE_ID,
-        }),
-      ),
-    );
-  });
-
-  it("shows and opens the default profile from Settings when there is no tab yet", async () => {
-    setup();
-    mocks.showEmptyState = true;
-    mocks.noTab = true;
-    const stub = STUB_BROWSER_DEFAULTS as { profileId: string };
-    stub.profileId = INCOGNITO_BROWSER_PROFILE_ID;
-    vi.mocked(openPreviewSession).mockResolvedValueOnce({
-      _tag: "Success",
-      value: { tabId: "tab-1" },
-    } as never);
-    try {
-      await using _screen = await render(
-        <PreviewView threadRef={TEST_THREAD_REF} tabId={null} visible />,
-      );
-      await page.getByRole("button", { name: "Gmail" }).click();
-      await vi.waitFor(() =>
-        expect(openPreviewSession).toHaveBeenCalledWith(
-          expect.objectContaining({ profileId: INCOGNITO_BROWSER_PROFILE_ID }),
-        ),
-      );
-    } finally {
-      stub.profileId = DEFAULT_BROWSER_PROFILE_ID;
-    }
-  });
-
-  it("counts a site opened from the address bar, but not in an incognito tab", async () => {
-    setup();
-    await using _first = await render(view());
-    await submitAddress("nature.com");
-    await vi.waitFor(() => expect(visits()["nature.com"]?.count).toBe(1));
-    expect(mocks.recordVisitForThread).toHaveBeenCalledOnce();
-    await _first[Symbol.asyncDispose]();
-    mocks.profileId = INCOGNITO_BROWSER_PROFILE_ID;
-    await using _second = await render(view());
-    await submitAddress("science.org");
-    await vi.waitFor(() =>
-      expect(mocks.navigate).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, "https://science.org/"),
-    );
-    await mocks.navigate.mock.results.at(-1)?.value;
-    await act(async () => {});
-    expect(useBrowserShortcuts.getState().profiles[INCOGNITO_BROWSER_PROFILE_ID]).toBeUndefined();
-    expect(visits()["science.org"]).toBeUndefined();
-    expect(mocks.recordVisitForThread).toHaveBeenCalledOnce();
-  });
-
-  it("counts a first address under the profile the new tab took, not the toolbar's", async () => {
-    setup();
-    mocks.showEmptyState = true;
-    mocks.noTab = true;
-    vi.mocked(openPreviewSession).mockResolvedValueOnce({
-      _tag: "Success",
-      value: { tabId: "tab-1", profileId: "work" },
-    } as never);
-    await using _screen = await render(
-      <PreviewView threadRef={TEST_THREAD_REF} tabId={null} visible />,
-    );
-    await submitAddress("nature.com");
-    await vi.waitFor(() =>
-      expect(useBrowserShortcuts.getState().profiles.work?.visits["nature.com"]?.count).toBe(1),
-    );
-    expect(visits()["nature.com"]).toBeUndefined();
-  });
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: 72d673a855 feat(desktop): remember recently used sites in the Browser panel (#5270)
-  it("records a history visit with the normalized requested url on submit", async () => {
-    setup();
-    await using _screen = await render(view());
-    await submitAddress("localhost:3000/admin");
-    await vi.waitFor(() =>
-      expect(mocks.recordVisitForThread).toHaveBeenCalledWith(
-        expect.objectContaining({ threadId: expect.anything() }),
-        "http://localhost:3000/admin",
-      ),
-    );
-  });
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START — Scient Browser: the tab's own page explains a site that didn't load.
-  it("leaves a site that didn't load to the tab's own page, and reports what it can't show", async () => {
-    setup();
-    mocks.navigate
-      .mockRejectedValueOnce(
-        new Error(
-          "Error invoking remote method 'desktop:preview-navigate': PreviewOperationError: Desktop preview operation failed: navigate.loadURL",
-        ),
-      )
-      .mockRejectedValueOnce(new Error("The tab is gone."));
-    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-    const input = page.getByPlaceholder("Search or enter URL");
-
-    await input.fill("https://down.example/");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledOnce());
-    await input.fill("https://example.org/");
-    await userEvent.keyboard("{Enter}");
-
-    await expect.element(page.getByText("The tab is gone.")).toBeVisible();
-    expect(page.getByText("Could not open this address").all()).toHaveLength(1);
-    expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
-  });
-
-  // SCIENT-FORK:END
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
       kind === "screenshot"

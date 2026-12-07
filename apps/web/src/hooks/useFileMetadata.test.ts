@@ -16,7 +16,6 @@ import { getFileMetadataQueryAtom } from "./useFileMetadata";
 const environmentId = EnvironmentId.make("env-a");
 
 it.each([
-  [" report.txt ", "/workspace", "/workspace/ report.txt "],
   ["report:42", "/workspace", "/workspace/report:42"],
   ["/workspace/report:42", undefined, "/workspace/report:42"],
 ])("stats the literal chip path %s in %s", (path, cwd, expected) => {

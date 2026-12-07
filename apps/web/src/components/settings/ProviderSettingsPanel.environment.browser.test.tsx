@@ -1,10 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
-  // SCIENT-FORK:START
-  DEFAULT_SERVER_SETTINGS,
-  type ProviderManagedRuntimeAction,
-  // SCIENT-FORK:END
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,14 +14,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-// SCIENT-FORK:START
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-// SCIENT-FORK:END
 import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
-  // SCIENT-FORK: null models a provider snapshot that is still loading.
-  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider> | null>,
+  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
@@ -35,8 +27,6 @@ const state = vi.hoisted(() => ({
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
   mutationEnvironmentIds: [] as string[],
-  // SCIENT-FORK: record the environment that model preference writes go to.
-  modelPreferenceEnvironmentIds: [] as string[],
   refresh: vi.fn(),
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
@@ -51,10 +41,7 @@ const state = vi.hoisted(() => ({
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  // SCIENT-FORK:START - the upstream settings snapshot coalesces a pending raw snapshot.
-  const providers = Atom.make<ReadonlyArray<ServerProvider> | null>(null).pipe(Atom.keepAlive);
-  const settingsProviders = Atom.make((get) => get(providers) ?? []);
-  // SCIENT-FORK:END
+  const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
   const providerAuth = Atom.make(null);
@@ -73,8 +60,7 @@ vi.mock(import("../../state/server"), async (original) => {
   );
   return {
     ...actual,
-    // SCIENT-FORK: read the coalesced snapshot.
-    providersIgnoringCheckedAtAtom: (() => settingsProviders) as never,
+    providersIgnoringCheckedAtAtom: (() => providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       ...labelled,
@@ -121,12 +107,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     state.updateEnvironmentIds.push(environmentId);
     return state.updateSettings;
   }) as never,
-  // SCIENT-FORK:START - record the environment that model preference writes go to.
-  useUpdateEnvironmentModelPreferences: ((environmentId: string) => {
-    state.modelPreferenceEnvironmentIds.push(environmentId);
-    return state.updateModelPreferences;
-  }) as never,
-  // SCIENT-FORK:END
+  useUpdateEnvironmentModelPreferences: (() => state.updateModelPreferences) as never,
   useToggleEnvironmentModelFavorite: (() => state.toggleFavorite) as never,
   usePersistEnvironmentProviderInstanceMutation: ((environmentId: string) => {
     state.mutationEnvironmentIds.push(environmentId);
@@ -187,41 +168,6 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
   ProviderUpdatesAction: (() => null) as never,
 }));
 
-// SCIENT-FORK:START - isolate lifecycle execution while exercising panel routing through DOM events.
-vi.mock("../../scient/providerConnection/ProviderConnectionDialog", () => ({
-  ProviderConnectionDialog: ({
-    provider,
-    initialRuntimeAction,
-  }: {
-    provider: ServerProvider;
-    initialRuntimeAction?: ProviderManagedRuntimeAction;
-  }) => (
-    <div
-      role="dialog"
-      aria-label="Provider connection"
-      data-instance-id={provider.instanceId}
-      data-runtime-action={initialRuntimeAction ?? ""}
-    />
-  ),
-}));
-vi.mock("../../scient/providerConnection/ProviderSettingsLifecycleAction", () => ({
-  ProviderSettingsLifecycleAction: ({
-    displayName,
-    onManage,
-  }: {
-    displayName: string;
-    onManage: (action?: ProviderManagedRuntimeAction) => void;
-  }) => (
-    <div>
-      <button aria-label={`Manage ${displayName}`} onClick={() => onManage()}>
-        Manage
-      </button>
-      <button onClick={() => onManage("install")}>Request install</button>
-    </div>
-  ),
-}));
-// SCIENT-FORK:END
-
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
@@ -255,8 +201,7 @@ function provider(): ServerProvider {
   };
 }
 
-// SCIENT-FORK: null models a provider snapshot that is still loading.
-const setProviders = (providers: ReadonlyArray<ServerProvider> | null) =>
+const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
 
 function panel(options?: {
@@ -291,7 +236,6 @@ async function setup() {
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
-  state.modelPreferenceEnvironmentIds = []; // SCIENT-FORK
   state.updateSettings.mockReset();
   state.updateModelPreferences.mockReset();
   state.toggleFavorite.mockReset();
@@ -427,100 +371,6 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
-// SCIENT-FORK:START - preserve default inventory, preference writes, selection and lifecycle intents.
-describe("Scient provider settings", () => {
-  // regression: b96d7d6a43 fix(alignment): preserve catalog identity and refresh seam witnesses
-  it.each(
-    // pi, omp and scient share one catalog-default branch (resolveProviderModelPreferences).
-    ["missing", "empty"].map((preferences) => ({ driver: "pi", preferences })),
-  )(
-    "saves $driver visibility on its owning environment with $preferences preferences",
-    async ({ driver, preferences }) => {
-      await setup();
-      const instanceId = ProviderInstanceId.make(driver);
-      const models = [
-        "anthropic/claude-haiku-4-5",
-        "anthropic/claude-opus-5-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ].map((slug) => ({ slug, name: slug, isCustom: false, capabilities: {} }));
-      const curatedHidden = [
-        "anthropic/claude-haiku-4-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ];
-      const initialPreferences =
-        preferences === "empty" ? { [instanceId]: { hiddenModels: [], modelOrder: [] } } : {};
-      state.settings = {
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [instanceId]: { driver: ProviderDriverKind.make(driver), enabled: true },
-        },
-        providerModelPreferences: initialPreferences,
-      };
-      await setProviders([
-        { ...provider(), instanceId, driver: ProviderDriverKind.make(driver), models },
-      ]);
-      await using screen = await render(panel({ targetInstanceId: instanceId }));
-      const hiddenModels = preferences === "missing" ? curatedHidden : [];
-      const modelOrder = models.map((model) => model.slug);
-      for (const model of models) {
-        const toggle = page
-          .getByRole("switch", { name: `Show ${model.name} in the model picker` })
-          .element();
-        expect(toggle.getAttribute("aria-checked")).toBe(
-          String(!hiddenModels.includes(model.slug)),
-        );
-      }
-      const nextHidden = preferences === "missing" ? [] : ["anthropic/claude-opus-5-5"];
-      if (preferences === "missing") {
-        for (const model of curatedHidden)
-          await userEvent.click(
-            page.getByRole("switch", { name: `Show ${model} in the model picker` }),
-          );
-      } else {
-        await userEvent.click(
-          page.getByRole("switch", { name: "Show anthropic/claude-opus-5-5 in the model picker" }),
-        );
-      }
-      const changes = state.updateModelPreferences.mock.calls.flatMap(
-        ([patch]) => patch.setModelsHidden ?? [],
-      );
-      expect(changes).toEqual(
-        (preferences === "missing" ? curatedHidden : nextHidden).map((model) => ({
-          provider: instanceId,
-          model,
-          hidden: nextHidden.includes(model),
-          initialPreferences: { hiddenModels, modelOrder },
-        })),
-      );
-      expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
-      expect(state.updateSettings).not.toHaveBeenCalled();
-      const saved = applyServerSettingsPatch(
-        { ...DEFAULT_SERVER_SETTINGS, providerModelPreferences: initialPreferences },
-        { setModelsHidden: changes },
-      ).providerModelPreferences;
-      expect(saved?.[instanceId]).toEqual({
-        hiddenModels: nextHidden,
-        modelOrder: preferences === "missing" ? modelOrder : [],
-      });
-      state.settings = { ...state.settings, providerModelPreferences: saved ?? {} };
-      await screen.rerender(panel({ targetInstanceId: instanceId }));
-      for (const model of models)
-        expect(
-          page
-            .getByRole("switch", { name: `Show ${model.name} in the model picker` })
-            .element()
-            .getAttribute("aria-checked"),
-        ).toBe(String(!nextHidden.includes(model.slug)));
-    },
-  );
-});
-// SCIENT-FORK:END
 describe("EnvironmentProviderSettings instance removal", () => {
   it("deletes a custom instance only once the user confirms", async () => {
     await setup();

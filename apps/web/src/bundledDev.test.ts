@@ -8,9 +8,7 @@ import * as NodeUtil from "node:util";
 
 import react from "@vitejs/plugin-react";
 import { createServer } from "vite-plus";
-// SCIENT-FORK:START — fixtures for restored behavior guards.
 import { expect, it } from "vite-plus/test";
-// SCIENT-FORK:END
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -33,6 +31,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
       "src/bootstrap.ts",
       "src/lib/bootError.ts",
       "src/lib/chunkReloadGuard.ts",
+      // SCIENT-FORK: Scient's bootstrap also loads the desktop update save bridge.
       "src/lib/desktopUpdateSaveBridge.ts",
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));

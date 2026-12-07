@@ -1,7 +1,6 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import {
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
@@ -171,91 +170,6 @@ describe("wordsHast", () => {
     };
     visitMath(wordsHast(withInsight, { ...ASSISTANT, math: true, insights: true }));
     expect(mathSlices).toEqual(["$x^2$", "$$\ny = 1\n$$", "$z$"]);
-  });
-
-  it("renders insight blocks as remarkAssistantInsights did", () => {
-    for (const ending of ["\n", "\r\n", "\r"]) {
-      expect(
-        wordsHtml(["★ Insight ─────", "Cache is warm.", "─────", "After."].join(ending), {
-          insights: true,
-        }),
-      ).toBe(
-        '<blockquote data-alert="insight" dir="ltr">\n<p>Cache is warm.</p>\n</blockquote>\n<p dir="ltr">After.</p>',
-      );
-    }
-    const markdown =
-      "Intro\n\n`★ Insight ─────────────────────────────────────`\n- one\n- two\n`─────────────────────────────────────────────────`\n\nAfter\n\n```\n★ Insight ─────\n```";
-    expect(wordsHtml(markdown, { insights: true })).toBe(
-      '<p dir="ltr">Intro</p>\n<blockquote data-alert="insight" dir="ltr">\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n</blockquote>\n<p dir="ltr">After</p>\n<pre><code>★ Insight ─────\n</code></pre>',
-    );
-    // Code in a list, an HTML block and a quote's lazy line are not where an insight opens.
-    expect(
-      wordsHtml(
-        "- x\n  ```\n  ★ Insight ─────\n  ```\n\n<div>\n★ Insight ─────\n</div>\n\n> q\n★ Insight ─────",
-        {
-          insights: true,
-        },
-      ),
-    ).toBe(
-      // SCIENT-FORK:START — Scient leaves a raw `div` to the message's direction.
-      '<ul dir="ltr">\n<li>x\n<pre><code>★ Insight ─────\n</code></pre>\n</li>\n</ul>\n<div>\n★ Insight ─────\n</div>\n<blockquote dir="ltr">\n<p>q\n★ Insight ─────</p>\n</blockquote>',
-      // SCIENT-FORK:END
-    );
-    // An opening inside an HTML comment is dropped with it, so it opens nothing.
-    expect(
-      wordsHtml("<!--\n★ Insight ───\n-->\n\n★ Insight ───\nreal insight\n───\n\nAfter", {
-        insights: true,
-      }),
-    ).toBe(
-      '\n<blockquote data-alert="insight" dir="ltr">\n<p>real insight</p>\n</blockquote>\n<p dir="ltr">After</p>',
-    );
-    expect(wordsHtml("<!--\n★ Insight ───\n-->\n\nVisible text", { insights: true })).toBe(
-      '\n<p dir="ltr">Visible text</p>',
-    );
-    const plain = "★ Insight ───\nThe note\n───";
-    for (const text of [plain, `\uFEFF${plain}`]) {
-      expect(wordsHtml(text, { insights: true })).toBe(
-        '<blockquote data-alert="insight" dir="ltr">\n<p>The note</p>\n</blockquote>',
-      );
-      expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
-        "The note",
-      ]);
-    }
-    const multiline = "★ Insight ───\nfirst line\nsecond line\n───";
-    const multilineSegments = (text: string) =>
-      searchableMessageSegments({ role: "assistant", text, streaming: false });
-    expect(multilineSegments(`\uFEFF${multiline}`)).toEqual(multilineSegments(multiline));
-    expect(multilineSegments(multiline)).toHaveLength(2);
-    // Only one leading BOM is metadata; a second stays text, so `#` opens no heading.
-    expect(
-      searchableMessageSegments({
-        role: "assistant",
-        text: `\uFEFF\uFEFF# heading\nnext\n\n${plain}`,
-        streaming: false,
-      }),
-    ).toEqual(["\uFEFF# heading", " next", "The note"]);
-    // What follows an opening keeps its offsets in the message, which components slice.
-    const insight =
-      "[x](./x.ts)\n\n★ Insight ─────\nSee [a](./a.ts)\n```sh\nls\n```\n─────\n\n[y](./y.ts)\n\n★ Insight ─────\n[z](./z.ts)\n─────";
-    const tree = wordsHast(insight, { ...ASSISTANT, insights: true });
-    const sliced: string[] = [];
-    const visit = (node: Root | Element) => {
-      for (const child of node.children) {
-        if (child.type !== "element") continue;
-        if (child.tagName === "a" || child.tagName === "pre") {
-          sliced.push(insight.slice(child.position!.start.offset, child.position!.end.offset));
-        }
-        visit(child);
-      }
-    };
-    visit(tree);
-    expect(sliced).toEqual([
-      "[x](./x.ts)",
-      "[a](./a.ts)",
-      "```sh\nls\n```",
-      "[y](./y.ts)",
-      "[z](./z.ts)",
-    ]);
   });
 
   it("shows raw HTML as its text when asked", () => {

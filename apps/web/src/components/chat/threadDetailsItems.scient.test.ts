@@ -19,9 +19,11 @@ import {
 import {
   resolveThreadDetailsVisibility,
   saveThreadDetailsItem,
+  setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
+const context = THREAD_DETAILS_ITEMS.find((item) => item.id === "context")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 const usageLimits = THREAD_DETAILS_ITEMS.find((item) => item.id === "usageLimits")!;
 
@@ -83,5 +85,16 @@ describe("Usage limits in thread details", () => {
     expect(persistence.setClientSettings.mock.lastCall?.[0].threadDetailsItems).toEqual({
       usage: false,
     });
+  });
+});
+
+describe("thread details item choices", () => {
+  it("stores only choices that differ from the default", () => {
+    const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
+    expect(setThreadDetailsItem(legacyOn, context, false)).toEqual({ context: false });
+    expect(setThreadDetailsItem(legacyOn, context, true)).toEqual({});
+
+    const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
+    expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
   });
 });

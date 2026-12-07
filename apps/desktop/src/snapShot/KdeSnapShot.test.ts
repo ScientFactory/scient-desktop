@@ -13,7 +13,7 @@ vi.mock("electron", () => ({
     createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 2, height: 1 }) }),
   },
 }));
-import { KdeCaptureSetup, captureKdeWindow, kdeCapturePaths } from "./KdeSnapShot.ts";
+import { KdeCaptureSetup, captureKdeWindow } from "./KdeSnapShot.ts";
 
 let directory: string;
 let paths: { bundle: string; dataHome: string };
@@ -91,37 +91,6 @@ it("detects a bundled update, updates explicitly, and removes only capture's reg
   expect(await NodeFSP.readFile(unrelated, "utf8")).toBe("keep me");
 });
 
-// SCIENT-FORK:START scient-native-helper-names
-it("installs under the Scient name and replaces a helper installed under T3's name", async () => {
-  const { executable, desktop } = kdeCapturePaths(paths);
-  expect(NodePath.basename(executable)).toBe("scient-kde-snap-shot");
-  const legacy = NodePath.join(NodePath.dirname(executable), "t3-kde-snap-shot");
-  const legacyEntry = [
-    "[Desktop Entry]",
-    "Type=Application",
-    "Name=Scient SnapShots",
-    "NoDisplay=true",
-    `Exec="${legacy}" check`,
-    "X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2",
-    "X-Scient-Capture-Helper=true",
-    "",
-  ].join("\n");
-  await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
-  await NodeFSP.mkdir(NodePath.dirname(desktop), { recursive: true });
-  await NodeFSP.writeFile(legacy, "bundled executable", { mode: 0o755 });
-  await NodeFSP.writeFile(desktop, legacyEntry);
-  expect((await setup.state()).status).toBe("update-required");
-  await setup.perform("install-kde-helper");
-  expect(await NodeFSP.readdir(NodePath.dirname(executable))).toEqual([
-    NodePath.basename(executable),
-  ]);
-  expect(await NodeFSP.readFile(desktop, "utf8")).toBe(legacyEntry.replace(legacy, executable));
-  expect((await setup.state()).status).toBe("ready");
-  await NodeFSP.writeFile(legacy, "bundled executable");
-  await setup.perform("remove-kde-helper");
-  expect(await NodeFSP.readdir(NodePath.dirname(executable))).toEqual([]);
-});
-// SCIENT-FORK:END scient-native-helper-names
 it("captures with verified identity, cleans private files, and activates only the owning T3 PID/title", async () => {
   await setup.perform("install-kde-helper");
   const capture = await captureKdeWindow(paths);

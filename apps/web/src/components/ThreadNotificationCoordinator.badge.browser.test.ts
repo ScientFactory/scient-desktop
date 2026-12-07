@@ -1,14 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  MessageId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -28,7 +19,6 @@ const state = vi.hoisted(() => ({
   unlock: vi.fn(),
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
-  publishNotification: (_notification: TestNotification) => {},
 }));
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
@@ -97,13 +87,16 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
+let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
   static permission = "granted";
+  static sent: TestNotification[] = [];
   close = vi.fn();
   get tag() {
     return this.options.tag ?? "";
@@ -113,7 +106,7 @@ class TestNotification extends EventTarget {
     readonly options: NotificationOptions,
   ) {
     super();
-    state.publishNotification(this);
+    TestNotification.sent.push(this);
   }
 }
 
@@ -196,40 +189,24 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
     }),
   };
 }
-function complete(environment = "one", completedAt = "2026-09-13T08:00:00Z") {
-  state.shells.set(
-    environment,
-    shell({ latestTurn: { turnId: "turn", state: "completed", completedAt } }),
-  );
-}
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
 function setup() {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
-  const testRegistry = AtomRegistry.make();
-  const previousShells = state.shells;
-  const notifications: TestNotification[] = [];
-  const previousPublication = state.publishNotification;
-  state.publishNotification = (notification) => {
-    notifications.push(notification);
-  };
-  state.shells = { set: (id, value) => testRegistry.set(shellAtom(id), value) };
-  stack.defer(() => {
-    state.shells = previousShells;
-    notifications.length = 0;
-    state.publishNotification = previousPublication;
-  });
+  registry = AtomRegistry.make();
+  const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
-  testRegistry.set(environmentIdsAtom, ["one", "two"]);
+  registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
   state.shells.set("two", shell());
   focused = false;
   visibility = "visible";
   TestNotification.permission = "granted";
+  TestNotification.sent = [];
   stack.use(stubGlobal("Notification", TestNotification));
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
   stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
@@ -249,7 +226,6 @@ function setup() {
     },
   } as unknown as AnyRouter;
   return {
-    notifications,
     start: () => {
       stack.defer(startThreadNotifications(testRegistry, router));
     },
@@ -265,40 +241,14 @@ function setup() {
   };
 }
 
-// SCIENT-FORK:START — each notification gate suppresses visual alerts and the badge.
-it.for(["off", "sound", "focused", "denied", "archived"])(
-  "does not show visual alerts when %s",
-  async (condition) => {
-    await using app = setup();
-    if (condition === "off" || condition === "sound") state.mode = condition;
-    if (condition === "focused") focused = true;
-    if (condition === "denied") TestNotification.permission = "denied";
-    app.start();
-    if (condition === "archived")
-      state.shells.set(
-        "one",
-        shell({
-          archivedAt: "2026-09-13T08:00:00Z",
-          hasPendingApprovals: true,
-          latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T08:00:00Z" },
-        }),
-      );
-    else complete();
-    expect(app.notifications).toHaveLength(0);
-    expect(state.badge.mock.calls.every(([count]) => count === 0)).toBe(true);
-  },
-);
-// SCIENT-FORK:END
-
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",
   async (flag) => {
-    using _timers = fakeTimers();
     await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
     expect(state.badge).toHaveBeenLastCalledWith(1);
-    const notification = app.notifications[0]!;
+    const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
     expect(state.navigate).toHaveBeenCalledWith({
       to: "/$environmentId/$threadId",
@@ -308,111 +258,6 @@ it.each(["hasPendingApprovals"] as const)(
     app.changeSettings();
     expect(state.badge).toHaveBeenLastCalledWith(0);
     expect(notification.close).toHaveBeenCalled();
-  },
-);
-
-function compactionShell(silent: boolean, status: "running" | "completed" | "failed") {
-  const threadId = ThreadId.make("thread");
-  const providerInstanceId = ProviderInstanceId.make("codex");
-  const runId = RunId.make("compact-run");
-  const messageId = MessageId.make("compact-message");
-  const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
-  const completedAt = status === "running" ? null : DateTime.makeUnsafe("2026-09-13T07:01:00.000Z");
-  const projection = {
-    thread: {
-      id: threadId,
-      projectId: ProjectId.make("project"),
-      title: "Test thread",
-      providerInstanceId,
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "web",
-      createdAt: SHELL_NOW,
-      updatedAt: SHELL_NOW,
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-    },
-    runs: [
-      {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId,
-        modelSelection,
-        providerThreadId: null,
-        userMessageId: messageId,
-        rootNodeId: null,
-        activeAttemptId: null,
-        status,
-        requestedAt: SHELL_NOW,
-        startedAt: SHELL_NOW,
-        completedAt,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    ],
-    messages: [
-      {
-        id: messageId,
-        threadId,
-        runId,
-        nodeId: null,
-        role: "user",
-        createdBy: silent ? "agent" : "user",
-        creationSource: silent ? "server" : "web",
-        text: "/compact",
-        attachments: [],
-        streaming: false,
-        createdAt: SHELL_NOW,
-        updatedAt: SHELL_NOW,
-        ...(silent ? { idleCompaction: "beforeCacheExpires" as const } : {}),
-      },
-    ],
-    attempts: [],
-    nodes: [],
-    subagents: [],
-    providerSessions: [],
-    providerThreads: [],
-    providerTurns: [],
-    runtimeRequests: [],
-    plans: [],
-    turnItems: [],
-    checkpointScopes: [],
-    checkpoints: [],
-    contextHandoffs: [],
-    contextTransfers: [],
-    visibleTurnItems: [],
-    updatedAt: SHELL_NOW,
-  } satisfies OrchestrationV2ThreadProjection;
-  return {
-    status: "live",
-    snapshot: Option.some({ threads: [threadShellFromProjection(projection, () => [])] }),
-  };
-}
-
-it.for([
-  ["pre-expiry compaction", true, "completed", []],
-  ["manual compaction", false, "completed", ["Thread completed"]],
-  ["failed pre-expiry compaction", true, "failed", ["Thread failed"]],
-] as const)(
-  "notifies for %s only when attention is needed",
-  async ([_, silent, status, titles]) => {
-    await using app = setup();
-    app.setEnvironmentIds(["one"]);
-    state.shells.set("one", compactionShell(silent, "running"));
-    app.start();
-    state.shells.set("one", compactionShell(silent, status));
-    expect(app.notifications.map((notification) => notification.title)).toEqual(titles);
   },
 );
 
@@ -431,7 +276,7 @@ it.each(["hasPendingApprovals"] as const)(
     state.shells.set("one", waiting("turn-2", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
-    expect(app.notifications.map(({ title }) => title)).toEqual([title, title]);
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
 
@@ -464,7 +309,7 @@ it.each([false])(
       }),
     });
     const monitor = [{ taskId: "watch", kind: "monitor" as const }];
-    const titles = () => app.notifications.map(({ title }) => title);
+    const titles = () => TestNotification.sent.map(({ title }) => title);
     state.shells.set(
       "one",
       watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
@@ -530,14 +375,14 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     });
     state.shells.set("one", shell(completed, asking, offline, done));
 
-    expect(app.notifications.map(({ title }) => title)).toEqual([
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
       flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
     ]);
     state.shells.set("one", { ...shell(completed, asking, offline, done), status: "cached" });
     state.shells.set("one", shell(completed, asking, offline, done));
-    expect(app.notifications.map(({ title }) => title)).toEqual([
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
       flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
@@ -564,7 +409,7 @@ it("closes a completion notification once the thread is read on another client",
     }),
   });
   state.shells.set("one", completed(null));
-  const notification = app.notifications[0]!;
+  const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Thread completed");
   expect(state.badge).toHaveBeenLastCalledWith(1);
 

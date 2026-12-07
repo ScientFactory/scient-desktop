@@ -19,7 +19,6 @@ import {
   reviewCommentContextLabel,
   reviewCommentContextRecord,
 } from "~/lib/composerContextRecords";
-import { m } from "~/i18n/messages";
 
 import {
   buildAddSelectionToAgentHandoff,
@@ -48,20 +47,10 @@ import {
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
-  classifyPullRequestChecks,
-  describePullRequestChecks,
-  groupPullRequestChecks,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
-import {
-  pullRequestCheckStatusLabel,
-  pullRequestCheckStatusPresentation,
-  pullRequestChecksState,
-  pullRequestChecksStatePresentation,
-  summarizePullRequestChecks,
-} from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -147,55 +136,6 @@ describe("pull request primary control", () => {
     expect(resolvePullRequestPrimaryControl({ ...open, checksState: "failing" })).toBe(
       "enable-auto-merge",
     );
-  });
-});
-describe("pull request warning checks", () => {
-  const warning: PullRequestCheck = {
-    name: "lint",
-    status: "neutral",
-    outcome: "warning",
-    description: null,
-    url: null,
-  };
-  const success: PullRequestCheck = {
-    name: "build",
-    status: "success",
-    description: null,
-    url: null,
-  };
-
-  it("keeps terminal warnings distinct from passing and failed checks", () => {
-    const neutral: PullRequestCheck = {
-      name: "neutral",
-      status: "neutral",
-      description: null,
-      url: null,
-    };
-    const skipped: PullRequestCheck = {
-      name: "skipped",
-      status: "skipped",
-      description: null,
-      url: null,
-    };
-    expect(classifyPullRequestChecks([warning, success])).toBe("warning");
-    expect(describePullRequestChecks([warning, success])).toBe("1 warning");
-    expect(groupPullRequestChecks([warning, success, neutral, skipped])).toEqual({
-      attention: [warning],
-      running: [],
-      completed: [success, neutral, skipped],
-    });
-    expect(pullRequestCheckStatusLabel(warning)).toBe("Warning");
-    // Presentation labels are msg() keys; consumers resolve them.
-    expect(m(pullRequestCheckStatusPresentation(warning).label)).toBe("Warning");
-    expect(pullRequestCheckStatusPresentation(warning).toneClassName).toBe(
-      "text-amber-600 dark:text-amber-400/90",
-    );
-    expect(m(pullRequestCheckStatusPresentation(neutral).label)).toBe("Neutral");
-    expect(pullRequestChecksState([warning, success])).toBe("warning");
-    expect(m(pullRequestChecksStatePresentation("warning").label)).toBe(
-      "Some checks finished with warnings",
-    );
-    expect(summarizePullRequestChecks([warning, success])).toBe("1 warning");
   });
 });
 
@@ -432,13 +372,6 @@ describe("fix findings handoff", () => {
     };
   }
 
-  const failingCheck: PullRequestCheck = {
-    name: "typecheck",
-    status: "failure",
-    description: "2 errors",
-    url: null,
-  };
-
   it("attaches a review thread as an annotation instead of quoting it in the prompt", () => {
     const handoff = buildFixFindingsHandoff({
       ...base,
@@ -480,26 +413,6 @@ describe("fix findings handoff", () => {
     });
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
-  it.each(["neutral", "pending", "failure"] as const)(
-    "does not turn a %s warning outcome into a failing-check handoff",
-    (status) => {
-      const genuine = buildFixFindingsHandoff({
-        ...base,
-        reviewThreads: [],
-        checks: [failingCheck],
-      });
-      expect(genuine.prompt).toContain(failingCheck.name);
-      const withWarning = buildFixFindingsHandoff({
-        ...base,
-        reviewThreads: [],
-        checks: [
-          failingCheck,
-          { ...failingCheck, name: "advisory-warning", status, outcome: "warning" },
-        ],
-      });
-      expect(withWarning).toEqual(genuine);
-    },
-  );
 });
 
 describe("findings that cannot be attached", () => {

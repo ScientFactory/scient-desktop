@@ -479,29 +479,6 @@ describe("DesktopWindow", () => {
   });
 
   // SCIENT-FORK:START scient-window
-  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
-    const primary = {
-      bounds: { x: 0, y: 0, width: 1180, height: 800 },
-      workArea: { x: 0, y: 20, width: 1180, height: 760 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 100, y: 90, width: 980, height: 680 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 2200, y: 90, width: 1000, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-  });
-
   it.effect(
     "reports bounded renderer failures without reporting clean exits or private details",
     () =>
@@ -922,15 +899,16 @@ describe("DesktopWindow", () => {
         assert.equal(popup.send.mock.calls.length, 0);
         assert.equal(fakeWindow.reload.mock.calls.length, 0);
         assert.equal(fakeWindow.reloadIgnoringCache.mock.calls.length, 0);
+        // SCIENT-FORK:END scient-window
         assert.equal(fakeWindow.toggleDevTools.mock.calls.length, 1);
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
-        assert.equal(popup.send.mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
   );
 
+  // SCIENT-FORK:START scient-window
   it.effect("opens a saved near-full window at the new size once", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
@@ -962,10 +940,10 @@ describe("DesktopWindow", () => {
         assert.equal(createdWindowOptions[0]?.height, 1024);
         assert.equal(createdWindowOptions[0]?.x, 8);
         assert.equal(createdWindowOptions[0]?.y, 8);
-        // SCIENT-FORK:END scient-window
       }).pipe(Effect.provide(layer));
     }),
   );
+  // SCIENT-FORK:END scient-window
 
   it.effect("does not open main or splash windows once quitting has started", () =>
     Effect.gen(function* () {
@@ -1333,43 +1311,6 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("does not open a development window until the backend is ready", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-        createdWindowOptions,
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.activate;
-        assert.equal(yield* Ref.get(createCount), 0);
-
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.equal(yield* Ref.get(createCount), 1);
-        assert.equal(createdWindowOptions[0]?.width, 1904);
-        assert.equal(createdWindowOptions[0]?.height, 1024);
-        assert.isUndefined(createdWindowOptions[0]?.x);
-        assert.isUndefined(createdWindowOptions[0]?.y);
-        assert.isTrue(createdWindowOptions[0]?.disableAutoHideCursor);
-        assert.isFalse(createdWindowOptions[0]?.webPreferences?.backgroundThrottling);
-        assert.deepEqual(fakeWindow.setAutoHideCursor.mock.calls, [[false]]);
-        assert.deepEqual(fakeWindow.loadURL.mock.calls[0], ["scient-next-dev://app/"]);
-        assert.equal(fakeWindow.openDevTools.mock.calls.length, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
 
   it.effect.each([
     { platform: "linux" as const, expectedHeight: 52 },

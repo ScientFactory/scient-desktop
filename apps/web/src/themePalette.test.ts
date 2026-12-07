@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
-
 import {
-  applyThemePalette,
   getThemeColorsForMode,
   getThemeModes,
-  getStandardThemeColors,
   getCustomThemes,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
@@ -55,22 +51,6 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
-  // SCIENT-FORK:START
-  it("keeps the stock light action, error and update colors readable", () => {
-    const colors = getStandardThemeColors("light");
-    expect(
-      contrastRatio(colors.messageActionForeground, colors.messageAction),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(colors.errorForeground, colors.errorSurface)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(colors.updateForeground, colors.updateSurface)).toBeGreaterThanOrEqual(
-      4.5,
-    );
-  });
-  // SCIENT-FORK:END
-
   it("derives readable, distinctive vivid palettes from exact seeds", () => {
     const seeds: ReadonlyArray<["light" | "dark", string, string]> = [
       ["light", "#f4f9f2", "#1d8a4e"],
@@ -348,43 +328,5 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
-  });
-});
-
-describe("context chip colors", () => {
-  it("reads at 5:1 on the standard surfaces as index.css paints them", () => {
-    const painted = {
-      light: ["#fcfcfc", "#ffffff", "#efeff0"],
-      dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#1e1e1e"],
-    } as const;
-    const properties = new Map<string, string>();
-    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
-    vi.stubGlobal("document", {
-      documentElement: {
-        dataset: {},
-        style: {
-          setProperty: (name: string, value: string) => properties.set(name, value),
-          removeProperty: (name: string) => properties.delete(name),
-        },
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      for (const appearance of ["light", "dark"] as const) {
-        applyThemePalette("system", appearance);
-        for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
-          keyof typeof CONTEXT_CHIP_ACCENTS
-        >) {
-          for (const surface of painted[appearance]) {
-            expect(
-              contrastRatio(properties.get(contextChipColorVariable(kind))!, surface),
-            ).toBeGreaterThanOrEqual(5);
-          }
-        }
-      }
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
   });
 });

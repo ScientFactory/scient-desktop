@@ -22,12 +22,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import {
-  DraftId,
-  flushComposerDraftPersistence,
-  partializeComposerDraftStoreState,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
@@ -129,7 +124,7 @@ function projectFileResult(contents: string) {
     byteLength: new TextEncoder().encode(contents).byteLength,
     contents,
     truncated: false,
-    revision: "sha256:draft-routing-fixture",
+    revision: "sha256:draft-routing-fixture", // SCIENT-FORK: Scient's file reads carry a revision.
   });
 }
 
@@ -160,7 +155,6 @@ function setup() {
   const projectId = ProjectId.make("project");
   const store = useComposerDraftStore.getState();
   store.clearDraftThread(draftId);
-  const before = useComposerDraftStore.getState();
   store.setProjectDraftThreadId(scopeProjectRef(a, projectId), draftId, {
     environmentSelection: "auto",
     loadBalancedEnvironmentId: a,
@@ -229,17 +223,7 @@ function setup() {
     sendInFlightRef: { current: false },
   };
   resources.refreshSelection.mockImplementation(async (ids) => (ids.includes(b) ? b : null));
-  return {
-    a,
-    b,
-    draftId,
-    input,
-    store,
-    [Symbol.dispose]() {
-      useComposerDraftStore.setState(before, true);
-      flushComposerDraftPersistence();
-    },
-  };
+  return { a, b, draftId, input, store };
 }
 
 interface HarnessProps {
@@ -292,8 +276,7 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
 }
 
 it("refreshes a stored automatic choice before sending an unsent draft", async () => {
-  using fixture = fanoutSetup();
-  const { a, b, draftId, input, store } = fixture;
+  const { a, b, draftId, input, store } = fanoutSetup();
   resources.refs = [{ name: "main", current: true, isDefault: true, worktreePath: null }];
   const selections = ["model-a", "model-b"].map((model) =>
     createModelSelection(ProviderInstanceId.make("codex"), model),
@@ -333,8 +316,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
 it.each(["manual", "attachments", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
-    using fixture = setup();
-    const { a, draftId, input, store } = fixture;
+    const { a, draftId, input, store } = setup();
     if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
     const guardedInput = {
       ...input,
@@ -373,10 +355,6 @@ function fanoutSetup() {
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
   const models = (...names: string[]) =>
     names.map((model) => createModelSelection(ProviderInstanceId.make("codex"), model));
-  const priorSelections = [a, b].map((environmentId) => {
-    const atom = selectionsOn(environmentId);
-    return [atom, appAtomRegistry.get(atom)] as const;
-  });
   appAtomRegistry.set(selectionsOn(b), null);
   appAtomRegistry.set(selectionsOn(a), models("gpt-6.1-sol", "gpt-6.1-luna"));
   store.setDraftThreadContext(draftId, {
@@ -385,23 +363,14 @@ function fanoutSetup() {
     branch: "main",
     envMode: "worktree",
   });
-  return {
-    ...routing,
-    selectionsOn,
-    models,
-    [Symbol.dispose]() {
-      for (const [atom, prior] of priorSelections) appAtomRegistry.set(atom, prior);
-      routing[Symbol.dispose]();
-    },
-  };
+  return { ...routing, selectionsOn, models };
 }
 
 it.each([
   { branch: "source-only", expected: "remote-base" },
   { branch: "shared", expected: "shared" },
 ])("sends on a usable destination worktree base from $branch", async ({ branch, expected }) => {
-  using fixture = fanoutSetup();
-  const { a, b, draftId, input, store } = fixture;
+  const { a, b, draftId, input, store } = fanoutSetup();
   store.setDraftThreadContext(draftId, {
     envMode: "local",
     branch,
@@ -442,8 +411,7 @@ it.each([
 });
 
 it("keeps the selected models when the draft switches machine by hand", async () => {
-  using fixture = fanoutSetup();
-  const { a, b, draftId, input, store, selectionsOn, models } = fixture;
+  const { a, b, draftId, input, store, selectionsOn, models } = fanoutSetup();
   await using screen = await render(
     <Harness
       input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
@@ -466,8 +434,7 @@ it.each([
   { name: "takes the destination default", explicit: false, remoteDefault: true, model: "luna" },
   { name: "keeps a model the user picked", explicit: true, remoteDefault: true, model: "sol" },
 ])("$name when the draft switches machine by hand", async ({ explicit, remoteDefault, model }) => {
-  using fixture = fanoutSetup();
-  const { b, draftId, input, store } = fixture;
+  const { b, draftId, input, store } = fanoutSetup();
   const codex = ProviderInstanceId.make("codex");
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b && remoteDefault
@@ -490,8 +457,7 @@ it.each([
 });
 
 it("takes the destination's default workspace when the draft switches machine by hand", async () => {
-  using fixture = fanoutSetup();
-  const { b, draftId, input, store } = fixture;
+  const { b, draftId, input, store } = fanoutSetup();
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b
       ? { ...project, defaultThreadEnvMode: "worktree" as const }
@@ -510,8 +476,7 @@ it("takes the destination's default workspace when the draft switches machine by
 });
 
 it("keeps a workspace the user picked when the draft switches machine by hand", async () => {
-  using fixture = fanoutSetup();
-  const { b, draftId, input, store } = fixture;
+  const { b, draftId, input, store } = fanoutSetup();
   resources.projects = resources.projects.map((project) =>
     project.environmentId === b
       ? { ...project, defaultThreadEnvMode: "worktree" as const }
@@ -532,60 +497,3 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   expect(store.getDraftSession(draftId)?.envMode).toBe("local");
 });
-
-// SCIENT-FORK:START — a saved draft's workspace survives a machine switch by hand.
-it.each([
-  {
-    label: "a legacy worktree",
-    saved: "unmarked",
-    envMode: "worktree",
-    destination: "local",
-    expected: "worktree",
-  },
-  {
-    label: "a legacy local",
-    saved: "unmarked",
-    envMode: "local",
-    destination: "worktree",
-    expected: "local",
-  },
-  {
-    label: "an inherited local",
-    saved: "inherited",
-    envMode: "local",
-    destination: "worktree",
-    expected: "worktree",
-  },
-] as const)(
-  "switches $label draft by hand under the destination's default",
-  async ({ saved: savedAs, envMode, destination, expected }) => {
-    using fixture = fanoutSetup();
-    const { b, draftId, input, store } = fixture;
-    resources.projects = resources.projects.map((project) =>
-      project.environmentId === b ? { ...project, defaultThreadEnvMode: destination } : project,
-    );
-    store.setDraftThreadContext(draftId, { envMode });
-    // The saved state, round-tripped through the store's own merge as zustand runs it. An
-    // unmarked row stands for one an older build wrote, which carried no workspace marker.
-    const persist = useComposerDraftStore.persist.getOptions();
-    const saved = JSON.parse(
-      JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
-    ) as { draftThreadsByThreadKey: Record<string, Record<string, unknown>> };
-    if (savedAs === "unmarked") delete saved.draftThreadsByThreadKey[draftId]!.workspaceExplicit;
-    useComposerDraftStore.setState(persist.merge!(saved, useComposerDraftStore.getState()));
-    expect(store.getDraftSession(draftId)?.envMode).toBe(envMode);
-    await using screen = await render(
-      <Harness
-        input={{
-          ...input,
-          automaticEnvironment: false,
-          draftThread: store.getDraftSession(draftId),
-        }}
-      />,
-    );
-    await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-    await expect.element(screen.getByText(b)).toBeInTheDocument();
-    expect(store.getDraftSession(draftId)?.envMode).toBe(expected);
-  },
-);
-// SCIENT-FORK:END

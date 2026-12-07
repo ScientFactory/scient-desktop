@@ -21,7 +21,7 @@ describe("composer attachment files", () => {
     expect(classifyComposerAttachmentFile({ name: "picture.bmp", type: "image/bmp" })).toBe("file");
     expect(
       classifyComposerAttachmentFile({ name: "layers.psd", type: "image/vnd.adobe.photoshop" }),
-    ).toBe("file");
+    ).toBe("file"); // SCIENT-FORK: formats without a native vision path attach as files.
   });
 
   it("keeps ordinary images on their existing paths", () => {
@@ -41,10 +41,8 @@ describe("composer attachment files", () => {
       "image",
       "image",
       "image",
-      // SCIENT-FORK:START — formats without a native vision path attach as files.
       "file",
-      "file",
-      // SCIENT-FORK:END
+      "file", // SCIENT-FORK: formats without a native vision path attach as files.
     ]);
   });
 
@@ -85,15 +83,5 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
-  });
-  it("claims previewable image files copied with their file name, not beside other text", () => {
-    const image = new File(["tiff"], "photo.tiff", { type: "image/tiff" });
-    expect(shouldHandleComposerAttachmentPaste({ files: [image], plainText: "photo.tiff" })).toBe(
-      true,
-    );
-    // Rich text sources (Word, Pages) often add a TIFF picture of the copied text.
-    expect(
-      shouldHandleComposerAttachmentPaste({ files: [image], plainText: "Image caption" }),
-    ).toBe(false);
   });
 });

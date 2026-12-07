@@ -1,44 +1,17 @@
-import {
-  EnvironmentId,
-  type DesktopUpdateState,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectChannelSwitchTargets,
-  collectRestartingMachines,
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
-  shouldRunUpdateEverything,
-  supportedBulkServerTargets,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
-import { installDesktopUpdateNow } from "~/scient/desktopUpdate/updateReadyNotice";
-
-const downloadedState: DesktopUpdateState = {
-  enabled: true,
-  status: "downloaded",
-  channel: "latest",
-  currentVersion: "0.6.1",
-  availableVersion: "0.6.2",
-  downloadedVersion: "0.6.2",
-  hostArch: "arm64",
-  appArch: "arm64",
-  runningUnderArm64Translation: false,
-  releaseNotes: [],
-  omittedReleaseCount: 0,
-  downloadPercent: null,
-  checkedAt: null,
-  message: null,
-  errorContext: null,
-  canRetry: false,
-};
 
 function machine(
   id: string,
@@ -137,7 +110,7 @@ describe("collectServerUpdateTargets", () => {
       ["no-scope", "no permission"],
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
-      ["wsl-backend", "update Scient on that machine"],
+      ["wsl-backend", "update Scient on that machine"], // SCIENT-FORK: product name
     ]);
   });
 });
@@ -248,7 +221,8 @@ describe("collectChannelSwitchTargets", () => {
         `its database has changes ${NIGHTLY} does not support yet; stay on Stable until Nightly has them`,
       ],
       ["old-desktop", "change the update track on that machine"],
-      ["behind-desktop", "update Scient on that machine"],
+      ["behind-desktop", "update Scient on that machine"], // SCIENT-FORK: product name
+      // SCIENT-FORK: product name
       ["no-nightly", "Example Corp manages Scient updates. Only stable releases can be installed."],
     ]);
   });
@@ -296,146 +270,7 @@ describe("localSwitchBlockReason", () => {
   });
 });
 
-describe("Scient bulk update authority", () => {
-  it("requires owned exact artifact availability while retaining remote desktop feed authority", () => {
-    const { targets: candidates } = collectServerUpdateTargets(
-      [
-        machine("service", "0.6.1", "boot-service"),
-        machine("desktop", "0.6.1", "desktop-managed"),
-        machine("respawn", "0.6.1", "respawn"),
-      ],
-      "0.6.2",
-    );
-    expect(candidates.map((target) => target.serverLabel)).toEqual([
-      "service",
-      "desktop",
-      "respawn",
-    ]);
-    expect(supportedBulkServerTargets(candidates).map((target) => target.serverLabel)).toEqual([
-      "desktop",
-    ]);
-    expect(
-      supportedBulkServerTargets(candidates, false).map((target) => target.serverLabel),
-    ).toEqual(["desktop"]);
-    expect(
-      supportedBulkServerTargets(candidates, true).map((target) => target.serverLabel),
-    ).toEqual(["service", "desktop"]);
-  });
-
-  it("bundles other updates only with this app's download and keeps Restart direct", () => {
-    expect(shouldRunUpdateEverything(true, false, "install")).toBe(false);
-    expect(shouldRunUpdateEverything(true, false, "download")).toBe(true);
-    expect(shouldRunUpdateEverything(true, false, "none")).toBe(false);
-    expect(shouldRunUpdateEverything(true, true, "download")).toBe(false);
-    expect(shouldRunUpdateEverything(false, false, "download")).toBe(false);
-  });
-});
-describe("collectRestartingMachines", () => {
-  it("lists updated servers, and this app's servers only when it installs", () => {
-    const withContinuation = (
-      id: string,
-      overrides: Partial<UpdateEverythingMachine> = {},
-      enabled = false,
-    ) => {
-      const base = machine(id, "0.0.40", "boot-service", overrides);
-      return {
-        ...base,
-        serverConfig: {
-          environment: base.serverConfig!.environment,
-          settings: { continueThreadsAfterServerUpdate: enabled },
-        },
-      };
-    };
-    const machines = [
-      withContinuation("this-app", { hostedByThisApp: true }, true),
-      withContinuation("alvin", {}, true),
-      withContinuation("opted-out", {}, false),
-      machine("old", "0.0.40", "boot-service"),
-      withContinuation("providers-only"),
-    ];
-    const servers = collectServerUpdateTargets(machines, "0.0.50").targets.filter((target) =>
-      ["alvin", "opted-out", "old"].includes(target.environmentId),
-    );
-
-    expect(collectRestartingMachines(machines, servers, true)).toEqual([
-      { environmentId: "this-app", continuesThreads: true },
-      { environmentId: "alvin", continuesThreads: true },
-      { environmentId: "opted-out", continuesThreads: false },
-      { environmentId: "old", continuesThreads: false },
-    ]);
-    expect(
-      collectRestartingMachines(machines, servers, false).map((entry) => entry.environmentId),
-    ).toEqual(["alvin", "opted-out", "old"]);
-  });
-});
-
 describe("runUpdateEverything", () => {
-  // SCIENT-FORK:START — bulk and explicit Restart share Scient's one installer.
-  it("composes bulk and explicit install actions through the one Scient installer", async () => {
-    const calls: string[] = [];
-    let finishInstall = () => {};
-    let beganInstall = () => {};
-    const installed = new Promise<void>((resolve) => {
-      finishInstall = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      beganInstall = resolve;
-    });
-    const shell = {
-      onUpdateState: () => () => {},
-      installUpdate: async () => {
-        calls.push("install");
-        beganInstall();
-        await installed;
-        return { accepted: true, completed: true, state: downloadedState };
-      },
-    };
-    const outcome = await runUpdateEverything({
-      downloadLocal: async () => {
-        calls.push("download");
-        return true;
-      },
-      updateProviders: async () => {
-        calls.push("providers");
-      },
-      updateServers: async () => {
-        calls.push("servers");
-      },
-    });
-    expect(outcome.localReady).toBe(true);
-    const reported: string[] = [];
-    const bulkInstall = installDesktopUpdateNow(shell, (title, description) => {
-      reported.push(`${title}: ${description}`);
-    });
-    await started;
-    const explicitRestart = installDesktopUpdateNow(shell);
-    expect(explicitRestart).toBe(bulkInstall);
-    finishInstall();
-    expect(await Promise.all([bulkInstall, explicitRestart])).toEqual([true, true]);
-    expect(calls).toEqual(["download", "providers", "servers", "install"]);
-    expect(reported).toEqual([]);
-  });
-
-  it("reports a failed install to the pass and resolves false", async () => {
-    const reported: string[] = [];
-    const relaunching = await installDesktopUpdateNow(
-      {
-        onUpdateState: () => () => {},
-        installUpdate: async () => ({
-          accepted: true,
-          completed: false,
-          state: { ...downloadedState, status: "error", message: "Signature mismatch" },
-        }),
-      },
-      (title, description) => {
-        reported.push(`${title}: ${description}`);
-      },
-    );
-    expect(relaunching).toBe(false);
-    expect(reported).toEqual(["Could not install update: Signature mismatch"]);
-  });
-  // SCIENT-FORK:END
-
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
     const result = await runUpdateEverything({

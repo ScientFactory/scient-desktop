@@ -798,8 +798,7 @@ describe("sidebar thread card layout", () => {
     },
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
-    // SCIENT-FORK: exercise the geometry with the machine field enabled. The single-machine
-    // omission is covered separately by SidebarThreadRow.machine.scient.browser.test.tsx.
+    // SCIENT-FORK: Scient hides the machine field on a single machine, so every case uses two.
     const scale = ("fontSize" in row ? row.fontSize : 16) / 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();

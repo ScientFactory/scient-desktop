@@ -154,14 +154,17 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
         : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
           state.thread !== null &&
           resource.threadId === state.thread.id &&
+          // SCIENT-FORK:START — a Scient workspace file may lack a path; every state can refresh.
           resource.path?.startsWith(`${cwd}/`));
     if (!valid) {
       return { _tag: "Failure" as const, refresh: () => {} };
     }
+    // SCIENT-FORK:END
     return {
       _tag: "Success" as const,
       url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
+      // SCIENT-FORK: every Scient asset URL state can refresh.
       refresh: () => {},
     };
   },

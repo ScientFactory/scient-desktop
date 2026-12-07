@@ -26,10 +26,7 @@ const BROWSER_SURFACE: RightPanelSurface = {
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
-function panel(
-  activeSurface: RightPanelSurface,
-  previewSessions: RightPanelTabsProps["previewSessions"] = {},
-) {
+function panel(activeSurface: RightPanelSurface) {
   const noop = () => {};
   const props: RightPanelTabsProps = {
     mode: "inline",
@@ -46,7 +43,7 @@ function panel(
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
     pendingSurfaceIds: new Set(),
-    previewSessions,
+    previewSessions: {},
     desktopByTabId: {},
     terminalLabelsById: new Map(),
     onActivate: noop,
@@ -184,8 +181,6 @@ describe("add surface launcher", () => {
     await expect.element(menu).not.toBeInTheDocument();
   });
 });
-
-// SCIENT-FORK:END
 
 describe("preview file tab context menu", () => {
   it("offers Keep open on preview file tabs and omits it on kept file tabs", async () => {

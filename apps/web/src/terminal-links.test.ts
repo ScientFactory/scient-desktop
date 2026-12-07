@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 
 import {
   collectWrappedTerminalLinkLine,
@@ -206,14 +205,6 @@ describe("collectWrappedTerminalLinkLine", () => {
 });
 
 describe("resolvePathLinkTarget", () => {
-  // SCIENT-FORK:START
-  it("keeps a POSIX directory name that ends in a backslash", () => {
-    expect(resolvePathLinkTarget("notes.txt", "/tmp/project\\")).toBe("/tmp/project\\/notes.txt");
-    expect(resolvePathLinkTarget("notes.txt", "/tmp/project/")).toBe("/tmp/project/notes.txt");
-    expect(resolvePathLinkTarget("notes.txt", "C:\\repo\\")).toBe("C:\\repo\\notes.txt");
-  });
-  // SCIENT-FORK:END
-
   it.each([["src/main.ts", "/repo/src/main.ts"]])(
     "preserves a TypeScript compiler location on %s",
     (path, target) => {

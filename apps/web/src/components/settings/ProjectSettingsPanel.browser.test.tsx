@@ -24,7 +24,7 @@ import {
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../../test/render";
@@ -423,40 +423,40 @@ describe("project settings permissions", () => {
 
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
+    // SCIENT-FORK:START — the draft is persisted; restore the store so it does not leak into later files.
     const before = useComposerDraftStore.getState();
-    try {
-      const draftId = DraftId.make("draft-handed-off");
-      const [primaryProject, remoteProject] = state.projects;
-      const drafts = useComposerDraftStore.getState();
-      drafts.setLogicalProjectDraftThreadId(
-        "github.com/example/shared-repo",
-        scopeProjectRef(primaryId, primaryProject!.id),
-        draftId,
-      );
-      // "Add to another machine" hands the open draft to the new checkout this way.
-      drafts.setDraftThreadContext(draftId, {
-        projectRef: scopeProjectRef(remoteId, remoteProject!.id),
-        environmentSelection: "manual",
-        loadBalancedEnvironmentId: null,
-      });
-      drafts.setPrompt(draftId, "keep this prompt");
-      await using screen = await mountPanel();
-
-      await userEvent.click(removeCheckout(screen, "/work/remote"));
-      await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
-
-      expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-        environmentId: primaryId,
-        projectId: primaryProject!.id,
-      });
-      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-        "keep this prompt",
-      );
-    } finally {
-      // The draft is persisted; restore the store so it does not leak into later files.
+    onTestFinished(() => {
       useComposerDraftStore.setState(before, true);
       flushComposerDraftPersistence();
-    }
+    });
+    // SCIENT-FORK:END
+    const draftId = DraftId.make("draft-handed-off");
+    const [primaryProject, remoteProject] = state.projects;
+    const drafts = useComposerDraftStore.getState();
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(primaryId, primaryProject!.id),
+      draftId,
+    );
+    // "Add to another machine" hands the open draft to the new checkout this way.
+    drafts.setDraftThreadContext(draftId, {
+      projectRef: scopeProjectRef(remoteId, remoteProject!.id),
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    drafts.setPrompt(draftId, "keep this prompt");
+    await using screen = await mountPanel();
+
+    await userEvent.click(removeCheckout(screen, "/work/remote"));
+    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      environmentId: primaryId,
+      projectId: primaryProject!.id,
+    });
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+      "keep this prompt",
+    );
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

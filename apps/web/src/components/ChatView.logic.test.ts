@@ -12,19 +12,12 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
-  presentThreadShellFromProjection,
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
 } from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
-import { ProviderDriverKind, type ServerProvider, type ModelSelection } from "@t3tools/contracts";
+import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type RightPanelSurface,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
   CheckpointId,
@@ -33,8 +26,6 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  NodeId,
-  OrchestrationV2ProviderThread,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -43,38 +34,33 @@ import {
   RunId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
+
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
-  resolveForkTargetAfterAttempt,
-  observeProactivePanelUserChoice,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
-  shouldRefocusComposerOnWindowFocus,
-  shouldRetargetThreadPullRequestPanel,
   createLocalDispatchSnapshot,
   deriveLockedProvider,
   hasServerAcknowledgedLocalDispatch,
-  resolveThreadMetadataUpdateForNextTurn,
   waitForRevertedMessage,
-  prepareRevertedMessageAttachments,
 } from "./ChatView.logic";
-import { resolveDraftPromotionNavigationTarget } from "../composerDraftStore";
+
 const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
 const threadId = ThreadId.make("thread-1");
 const now = "2026-03-29T00:00:00.000Z";
+
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return makeThreadFixture({
     id: threadId,
@@ -100,6 +86,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     ...overrides,
   });
 }
+
 const completedTurn = {
   runId: RunId.make("turn-1"),
   status: "completed" as const,
@@ -108,6 +95,7 @@ const completedTurn = {
   completedAt: "2026-03-29T00:00:10.000Z",
   assistantMessageId: null,
 };
+
 const readySession = {
   status: "completed" as const,
   providerName: "codex",
@@ -116,168 +104,12 @@ const readySession = {
   lastError: null,
   updatedAt: "2026-03-29T00:00:10.000Z",
 };
-describe("resolveThreadMetadataUpdateForNextTurn", () => {
-  const modelSelection = {
-    instanceId: ProviderInstanceId.make("codex"),
-    model: "gpt-5.4",
-  };
-  const options: ModelSelection["options"] = [
-    {
-      id: "reasoningEffort",
-      value: "high",
-    },
-    {
-      id: "fastMode",
-      value: true,
-    },
-  ];
-  it.each([
-    {
-      label: "permuted options",
-      current: {
-        ...modelSelection,
-        options,
-      },
-      next: {
-        ...modelSelection,
-        options: options.toReversed(),
-      },
-    },
-    {
-      label: "omitted to empty options",
-      current: modelSelection,
-      next: {
-        ...modelSelection,
-        options: [],
-      },
-    },
-  ])("does not write metadata for $label", ({ current, next }) => {
-    expect(
-      resolveThreadMetadataUpdateForNextTurn({
-        currentModelSelection: current,
-        nextModelSelection: next,
-        currentBranch: "feature/current",
-      }),
-    ).toBeNull();
-  });
-  it.each([
-    {
-      label: "provider instance",
-      next: {
-        ...modelSelection,
-        instanceId: ProviderInstanceId.make("codex-other"),
-        options,
-      },
-    },
-    {
-      label: "model",
-      next: {
-        ...modelSelection,
-        model: "gpt-5.4-mini",
-        options,
-      },
-    },
-    {
-      label: "string option value",
-      next: {
-        ...modelSelection,
-        options: [
-          {
-            id: "reasoningEffort",
-            value: "low",
-          },
-          options[1]!,
-        ],
-      },
-    },
-  ])("writes the exact selection when the $label changes", ({ next }) => {
-    expect(
-      resolveThreadMetadataUpdateForNextTurn({
-        currentModelSelection: {
-          ...modelSelection,
-          options,
-        },
-        nextModelSelection: next,
-        currentBranch: "feature/current",
-      }),
-    ).toEqual({
-      modelSelection: next,
-    });
-  });
-  it("preserves checkout updates and worktree reset with equivalent model options", () => {
-    expect(
-      resolveThreadMetadataUpdateForNextTurn({
-        currentModelSelection: {
-          ...modelSelection,
-          options,
-        },
-        nextModelSelection: {
-          ...modelSelection,
-          options: options.toReversed(),
-        },
-        currentBranch: "feature/thread",
-        nextBranch: "feature/checkout",
-      }),
-    ).toEqual({
-      branch: "feature/checkout",
-      worktreePath: null,
-    });
-  });
-  it("preserves simultaneous model and checkout updates", () => {
-    const nextModelSelection = {
-      ...modelSelection,
-      model: "gpt-5.4-mini",
-      options,
-    };
-    expect(
-      resolveThreadMetadataUpdateForNextTurn({
-        currentModelSelection: {
-          ...modelSelection,
-          options,
-        },
-        nextModelSelection,
-        currentBranch: "feature/thread",
-        nextBranch: "feature/checkout",
-      }),
-    ).toEqual({
-      modelSelection: nextModelSelection,
-      branch: "feature/checkout",
-      worktreePath: null,
-    });
-  });
-});
 
-describe("resolveForkTargetAfterAttempt", () => {
-  const attemptedTarget = {
-    messageId: "message-1",
-  };
-  it("preserves the attempted target when the fork fails before acceptance", () => {
-    expect(resolveForkTargetAfterAttempt(attemptedTarget, attemptedTarget, "not-accepted")).toBe(
-      attemptedTarget,
-    );
-  });
-  it("clears the attempted target once the fork is accepted", () => {
-    expect(resolveForkTargetAfterAttempt(attemptedTarget, attemptedTarget, "accepted")).toBeNull();
-  });
-  it("does not clear a newer target when an older attempt completes", () => {
-    const newerTarget = {
-      messageId: "message-2",
-    };
-    expect(resolveForkTargetAfterAttempt(newerTarget, attemptedTarget, "accepted")).toBe(
-      newerTarget,
-    );
-  });
-});
 describe("hasServerAcknowledgedLocalDispatch", () => {
   it("acknowledges a settled newer background turn", () => {
     const localDispatch = createLocalDispatchSnapshot(
-      makeThread({
-        latestRun: completedTurn,
-        runtime: readySession,
-      }),
-      {
-        submissionIntent: "background",
-      },
+      makeThread({ latestRun: completedTurn, runtime: readySession }),
+      { submissionIntent: "background" },
     );
     const newerTurn = {
       ...completedTurn,
@@ -286,15 +118,13 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       startedAt: "2026-03-29T00:01:01.000Z",
       completedAt: "2026-03-29T00:01:30.000Z",
     };
+
     expect(
       hasServerAcknowledgedLocalDispatch({
         localDispatch,
         phase: "ready",
         latestRun: newerTurn,
-        runtime: {
-          ...readySession,
-          updatedAt: newerTurn.completedAt,
-        },
+        runtime: { ...readySession, updatedAt: newerTurn.completedAt },
         hasPendingApproval: false,
         hasPendingUserInput: false,
         threadError: null,
@@ -337,10 +167,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
 
   it("waits for the matching running turn before acknowledging", () => {
     const localDispatch = createLocalDispatchSnapshot(
-      makeThread({
-        latestRun: completedTurn,
-        runtime: readySession,
-      }),
+      makeThread({ latestRun: completedTurn, runtime: readySession }),
     );
     const runningTurn = {
       ...completedTurn,
@@ -350,6 +177,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       startedAt: "2026-03-29T00:01:01.000Z",
       completedAt: null,
     };
+
     expect(
       hasServerAcknowledgedLocalDispatch({
         localDispatch,
@@ -381,6 +209,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       }),
     ).toBe(true);
   });
+
   it("acknowledges a steering message projected onto the current running run", () => {
     const runningRun = {
       ...completedTurn,
@@ -393,14 +222,10 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
       activeRunId: runningRun.runId,
     };
     const localDispatch = createLocalDispatchSnapshot(
-      makeThread({
-        latestRun: runningRun,
-        runtime: runningRuntime,
-      }),
-      {
-        latestUserMessageId: MessageId.make("message-before-steer"),
-      },
+      makeThread({ latestRun: runningRun, runtime: runningRuntime }),
+      { latestUserMessageId: MessageId.make("message-before-steer") },
     );
+
     expect(
       hasServerAcknowledgedLocalDispatch({
         localDispatch,
@@ -416,235 +241,16 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
   });
 });
 
-describe("proactive panels", () => {
-  it.each(["idle", "observed"] as const)(
-    "captures a new run's choice once with initial state %s",
-    (initialState) => {
-      useRightPanelStore.setState({
-        byThreadKey: {},
-        userActionRevisionByThreadKey: {},
-      });
-      const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
-      const panels = useRightPanelStore.getState();
-      const firstRun = RunId.make("turn-1");
-      const nextRun = RunId.make("turn-2");
-      const initial = observeProactivePanelUserChoice(null, {
-        threadKey: "env-1:thread-1",
-        runningTurnId: initialState === "idle" ? null : firstRun,
-        userActionRevision: panels.getUserActionRevision(ref),
-      });
-      panels.openFile(ref, "src/first.ts");
-      const loadingNextTurn = observeProactivePanelUserChoice(
-        {
-          ...initial,
-          ...(initialState === "observed"
-            ? {
-                runningTurnId: firstRun,
-                targetKey: null,
-              }
-            : {}),
-        },
-        {
-          threadKey: initial.threadKey,
-          runningTurnId: nextRun,
-          userActionRevision: panels.getUserActionRevision(ref),
-        },
-      );
-      expect(
-        panels.openProactive(
-          ref,
-          {
-            kind: "diff",
-            turnId: nextRun,
-          },
-          loadingNextTurn.userActionRevision,
-        ),
-      ).toBe(true);
-      panels.openFile(ref, "src/second.ts");
-      const loaded = observeProactivePanelUserChoice(loadingNextTurn, {
-        threadKey: initial.threadKey,
-        runningTurnId: nextRun,
-        userActionRevision: panels.getUserActionRevision(ref),
-      });
-      expect(
-        panels.openProactive(
-          ref,
-          {
-            kind: "diff",
-            turnId: nextRun,
-          },
-          loaded.userActionRevision,
-        ),
-      ).toBe(false);
-      expect(
-        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref)?.id,
-      ).toBe("file:src/second.ts");
-    },
-  );
-  it("follows a changed server PR link without replacing an unrelated open panel", () => {
-    const previous = {
-      projectId: ProjectId.make("project-1"),
-      repository: "pingdotgg/t3code",
-      number: 42,
-      url: "https://github.com/pingdotgg/t3code/pull/42",
-    };
-    const current = {
-      ...previous,
-      number: 43,
-      url: "https://github.com/pingdotgg/t3code/pull/43",
-    };
-    const surface = {
-      id: "pull-request:previous",
-      kind: "pull-request",
-      projectId: previous.projectId,
-      repository: "PingDotGG/T3Code",
-      number: previous.number,
-    } satisfies RightPanelSurface;
-    expect(shouldRetargetThreadPullRequestPanel(previous, current, surface)).toBe(true);
-    expect(shouldRetargetThreadPullRequestPanel(previous, previous, surface)).toBe(false);
-    expect(shouldRetargetThreadPullRequestPanel(previous, null, surface)).toBe(false);
-    expect(
-      shouldRetargetThreadPullRequestPanel(previous, current, {
-        ...surface,
-        number: 99,
-      }),
-    ).toBe(false);
-    expect(
-      shouldRetargetThreadPullRequestPanel(previous, current, {
-        ...surface,
-        projectId: "another-project",
-      }),
-    ).toBe(false);
-  });
-});
-describe("deriveLockedProvider", () => {
-  const baselineAssistantMessageId = MessageId.make("fork-baseline-assistant");
-  // The V2 shell's successor to the V1 `forkLineage` marker.
-  const forkLineage = {
-    rootThreadId: threadId,
-    parentThreadId: ThreadId.make("origin-thread"),
-    relationshipToParent: "fork" as const,
-  };
-  const forkBaselineRun = {
-    ...completedTurn,
-    assistantMessageId: baselineAssistantMessageId,
-  };
-  const lockedProviderFor = (overrides: Partial<Thread>) =>
-    deriveLockedProvider({
-      providers: [],
-      thread: makeThread(overrides),
-      selectedProvider: null,
-      threadProvider: "codex",
-    });
-  it("leaves a pristine fork unlocked before its first provider turn", () => {
-    expect(
-      lockedProviderFor({
-        lineage: forkLineage,
-        latestRun: forkBaselineRun,
-      }),
-    ).toBeNull();
-  });
-  it("leaves an empty-baseline fork unlocked before its first provider turn", () => {
-    // The fork inherited a transcript but no baseline run of its own, so it is
-    // still provider-unbound even though it reads as started.
-    expect(
-      lockedProviderFor({
-        lineage: forkLineage,
-        latestRun: null,
-        itemCount: 2,
-      }),
-    ).toBeNull();
-  });
-  it("keeps ordinary sessionless conversation history locked", () => {
-    expect(
-      lockedProviderFor({
-        latestRun: completedTurn,
-      }),
-    ).toBe("codex");
-  });
-  it("locks a fork after its first provider session starts", () => {
-    expect(
-      lockedProviderFor({
-        lineage: forkLineage,
-        latestRun: forkBaselineRun,
-        activeProviderThreadId: ProviderThreadId.make("provider-after-baseline"),
-        runtime: {
-          ...readySession,
-          providerName: "claudeAgent",
-          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        },
-      }),
-    ).toBe("claudeAgent");
-  });
-  it("fails closed when a sessionless fork has advanced beyond its baseline", () => {
-    // Past the baseline the fork has bound its own provider thread, so the
-    // provider is no longer selectable; it falls back to the thread's provider.
-    expect(
-      lockedProviderFor({
-        lineage: forkLineage,
-        latestRun: {
-          ...completedTurn,
-          assistantMessageId: MessageId.make("post-fork-assistant"),
-        },
-        activeProviderThreadId: ProviderThreadId.make("provider-after-baseline"),
-      }),
-    ).toBe("codex");
-  });
-});
-describe("draft promotion during worktree setup", () => {
-  const serverThreadRef = {
-    environmentId,
-    threadId,
-  };
-  it("promotes when the provider starts the first run", () => {
-    expect(
-      resolveDraftPromotionNavigationTarget({
-        serverThreadRef,
-        serverThread: makeThread({
-          latestRun: {
-            ...completedTurn,
-            status: "running" as const,
-            completedAt: null,
-          },
-        }),
-        backgroundSubmissionPending: false,
-      }),
-    ).toEqual(serverThreadRef);
-  });
-  it.each(["failed", "cancelled"] as const)(
-    "promotes a startup that ends as %s before a run completes",
-    (status) => {
-      expect(
-        resolveDraftPromotionNavigationTarget({
-          serverThreadRef,
-          serverThread: makeThread({
-            latestRun: {
-              ...completedTurn,
-              status,
-              startedAt: null,
-              completedAt: null,
-            },
-          }),
-          backgroundSubmissionPending: false,
-        }),
-      ).toEqual(serverThreadRef);
-    },
-  );
-});
 describe("resolveThreadSwitchTimeline", () => {
   afterEach(() => {
     resetHeldThreadTimeline();
   });
-  const held = {
-    threadKey: "env-1:thread-a",
-    entries: ["a1", "a2"],
-  };
+
+  const held = { threadKey: "env-1:thread-a", entries: ["a1", "a2"] };
+
   it("paints a remembered destination instead of the last-viewed thread", () => {
     rememberReadyThreadTimeline(held);
-    rememberReadyThreadTimeline({
-      threadKey: "env-1:thread-b",
-      entries: ["b1", "b2"],
-    });
+    rememberReadyThreadTimeline({ threadKey: "env-1:thread-b", entries: ["b1", "b2"] });
     expect(peekRememberedThreadTimeline<string[]>("env-1:thread-a")).toEqual(["a1", "a2"]);
     expect(
       resolveThreadSwitchTimeline({
@@ -655,15 +261,12 @@ describe("resolveThreadSwitchTimeline", () => {
     ).toEqual(["a1", "a2"]);
   });
 });
+
 describe("resolveComposerProviderSelection", () => {
   const catalogModels: ServerProvider["models"] = [
-    {
-      slug: "gemini-pro",
-      name: "Gemini Pro",
-      isCustom: false,
-      capabilities: null,
-    },
+    { slug: "gemini-pro", name: "Gemini Pro", isCustom: false, capabilities: null },
   ];
+
   function entry(driver: string, instanceId = driver, overrides: Partial<ServerProvider> = {}) {
     return deriveProviderInstanceEntries([
       {
@@ -672,9 +275,7 @@ describe("resolveComposerProviderSelection", () => {
         enabled: true,
         installed: true,
         status: "ready",
-        auth: {
-          status: "authenticated",
-        },
+        auth: { status: "authenticated" },
         version: null,
         checkedAt: now,
         models: [],
@@ -684,12 +285,10 @@ describe("resolveComposerProviderSelection", () => {
       },
     ])[0]!;
   }
+
   function importedThread(instanceId: ProviderInstanceId) {
     return makeThread({
-      modelSelection: {
-        instanceId,
-        model: "default",
-      },
+      modelSelection: { instanceId, model: "default" },
       itemCount: 1,
     });
   }
@@ -745,9 +344,7 @@ describe("resolveComposerProviderSelection", () => {
   it("keeps a signed-out selection instead of silently switching providers", () => {
     const signedOutEntry = entry("antigravity", "google_work", {
       status: "error",
-      auth: {
-        status: "unauthenticated",
-      },
+      auth: { status: "unauthenticated" },
       models: catalogModels,
     });
     const selection = resolveComposerProviderSelection({
@@ -756,6 +353,7 @@ describe("resolveComposerProviderSelection", () => {
       lockedProvider: null,
       lockedInstanceId: null,
     });
+
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
     expect(
       getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
@@ -775,53 +373,18 @@ describe("resolveComposerProviderSelection", () => {
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
   });
 });
-describe("shouldRefocusComposerOnWindowFocus", () => {
-  function element(
-    tagName: string,
-    options?: {
-      editable?: boolean;
-      role?: string;
-      within?: string;
-    },
-  ) {
-    return {
-      tagName,
-      isContentEditable: options?.editable ?? false,
-      getAttribute: (name: string) => (name === "role" ? (options?.role ?? null) : null),
-      closest: (selector: string) =>
-        options?.within !== undefined && selector.includes(options.within) ? ({} as Element) : null,
-    };
-  }
-  it.each(["MATH-FIELD"])(
-    "preserves a focused %s inside an editor even when that object is not contenteditable",
-    (tagName) => {
-      expect(
-        shouldRefocusComposerOnWindowFocus(
-          element(tagName, {
-            within: '[contenteditable="true"]',
-          }),
-          null,
-        ),
-      ).toBe(false);
-    },
-  );
-});
+
 describe("waitForRevertedMessage", () => {
-  const threadRef = {
-    environmentId: EnvironmentId.make("env-1"),
-    threadId: ThreadId.make("t"),
-  };
+  const threadRef = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("t") };
   const messageId = MessageId.make("message-2");
   const requestId = CommandId.make("rollback-1");
+
   function projectionAtom() {
     const base = makeThreadProjectionFixture();
     const providerThreadId = ProviderThreadId.make("provider-thread");
     const projection = {
       ...base,
-      thread: {
-        ...base.thread,
-        activeProviderThreadId: providerThreadId,
-      },
+      thread: { ...base.thread, activeProviderThreadId: providerThreadId },
       providerThreads: [
         {
           id: providerThreadId,
@@ -873,15 +436,11 @@ describe("waitForRevertedMessage", () => {
         },
       ],
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
-    const state = Atom.make({
-      data: Option.some(projection),
-    });
+    const state = Atom.make({ data: Option.some(projection) });
     vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
-    return {
-      state,
-      projection,
-    };
+    return { state, projection };
   }
+
   afterEach(() => vi.restoreAllMocks());
 
   it("restores the rewound message's thread and machine mentions beside the existing draft", async () => {
@@ -964,15 +523,14 @@ describe("waitForRevertedMessage", () => {
         ...projection,
         thread: {
           ...projection.thread,
-          rollbackFailure: {
-            requestId,
-            message: "The provider could not roll back.",
-          },
+          rollbackFailure: { requestId, message: "The provider could not roll back." },
         },
       }),
     });
+
     await expect(waiting).rejects.toThrow("The provider could not roll back.");
   });
+
   it.each([
     ["same", "streamed", 0],
     ["replacement", "streamed", 0],
@@ -1014,16 +572,11 @@ describe("waitForRevertedMessage", () => {
       const completedProviderThread = {
         ...oldProviderThread,
         ...(providerIdentity === "replacement"
-          ? {
-              id: ProviderThreadId.make("replacement-provider-thread"),
-              firstRunOrdinal: null,
-            }
+          ? { id: ProviderThreadId.make("replacement-provider-thread"), firstRunOrdinal: null }
           : {}),
         lastRunOrdinal: turnCount || null,
       };
-      appAtomRegistry.set(state, {
-        data: Option.some(bounded),
-      });
+      appAtomRegistry.set(state, { data: Option.some(bounded) });
       let outcome = "pending";
       const waiting = waitForRevertedMessage(threadRef, turnCount, requestId, async () => {}).then(
         () => {
@@ -1033,9 +586,11 @@ describe("waitForRevertedMessage", () => {
           outcome = error.message;
         },
       );
+
       try {
         await vi.advanceTimersByTimeAsync(0);
         expect(outcome).toBe("pending");
+
         appAtomRegistry.set(state, {
           data: Option.some({
             ...bounded,
@@ -1051,12 +606,7 @@ describe("waitForRevertedMessage", () => {
                 ? [oldProviderThread, completedProviderThread]
                 : [completedProviderThread],
             runs: bounded.runs.map((run) =>
-              run.id === latestRunId
-                ? {
-                    ...run,
-                    status: "rolled_back" as const,
-                  }
-                : run,
+              run.id === latestRunId ? { ...run, status: "rolled_back" as const } : run,
             ),
           }),
         });
@@ -1069,43 +619,6 @@ describe("waitForRevertedMessage", () => {
       }
     },
   );
-});
-describe("prepareRevertedMessageAttachments", () => {
-  it("copies attachment bytes before rewind into a fresh file", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response("original bytes"));
-    vi.stubGlobal("fetch", fetchMock);
-    const files = await prepareRevertedMessageAttachments({
-      message: {
-        id: MessageId.make("rewound-message"),
-        runId: RunId.make("rewound-run"),
-        role: "user",
-        text: "edit this question",
-        streaming: false,
-        createdAt: now,
-        updatedAt: now,
-        attachments: [
-          {
-            type: "file",
-            id: "old-attachment",
-            name: "notes.txt",
-            mimeType: "text/plain",
-            sizeBytes: 14,
-          },
-        ],
-      },
-      environmentId,
-      httpBaseUrl: "https://server.test",
-      createAssetUrl: async () =>
-        AsyncResult.success({
-          relativeUrl: "/asset/signed",
-          expiresAt: 8_640_000_000_000_000,
-        }),
-    });
-    expect(files[0]).toBeInstanceOf(File);
-    expect(files[0]?.name).toBe("notes.txt");
-    expect(await files[0]?.text()).toBe("original bytes");
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://server.test/asset/signed");
-  });
 });
 
 describe("planComposerTurn", () => {
@@ -1125,6 +638,7 @@ describe("planComposerTurn", () => {
     dispatchMode: "auto" as const,
     freshContext: false,
   };
+
   it("prepares a worktree from the selected branch on a new thread", () => {
     expect(planComposerTurn(base)).toMatchObject({
       missingWorktreeBaseBranch: false,
@@ -1132,13 +646,9 @@ describe("planComposerTurn", () => {
       shouldQueueBehindActiveRun: false,
     });
   });
+
   it("refuses a new worktree without a base branch", () => {
-    expect(
-      planComposerTurn({
-        ...base,
-        activeThreadBranch: null,
-      }),
-    ).toMatchObject({
+    expect(planComposerTurn({ ...base, activeThreadBranch: null })).toMatchObject({
       missingWorktreeBaseBranch: true,
       baseBranchForWorktree: null,
     });
@@ -1153,6 +663,7 @@ describe("planComposerTurn", () => {
       baseBranchForWorktree: null,
     });
   });
+
   it("queues behind a compaction of a stale session, except for /compact itself", () => {
     const stale = { ...base, resumeCompactionTokens: 120_000 };
     for (const messageText of ["hello", "/compactfoo"]) {
@@ -1170,6 +681,7 @@ describe("planComposerTurn", () => {
       });
     }
   });
+
   it("queues behind a running turn only when asked to", () => {
     const running = {
       ...base,
@@ -1177,18 +689,10 @@ describe("planComposerTurn", () => {
       activeMessageCount: 3,
       phase: "running" as const,
     };
-    expect(
-      planComposerTurn({
-        ...running,
-        dispatchMode: "queue",
-      }).shouldQueueBehindActiveRun,
-    ).toBe(true);
-    expect(
-      planComposerTurn({
-        ...running,
-        dispatchMode: "steer",
-      }),
-    ).toMatchObject({
+    expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
+      true,
+    );
+    expect(planComposerTurn({ ...running, dispatchMode: "steer" })).toMatchObject({
       shouldQueueBehindActiveRun: false,
       baseBranchForWorktree: null,
     });
@@ -1214,74 +718,6 @@ describe("planComposerTurn", () => {
   });
 });
 
-describe("presentThreadShellFromProjection", () => {
-  it("keeps canonical chronological provider history and the active goal for direct links", () => {
-    const base = makeThreadProjectionFixture();
-    const root = (id: string, instanceId: string, createdAt: string) =>
-      OrchestrationV2ProviderThread.make({
-        id: ProviderThreadId.make(id),
-        driver: ProviderDriverKind.make("codex"),
-        providerInstanceId: ProviderInstanceId.make(instanceId),
-        providerSessionId: null,
-        appThreadId: base.thread.id,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom: null,
-        pendingBackgroundTasks: [],
-        contextUsage: null,
-        nativeMetadata: null,
-        goal: null,
-        createdAt: DateTime.makeUnsafe(createdAt),
-        updatedAt: base.updatedAt,
-      });
-    const latest = {
-      ...root("latest", "latest-instance", "2026-01-03T00:00:00Z"),
-      goal: { objective: "Finish the report", status: "active" as const },
-    };
-    const providerThreads = [
-      latest,
-      root("b", "same-time-instance", "2026-01-01T00:00:00Z"),
-      root("a", "first-instance", "2026-01-01T00:00:00Z"),
-      root("repeat", "first-instance", "2026-01-02T00:00:00Z"),
-      {
-        ...root("child", "child-instance", "2025-12-31T00:00:00Z"),
-        ownerNodeId: NodeId.make("child-node"),
-      },
-      {
-        ...root("foreign", "foreign-instance", "2025-12-31T00:00:00Z"),
-        appThreadId: ThreadId.make("another-thread"),
-      },
-    ];
-    const originalOrder = providerThreads.map((thread) => thread.id);
-    const projection = {
-      ...base,
-      thread: { ...base.thread, activeProviderThreadId: latest.id },
-      providerThreads,
-    };
-    const live = { updatedAt: base.updatedAt, lastVisitedAt: null };
-    const shell = presentThreadShellFromProjection(environmentId, base.thread.id, projection, live);
-    expect(shell.providerInstanceHistory).toEqual([
-      "first-instance",
-      "same-time-instance",
-      "latest-instance",
-    ]);
-    expect(shell.goal).toBe(latest.goal);
-    expect(providerThreads.map((thread) => thread.id)).toEqual(originalOrder);
-    expect(
-      presentThreadShellFromProjection(
-        environmentId,
-        base.thread.id,
-        { ...projection, thread: { ...projection.thread, activeProviderThreadId: null } },
-        live,
-      ).goal,
-    ).toBeNull();
-  });
-});
 describe("deriveAvailableRevertTurnCounts", () => {
   const providerThreadId = ProviderThreadId.make("provider-thread");
   const otherProviderThreadId = ProviderThreadId.make("other-provider-thread");

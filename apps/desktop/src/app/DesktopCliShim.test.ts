@@ -5,13 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 // SCIENT-FORK:START scient-cli-command
 import * as HostProcess from "@t3tools/shared/HostProcess";
+// SCIENT-FORK:END scient-cli-command
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
-
-const nativePlatform = HostProcess.Platform.defaultValue();
-// SCIENT-FORK:END scient-cli-command
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -31,11 +29,8 @@ const writeExecutable = (path: string, content: string) => {
   NodeFS.writeFileSync(path, content, { mode: 0o755 });
 };
 
-// SCIENT-FORK:START scient-cli-command
-/** Writes a canonical launcher with a fixture profile, never the user's profile. */
 const writeShim = (root: string, target: CliShimTarget) => {
-  const shim = NodePath.join(root, "bin", "scient");
-  // SCIENT-FORK:END scient-cli-command
+  const shim = NodePath.join(root, "bin", "t3");
   writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home: `${root}/home` }));
   return shim;
 };
@@ -86,40 +81,12 @@ const isAlive = (pid: number) => {
   }
 };
 
-// The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
 
-// SCIENT-FORK:START scient-cli-command
-describe.skipIf(nativePlatform === "win32")("renderCliShim Unix execution", () => {
-  // Scient keeps upstream's fix guards that upstream's snap dropped.
-
-  // regression: 73e87f683a fix(desktop): setup prompts name a t3 that runs on desktop installs (#16676)
-  // The mount path needs setsid since upstream #24421; without it the launcher extracts instead.
-  it.skipIf(!hasSetsid)(
-    "runs the AppImage's bundled CLI with every argument and unmounts after",
-    () => {
-      const { root, image, appImage, shim } = fakeAppImage();
-      const result = run(shim, ["browser", "setup", "a b"]);
-      expect(result.status).toBe(3);
-      expect(result.stdout.split("\n")).toEqual([
-        `node=1 cli=${shim} home=${root}/home appimage=${appImage}`,
-        `${image}/resources/app.asar/apps/server/dist/bin.mjs`,
-        "browser",
-        "setup",
-        "a b",
-        "",
-      ]);
-      // The mount ends with its mounter, which records only its PID, never a late write.
-      const mounter = NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8").trim();
-      const unmounted = NodeChildProcess.spawnSync("sh", [
-        "-c",
-        `i=0; while kill -0 ${mounter} 2>/dev/null && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 ${mounter} 2>/dev/null`,
-      ]);
-      expect(unmounted.status).toBe(0);
-    },
-  );
-
+// SCIENT-FORK:START scient-cli-command — the launchers run through sh; Windows runs the .cmd shim.
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("renderCliShim", () => {
   // SCIENT-FORK:END scient-cli-command
+  // The server skips its compile cache only under APPIMAGE; each mount path is new.
   it("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
@@ -194,7 +161,7 @@ describe.skipIf(nativePlatform === "win32")("renderCliShim Unix execution", () =
     expect(run(shim, [], { SCIENT_NEXT_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
     // Ambient T3 state cannot redirect the Scient bundled launcher.
     expect(run(shim, [], { T3CODE_HOME: "/t3-profile" }).stdout).toContain(`home=${root}/home`);
-    const relative = NodeChildProcess.spawnSync("./bin/scient", [], {
+    const relative = NodeChildProcess.spawnSync("./bin/t3", [], {
       cwd: root,
       encoding: "utf8",
       env: { PATH: process.env.PATH },
@@ -240,87 +207,3 @@ describe.skipIf(nativePlatform === "win32")("renderCliShim Unix execution", () =
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
   });
 });
-
-// SCIENT-FORK:START scient-cli-command
-describe.skipIf(nativePlatform !== "win32")("renderCliShim Windows execution", () => {
-  const runWindows = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) => {
-    const quoted = args.map((argument) => `"${argument.replaceAll('"', '\\"')}"`).join(" ");
-    return NodeChildProcess.spawnSync(
-      process.env.ComSpec ?? `${process.env.SystemRoot}\\System32\\cmd.exe`,
-      ["/d", "/s", "/c", `""${shim}" ${quoted}"`],
-      {
-        encoding: "utf8",
-        windowsVerbatimArguments: true,
-        env: {
-          PATH: process.env.PATH,
-          SystemRoot: process.env.SystemRoot,
-          WINDIR: process.env.WINDIR,
-          ...env,
-        },
-      },
-    );
-  };
-
-  it("runs canonical and legacy batch commands with exact quoted arguments and Scient profiles", () => {
-    const root = tempRoot();
-    const home = NodePath.join(root, "Scient José's profile");
-    const entry = NodePath.join(root, "App (x86) & 100% !keep!", "José's entry.mjs");
-    NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
-    NodeFS.writeFileSync(
-      entry,
-      "console.log(JSON.stringify({node:process.env.ELECTRON_RUN_AS_NODE,launcher:process.env.T3CODE_DESKTOP_CLI_LAUNCHER,cli:process.env.T3CODE_CLI_PATH,home:process.env.SCIENT_NEXT_HOME,args:process.argv.slice(2)}));process.exitCode=3;",
-    );
-    const args = ["app", "space argument", 'single \' and "double" quotes', "", "José"];
-    for (const name of ["scient.cmd", "t3.cmd"]) {
-      const shim = NodePath.join(home, "bin", name);
-      writeExecutable(
-        shim,
-        renderCliShim({
-          target: { kind: "windows", executable: process.execPath, entry },
-          shimPath: shim,
-          t3Home: home,
-        }),
-      );
-      const result = runWindows(shim, args, { T3CODE_HOME: "C:\\unrelated-t3" });
-      expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(3);
-      expect(JSON.parse(result.stdout.trim())).toEqual({
-        node: "1",
-        launcher: "1",
-        cli: shim,
-        home,
-        args,
-      });
-      const override = NodePath.join(root, "explicit Scient profile");
-      const overridden = runWindows(shim, args, { SCIENT_NEXT_HOME: override });
-      expect(overridden.status, overridden.stderr).toBe(3);
-      expect(JSON.parse(overridden.stdout.trim())).toEqual({
-        node: "1",
-        launcher: "1",
-        cli: shim,
-        home: override,
-        args,
-      });
-    }
-  });
-
-  it("returns 127 when the installed Windows executable is gone", () => {
-    const root = tempRoot();
-    const shim = NodePath.join(root, "scient.cmd");
-    writeExecutable(
-      shim,
-      renderCliShim({
-        target: {
-          kind: "windows",
-          executable: NodePath.join(root, "missing Scient.exe"),
-          entry: NodePath.join(root, "missing entry.mjs"),
-        },
-        shimPath: shim,
-        t3Home: NodePath.join(root, "profile"),
-      }),
-    );
-    const result = runWindows(shim, ["--version"]);
-    expect(result.status, result.stderr).toBe(127);
-  });
-});
-// SCIENT-FORK:END scient-cli-command

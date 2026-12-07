@@ -8,6 +8,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
+// SCIENT-FORK: the draft store backs the resubmitted-folder case below.
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
@@ -62,10 +63,12 @@ vi.mock("@effect/atom-react", async (original) => ({
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
+// SCIENT-FORK:START — Scient's analytics view hook.
 vi.mock("../scient/analytics/client", async (original) => ({
   ...(await original<typeof import("../scient/analytics/client")>()),
   useScientAnalyticsView: () => {},
 }));
+// SCIENT-FORK:END
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
@@ -77,6 +80,7 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
+// SCIENT-FORK:START — Scient prepares a project before opening it.
 vi.mock("../hooks/useScientProjectInitialization", () => ({
   useScientProjectInitialization: () => ({
     initializeWithFeedback: () => {},
@@ -87,6 +91,7 @@ vi.mock("../hooks/useScientProjectInitialization", () => ({
 }));
 vi.mock("../lib/preloadProjectChat", () => ({ preloadProjectChat: async () => {} }));
 vi.mock("../lib/projectProjection", () => ({ waitForProjectProjection: async () => true }));
+// SCIENT-FORK:END
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchEnvironmentId: () => null }),
 }));
@@ -210,6 +215,7 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+// SCIENT-FORK:START — projects for the resubmitted-folder case below.
 const project = (name: string): EnvironmentProject => ({
   id: ProjectId.make(name),
   environmentId,
@@ -221,6 +227,7 @@ const project = (name: string): EnvironmentProject => ({
   updatedAt: "2026-03-01T00:00:00.000Z",
   scripts: [],
 });
+// SCIENT-FORK:END
 
 it.each([
   {
@@ -312,5 +319,4 @@ it.each([
     store.clearDraftThread(draftId);
   }
 });
-
 // SCIENT-FORK:END

@@ -80,6 +80,19 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
   },
 );
 
+it.each([["WebP", "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vz0AAA="]])(
+  "copies %s using Chromium when nativeImage cannot decode it",
+  async (_, base64) => {
+    native.fetch.mockResolvedValue(new Response(Uint8Array.from(Buffer.from(base64, "base64"))));
+    native.image.isEmpty.mockReturnValue(true);
+    contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+    await copyImage();
+    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
+    expect(native.image.toPNG).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["file:///private/image.png", "https://user:pass@example.com/image.png"])(
   "rejects unsupported or credential-bearing URLs: %s",
   async (srcURL) => {

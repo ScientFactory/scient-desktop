@@ -377,3 +377,28 @@ describe("DesktopWindow browser tabs", () => {
     }),
   );
 });
+
+describe("DesktopWindow one-time size increase", () => {
+  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
+    const primary = {
+      bounds: { x: 0, y: 0, width: 1180, height: 800 },
+      workArea: { x: 0, y: 20, width: 1180, height: 760 },
+    };
+    assert.deepEqual(
+      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
+        { x: 100, y: 90, width: 980, height: 680 },
+        [primary],
+        primary,
+      ),
+      { x: 0, y: 20, width: 1180, height: 760 },
+    );
+    assert.deepEqual(
+      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
+        { x: 2200, y: 90, width: 1000, height: 700 },
+        [primary],
+        primary,
+      ),
+      { x: 0, y: 20, width: 1180, height: 760 },
+    );
+  });
+});

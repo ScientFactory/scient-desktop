@@ -1,6 +1,3 @@
-import { WordsEditor } from "~/scient/transcription/WordsEditor";
-import type { TranscriptionWord } from "@t3tools/contracts";
-import { useState } from "react";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -515,71 +512,8 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
   },
 );
 
-function WordsEditorProbe(props: {
-  initial: readonly TranscriptionWord[];
-  save: (words: readonly TranscriptionWord[]) => void;
-}) {
-  const [words, setWords] = useState(props.initial);
-  return (
-    <WordsEditor
-      label="word list"
-      words={words}
-      onSave={(word) => {
-        const next = [
-          ...words.filter((entry) => entry.term !== word.term || entry.language !== word.language),
-          word,
-        ];
-        props.save(next);
-        setWords(next);
-      }}
-      onRemove={(word) => {
-        const next = words.filter(
-          (entry) => entry.term !== word.term || entry.language !== word.language,
-        );
-        props.save(next);
-        setWords(next);
-      }}
-    />
-  );
-}
-
-// SCIENT-FORK:START — Uses the suite's Words editor and settings fixtures.
-it("keeps punctuation in a saved word and its alias", async () => {
-  const save = vi.fn();
-  await using screen = await render(<WordsEditorProbe initial={[]} save={save} />);
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Add a word or phrase to the word list" }),
-    "O'Reilly{Enter}",
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for O'Reilly" }));
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Alias for O'Reilly" }),
-    '"Oh Really"{Enter}',
-  );
-  expect(save).toHaveBeenLastCalledWith([
-    { term: "O'Reilly", variants: ['"Oh Really"'], language: "und", source: "user" },
-  ]);
-});
-
-it("keeps a word and alias draft on the Enter that confirms an IME candidate", async () => {
-  const save = vi.fn();
-  await using screen = await render(
-    <WordsEditorProbe initial={[{ term: "日本語", language: "ja", source: "user" }]} save={save} />,
-  );
-  const composingEnter = () =>
-    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
-  const term = screen.getByRole("textbox", { name: "Add a word or phrase to the word list" });
-  await userEvent.fill(term, "にほん");
-  term.element().dispatchEvent(composingEnter());
-  await expect.element(term).toHaveValue("にほん");
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for 日本語" }));
-  const alias = screen.getByRole("textbox", { name: "Alias for 日本語" });
-  await userEvent.fill(alias, "にほん");
-  alias.element().dispatchEvent(composingEnter());
-  expect(save).not.toHaveBeenCalled();
-  await expect.element(alias).toHaveValue("にほん");
-});
-// SCIENT-FORK:END
+// SCIENT-FORK: T3's punctuation case for its dictionary is left out; Scient's Words editor
+// replaces that dictionary.
 
 it("records from the first connected microphone in the saved order", async () => {
   const previous = getClientSettings();
@@ -627,21 +561,3 @@ it("records from the first connected microphone in the saved order", async () =>
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
 });
-
-// SCIENT-FORK:START — Uses the suite's Words editor and settings fixtures.
-it("shows and removes language-scoped accepted Words without removing the undetermined entry", async () => {
-  const save = vi.fn();
-  const global = { term: "שלום", language: "und", source: "user" } as const;
-  const accepted = {
-    term: "שלום",
-    language: "he",
-    preferred: "שלוֹם",
-    source: "suggested-accepted",
-    note: "Context",
-  } as const;
-  await using screen = await render(<WordsEditorProbe initial={[global, accepted]} save={save} />);
-  await expect.element(screen.getByText("he", { exact: true })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Remove שלום (he)" }));
-  expect(save).toHaveBeenLastCalledWith([global]);
-});
-// SCIENT-FORK:END

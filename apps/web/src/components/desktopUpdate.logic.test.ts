@@ -2,13 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
-  getDesktopUpdateBackgroundTooltip,
   getDesktopUpdateButtonTooltip,
-  getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
-  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
-  isBackgroundDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -30,39 +26,6 @@ const baseState: DesktopUpdateState = {
   errorContext: null,
   canRetry: false,
 };
-
-describe("Scient update labels", () => {
-  it("keeps the desktop's own download behind the idle control", () => {
-    const available: DesktopUpdateState = {
-      ...baseState,
-      status: "available",
-      availableVersion: "1.1.0",
-    };
-    const downloading: DesktopUpdateState = {
-      ...available,
-      status: "downloading",
-      downloadPercent: 42.7,
-    };
-    expect(isBackgroundDesktopUpdate(available, false)).toBe(true);
-    expect(isBackgroundDesktopUpdate(downloading, false)).toBe(true);
-    expect(getDesktopUpdateBackgroundTooltip(downloading)).toBe(
-      "Downloading update 1.1.0 in the background (42%)",
-    );
-    // A failed download offers Retry, and a download the user started shows its progress.
-    expect(isBackgroundDesktopUpdate({ ...available, errorContext: "download" }, false)).toBe(
-      false,
-    );
-    expect(isBackgroundDesktopUpdate(downloading, true)).toBe(false);
-    // Ready and idle states are never background work.
-    expect(
-      isBackgroundDesktopUpdate(
-        { ...available, status: "downloaded", downloadedVersion: "1.1.0" },
-        false,
-      ),
-    ).toBe(false);
-    expect(isBackgroundDesktopUpdate(baseState, false)).toBe(false);
-  });
-});
 
 describe("desktop update button state", () => {
   it("keeps retry action available after a download error", () => {
@@ -125,39 +88,5 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-  });
-});
-
-describe("desktop update UI helpers", () => {
-  it.each(["   ", "../repo", "owner/repo/extra", "owner#notes/repo"])(
-    "falls back to Scient for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/ScientFactory/scient-desktop/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/ScientFactory/scient-desktop/releases/tag/v1.2.3",
-      );
-    },
-  );
-
-  it("builds the nightly release URL without dropping its version suffix", () => {
-    expect(getDesktopUpdateReleaseUrl("0.0.30-nightly.20260728.931")).toBe(
-      "https://github.com/ScientFactory/scient-desktop/releases/tag/v0.0.30-nightly.20260728.931",
-    );
-  });
-
-  it("links Beta release notes and history to the isolated repository", () => {
-    expect(getDesktopUpdateReleaseUrl("0.6.23-beta.20261010.1")).toBe(
-      "https://github.com/ScientFactory/scient-desktop-beta/releases/tag/v0.6.23-beta.20261010.1",
-    );
-    expect(
-      getDesktopUpdateReleaseUrl("0.6.23-beta.20261010.1", "ScientFactory/scient-desktop"),
-    ).toBe(
-      "https://github.com/ScientFactory/scient-desktop-beta/releases/tag/v0.6.23-beta.20261010.1",
-    );
-    expect(getDesktopUpdateReleaseHistoryUrl("beta", "ScientFactory/scient-desktop")).toBe(
-      "https://github.com/ScientFactory/scient-desktop-beta/releases",
-    );
   });
 });

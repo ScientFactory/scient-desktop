@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
+import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
 
@@ -522,6 +523,410 @@ describe("DesktopUpdates reading a check's result", () => {
         assert.equal(state.status, "error");
         assert.equal(state.errorContext, "check");
         assert.include(state.message ?? "", "could not read the update information");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+});
+
+describe("DesktopUpdates channels and background downloads", () => {
+  /** A feed whose checks offer `feed.version`, emitting events as electron-updater does. */
+  const feedHarness = (
+    download: (
+      version: string,
+    ) => Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError> = () =>
+      Effect.void,
+  ) => {
+    const feed = {
+      version: null as string | null,
+      releaseNotes: undefined as string | undefined,
+      checkFails: false,
+    };
+    // The harness's own emitter, wired once it exists.
+    const updater = { emit: (_eventName: string, _payload?: unknown) => {} };
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() => {
+        if (feed.checkFails) {
+          return Effect.fail(
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: "latest",
+              cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+            }),
+          );
+        }
+        if (feed.version === null) updater.emit("update-not-available");
+        else
+          updater.emit("update-available", {
+            version: feed.version,
+            releaseNotes: feed.releaseNotes,
+          });
+        return Effect.void;
+      }),
+      downloadUpdate: Effect.suspend(() => {
+        const version = feed.version!;
+        return download(version).pipe(
+          Effect.andThen(Effect.sync(() => updater.emit("update-downloaded", { version }))),
+        );
+      }),
+    });
+    updater.emit = harness.emit;
+    return { harness, feed };
+  };
+  const downloadFailure = new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+    channel: "latest",
+    cause: new Error("net::ERR_CONNECTION_RESET"),
+  });
+
+  it.effect(
+    "switches official feeds only on explicit enrollment and never enables downgrades",
+    () => {
+      const harness = makeHarness({
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        appUpdateYml: "provider: github\nowner: ScientFactory\nrepo: scient-desktop\n",
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const mirror = (channel: string) => ({
+            provider: "generic" as const,
+            url: `https://downloads.scientfactory.com/scient-desktop/updates/${channel}`,
+            useMultipleRangeRequest: false,
+          });
+          assert.deepEqual(harness.feedUrls(), [mirror("stable")]);
+          assert.isFalse(harness.allowDowngrade());
+          yield* updates.setChannel("beta");
+          assert.deepEqual(harness.feedUrls().at(-1), mirror("beta"));
+          assert.isFalse(harness.allowDowngrade());
+          yield* updates.setChannel("latest");
+          assert.deepEqual(harness.feedUrls().at(-1), mirror("stable"));
+          assert.isFalse(harness.allowDowngrade());
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("treats an unpublished Beta feed as no update without hiding real failures", () => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+          channel: "beta",
+          cause: new Error("No published versions on GitHub"),
+        }),
+      ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const beta = yield* updates.setChannel("beta");
+        assert.equal(beta.status, "up-to-date");
+        const stable = yield* updates.setChannel("latest");
+        assert.equal(stable.status, "error");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("enables beta full changelog release notes and broadcasts summaries", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        yield* updates.setChannel("beta");
+        assert.equal(harness.fullChangelog(), true);
+
+        harness.emit("update-available", {
+          version: "1.2.4-beta.20260709.766",
+          releaseNotes: [
+            {
+              version: "1.2.4-beta.20260709.766",
+              note: `<h2>What's Changed</h2><ul><li>feat(client): persist offline environment data by <a>@juliusmarminge</a> in <a>#3795</a></li></ul><h2>Full Changelog</h2>`,
+            },
+            {
+              version: "1.2.4-beta.20260709.765",
+              note: "- [codex] Upgrade Clerk stack by @juliusmarminge in #3821",
+            },
+            { version: "1.2.4-beta.20260709.764", note: "- Change 764" },
+            { version: "1.2.4-beta.20260709.763", note: "- Change 763" },
+            { version: "1.2.4-beta.20260709.762", note: "- Change 762" },
+            { version: "1.2.4-beta.20260709.761", note: "- Change 761" },
+            { version: "1.2.4-beta.20260709.760", note: "- Change 760" },
+          ],
+        });
+        yield* flushCallbacks;
+
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.deepEqual(state.releaseNotes, [
+          {
+            version: "1.2.4-beta.20260709.766",
+            items: ["feat(client): persist offline environment data by @juliusmarminge in #3795"],
+            totalItems: 1,
+          },
+          {
+            version: "1.2.4-beta.20260709.765",
+            items: ["[codex] Upgrade Clerk stack by @juliusmarminge in #3821"],
+            totalItems: 1,
+          },
+          { version: "1.2.4-beta.20260709.764", items: ["Change 764"], totalItems: 1 },
+          { version: "1.2.4-beta.20260709.763", items: ["Change 763"], totalItems: 1 },
+          { version: "1.2.4-beta.20260709.762", items: ["Change 762"], totalItems: 1 },
+          { version: "1.2.4-beta.20260709.761", items: ["Change 761"], totalItems: 1 },
+        ]);
+        assert.equal(state.omittedReleaseCount, 1);
+        assert.deepEqual(harness.sentStates.at(-1)?.releaseNotes, state.releaseNotes);
+        assert.equal(harness.sentStates.at(-1)?.omittedReleaseCount, 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("downloads an offered update by itself and keeps it through re-checks", () => {
+    const { harness, feed } = feedHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        feed.version = "1.2.4";
+        feed.releaseNotes = "## What's changed\n- fix: queued update";
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        const ready = yield* updates.getState;
+        assert.equal(ready.status, "downloaded");
+        assert.equal(ready.downloadedVersion, "1.2.4");
+
+        // Finding the same release again announces nothing and downloads nothing.
+        const readyStates = harness.sentStates.length;
+        feed.releaseNotes = undefined;
+        assert.isTrue((yield* updates.check("poll")).checked);
+        yield* flushCallbacks;
+        assert.equal(harness.sentStates.length, readyStates);
+        assert.equal(harness.downloadCount(), 1);
+        assert.deepEqual((yield* updates.getState).releaseNotes, [
+          { version: "1.2.4", items: ["fix: queued update"], totalItems: 1 },
+        ]);
+
+        // A newer release replaces the pending download.
+        feed.version = "1.2.5";
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 2);
+        const replaced = yield* updates.getState;
+        assert.equal(replaced.status, "downloaded");
+        assert.equal(replaced.downloadedVersion, "1.2.5");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("retries a failed download on its own schedule, which a check does not reset", () => {
+    let failuresLeft = 3;
+    const { harness, feed } = feedHarness(() =>
+      Effect.suspend(() => (failuresLeft-- > 0 ? Effect.fail(downloadFailure) : Effect.void)),
+    );
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        feed.version = "1.2.4";
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        const failed = yield* updates.getState;
+        assert.equal(failed.status, "available");
+        assert.equal(failed.errorContext, "download");
+
+        yield* TestClock.adjust("59 seconds");
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        // A failed check keeps the offer and its retry schedule.
+        feed.checkFails = true;
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).status, "available");
+        feed.checkFails = false;
+
+        yield* TestClock.adjust("1 second");
+        assert.equal(harness.downloadCount(), 2);
+        yield* TestClock.adjust("4 minutes");
+        assert.equal(harness.downloadCount(), 2);
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.downloadCount(), 3);
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(harness.downloadCount(), 4);
+        assert.equal((yield* updates.getState).status, "downloaded");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("a newer release does not wait out an older one's retry delay", () => {
+    const { harness, feed } = feedHarness((version) =>
+      version === "1.2.4" ? Effect.fail(downloadFailure) : Effect.void,
+    );
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        feed.version = "1.2.4";
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+
+        feed.version = "1.2.5";
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 2);
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.5");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("preserves a queued installer when the feed offers another channel", () => {
+    const harness = makeHarness();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        harness.emit("update-available", {
+          version: "1.2.4",
+          releaseNotes: "## What's changed\n- fix: queued update",
+        });
+        yield* flushCallbacks;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        yield* updates.check("poll");
+        harness.emit("update-available", { version: "1.2.5-beta.20260710.1" });
+        yield* flushCallbacks;
+
+        const state = yield* updates.getState;
+        assert.equal(state.status, "downloaded");
+        assert.equal(state.availableVersion, "1.2.4");
+        assert.equal(state.downloadedVersion, "1.2.4");
+        assert.deepEqual(state.releaseNotes, [
+          { version: "1.2.4", items: ["fix: queued update"], totalItems: 1 },
+        ]);
+        assert.equal(state.omittedReleaseCount, 0);
+        assert.equal(state.downloadPercent, 100);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("commits the consented downloaded version without waiting for feed discovery", () => {
+    let installedVersion: string | null | undefined;
+    const harness = makeHarness({
+      checkForUpdates: Effect.never,
+      quitAndInstall: Effect.sync(() => {
+        installedVersion = harness.sentStates.at(-1)?.downloadedVersion;
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        assert.isTrue((yield* updates.installPrepared("1.2.4")).accepted);
+        assert.equal(installedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps a saved Stable track across a restart without offering an older release", () => {
+    // A Beta build whose switch to Stable has no Stable at least as new yet.
+    const harness = makeHarness({ appVersion: "1.2.4-beta.20261027.1", savedChannel: "latest" });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("startup");
+
+        assert.equal((yield* updates.getState).channel, "latest");
+        assert.deepEqual(harness.checkAllowedDowngrade, [false]);
+        harness.emit("update-available", { version: "1.2.3" });
+        yield* flushCallbacks;
+        assert.isNull((yield* updates.getState).availableVersion);
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("offers a saved Beta track's newer build to a Stable build across a restart", () => {
+    const harness = makeHarness({ savedChannel: "beta" });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("startup");
+        harness.emit("update-available", { version: "1.2.3-beta.20261027.1" });
+        yield* flushCallbacks;
+
+        assert.equal((yield* updates.getState).channel, "beta");
+        assert.isNull((yield* updates.getState).availableVersion);
+        assert.deepEqual(harness.checkAllowedDowngrade, [false]);
+
+        harness.emit("update-available", { version: "1.2.4-beta.20261027.1" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4-beta.20261027.1");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("never offers an older Beta to a Beta build's own checks", () => {
+    const harness = makeHarness({ appVersion: "1.2.4-beta.20261027.1" });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("poll");
+
+        assert.equal((yield* updates.getState).channel, "beta");
+        assert.deepEqual(harness.checkAllowedDowngrade, [false]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+});
+
+describe("DesktopUpdates under a managed policy (Scient)", () => {
+  const message = "Example Corp manages T3 Code updates.";
+  const managed = (
+    policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
+  ): DesktopUpdatePolicy.UpdatePolicy => ({
+    ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+    message,
+    ...policy,
+  });
+
+  // regression: the public feed for the channel replaced the administrator's mirror
+  it.effect("keeps the administrator's feed on every channel", () => {
+    const harness = makeHarness({
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setChannel("beta");
+        yield* updates.setChannel("latest");
+        assert.deepEqual(harness.feedUrls(), [
+          { provider: "generic", url: "https://updates.example.com/t3code" },
+        ]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

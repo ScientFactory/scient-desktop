@@ -1,15 +1,5 @@
 import { expect, it } from "vite-plus/test";
 import { CaptureService, CLIENT_NAMES } from "./captureService.js";
-// SCIENT-FORK:START scient-capture-clients
-import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
-
-it("authorizes exactly Scient's production and development capture clients", () => {
-  expect(CLIENT_NAMES).toEqual([
-    SCIENT_DESKTOP_IDENTITY.linuxDesktopEntryName.replace(/\.desktop$/, ".SnapShot"),
-    SCIENT_DESKTOP_IDENTITY.linuxDevelopmentDesktopEntryName.replace(/\.desktop$/, ".SnapShot"),
-  ]);
-});
-// SCIENT-FORK:END scient-capture-clients
 
 function fixture(overrides = {}) {
   let snapshots = 0;

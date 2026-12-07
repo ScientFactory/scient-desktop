@@ -379,7 +379,6 @@ describe("DesktopApplicationMenu", () => {
       }
     }),
   );
-
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
       const dialog = yield* checkForUpdatesFromMacMenu({

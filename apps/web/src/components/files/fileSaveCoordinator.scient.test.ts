@@ -954,7 +954,6 @@ describe("durable publication lifecycle", () => {
     expect(pending).toHaveBeenLastCalledWith(false);
   });
 
-  // SCIENT-FORK:START — T3's failed-then-successful save check, in Scient's save coordinator.
   // A successful autosave clears the file's earlier save error: the panel shows the failure from
   // onFailure and clears it from onConfirmed (useWorkspaceFileRefresh).
   it("confirms the next successful write after a failed one, so its error clears", async () => {
@@ -976,5 +975,4 @@ describe("durable publication lifecycle", () => {
     expect(onConfirmed).toHaveBeenCalledWith("C", { revision: "rC" });
     expect(owner.hasPendingChanges).toBe(false);
   });
-  // SCIENT-FORK:END
 });

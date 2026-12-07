@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
-import "../index.css";
 
 const clone = vi.hoisted(() => vi.fn());
 const snapshots = vi.hoisted(() => vi.fn<() => ReadonlyArray<ProjectCloneSnapshot>>());
@@ -112,10 +111,12 @@ const PROJECT = {
   id: projectRef.projectId,
   title: "Repo",
   workspaceRoot: "/repo",
+  // SCIENT-FORK:START — Scient clones only a project with a known remote.
   repositoryIdentity: {
     rootPath: "/repo",
     locator: { remoteUrl: "https://example.com/repo.git" },
   },
+  // SCIENT-FORK:END
 };
 
 describe("AddProjectToMachineDialog", () => {

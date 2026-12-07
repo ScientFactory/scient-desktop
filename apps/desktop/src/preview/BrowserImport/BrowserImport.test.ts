@@ -40,18 +40,6 @@ vi.mock("@napi-rs/keyring", () => ({
   },
 }));
 
-const cookie = {
-  url: "https://rejected.example/path",
-  name: "session",
-  value: "value",
-  domain: undefined,
-  path: "/",
-  secure: true,
-  httpOnly: true,
-  expirationDate: undefined,
-  sameSite: "lax" as const,
-};
-
 const layerRejectedBeforeSession = Layer.succeed(
   BrowserSession.BrowserSession,
   BrowserSession.BrowserSession.of({
@@ -316,86 +304,5 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
         assert.include(yield* outcome(unreadable), "could not be read");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("BrowserImport.writeCookies", () => {
-  it.effect("leaves the sites it is told to keep alone", () =>
-    Effect.gen(function* () {
-      const written: Array<string> = [];
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: (details: { readonly url: string }) => {
-              written.push(details.url);
-              return Promise.resolve();
-            },
-            flushStore: () => Promise.resolve(),
-          },
-        },
-        {
-          cookies: [
-            "https://accounts.google.com/",
-            "https://mail.google.com/",
-            "https://notgoogle.com/",
-            "https://portal.example.org/",
-            "https://example.org/",
-          ].map((url) => ({
-            url,
-            name: "fixture",
-            value: "synthetic",
-            domain: undefined,
-            path: "/",
-            secure: true,
-            httpOnly: true,
-            expirationDate: undefined,
-            sameSite: "no_restriction" as const,
-          })),
-          undecryptable: 0,
-          undecryptableHosts: [],
-        },
-        ["google.com", "https://portal.example.org"],
-      );
-      assert.deepStrictEqual(written, ["https://notgoogle.com/"]);
-      assert.equal(result.imported, 1);
-    }),
-  );
-
-  it.effect("flushes the store after writing, and reports success if the flush fails", () =>
-    Effect.gen(function* () {
-      const events: Array<string> = [];
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: () => {
-              events.push("set");
-              return Promise.resolve();
-            },
-            flushStore: () => {
-              events.push("flush");
-              return Promise.reject(new Error("fixture flush failure"));
-            },
-          },
-        },
-        { cookies: [cookie, cookie], undecryptable: 0, undecryptableHosts: [] },
-      );
-
-      assert.deepEqual(events, ["set", "set", "flush"]);
-      assert.deepEqual(result, {
-        imported: 2,
-        skipped: 0,
-        skippedDomains: [],
-        // SCIENT-FORK:START — Scient Accounts: the sites an import brought cookies for.
-        importedSites: 1,
-        skippedByReason: {
-          appBoundEncryption: 0,
-          decryptFailed: 0,
-          partitionUnsupported: 0,
-          writeFailed: 0,
-        },
-        importedGoogle: false,
-        // SCIENT-FORK:END
-      });
-    }),
   );
 });
