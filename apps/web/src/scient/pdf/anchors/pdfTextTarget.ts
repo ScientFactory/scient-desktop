@@ -8,6 +8,7 @@ import {
   type PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import type { PdfSelectedPage, PdfSelectionRefusal } from "./pdfTextLayer";
@@ -16,9 +17,7 @@ import type { PdfSelectedPage, PdfSelectionRefusal } from "./pdfTextLayer";
 const PDF_EXTRACTOR_VERSION = pdfjsVersion;
 
 export function pdfTextHash(text: string): string {
-  return [...sha256(new TextEncoder().encode(text))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return bytesToHex(sha256(utf8ToBytes(text)));
 }
 
 /**

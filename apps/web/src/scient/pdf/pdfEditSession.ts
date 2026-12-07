@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -30,8 +31,7 @@ type Persist = (
   operationId: string,
 ) => Promise<ScientPdfEditSaveResult>;
 const EMPTY_FRAME: PdfEditFrame = { pages: [], selection: [] };
-const revisionForBytes = (bytes: Uint8Array) =>
-  "sha256:" + [...sha256(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const revisionForBytes = (bytes: Uint8Array) => `sha256:${bytesToHex(sha256(bytes))}`;
 
 export class PdfEditSession {
   private listeners = new Set<() => void>();
