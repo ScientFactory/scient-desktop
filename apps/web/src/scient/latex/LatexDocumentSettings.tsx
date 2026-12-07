@@ -20,6 +20,10 @@ const MARGIN_PRESETS = { narrow: 1.5, normal: 2.5, wide: 3.5 } as const;
 type MarginPreset = keyof typeof MARGIN_PRESETS;
 type MarginChoice = MarginPreset | "default" | "custom";
 const SIDES = ["top", "bottom", "left", "right"] as const;
+/** Layout settings edited as free text. */
+type TextLayoutKey = {
+  [K in keyof DocumentLayoutSettings]-?: string extends DocumentLayoutSettings[K] ? K : never;
+}[keyof DocumentLayoutSettings];
 
 function centimetres(inches: number): string {
   return `${Math.round(inches * CM_PER_INCH * 100) / 100}cm`;
@@ -155,6 +159,17 @@ export function LatexDocumentSettings(props: {
     });
     setError(null);
   };
+  const textFields = (fields: readonly (readonly [TextLayoutKey, string])[]) =>
+    fields.map(([key, label]) => (
+      <DocumentSettingsField key={key} label={label}>
+        <Input
+          size="compact"
+          aria-label={label}
+          value={changes[key] ?? extended[key]}
+          onChange={(event) => setLayout(key, event.target.value)}
+        />
+      </DocumentSettingsField>
+    ));
   const [marginChoice, setMarginChoice] = useState<MarginChoice>(current.margin);
   const [error, setError] = useState<string | null>(null);
   const customClass = !["article", "report", "book"].includes(profile.documentClass);
@@ -470,23 +485,12 @@ export function LatexDocumentSettings(props: {
                 onChange={(event) => setLayout("lineSpacing", Number(event.target.value))}
               />
             </DocumentSettingsField>
-            {(
-              [
-                ["columnGap", gt`Column gap`],
-                ["columnRule", gt`Column separator`],
-                ["paragraphIndent", gt`Paragraph indent`],
-                ["paragraphGap", gt`Paragraph spacing`],
-              ] as const
-            ).map(([key, label]) => (
-              <DocumentSettingsField key={key} label={label}>
-                <Input
-                  size="compact"
-                  aria-label={label}
-                  value={changes[key] ?? extended[key]}
-                  onChange={(event) => setLayout(key, event.target.value)}
-                />
-              </DocumentSettingsField>
-            ))}
+            {textFields([
+              ["columnGap", gt`Column gap`],
+              ["columnRule", gt`Column separator`],
+              ["paragraphIndent", gt`Paragraph indent`],
+              ["paragraphGap", gt`Paragraph spacing`],
+            ])}
             <DocumentSettingsField label={gt({ context: "text alignment" })`Alignment`}>
               <LatexSelect
                 size="sm"
@@ -507,22 +511,11 @@ export function LatexDocumentSettings(props: {
             <T>Page dimensions and binding</T>
           </summary>
           <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
-            {(
-              [
-                ["paperWidth", gt`Paper width`],
-                ["paperHeight", gt`Paper height`],
-                ["gutter", gt`Binding gutter`],
-              ] as const
-            ).map(([key, label]) => (
-              <DocumentSettingsField key={key} label={label}>
-                <Input
-                  size="compact"
-                  aria-label={label}
-                  value={changes[key] ?? extended[key]}
-                  onChange={(event) => setLayout(key, event.target.value)}
-                />
-              </DocumentSettingsField>
-            ))}
+            {textFields([
+              ["paperWidth", gt`Paper width`],
+              ["paperHeight", gt`Paper height`],
+              ["gutter", gt`Binding gutter`],
+            ])}
             <DocumentSettingsField label={gt`Facing pages`}>
               <Choice
                 label={gt`Facing pages`}
@@ -627,21 +620,10 @@ export function LatexDocumentSettings(props: {
                 onChange={(event) => setLayout("numberingDepth", Number(event.target.value))}
               />
             </DocumentSettingsField>
-            {(
-              [
-                ["headingBefore", gt`Space before sections`],
-                ["headingAfter", gt`Space after sections`],
-              ] as const
-            ).map(([key, label]) => (
-              <DocumentSettingsField key={key} label={label}>
-                <Input
-                  size="compact"
-                  aria-label={label}
-                  value={changes[key] ?? extended[key]}
-                  onChange={(event) => setLayout(key, event.target.value)}
-                />
-              </DocumentSettingsField>
-            ))}
+            {textFields([
+              ["headingBefore", gt`Space before sections`],
+              ["headingAfter", gt`Space after sections`],
+            ])}
           </fieldset>
         </details>
         <details>
@@ -740,23 +722,12 @@ export function LatexDocumentSettings(props: {
           </fieldset>
           {(changes.mirroredMargins ?? extended.mirroredMargins) && (
             <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["evenHeaderLeft", gt`Even-page left header`],
-                  ["evenHeaderRight", gt`Even-page right header`],
-                  ["evenFooterLeft", gt`Even-page left footer`],
-                  ["evenFooterRight", gt`Even-page right footer`],
-                ] as const
-              ).map(([key, label]) => (
-                <DocumentSettingsField key={key} label={label}>
-                  <Input
-                    size="compact"
-                    aria-label={label}
-                    value={changes[key] ?? extended[key]}
-                    onChange={(event) => setLayout(key, event.target.value)}
-                  />
-                </DocumentSettingsField>
-              ))}
+              {textFields([
+                ["evenHeaderLeft", gt`Even-page left header`],
+                ["evenHeaderRight", gt`Even-page right header`],
+                ["evenFooterLeft", gt`Even-page left footer`],
+                ["evenFooterRight", gt`Even-page right footer`],
+              ])}
             </fieldset>
           )}
         </details>
