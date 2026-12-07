@@ -382,9 +382,20 @@ uses one policy:
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
-- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, 5-minute proxy timeout, and at most 32
+- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.
+- A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
+  upstream body bytes, before headers too. A GET stream has a 30-minute lease,
+  then ends so the client reconnects. Any other request keeps a 5-minute
+  deadline. The clocks start when the exchange takes its permit, so auth,
+  refresh and replay spend the same budget; `ConnectorExchangeDeadline` aborts
+  the exchange, which frees its permit. A cut before headers is the usual
+  shaped error; a cut JSON answer becomes a JSON-RPC error with the agent's id;
+  a cut SSE answer gets one correlated error event only while the agent's
+  request is unanswered, otherwise it just ends (logged). The message never
+  says the call had no effect. A local program's exchange is not on these
+  clocks.
 
 ### Proxy
 

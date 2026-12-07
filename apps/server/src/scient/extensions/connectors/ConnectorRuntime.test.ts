@@ -51,6 +51,7 @@ import {
   egressPolicyFor,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
+import type { ExchangeTimers } from "./ConnectorExchangeDeadline.ts";
 import { probeConnector } from "./ConnectorProbe.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
@@ -100,6 +101,9 @@ interface FakeVendor {
   upstream: UpstreamRequest[];
   revocations: string[];
   releaseSlow: (() => void) | undefined;
+  /** `hang` calls (no headers), `drip` calls (SSE headers only) and GET streams, held open. */
+  held: NodeHttp.ServerResponse[];
+  heldArrived: (() => void) | undefined;
   tokenSerial: number;
   revoked: (() => void) | undefined;
   /** Issue the next access and refresh tokens short (under the old 16-character floor). */
@@ -212,6 +216,7 @@ const handleMcp = async (
     }
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(": open\n\n");
+    vendor.held.push(response);
     return;
   }
   const message = JSON.parse(await readBody(request)) as {
@@ -261,6 +266,16 @@ const handleMcp = async (
     case "tools/call": {
       const token = authorization.replace(/^Bearer /, "");
       switch (message.params?.name) {
+        case "hang":
+          vendor.held.push(response);
+          vendor.heldArrived?.();
+          return;
+        case "drip":
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.flushHeaders();
+          vendor.held.push(response);
+          vendor.heldArrived?.();
+          return;
         case "slow":
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.write(
@@ -418,6 +433,8 @@ const resetVendor = (base: string): FakeVendor => ({
   upstream: [],
   revocations: [],
   releaseSlow: undefined,
+  held: [],
+  heldArrived: undefined,
   tokenSerial: 0,
   shortTokens: false,
   revoked: undefined,
@@ -546,6 +563,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly signInSessions?: ConnectorSessionsShape;
     /** Stands in for the network when a registry bundle is downloaded. */
     readonly bundleFetch?: ConnectorFetch;
+    readonly exchangeTimers?: ExchangeTimers;
     readonly catalogServers?: ConnectorRuntimeOptions["catalogServers"];
     /** Stands in for npm and uv when a copy brings in a package's code. */
     readonly runTool?: RunTool;
@@ -569,6 +587,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     ...(options.signInSessions === undefined ? {} : { signInSessions: options.signInSessions }),
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
     ...(options.catalogServers === undefined ? {} : { catalogServers: options.catalogServers }),
+    ...(options.exchangeTimers === undefined ? {} : { exchangeTimers: options.exchangeTimers }),
     ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
     ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
   }).pipe(
@@ -3391,6 +3410,130 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       const paused = yield* readJson(yield* devApp.proxy(connectorId, toolCall(4)));
       expect(JSON.stringify(paused)).toContain("not running");
       expect((yield* devApp.runtime.list()).connectors[0]?.status).toBe("connected");
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("hosted exchange clocks", () => {
+  const MINUTE = 60_000;
+  /** Exchange timers that move only when a test advances them. */
+  const controlledTimers = () => {
+    let now = 0;
+    const pending = new Set<{ readonly at: number; readonly fire: () => void }>();
+    const timers: ExchangeTimers = {
+      start: (ms, fire) => {
+        const timer = { at: now + ms, fire };
+        pending.add(timer);
+        return () => {
+          pending.delete(timer);
+        };
+      },
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const timer of [...pending].toSorted((a, b) => a.at - b.at))
+        if (timer.at <= now && pending.delete(timer)) timer.fire();
+    };
+    return { timers, advance };
+  };
+  const held = () => {
+    const arrived = Promise.withResolvers<NodeHttp.ServerResponse>();
+    vendor.heldArrived = () => arrived.resolve(vendor.held.at(-1)!);
+    return Effect.promise(() => arrived.promise);
+  };
+  /** Reads an SSE answer one event at a time, so a test knows each chunk got through. */
+  const eventsOf = (response: Response) => {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = "";
+    return {
+      next: () =>
+        Effect.promise(async () => {
+          for (;;) {
+            const end = buffered.indexOf("\n\n");
+            if (end !== -1) {
+              const event = buffered.slice(0, end);
+              buffered = buffered.slice(end + 2);
+              const data = event.split("\n").find((line) => line.startsWith("data: "));
+              if (data === undefined) continue;
+              return JSON.parse(data.slice(6)) as unknown;
+            }
+            const chunk = await reader.read();
+            if (chunk.done) return "end" as const;
+            buffered += chunk.value;
+          }
+        }),
+    };
+  };
+  const progress = (step: number) =>
+    sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
+
+  it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+
+      const arrived = held();
+      const silent = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+      yield* arrived;
+      clock.advance(5 * MINUTE - 1);
+      expect(silent.pollUnsafe()).toBeUndefined();
+      clock.advance(1);
+      const cut = yield* readText(yield* Fiber.join(silent));
+      expect(JSON.parse(cut)).toMatchObject({ id: 1 });
+      expect(cut).toContain("sent nothing for 5 minutes");
+
+      const dripping = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+      (yield* dripping).write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      clock.advance(5 * MINUTE);
+      expect(yield* events.next()).toMatchObject({
+        id: 2,
+        error: { message: expect.stringContaining("sent nothing for 5 minutes") },
+      });
+      expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a call that keeps sending run past 5 minutes, and stops it at 30", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(1, "drip")));
+      const upstream = yield* arrived;
+      for (let step = 1; step <= 7; step += 1) {
+        clock.advance(4 * MINUTE);
+        upstream.write(progress(step));
+        expect(yield* events.next()).toMatchObject({ params: { progress: step } });
+      }
+      clock.advance(2 * MINUTE);
+      expect(yield* events.next()).toMatchObject({
+        id: 1,
+        error: { message: expect.stringContaining("within 30 minutes") },
+      });
+      expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("ends a GET stream at its 30-minute lease, so the client reconnects", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readJson(opened);
+      const stream = yield* harness.request(connectorId, { method: "GET", session });
+      expect(stream.status).toBe(200);
+      const events = eventsOf(stream);
+      clock.advance(30 * MINUTE - 1);
+      vendor.held.at(-1)!.write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      clock.advance(1);
+      expect(yield* events.next()).toBe("end");
     }).pipe(Effect.provide(testLayer)),
   );
 });

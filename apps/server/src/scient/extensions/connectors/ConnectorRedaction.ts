@@ -511,6 +511,8 @@ export interface RedactionContext {
   readonly refusal: string;
   /** Applied to each redacted JSON-RPC document, the refusal included (`discoveryFinisher`). */
   readonly finish?: ((document: string) => string) | undefined;
+  /** Sees each redacted SSE payload, so the exchange knows which requests were answered. */
+  readonly onMessage?: ((document: string) => void) | undefined;
 }
 
 const finished = (document: string, context: RedactionContext) =>
@@ -569,6 +571,7 @@ const renderEvent = (event: SseEvent, context: RedactionContext): string | undef
     } else {
       const redacted = safelyRedactJson(data, credentials, context.agentIds);
       if (redacted === undefined) return undefined;
+      context.onMessage?.(redacted);
       // JSON keeps line breaks only in whitespace; each becomes its own data line.
       for (const line of finished(redacted, context).split(/\r\n|\r|\n/))
         lines.push(`data: ${line}`);
