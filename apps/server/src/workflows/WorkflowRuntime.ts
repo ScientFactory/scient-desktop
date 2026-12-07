@@ -351,6 +351,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
+  // SCIENT-FORK:START — a call finishes on the engine it began on before a reload closes that
+  // engine's database; closing takes every permit, each call holds one.
+  const ENGINE_CALLS = 1 << 20;
+  const engineCalls = yield* Semaphore.make(ENGINE_CALLS);
+  // SCIENT-FORK:END
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
   let engineScope: Scope.Closeable | undefined;
   let running: ReadonlyArray<WorkflowDefinition> = [];
@@ -430,7 +435,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const next = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
       ready = next;
       const previous = running;
-      if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
+      // SCIENT-FORK:START — calls already on the old engine finish first; new ones wait on `next`.
+      const closing = engineScope;
+      if (closing !== undefined) {
+        yield* engineCalls.withPermits(ENGINE_CALLS)(Scope.close(closing, Exit.void));
+      }
+      // SCIENT-FORK:END
       engineScope = undefined;
       running = [];
       if (definitions.length === 0 && !imported && !(yield* kept)) {
@@ -693,6 +703,23 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   );
 
   const current = Effect.suspend(() => Deferred.await(ready));
+  // SCIENT-FORK:START — runs `use` on the current engine while holding it open. A call that got
+  // an engine a reload has since replaced moves to the next one instead of using a closed database.
+  const onEngine = Effect.fn("WorkflowRuntime.onEngine")(function* <A, E, R>(
+    use: (live: Workflows.Workflows["Service"]) => Effect.Effect<A, E, R>,
+  ) {
+    while (true) {
+      const at = ready;
+      const live = yield* Deferred.await(at);
+      const done = yield* engineCalls.withPermits(1)(
+        Effect.suspend(() =>
+          at === ready ? Effect.asSome(use(live)) : Effect.succeed(Option.none<A>()),
+        ),
+      );
+      if (Option.isSome(done)) return done.value;
+    }
+  });
+  // SCIENT-FORK:END
   // A watcher outlives the engine it began on: each reload hands it the next one's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(state).pipe(
@@ -700,33 +727,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         Stream.unwrap(Effect.map(current, pick)).pipe(Stream.map((value) => [value, at] as const)),
       ),
     );
+  // SCIENT-FORK:START — every short call runs through onEngine; waitFor and the streams keep
+  // following reloads as upstream does.
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
-      return yield* (yield* current).start(...input);
+      return yield* onEngine((live) => live.start(...input));
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
-      return yield* (yield* current).signal(...input);
+      return yield* onEngine((live) => live.signal(...input));
     }),
     answer: Effect.fn("Workflows.answer")(function* (...input) {
-      return yield* (yield* current).answer(...input);
+      return yield* onEngine((live) => live.answer(...input));
     }),
     resume: Effect.fn("Workflows.resume")(function* (...input) {
-      return yield* (yield* current).resume(...input);
+      return yield* onEngine((live) => live.resume(...input));
     }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
-      return yield* (yield* current).cancel(...input);
+      return yield* onEngine((live) => live.cancel(...input));
     }),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
-      return yield* (yield* current).withdraw(...input);
+      return yield* onEngine((live) => live.withdraw(...input));
     }),
     get: Effect.fn("Workflows.get")(function* (...input) {
-      return yield* (yield* current).get(...input);
+      return yield* onEngine((live) => live.get(...input));
     }),
     list: Effect.fn("Workflows.list")(function* (...input) {
-      return yield* (yield* current).list(...input);
+      return yield* onEngine((live) => live.list(...input));
     }),
     about: Effect.fn("Workflows.about")(function* (...input) {
-      return yield* (yield* current).about(...input);
+      return yield* onEngine((live) => live.about(...input));
     }),
     waitFor: Effect.fn("Workflows.waitFor")(function* (...input) {
       // A reload replaces the engine, and a wait on the old one would never hear of the run again.
@@ -744,28 +773,29 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         if (Option.isSome(waited)) return waited.value;
       }
     }),
-    questions: Effect.flatMap(current, (live) => live.questions),
-    unfinished: Effect.flatMap(current, (live) => live.unfinished),
-    hooks: Effect.flatMap(current, (live) => live.hooks),
+    questions: onEngine((live) => live.questions),
+    unfinished: onEngine((live) => live.unfinished),
+    hooks: onEngine((live) => live.hooks),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
-      return yield* (yield* current).deliver(...input);
+      return yield* onEngine((live) => live.deliver(...input));
     }),
     stored: Effect.fn("Workflows.stored")(function* (...input) {
-      return yield* (yield* current).stored(...input);
+      return yield* onEngine((live) => live.stored(...input));
     }),
     storeSet: Effect.fn("Workflows.storeSet")(function* (...input) {
-      return yield* (yield* current).storeSet(...input);
+      return yield* onEngine((live) => live.storeSet(...input));
     }),
     storeDelete: Effect.fn("Workflows.storeDelete")(function* (...input) {
-      return yield* (yield* current).storeDelete(...input);
+      return yield* onEngine((live) => live.storeDelete(...input));
     }),
     // Every reload starts a watcher over on a whole list, which is where the definition rides.
     watch: followed((live) => live.watch).pipe(
       Stream.map(([update, at]) => ("_tag" in update ? update : { ...update, definition: at })),
     ),
     counts: followed((live) => live.counts).pipe(Stream.map(([counts]) => counts)),
-    sweep: Effect.flatMap(current, (live) => live.sweep),
+    sweep: onEngine((live) => live.sweep),
   });
+  // SCIENT-FORK:END
 
   const alone = { message: `This server reads its workflows from ${target} alone.` };
   /** Why `name` cannot be a file here, if it cannot. */
