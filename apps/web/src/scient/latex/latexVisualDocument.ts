@@ -592,6 +592,14 @@ function closingBrace(source: string, opening: number): number | null {
   return null;
 }
 
+/** Applies non-overlapping patches from the end, so earlier offsets stay valid. */
+function applyPatches(source: string, patches: { from: number; to: number; value: string }[]) {
+  let result = source;
+  for (const patch of patches.sort((a, b) => b.from - a.from))
+    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+  return result;
+}
+
 const LATEX_EM_DASH = String.fromCodePoint(0x2014);
 const TEXT_SYMBOLS: Readonly<Record<string, string>> = {
   quad: "\u2003",
@@ -3992,10 +4000,7 @@ function patchPageLayoutStructure(
       if (float.label && label !== float.label.value)
         patches.push({ from: float.label.from, to: float.label.to, value: label });
     }
-    let result = raw;
-    for (const patch of patches.sort((a, b) => b.from - a.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
-    return result;
+    return applyPatches(raw, patches);
   }
   // Property commands reproject an explicitly changed wrapper before dispatch.
   // Accept its retained source only when it represents the entire requested node.
@@ -4113,9 +4118,7 @@ function patchPageLayoutStructure(
         to: algorithm.to,
         value: `${eol}${retainedRows.join(eol)}${eol}`,
       });
-    let result = raw;
-    for (const patch of patches.sort((left, right) => right.from - left.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+    const result = applyPatches(raw, patches);
     return parseLatexAlgorithm(result) ? result : null;
   }
   if (next.attrs?.layout?.kind === "colorBox") {
@@ -4237,10 +4240,7 @@ function patchPageLayoutStructure(
       });
     if (figure.label && label !== figure.label.value)
       patches.push({ from: figure.label.from, to: figure.label.to, value: label });
-    let result = raw;
-    for (const patch of patches.sort((a, b) => b.from - a.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
-    return result;
+    return applyPatches(raw, patches);
   }
   const row = minipageRowRanges(raw);
   if (next.attrs?.layout?.kind === "row") {
@@ -5455,9 +5455,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             patches.push({ from: originalCaption.from, to: originalCaption.to, value });
           }
         }
-        let result = raw;
-        for (const patch of patches.sort((a, b) => b.from - a.from))
-          result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+        let result = applyPatches(raw, patches);
         if (environment === "lstlisting") {
           const changedCaption =
             (node.attrs.caption ?? null) !== (originalCaption?.display ?? null);
@@ -5863,14 +5861,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         value: `${eol}${lines.join(eol)}`,
       });
     }
-    replacements.sort((left, right) => right.from - left.from);
-    let serialized = raw;
-    for (const replacement of replacements)
-      serialized =
-        serialized.slice(0, replacement.from) +
-        replacement.value +
-        serialized.slice(replacement.to);
-    return serialized;
+    return applyPatches(raw, replacements);
   }
   if (node.type === "bulletList" || node.type === "orderedList") {
     if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);
