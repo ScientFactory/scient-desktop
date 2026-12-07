@@ -18,6 +18,69 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A context whose first page's CDP calls never answer; later pages answer at once. */
+function stallingContext() {
+  const pages: Array<{ closed: boolean; close: () => Promise<void> }> = [];
+  const context = {
+    newPage: async () => {
+      const page = {
+        closed: false,
+        close: async () => void (page.closed = true),
+        isClosed: () => page.closed,
+        url: () => "about:blank",
+      };
+      pages.push(page);
+      return page;
+    },
+    newCDPSession: async (page: unknown) => ({
+      send: () =>
+        page === pages[0] ? new Promise(() => undefined) : Promise.resolve({ cookies: [] }),
+    }),
+    pages: () => pages.filter((page) => !page.closed),
+    on: () => undefined,
+    close: async () => undefined,
+  } as unknown as BrowserContext;
+  return { context, pages };
+}
+
+it("fences a held jar by its own close only, and says when that can't be confirmed (6i-6k)", async () => {
+  const never = () => new Promise<void>(() => undefined);
+  const { context } = stallingContext();
+  const closed = vi.fn(async () => undefined);
+  const { jar } = await openProfileCookieJar(
+    Object.assign(context, { close: closed, browser: () => null }),
+    () => false,
+    30_000,
+  );
+  await expect(jar.fence!()).resolves.toBe(true);
+  // regression: a quarantined context stayed open until its hold was released.
+  expect(closed).toHaveBeenCalledOnce();
+  // The context doesn't close, its browser does.
+  const { jar: browserCloses } = await openProfileCookieJar(
+    Object.assign(stallingContext().context, {
+      close: never,
+      browser: () => ({ close: async () => undefined }),
+    }),
+    () => false,
+    30_000,
+  );
+  const closing = browserCloses.fence!();
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect(closing).resolves.toBe(true);
+  // Neither closes: unconfirmed, and nothing else is ended; its profile can be held instead.
+  const quarantineProfile = vi.fn(() => undefined);
+  const { jar: stuck } = await openProfileCookieJar(
+    Object.assign(stallingContext().context, { close: never, browser: () => ({ close: never }) }),
+    () => false,
+    30_000,
+    quarantineProfile,
+  );
+  const trying = stuck.fence!();
+  await vi.advanceTimersByTimeAsync(60_000);
+  await expect(trying).resolves.toBe(false);
+  expect(stuck.quarantineProfile).toBe(quarantineProfile);
+});
+
 /** A context whose helper pages answer cookie commands from one in-memory jar a page can write. */
 function jarContext() {
   const cookies: CdpCookie[] = [];

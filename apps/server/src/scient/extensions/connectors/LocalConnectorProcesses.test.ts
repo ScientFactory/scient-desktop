@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -98,7 +99,10 @@ const setup = Effect.fn("setup")(function* (
       : { inFlightGraceMs: hostOptions.inFlightGraceMs }),
   });
   const identity = { connectorId: "con_site", displayName: "Site" };
-  const start = Effect.succeed({
+  /** Done when the program starts a second time: only a replacement after a sign-in does that. */
+  const restarted = yield* Deferred.make<void>();
+  let launches = 0;
+  const launch = Effect.succeed({
     launch: {
       executable: process.execPath,
       args: [NodePath.join(root, "server.mjs")],
@@ -113,6 +117,12 @@ const setup = Effect.fn("setup")(function* (
     credentials: credentialSet([]),
     signInGeneration: 0,
   });
+  const start = launch.pipe(
+    Effect.tap(() => {
+      launches += 1;
+      return launches === 2 ? Deferred.succeed(restarted, undefined) : Effect.void;
+    }),
+  );
   const handler = signIn(root);
   const post = (sessionId: string | undefined, message: unknown) =>
     host.exchange(
@@ -166,7 +176,7 @@ const setup = Effect.fn("setup")(function* (
       method: "tools/call",
       params: { name, arguments: {} },
     }).pipe(Effect.flatMap(readEvents));
-  return { host, call, callTool, post, sessionId, startWrite, writes, starts, events };
+  return { host, call, callTool, post, sessionId, startWrite, writes, starts, events, restarted };
 });
 
 const layer = LocalDuplexProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -289,6 +299,20 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
         expect(yield* writes).toEqual(["write"]);
         yield* host.stop("con_site", "done");
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("starts no replacement when the session ends while a new sign-in waits", () =>
+    Effect.gen(function* () {
+      const { call, startWrite, restarted } = yield* setup(freshAfterSignIn, {
+        inFlightGraceMs: 3_000,
+      });
+      // The running write ends its program 300 ms in, while the swap waits for it to finish.
+      yield* startWrite(2, false, 300);
+      yield* call(3).pipe(Effect.timeout("5 seconds"));
+      // regression: once the wait ran out it started a replacement nothing would ever stop.
+      const replaced = yield* Deferred.await(restarted).pipe(Effect.timeoutOption("5 seconds"));
+      expect(Option.isNone(replaced)).toBe(true);
+    }).pipe(Effect.provide(layer)),
   );
 });
 

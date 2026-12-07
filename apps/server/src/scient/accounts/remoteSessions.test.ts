@@ -1167,6 +1167,75 @@ describe("this server's sign-out counts what no API can reach (round 6f, verdict
       expect(done.server).toEqual({ state: "done", saved: 1, leftBehind: 1 });
     }),
   );
+  it.effect("names them for a move too, which signs the source out (6i)", () =>
+    Effect.gen(function* () {
+      const { jars, hooks, accounts } = yield* setup();
+      const HOME = BrowserProfileId.make("profile-home");
+      jars.set(WORK, [cookie()]);
+      jars.set(HOME, []);
+      hooks.opaque = new Map([[WORK, [".github.com", ".other.org"]]]);
+      const done = (yield* accounts.operateProfile(
+        {
+          operationId: "op-move",
+          kind: "move",
+          profileId: WORK,
+          into: HOME,
+          sites: ["github.com"],
+        },
+        undefined,
+        [],
+      )).operation!;
+      // regression: the move's sign-out of the source counted nothing it couldn't reach.
+      expect(done.server).toMatchObject({ state: "done", leftBehind: 1 });
+    }),
+  );
+});
+
+describe("the permit is held until the writes have ended (round 6h, A)", () => {
+  const HOME = BrowserProfileId.make("profile-home");
+  const by = { threadId: ThreadId.make("thread-agent"), projectId: ProjectId.make("project-lab") };
+  it.effect("keeps a revoke waiting through a slow write, however long it takes", () =>
+    Effect.gen(function* () {
+      const { jars, hooks, accounts } = yield* setup();
+      jars.set(WORK, [cookie({ value: "work-session" })]);
+      jars.set(HOME, []);
+      let release = () => undefined as void;
+      let writing = () => undefined as void;
+      const started = new Promise<void>((resolve) => (writing = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      hooks.beforeSet = async (profileId) => {
+        if (profileId !== HOME) return;
+        writing();
+        await gate;
+      };
+      const copying = yield* accounts
+        .operateProfile(
+          {
+            operationId: "op-copy",
+            kind: "copy",
+            profileId: WORK,
+            into: HOME,
+            sites: ["github.com"],
+          },
+          by,
+          [],
+        )
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => started);
+      const revoking = yield* accounts
+        .setControls({ target: { type: "profile", profileId: HOME }, access: "off" })
+        .pipe(Effect.forkChild);
+      // Long past any timer: the cookie command is still running.
+      yield* TestClock.adjust("2 minutes");
+      for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+      // regression: a 15 s timer released the permit while the write went on, and the revoke landed.
+      expect(revoking.pollUnsafe()).toBeUndefined();
+      release();
+      const done = (yield* Fiber.join(copying)).operation!;
+      yield* Fiber.join(revoking);
+      expect(done.server?.state).toBe("done");
+    }),
+  );
 });
 
 describe("a jar that stopped answering is fenced before the permit goes (round 6i, A)", () => {
@@ -1291,6 +1360,52 @@ describe("an unconfirmed fence holds the profile before the permit goes (rounds 
       yield* Fiber.join(revoking);
       // regression: the permit went with the profile still open to writes.
       expect(order).toEqual([`held ${HOME}`, "revoke"]);
+    }),
+  );
+});
+
+describe("the fence holds up no other Accounts write (rounds 6n, 6p)", () => {
+  const HOME = BrowserProfileId.make("profile-home");
+  const by = { threadId: ThreadId.make("thread-agent"), projectId: ProjectId.make("project-lab") };
+  it.effect("holds the profile and lets a waiting revoke through", () =>
+    Effect.gen(function* () {
+      const { jars, hooks, accounts } = yield* setup();
+      jars.set(WORK, [cookie({ value: "work-session" })]);
+      jars.set(HOME, []);
+      hooks.beforeSet = async (profileId) => {
+        if (profileId !== HOME) return;
+        hooks.quarantined = true;
+        throw new Error("Synthetic stalled command");
+      };
+      let fenced = () => undefined as void;
+      const reached = new Promise<void>((resolve) => (fenced = resolve));
+      hooks.fence = async () => {
+        fenced();
+        return false;
+      };
+      let attempts = 0;
+      hooks.quarantine = () => void attempts++;
+      const copying = yield* accounts
+        .operateProfile(
+          {
+            operationId: "op-copy",
+            kind: "copy",
+            profileId: WORK,
+            into: HOME,
+            sites: ["github.com"],
+          },
+          by,
+          [],
+        )
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => reached);
+      const revoking = yield* accounts
+        .setControls({ target: { type: "profile", profileId: HOME }, access: "off" })
+        .pipe(Effect.forkChild);
+      yield* Fiber.join(copying);
+      // regression: the permit stayed, retrying a mark on disk, and the revoke never ran.
+      yield* Fiber.join(revoking);
+      expect(attempts).toBe(1);
     }),
   );
 });

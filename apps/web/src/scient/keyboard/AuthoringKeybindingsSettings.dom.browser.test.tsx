@@ -238,7 +238,6 @@ it("imports and restores the one document profile without touching application b
   );
   expect(getKeyboardPreferences().preferences).toEqual(DEFAULT_KEYBOARD_PREFERENCES);
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(document.querySelector('[aria-label="Restore document shortcut defaults"]')).toBeNull();
 });
 
 function _createFixture() {

@@ -1022,6 +1022,24 @@ it.effect("ends a kept attempt whose tab closed, so a renewal or connector goes 
   }),
 );
 
+it.effect("ends any kept attempt past the person's hand-off, closing its tab", () =>
+  Effect.gen(function* () {
+    const { site, attempts, pending, key } = yield* keptWithSite("aged").pipe(
+      Effect.tap(({ pending, key, kept }) =>
+        // As kept: the timer is the attempt's own.
+        Effect.sync(() => pending.set(key, kept)),
+      ),
+    );
+    yield* TestClock.adjust("14 minutes");
+    expect(pending.has(key)).toBe(true);
+    // regression: a kept attempt had no end but its tab, and could hold the login for good.
+    yield* TestClock.adjust("1 minute");
+    expect(pending.has(key)).toBe(false);
+    expect(site.closed).toEqual(["closed"]);
+    expect(attempts.size).toBe(0);
+  }),
+);
+
 it.effect("never keeps an attempt whose tab closed before it was kept", () =>
   Effect.gen(function* () {
     for (const goes of ["goesAtCode", "goesWhileKept"] as const) {

@@ -411,6 +411,51 @@ it("tells a code box the site texted or mailed from one an authenticator app ans
   }
 });
 
+it("finds authenticator wording only in the code box's own visible section", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    let body = "";
+    await page.route("https://**/*", (route) =>
+      route.fulfill({ contentType: "text/html; charset=utf-8", body }),
+    );
+    const read = async (html: string) => {
+      body = html;
+      await page.goto("https://login.example.com/verify");
+      return decodeDetection(await page.evaluate(signInDetectionScript));
+    };
+    const box = '<input autocomplete="one-time-code" inputmode="numeric"><button>Verify</button>';
+    // regression: hidden text, and help prose beside the form, counted as the challenge.
+    expect(
+      (
+        await read(
+          `<form><p>Enter the code.</p><p hidden>Use your authenticator app.</p>${box}</form>`,
+        )
+      ).otpApp,
+    ).toBeUndefined();
+    expect(
+      (
+        await read(
+          `<aside>Tip: an authenticator app keeps you safe.</aside><form><p>Enter the code.</p>${box}</form>`,
+        )
+      ).otpApp,
+    ).toBeUndefined();
+    expect(
+      (
+        await read(
+          `<form><label for="c">Enter the code from your authenticator app</label><input id="c" autocomplete="one-time-code" inputmode="numeric"><button>Verify</button></form>`,
+        )
+      ).otpApp,
+    ).toBe(true);
+    // A box that only mentions a phone is one the key may not answer.
+    expect(
+      (await read(`<form><p>Enter the code for your phone.</p>${box}</form>`)).otpDelivery,
+    ).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
 it("vetoes the key on a phone, a text or a mail in the field, its challenge or just above it", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -500,6 +545,43 @@ it("vetoes the key on a phone, a text or a mail in the field, its challenge or j
         )
       ).otpDelivery,
     ).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("presses only a code form's own enabled native submitter, and none in a form with two", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    let body = "";
+    await page.route("https://**/*", (route) =>
+      route.fulfill({ contentType: "text/html; charset=utf-8", body }),
+    );
+    const read = async (html: string) => {
+      body = html;
+      await page.goto("https://login.example.com/verify");
+      return decodeDetection(await page.evaluate(signInDetectionScript));
+    };
+    const box = '<p>Enter the code.</p><input autocomplete="one-time-code" inputmode="numeric">';
+    // A native submitter the form owns is the one pressed.
+    const native = await read(`<form>${box}<button id="only">Verify</button></form>`);
+    expect(native).toMatchObject({ otpOnly: true });
+    expect(native.submit).toMatch(/button:nth-of-type\(1\)$/);
+    expect(native.otpNoSubmit).toBeUndefined();
+    // regression: a lone custom control was pressed, and its script could submit anything; then
+    // the form was sent without it. Now no submit is chosen, and the box has no way to be sent.
+    const custom = await read(`<form>${box}<button type="button" id="only">Verify</button></form>`);
+    expect(custom.submit).toBeNull();
+    expect(custom.otpNoSubmit).toBe(true);
+    // A disabled one is no way to send it either.
+    const disabled = await read(`<form>${box}<button id="only" disabled>Verify</button></form>`);
+    expect(disabled.submit).toBeNull();
+    expect(disabled.otpNoSubmit).toBe(true);
+    const two = await read(
+      `<form>${box}<button type="button">Show</button><button id="go">Verify</button></form>`,
+    );
+    expect(two.otpOnly).toBeUndefined();
   } finally {
     await browser.close();
   }

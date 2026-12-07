@@ -1,7 +1,7 @@
 import "~/index.css";
 import "./accounts.css";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   EnvironmentId,
@@ -231,4 +231,22 @@ it("reports a copy into Main that kept one of Main's own sign-ins as partial", a
     "browser_window",
     expect.objectContaining({ context: "consent" }),
   );
+});
+
+it("focuses Done when the person comes back to Scient, so Enter finishes the window (round 6m)", async () => {
+  using f = setup();
+  await using _screen = await render(<Harness profile={work} />);
+  await page.getByRole("button", { name: "Start" }).click();
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  await expect.element(done).toHaveFocus();
+  // The person worked in the browser's window, then comes back.
+  (page.getByRole("button", { name: "Cancel" }).element() as HTMLElement).focus();
+  window.dispatchEvent(new FocusEvent("focus"));
+  // regression: Scient came back with nothing to say the window had to be finished.
+  await expect.element(done).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  const attemptId = (f.chromeSignIn.mock.calls[0] as unknown as [{ attemptId: string }])[0]
+    .attemptId;
+  expect(f.endChromeSignIn).toHaveBeenCalledWith(true, attemptId);
+  await finish(f, { outcome: "nothing", browser: "Edge" });
 });

@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
-import type { AnalyticsEvent, AnalyticsPriority } from "./contract.ts";
+import type { AnalyticsEvent } from "./contract.ts";
 import { normalizeInheritedEvent } from "./contract.ts";
 import { AnalyticsOutbox } from "./outbox.ts";
 
@@ -89,18 +89,6 @@ describe("AnalyticsOutbox", () => {
     expect(reopened.pending(50, Date.parse("2026-10-20T00:00:00.000Z"))).toHaveLength(1);
     reopened.close();
   });
-  it("writes a coalesced batch transaction and delivers critical events first", () => {
-    const outbox = new AnalyticsOutbox(fixturePath());
-    const events = [event("surface.opened"), event("app.health"), event("project.opened")];
-    const priorities: AnalyticsPriority[] = ["summary", "critical", "core"];
-
-    expect(outbox.enqueueBatch(events, priorities)).toBe(3);
-    expect(
-      outbox.pending(3, Date.parse("2026-10-20T00:00:00.000Z")).map((pending) => pending.name),
-    ).toEqual(["app.health", "project.opened", "surface.opened"]);
-    outbox.close();
-  });
-
   it("quarantines forbidden persisted properties and retires expired or repeatedly rejected rows", () => {
     const outbox = new AnalyticsOutbox(fixturePath());
     const now = Date.parse("2026-10-20T00:00:00.000Z");

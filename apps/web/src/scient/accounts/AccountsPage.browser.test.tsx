@@ -15,7 +15,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
 import { MainSiteChoice, SavedPasswordsDialog, SignInCodesDialog } from "./AccountsPage";
-import { mergeProfiles } from "./accountsView";
+import { browserIconUrl, mergeProfiles } from "./accountsView";
 import { BrowserProfiles } from "./BrowserProfiles";
 import { RemoteComputers } from "./RemoteComputers";
 import { RemovedBand } from "./RemovedBand";
@@ -136,6 +136,73 @@ const account: AccountSummary = {
   createdAt: "2026-10-26T00:00:00.000Z",
   updatedAt: "2026-10-26T00:00:00.000Z",
 };
+
+it("lists Main beside imported profiles, each showing where it came from", async () => {
+  state.settings = {
+    browserProfiles: [
+      { id: "profile-safari", name: "Personal", kind: "persistent" },
+      { id: "profile-lab", name: "Lab", kind: "persistent" },
+    ],
+    browserDefaultProfileId: "profile-safari",
+  };
+  const snapshot = {
+    profiles: [
+      {
+        ...defaultBrowserProfileRecord("profile-safari"),
+        source: {
+          browser: "safari",
+          profileName: "Personal",
+          directory: ".",
+          importedAt: "2026-11-03T00:00:00.000Z",
+        },
+      },
+      {
+        ...defaultBrowserProfileRecord("profile-lab"),
+        source: {
+          browser: "chrome",
+          profileName: "Yaacov",
+          directory: "Profile 1",
+          importedAt: "2026-11-03T00:00:00.000Z",
+        },
+        // Held by this computer's browser until its server starts again (round 6l).
+        unavailable: true,
+      },
+    ],
+    accounts: [],
+  } as unknown as AccountsSnapshot;
+  await using _screen = await render(
+    <BrowserProfiles
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={snapshot}
+      canWrite
+      onImport={() => undefined}
+      renderSignIn={() => null}
+    />,
+  );
+  const picture = (name: string) =>
+    page
+      .getByRole("button", { name: `Signed-in sites for ${name}` })
+      .element()
+      .querySelector("img");
+  await expect
+    .element(page.getByRole("button", { name: "Signed-in sites for Main" }))
+    .toBeVisible();
+  expect(picture("Main")?.getAttribute("src")).toContain("scient-symbol");
+  expect(picture("Personal")?.getAttribute("src")).toBe(browserIconUrl("safari"));
+  // Renamed here, the row names its source; a name that matches its source needs nothing more.
+  const lab = page.getByRole("button", { name: "Signed-in sites for Lab" });
+  await expect.element(lab.getByText("· Chrome · Yaacov")).toBeVisible();
+  const label = lab.getByText("Lab", { exact: true }).element() as HTMLElement;
+  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+  expect(
+    page.getByRole("button", { name: "Signed-in sites for Personal" }).element().textContent,
+  ).not.toContain("Safari");
+  // regression: a held profile looked ready.
+  await expect.element(lab.getByText("Unavailable", { exact: true })).toBeVisible();
+  expect(
+    page.getByRole("button", { name: "Signed-in sites for Personal" }).element().textContent,
+  ).not.toContain("Unavailable");
+});
 it("records a sign-out on Main before its cookies go, and counts what Main holds", async () => {
   state.settings = {};
   state.calls = [];

@@ -1,6 +1,8 @@
-import { AccountId, WS_METHODS } from "@t3tools/contracts";
+import { AccountId, AccountsError, WS_METHODS } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Ref, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import type { AccountKeychain } from "./AccountVault.ts";
 import { makeAccountsRpcHandlers } from "./AccountsRpcHandlers.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";
 import type { CustomModelAccountResolver } from "../../customModels.ts";
@@ -154,5 +156,61 @@ it.effect("an app's own Accounts request opens the store only with someone at a 
     yield* atWindow(true);
     yield* handlers[WS_METHODS.accountsSnapshot]({ omitExternalIdentities: true });
     expect(reads).toHaveLength(1);
+  }),
+);
+
+it.effect("a store refused for want of a person opens once someone comes to a window", () =>
+  Effect.gen(function* () {
+    const storage = memoryStore();
+    const { keychain, reads } = yield* recordingKeychain(backgroundRunning);
+    const { leases, atWindow } = yield* windowLeases(true);
+    yield* (yield* makeHarness({ storage, keychain, leases })).service.save(website());
+    reads.length = 0;
+    yield* atWindow(false);
+    let dismissed = true;
+    // The keychain's dialog, which the person may dismiss.
+    const asking: AccountKeychain = {
+      ...keychain,
+      read: (account) =>
+        keychain.read(account).pipe(
+          Effect.filterOrFail(
+            () => !dismissed,
+            () => new AccountsError({ reason: "unavailable", message: "Dismissed." }),
+          ),
+        ),
+    };
+    const { service } = yield* makeHarness({ storage, keychain: asking, leases });
+    const published = yield* Ref.make(false);
+    yield* service.changes.pipe(
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.andThen(Ref.set(published, true)),
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
+    // Unattended work finds the store closed, with nobody at a window, now and again while away.
+    for (let refusal = 0; refusal < 3; refusal++) {
+      expect((yield* Effect.flip(service.snapshot)).message).toBe(ACCOUNTS_AWAIT_PERSON);
+      yield* TestClock.adjust("1 minute");
+    }
+    expect(reads).toEqual([]);
+    // The person comes to a window and dismisses the dialog: one try for all three, no other.
+    // regression: refusals made while the first waited for the person tried again at once.
+    yield* atWindow(true);
+    yield* TestClock.adjust("1 second");
+    expect(reads).toHaveLength(1);
+    yield* TestClock.adjust("1 minute");
+    expect(reads).toHaveLength(1);
+    // Away again, another refusal; back, and the dialog answered: the store opens and says so.
+    dismissed = false;
+    yield* atWindow(false);
+    yield* Effect.flip(service.snapshot);
+    yield* atWindow(true);
+    yield* TestClock.adjust("1 second");
+    // regression: a refused open stayed closed until something else asked again.
+    expect(reads).toHaveLength(2);
+    expect(yield* service.openWithoutPrompt).toBe(true);
+    yield* Effect.yieldNow;
+    expect(yield* Ref.get(published)).toBe(true);
   }),
 );

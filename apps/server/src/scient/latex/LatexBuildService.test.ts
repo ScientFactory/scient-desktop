@@ -553,6 +553,39 @@ describe("LatexBuildService", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.live("never rebuilds a document nobody touched, however often it is polled", () =>
+    Effect.gen(function* () {
+      // The regression the freshness check could have introduced. A poll runs
+      // every 1.5 seconds per open document; if it compared timestamps, or
+      // re-hashed on every pass, or forgot what it had already verified, an
+      // untouched document would compile forever.
+      const harness = yield* makeHarness({
+        files: {
+          "main.tex": SOURCE_WITH_INCLUDE,
+          "sections/intro.tex": "The introduction.\n",
+        },
+        compiles: [
+          { transcript: "", exitCode: 0, pdf: minimalPdf("once"), fls: RECORDER_MANIFEST },
+        ],
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* LatexBuildService;
+        yield* service.requestBuild(harness.buildInput);
+        expect((yield* awaitTerminal(service, harness.buildInput)).state).toBe("succeeded");
+
+        // regression: ef84076d62 fix(latex): tie a published PDF's freshness to the sources it was built from
+        for (let poll = 0; poll < 3; poll += 1) {
+          const snapshot = yield* service.status(harness.buildInput);
+          expect(snapshot.state).toBe("succeeded");
+          expect(snapshot.descriptor).toMatchObject({ bindingStatus: "current" });
+          expect(snapshot.pendingRerun).toBe(false);
+        }
+        // The fake engine only has one compile; a second would have died.
+        expect(yield* Ref.get(harness.startCount)).toBe(1);
+      }).pipe(Effect.provide(harness.serviceLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.live("never lends an older revision's evidence to a newer PDF after restart", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

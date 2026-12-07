@@ -1,4 +1,4 @@
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { EnvironmentId } from "@t3tools/contracts";
@@ -47,7 +47,8 @@ vi.mock("~/state/entities", () => ({
 }));
 
 const { OverleafLinkedFolders, OverleafSyncedFolderRow } = await import("./OverleafSettings");
-const { resetOverleafStoreForTests } = await import("./overleafStore");
+const { resetOverleafStoreForTests, setOverleafTokenSaved, useOverleafTokenSaved } =
+  await import("./overleafStore");
 
 const environmentId = EnvironmentId.make("local");
 const ID = "0123456789abcdef01234567";
@@ -115,6 +116,53 @@ describe("Settings ▸ Synced folders ▸ Overleaf", () => {
     await page.getByRole("button", { name: "Remove" }).click();
     await expect.element(page.getByText("No token saved")).toBeVisible();
     expect(client.removeOverleafToken).toHaveBeenCalledOnce();
+  });
+
+  // regression: 7925469. Drives the store hook directly; clicking through the row flaked in CI.
+  it("keeps a token save or removal over a status read that answers after it", async () => {
+    reset(false);
+    const reads: Array<PromiseWithResolvers<{ saved: boolean }>> = [];
+    client.readOverleafToken.mockImplementation(() => {
+      const read = Promise.withResolvers<{ saved: boolean }>();
+      reads.push(read);
+      return read.promise;
+    });
+    // Answers every read still out, then lets the view show what it decided.
+    const answerReads = (answer: { saved: boolean } | Error) =>
+      act(async () => {
+        const pending = reads.splice(0);
+        expect(pending.length).toBeGreaterThan(0);
+        for (const read of pending) {
+          if (answer instanceof Error) read.reject(answer);
+          else read.resolve(answer);
+        }
+        await Promise.allSettled(pending.map((read) => read.promise));
+      });
+    const TokenStatus = () => {
+      const token = useOverleafTokenSaved(environmentId);
+      return <p role="status">{!token.loaded ? "unknown" : token.saved ? "saved" : "none"}</p>;
+    };
+    const status = page.getByRole("status");
+    await using screen = await render(<TokenStatus />);
+    // A read that fails says nothing about the token.
+    await answerReads(new Error("offline"));
+    await expect.element(status).toHaveTextContent("unknown");
+
+    // Shown again, the view asks again; the save decides over that answer.
+    await screen.rerender(<TokenStatus key="again" />);
+    await act(async () => setOverleafTokenSaved(environmentId, true));
+    await answerReads({ saved: false });
+    await expect.element(status).toHaveTextContent("saved");
+
+    // The removal decides over a read asked before it too.
+    await screen.rerender(<TokenStatus key="second" />);
+    await act(async () => setOverleafTokenSaved(environmentId, false));
+    await answerReads({ saved: true });
+    await expect.element(status).toHaveTextContent("none");
+    // A later read that fails leaves the last known answer.
+    await screen.rerender(<TokenStatus key="third" />);
+    await answerReads(new Error("offline"));
+    await expect.element(status).toHaveTextContent("none");
   });
 
   it("sets a damaged record aside knowingly, and keeps a newer release's held one", async () => {

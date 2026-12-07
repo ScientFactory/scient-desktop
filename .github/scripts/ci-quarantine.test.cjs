@@ -3,13 +3,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const {
+  ADVISORY_JOBS,
+  AFTER_FAILURE,
   CONSEQUENCES,
   WITNESSES,
   RUN_DESPITE_FAILURE,
   evaluate,
   isOpen,
+  jobMatches,
   parseVitest,
   readRegister,
+  stepLog,
   summary,
   validateRegister,
 } = require("./ci-quarantine.cjs");
@@ -74,6 +78,16 @@ const SOURCES_LOG = log(
 const webJob = (id = 1, name = "Test Web 1") =>
   job(id, name, [step("Checkout"), step("Test", "failure"), step("Upload test result")]);
 
+test("the checked-in register is valid and every row is documented in ci-flakes.md", () => {
+  const checked = readRegister(ROOT);
+  assert.deepEqual(validateRegister(checked), []);
+  const doc = fs.readFileSync(path.join(ROOT, "docs/operations/ci-flakes.md"), "utf8");
+  for (const row of checked.rows) {
+    assert.ok(doc.includes(`\`${row.id}\``), `${row.id} is missing from ci-flakes.md`);
+    assert.ok(doc.includes(row.expires), `${row.id}'s expiry is missing from ci-flakes.md`);
+  }
+});
+
 test("rows need an owner, an exact signature and an expiry within seven days", () => {
   assert.deepEqual(validateRegister(register(ROWS.sources, ROWS.voice)), []);
   const bad = (change) => validateRegister(register({ ...ROWS.sources, ...change }));
@@ -107,6 +121,14 @@ test("a row is open through its expiry day and blocks after it", () => {
   assert.equal(isOpen(ROWS.sources, new Date("2026-11-25T00:00:00Z")), false);
 });
 
+test("job patterns match one matrix value only", () => {
+  assert.ok(jobMatches("Test Web *", "Test Web 12"));
+  assert.ok(!jobMatches("Test Web *", "Test Web Performance 1"));
+  assert.ok(!jobMatches("Test Web *", "Test Server 1"));
+  assert.ok(jobMatches("Test Server 5", "Test Server 5"));
+  assert.ok(!jobMatches("Test Server 5", "Test Server 51"));
+});
+
 test("vitest output yields each failed test id with its own lines", () => {
   const { entries, problems } = parseVitest(SOURCES_LOG);
   assert.deepEqual(problems, []);
@@ -114,6 +136,24 @@ test("vitest output yields each failed test id with its own lines", () => {
   assert.equal(entries[0].kind, "test");
   assert.equal(entries[0].id, ROWS.sources.test);
   assert.match(entries[0].block, /Test timed out in 30000ms/);
+});
+
+test("server shard output without a project label yields the same id form", () => {
+  const { entries, problems } = parseVitest(
+    log(
+      "⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯",
+      " FAIL  src/orchestration-v2/Adapters/ClaudeProcessGroup.scient.test.ts > stops the CLI's detached descendants when the server goes away",
+      "AssertionError: the CLI stopped too: expected true to be false",
+      "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯",
+      " Test Files  1 failed | 112 passed (113)",
+      "      Tests  1 failed | 1403 passed | 65 skipped (1469)",
+    ),
+  );
+  assert.deepEqual(problems, []);
+  assert.equal(
+    entries[0].id,
+    "src/orchestration-v2/Adapters/ClaudeProcessGroup.scient.test.ts > stops the CLI's detached descendants when the server goes away",
+  );
 });
 
 test("a run whose listed failures disagree with its summary is unreadable", () => {
@@ -245,6 +285,17 @@ test("a script step matches by its signature inside that step's own output", () 
   assert.match(earlier.blocked.join("\n"), /no step times|no row's signature ends its output/);
 });
 
+test("vitest failures in a script row's step block", () => {
+  const result = evaluate({
+    jobs: [job(3, ROWS.voice.job, [step(ROWS.voice.step, "failure")]), wslWitness()],
+    logs: { 3: `${SOURCES_LOG}\n${at(11)} Offline voice transcription timed out.` },
+    register: register(ROWS.voice),
+    now: NOW,
+  });
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(result.blocked.join("\n"), /quarantined only beside/);
+});
+
 test("the receipt passes only as a consequence of quarantined jobs", () => {
   const [receiptRule] = CONSEQUENCES;
   const receipt = job(9, receiptRule.job, [step(receiptRule.step, "failure")]);
@@ -349,6 +400,100 @@ test("a quarantined failure that skipped a later check blocks", () => {
   assert.equal(decide([step("Test release checks", "cancelled")]).ok, false);
 });
 
+// A step condition runs after a failure only if `always()` or `!cancelled()` opens it or one of
+// its `||` branches; `success() && !cancelled()` still skips.
+const runsAfterFailure = (condition) =>
+  /(?:^(?:\$\{\{ )?|\|\| \(?)(?:always\(\)|!cancelled\(\))/.test(condition);
+
+// The steps listed after each `- name: <step>` in the workflows, as GitHub names them.
+function stepsAfter(workflow, name) {
+  const lines = workflow.split("\n");
+  const found = [];
+  lines.forEach((line, index) => {
+    const own = /^(\s*)- name: (.+)$/.exec(line);
+    if (!own || own[2].trim() !== name) return;
+    const indent = own[1].length;
+    const later = [];
+    for (const next of lines.slice(index + 1)) {
+      if (/^\s*(#.*)?$/.test(next)) continue;
+      const lead = /^\s*/.exec(next)[0].length;
+      if (lead < indent || (lead === indent && !next.slice(indent).startsWith("- "))) break;
+      if (lead === indent) later.push({});
+      // Fields of the row's own step come before any later step; deeper lines are values.
+      if (later.length === 0 || (lead !== indent && lead !== indent + 2)) continue;
+      const field = /^(?:- )?(name|uses|if): ?(.*)$/.exec(
+        next.slice(lead === indent ? indent : indent + 2),
+      );
+      if (field) later.at(-1)[field[1]] = field[2];
+    }
+    found.push(
+      later.map((step) => ({
+        name: step.name ?? `Run ${(step.uses ?? "").split(" ")[0]}`,
+        if: step.if ?? "",
+      })),
+    );
+  });
+  return found;
+}
+
+test("every checked-in row's step is followed only by steps its waiver lets skip or that still run", () => {
+  // A later check skipped after the waived step blocks the row (previous test), so a step added
+  // after a row's step without `always()` or `!cancelled()` silently switches the row off.
+  const workflows = fs
+    .readdirSync(path.join(ROOT, ".github/workflows"))
+    .filter((file) => file.endsWith(".yml"))
+    .map((file) => fs.readFileSync(path.join(ROOT, ".github/workflows", file), "utf8"));
+  for (const row of readRegister(ROOT).rows) {
+    const jobs = workflows.flatMap((workflow) => stepsAfter(workflow, row.step));
+    assert.ok(jobs.length > 0, `${row.id}: no workflow step is named ${row.step}`);
+    for (const later of jobs)
+      for (const step of later)
+        assert.ok(
+          AFTER_FAILURE.test(step.name) ||
+            RUN_DESPITE_FAILURE.includes(step.name) ||
+            runsAfterFailure(step.if),
+          `${row.id}: ${step.name} after ${row.step} would be skipped by its failure`,
+        );
+  }
+});
+
+test("the step-order check accepts only conditions that run after a failure", () => {
+  for (const condition of [
+    "always()",
+    "${{ !cancelled() && matrix.part == 6 }}",
+    "${{ success() || (!cancelled() && steps.voice_transcription.outcome == 'failure') }}",
+  ])
+    assert.equal(runsAfterFailure(condition), true, condition);
+  for (const condition of ["", "${{ success() && !cancelled() }}", "${{ matrix.part == 6 }}"])
+    assert.equal(runsAfterFailure(condition), false, condition);
+});
+
+test("the step-order check reads GitHub's step names and conditions", () => {
+  const workflow = [
+    "jobs:",
+    "  one:",
+    "    steps:",
+    "      - name: Flaky",
+    "        run: exit 1",
+    "      # A comment",
+    "      - uses: actions/upload-artifact@043fb46d1a93 # v7",
+    "        with:",
+    "          name: not-a-step-name",
+    "      - name: Later check",
+    "        if: ${{ !cancelled() && steps.flaky.outcome == 'failure' }}",
+    "        run: exit 0",
+    "  two:",
+    "    steps:",
+    "      - name: Other",
+  ].join("\n");
+  assert.deepEqual(stepsAfter(workflow, "Flaky"), [
+    [
+      { name: "Run actions/upload-artifact@043fb46d1a93", if: "" },
+      { name: "Later check", if: "${{ !cancelled() && steps.flaky.outcome == 'failure' }}" },
+    ],
+  ]);
+});
+
 test("a script row's signature must be in the output that ended its step", () => {
   const installer = job(3, ROWS.voice.job, [step(ROWS.voice.step, "failure", at(9), at(30))]);
   const filler = Array.from({ length: 80 }, (_, i) => `transcribing chunk ${i}`);
@@ -418,6 +563,12 @@ test("tests that failed the same way share the error vitest prints once below th
   for (const entry of entries) assert.match(entry.block, /Test timed out in 120000ms/);
 });
 
+test("step logs keep the lines written between the step's start and end", () => {
+  const text = log("first", "second");
+  assert.match(stepLog(text, step("x", "failure", at(9), at(10))), /first/);
+  assert.equal(stepLog(text, step("x", "failure", at(20), at(30))), "");
+});
+
 test("advisory jobs never block or count, and an unfinished job blocks", () => {
   const advisory = job(5, "Overleaf macOS", [step("Test", "failure")]);
   const result = evaluate({
@@ -443,6 +594,49 @@ test("advisory jobs never block or count, and an unfinished job blocks", () => {
   );
 });
 
+test("the advisory job names are the ones ci.yml gives ci-check's advisory jobs", () => {
+  const { ADVISORY } = require("./ci-check.cjs");
+  const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const names = ADVISORY.map(
+    (key) => new RegExp(`^  ${key}:\\n(?:    .*\\n)*?    name: (.+)$`, "m").exec(workflow)?.[1],
+  );
+  assert.deepEqual(names.toSorted(), [...ADVISORY_JOBS].toSorted());
+});
+
+test("the witness jobs and steps exist under these names", () => {
+  const workflow = fs.readFileSync(
+    path.join(ROOT, ".github/workflows/windows-packaging.yml"),
+    "utf8",
+  );
+  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  assert.ok(
+    ci.includes(
+      "wsl: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}",
+    ),
+  );
+  assert.match(
+    workflow,
+    /qualify_wsl_runtime:[\s\S]*?if: \$\{\{ !cancelled\(\) && inputs\.wsl \}\}/,
+  );
+  for (const { job: name, payload, witness, step: s } of WITNESSES) {
+    for (const each of [name, witness])
+      assert.ok(workflow.includes(`name: ${each.split(" / ").slice(1).join(" / ")}`), each);
+    for (const each of [payload, s]) assert.ok(workflow.includes(`- name: ${each}`), each);
+  }
+});
+
+test("the consequence jobs and steps exist under these names", () => {
+  const workflows = [".github/workflows/ci.yml", ".github/workflows/windows-packaging.yml"]
+    .map((file) => fs.readFileSync(path.join(ROOT, file), "utf8"))
+    .join("\n");
+  for (const { job: name, step: s } of CONSEQUENCES) {
+    // A reusable workflow's jobs are named `<caller job id> / <its own name>`.
+    const own = name.includes(" / ") ? name.split(" / ").slice(1).join(" / ") : name;
+    assert.ok(workflows.includes(`name: ${own}`), name);
+    assert.ok(workflows.includes(`- name: ${s}`), s);
+  }
+});
+
 test("steps that run despite an earlier failure say so in their workflow, wherever they are", () => {
   const workflow = [".github/workflows/ci.yml", ".github/workflows/windows-packaging.yml"]
     .map((file) => fs.readFileSync(path.join(ROOT, file), "utf8"))
@@ -460,7 +654,9 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
   // In the parts where they do not apply they are skipped by their own condition, which does
   // not block a quarantined failure of the package tests before them.
   const row = {
-    ...readRegister(ROOT).rows[0],
+    owner: "CI",
+    quarantined: "2026-11-17",
+    expires: "2026-11-24",
     id: "part-1-test",
     job: "Test",
     step: "Test",

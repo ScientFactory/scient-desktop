@@ -1046,7 +1046,9 @@ describe("OverleafStateStore", () => {
             const mounted = yield* image.attach;
             const checkout = NodePath.join(mounted, "paper");
             yield* Effect.promise(() => NodeFSP.mkdir(checkout));
-            const { store } = yield* openStore(NodePath.join(root, "state"));
+            // The real volume lookup (diskutil) stalls on CI runners; this case checks only
+            // the filesystem, and the APFS case covers the real volume identity.
+            const { store } = yield* openStore(NodePath.join(root, "state"), undefined, fakeVolume);
             expect(yield* refusal(prepare(store, checkout))).toBe("unsupported-filesystem");
             // Hard links work there, so only the declared development fallback accepts it.
             const fallback = yield* store.prepareRetention({

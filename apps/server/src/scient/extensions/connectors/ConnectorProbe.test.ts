@@ -98,6 +98,21 @@ describe("probeConnector over JSON", () => {
 
 describe("probeConnector's time budget", () => {
   const url = "https://mcp.example.com/mcp";
+  const late = {
+    type: "unreachable",
+    message:
+      "The service did not answer within 0 seconds. Hosted servers sometimes take a while to wake up: try once more in a minute.",
+  };
+  /** A fetch that never answers, as a real one would: only its signal ends it. */
+  const stalledFetch: ConnectorFetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  it("tells a server that misses its budget to try again", async () => {
+    // regression: a literal five-second deadline ignored the budget it was given.
+    expect(await probeConnector({ url, fetch: stalledFetch, timeoutMs: 100 })).toEqual(late);
+  });
 
   it("answers without waiting for the server to end the session it opened", async () => {
     const fetch: ConnectorFetch = async (_input, init) =>

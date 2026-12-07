@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  PROFILE_IMPORT_CAUSE_COPY,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { AccountsService } from "../AccountsService.ts";
 import { makeHarness, syntheticValue, website } from "../Accounts.testkit.ts";
 import { manageAccount, manageBrowserProfiles } from "./accountManage.ts";
+import { ScientAccountsToolkit } from "./tools.ts";
 
 const threadId = ThreadId.make("thread-manage");
 const projectId = ProjectId.make("project-manage");
@@ -613,6 +615,49 @@ describe("an agent is told done only once it is (round 6d, row 9)", () => {
   );
 });
 
+describe("an import's reply names its cause or its counts (round 6d, Step 8)", () => {
+  it.effect("says why it failed with the one thing to do, and how many passwords it saved", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      // An import reads only its own desktop's browsers: this is the laptop's server (6f).
+      yield* service.attachProfileStore(laptopServer);
+      yield* service.reportProfiles([], {
+        computer: { id: "env-laptop", label: "Ada's laptop" },
+        sources: [{ browser: "chrome", directory: "Default", name: "Work" }],
+      });
+      const profiles = (input: Parameters<typeof manageBrowserProfiles>[0]) =>
+        asAgent(service, manageBrowserProfiles(input));
+      const importOnce = (passwords: boolean) =>
+        profiles({
+          action: "import",
+          sourceId: "env-laptop/chrome/Default",
+          ...(passwords ? { passwords: true } : { cookies: true }),
+        });
+      const idOf = (reply: unknown) =>
+        (reply as { operation: { operationId: string } }).operation.operationId;
+      const locked = idOf(yield* importOnce(false));
+      yield* service.profileStoreDone({
+        operationId: locked,
+        phase: "do",
+        outcome: { state: "failed", cause: "browserRunning" },
+      });
+      // regression: "Partly done: a part failed", with nothing to do about it.
+      expect(yield* profiles({ action: "status", operationId: locked })).toMatchObject({
+        message: "Didn't finish: Quit the browser first so its cookie database can be read.",
+      });
+      const passwordsOnly = idOf(yield* importOnce(true));
+      yield* service.profileStoreDone({
+        operationId: passwordsOnly,
+        phase: "do",
+        outcome: { state: "done", copied: 0, passwords: 4 },
+      });
+      expect(yield* profiles({ action: "status", operationId: passwordsOnly })).toMatchObject({
+        message: expect.stringContaining("4 passwords"),
+      });
+    }),
+  );
+});
+
 describe("an agent hears what a sign-out left, on every desktop (round 6e)", () => {
   it.effect("says partly done, naming each desktop's leftovers, never done", () =>
     Effect.gen(function* () {
@@ -764,4 +809,11 @@ describe("two identical imports at once are one (round 6f)", () => {
       expect(made).toHaveLength(1);
     }),
   );
+});
+
+it("promises no Undo for an import or refresh, in the tool or a stopped import's reply (6n)", () => {
+  const description = ScientAccountsToolkit.tools.scient_browser_profiles.description ?? "";
+  // regression: "Each is the user's own action, with their Undo for an hour", import included.
+  expect(description).toContain("all but an import or refresh can be undone for an hour");
+  expect(PROFILE_IMPORT_CAUSE_COPY.stopped).not.toMatch(/put back|undo|roll/i);
 });

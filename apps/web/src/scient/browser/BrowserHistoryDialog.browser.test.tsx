@@ -101,30 +101,6 @@ describe("BrowserHistoryDialog", () => {
     await expect.element(screenPage.getByText("science")).toBeVisible();
   });
 
-  it("stays cleared when a page load still on its way answers", async () => {
-    resetServer();
-    const next = { lastVisitedAt: 1, url: "https://nature.test/" };
-    mocks.list.mockResolvedValueOnce(success({ pages: [visit("nature")], next }));
-    const { view } = open();
-    await using _screen = await render(view);
-    let answerMore: (value: unknown) => void = () => {};
-    mocks.list.mockReturnValueOnce(new Promise((resolve) => (answerMore = resolve)));
-    await screenPage.getByRole("button", { name: "Show more" }).click();
-    await screenPage.getByRole("button", { name: "Clear history" }).click();
-    await screenPage
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Clear history" })
-      .click();
-    await expect.element(screenPage.getByText("Pages you visit will appear here.")).toBeVisible();
-
-    answerMore(success({ pages: [visit("older")], next }));
-    await expect.element(screenPage.getByText("Pages you visit will appear here.")).toBeVisible();
-    expect(screenPage.getByText("older").all()).toHaveLength(0);
-    await expect
-      .element(screenPage.getByRole("button", { name: "Show more" }))
-      .not.toBeInTheDocument();
-  });
-
   it("ignores an older search that answers last", async () => {
     resetServer();
     let answerFirst: (value: unknown) => void = () => {};

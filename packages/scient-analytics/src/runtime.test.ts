@@ -25,6 +25,9 @@ function options(overrides: Partial<AnalyticsRuntimeOptions> = {}): AnalyticsRun
     appVersion: "0.0.32",
     buildChannel: "development",
     endpoint: "http://127.0.0.1:1/v1/events",
+    // A real worker thread starts here; on a stalled CI runner that took longer than the
+    // app's 3.5 s control timeout, so flush gave up before the worker was ready.
+    controlTimeoutMs: 20_000,
     ...overrides,
   };
 }

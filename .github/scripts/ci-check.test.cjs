@@ -79,6 +79,18 @@ test("only exact queue reuse can suppress unconditional suites and requires repo
   assert.ok(failures(f).some((error) => error.includes("lint: skipped")));
 });
 
+test("false change outputs cannot excuse missing test/build lanes", () => {
+  for (const event of ["pull_request", "merge_group", "push"]) {
+    for (const job of ["build", "test", "test_web", "test_server"]) {
+      const f = normal(event);
+      for (const key of ["typecheck", "build", "test", "test_web", "test_server"])
+        f.needs.changes.outputs[key] = "false";
+      f.needs[job].result = "skipped";
+      assert.ok(failures(f).includes(`${job}: skipped without a reason`), `${event}: ${job}`);
+    }
+  }
+});
+
 test("main reuses only confirmed exact queue qualification; unknown and missing jobs fail closed", () => {
   const reusedPush = normal("push");
   for (const job of [
@@ -114,6 +126,114 @@ test("main reuses only confirmed exact queue qualification; unknown and missing 
   assert.ok(failures(f).includes("Unknown CI job: new_lane"));
   delete f.needs.build;
   assert.ok(failures(f).includes("build: missing"));
+});
+
+test("the gate CLI requires the main PR receipt using the workflow's environment flag", () => {
+  const { spawnSync } = require("node:child_process");
+  const path = require("node:path");
+  const f = normal();
+  f.needs.qualification.result = "skipped";
+  for (const qualifying of ["true", "false"]) {
+    const result = spawnSync(process.execPath, [path.join(__dirname, "ci-check.cjs")], {
+      env: {
+        ...process.env,
+        RESULTS: JSON.stringify(f.needs),
+        GITHUB_EVENT_NAME: "pull_request",
+        QUALIFYING_PR: qualifying,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, qualifying === "true" ? 1 : 0, result.stderr);
+  }
+});
+
+test("CI refuses missing native analyzers instead of accepting SwiftLint's optional local skip", (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { spawnSync } = require("node:child_process");
+  const source = fs.readFileSync(path.join(__dirname, "../workflows/ci.yml"), "utf8");
+  const block = source.match(
+    /- name: Verify mobile native static analysis tools\n        run: \|\n((?: {10}.*\n)+)/,
+  )?.[1];
+  assert.ok(block, "CI must preserve the mandatory analyzer preflight");
+  const script = block
+    .split("\n")
+    .map((line) => line.slice(10))
+    .join("\n");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ci-analyzer-tools-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const tools = ["swiftlint", "ktlint", "detekt"];
+  for (const missing of [null, ...tools]) {
+    for (const tool of tools) {
+      const file = path.join(directory, tool);
+      fs.rmSync(file, { force: true });
+      if (tool !== missing) fs.writeFileSync(file, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    }
+    const restrictPath =
+      'if command -v cygpath >/dev/null; then PATH="$(cygpath -u "$1")"; else PATH="$1"; fi\n';
+    const result = spawnSync("bash", ["-c", restrictPath + script, "ci-analyzers", directory], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, missing === null ? 0 : 1, result.stderr);
+  }
+});
+
+test("Windows Overleaf runs unless exact reuse carries its verified pass", () => {
+  for (const event of ["pull_request", "merge_group"]) {
+    const f = normal(event);
+    if (event === "merge_group") {
+      f.needs.queue_ci.outputs = { reused: "true", web_reports: "true", server_reports: "true" };
+      for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
+        f.needs[job].result = "success";
+    }
+    for (const result of ["skipped", "failure", "cancelled"]) {
+      f.needs.overleaf_windows.result = result;
+      assert.ok(failures(f).some((error) => error.startsWith("overleaf_windows:")));
+    }
+    delete f.needs.overleaf_windows;
+    assert.ok(failures(f).includes("overleaf_windows: missing"));
+  }
+  const f = normal("merge_group");
+  for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
+    f.needs[job].result = "success";
+  f.needs.overleaf_windows.result = "skipped";
+  for (const job of [
+    "changes",
+    "lint",
+    "build",
+    "test",
+    "test_web",
+    "test_server",
+    ...Object.keys(GATED),
+  ])
+    f.needs[job].result = "skipped";
+  f.needs.queue_ci.outputs = { reused: "true", web_reports: "true", server_reports: "true" };
+  assert.ok(failures(f).includes("overleaf_windows: skipped without a reason"));
+  f.needs.queue_ci.outputs.overleaf_windows = "false";
+  assert.ok(failures(f).includes("overleaf_windows: skipped without a reason"));
+  f.needs.queue_ci.outputs.overleaf_windows = "true";
+  assert.deepEqual(failures(f), []);
+  // A reuse claim that did not succeed never excuses the skip.
+  f.needs.queue_ci.result = "failure";
+  assert.ok(failures(f).some((error) => error.startsWith("overleaf_windows: skipped")));
+});
+
+test("the nightly run qualifies every lane fresh and cannot claim reuse", () => {
+  const f = normal("schedule");
+  assert.deepEqual(failures(f), []);
+  for (const job of Object.keys(GATED)) {
+    const g = normal("schedule");
+    g.needs[job].result = "skipped";
+    for (const key of GATED[job]) g.needs.changes.outputs[key] = "false";
+    assert.ok(failures(g).includes(`${job}: skipped without a reason`), job);
+  }
+  f.needs.queue_ci = {
+    result: "success",
+    outputs: { reused: "true", web_reports: "true", server_reports: "true" },
+  };
+  f.needs.lint.result = "skipped";
+  assert.ok(failures(f).includes("lint: skipped without a reason"));
 });
 
 test("only plain test-lane failures are quarantine candidates", () => {

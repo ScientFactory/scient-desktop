@@ -31,11 +31,12 @@ import {
   forwardCapturedSignIn,
   signedInSites,
   signOutKept,
+  undoDeadlines,
   withdrawFromMainHandler,
 } from "./ipc.ts";
 import { signOutMainSite } from "./mainFill.ts";
 import { inJarTurn } from "./jarTurns.ts";
-import { setProfileGenerations } from "./profileData.ts";
+import { sealSignOut, setProfileGenerations, sweepSignOutSaves } from "./profileData.ts";
 import { trackMainInserts } from "./mainInserts.ts";
 
 vi.mock("./sessionCookies.ts", async (importOriginal) => ({
@@ -399,6 +400,8 @@ function fillFixture(
         },
         event as never,
       ).pipe(Effect.provide(layer)),
+    undoDeadlines: (deadlines: Record<string, string | null>) =>
+      undoDeadlines({ deadlines }, event as never).pipe(Effect.provide(layer)),
     withdraw: (from: string, heldOnly?: true) =>
       withdrawFromMainHandler(heldOnly ? { from, heldOnly } : { from }, event as never).pipe(
         Effect.provide(layer),
@@ -749,6 +752,26 @@ describe("fillMain", () => {
     await Promise.all([first, second]);
     expect(order).toEqual(["first:start", "first:end", "second"]);
   });
+
+  it.effect("keeps a sign-out's save across a restart until its receipt's Undo ends", () =>
+    Effect.gen(function* () {
+      const f = fillFixture();
+      sealSignOut(f.stateDir, "op-out", [jarCookie()], (plain) => Buffer.from(plain));
+      const save = NodePath.join(f.stateDir, "scient-sign-outs", "op-out.bin");
+      const made = NodeFS.statSync(save).mtimeMs;
+      // Its other desktops are still signing out: no deadline yet.
+      expect(yield* f.undoDeadlines({ "op-out": null })).toBe(true);
+      // regression: a restart two hours on swept it by its age, before its Undo had begun.
+      sweepSignOutSaves(f.stateDir, made + 2 * 60 * 60 * 1000);
+      expect(NodeFS.existsSync(save)).toBe(true);
+      const until = DateTime.formatIso(DateTime.makeUnsafe(made + 3 * 60 * 60 * 1000));
+      expect(yield* f.undoDeadlines({ "op-out": until })).toBe(true);
+      sweepSignOutSaves(f.stateDir, Date.parse(until) - 1);
+      expect(NodeFS.existsSync(save)).toBe(true);
+      sweepSignOutSaves(f.stateDir, Date.parse(until) + 1);
+      expect(NodeFS.existsSync(save)).toBe(false);
+    }),
+  );
 
   it.effect("lets copies write a site again after Main's sign-out with Undo, as its own did", () =>
     Effect.gen(function* () {

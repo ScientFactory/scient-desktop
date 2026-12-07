@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeTest from "node:test";
 import {
   computeQualificationSuites,
+  intelToolkitTier,
   toolkitTransitions,
   testGatePasses,
 } from "./compute-ci-gate.mjs";
@@ -18,6 +19,8 @@ const suites = (realKernel, managedPython, pythonProduct, platforms) => ({
   platforms,
 });
 const neither = suites(false, false, false, "none");
+const kernel = suites(true, false, false, "all");
+const managed = suites(false, true, false, "all");
 const both = suites(true, true, false, "all");
 const linux = suites(true, true, false, "linux");
 const product = "apps/server/src/scient/compute/ComputeProduct.integration.test.ts";
@@ -48,6 +51,53 @@ NodeTest.test(
     NodeAssert.deepEqual(pairwise, [1, 3, 7, 6, 4, 0]);
   },
 );
+
+NodeTest.test("a managed input promotes the entire Intel diff to full", () => {
+  const runtime = "apps/server/src/scient/compute/PythonComputeRuntime.ts";
+  NodeAssert.equal(intelToolkitTier([runtime]), "pairwise");
+  for (const path of [
+    "managed-python/bridge-host/uv.lock",
+    "managed-python/bundled-recipes.json",
+    "ComputeRecipeSource.ts",
+    "ManagedPythonProvisioner.ts",
+    "ManagedPythonProduct.bench.ts",
+    "PythonToolkitCatalog.ts",
+  ])
+    NodeAssert.equal(
+      intelToolkitTier([runtime, `apps/server/src/scient/compute/${path}`]),
+      "full",
+      path,
+    );
+  for (const path of [
+    "apps/server/scripts/compute-recipes.ts",
+    ".github/workflows/scient-compute-recipes.yml",
+  ]) {
+    NodeAssert.equal(intelToolkitTier([path]), "full", path);
+    NodeAssert.equal(computeQualificationSuites([path]).managedPython, true, path);
+  }
+});
+
+NodeTest.test("known suite-specific inputs select only their consumer", () => {
+  for (const path of [
+    "apps/server/src/preview/PortScanner.ts",
+    "apps/server/src/preview/PortScannerPythonCompute.integration.test.ts",
+    "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
+    "apps/server/src/scient/compute/PythonComputeService.integration.test.ts",
+    "apps/server/src/scient/compute/FreshCompute.integration.test.ts",
+  ])
+    NodeAssert.deepEqual(computeQualificationSuites([path]), kernel, path);
+  for (const path of [
+    "apps/server/src/scient/compute/ManagedPythonProduct.live.test.ts",
+    "apps/server/src/scient/compute/ManagedPythonProduct.bench.ts",
+    "apps/server/src/scient/compute/ComputeRecipe.live.test.ts",
+    "apps/server/src/scient/compute/managed-python/pyproject.toml",
+  ])
+    NodeAssert.deepEqual(computeQualificationSuites([path]), managed, path);
+  NodeAssert.deepEqual(
+    computeQualificationSuites([".github/actions/setup-apt-mirrors/action.yml"]),
+    suites(true, false, false, "linux"),
+  );
+});
 
 NodeTest.test(
   "the product case alone runs only its Linux leg, and joins any wider selection",
@@ -82,6 +132,74 @@ NodeTest.test(
   },
 );
 
+NodeTest.test("Compute's own code and how it runs select both suites on every platform", () => {
+  for (const path of [
+    "apps/server/src/scient/compute/ComputeSessionService.ts",
+    "apps/server/src/scient/compute/ManagedPythonEnvironment.ts",
+    "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
+    "apps/server/src/scient/compute/ComputeRecipeSource.ts",
+    "apps/server/src/scient/compute/managed-python/bundled-recipes.json",
+    "apps/server/src/scient/compute/NewRuntimeDependency.ts",
+    "apps/server/src/scient/compute/bridge/scient_compute_bridge.py",
+    "apps/server/src/scient/execution/LocalOwnedProcess.ts",
+    "apps/server/src/atomicWrite.ts",
+    "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
+    "packages/scient-compute/src/service.ts",
+    "packages/contracts/src/scientCompute.ts",
+    ".github/scripts/compute-ci-gate.mjs",
+    ".github/scripts/compute-ci-gate.test.mjs",
+    "apps/server/vite.config.ts",
+    "packages/scient-execution/src/index.ts",
+    "packages/scient-project-init/src/index.ts",
+    "packages/scient-provider-runtime/src/index.ts",
+    "packages/shared/src/hostProcess.ts",
+    "apps/server/scripts/compute-recipes.ts",
+    ".github/workflows/scient-compute-python-kernel.yml",
+    ".github/scripts/match-windows-llvm.sh",
+    ".github/scripts/compute-roles.mjs",
+    "apps/server/src/scient/analysis/RunTableAdapter.ts",
+    "apps/server/src/scient/analysis/RunTableAdapter.live.test.ts",
+    "apps/server/src/scient/analysis/StanRun.ts",
+    "apps/server/src/scient/analysis/batchLogOutput.ts",
+    "packages/contracts/src/scient/computeRunTable.ts",
+    "packages/scient-analysis/src/index.ts",
+  ])
+    NodeAssert.deepEqual(computeQualificationSuites([path]), both, path);
+});
+
+NodeTest.test("dependencies, configuration and workspace code select both suites on Linux", () => {
+  for (const path of [
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "package.json",
+    "apps/server/package.json",
+    "vite.config.ts",
+    "apps/server/src/config.ts",
+    "apps/server/src/serverSettings.ts",
+    "apps/server/src/workspace/WorkspacePaths.ts",
+    "apps/server/src/testUtils/gitConfig.setup.ts",
+    ".github/workflows/ci.yml",
+  ])
+    NodeAssert.deepEqual(computeQualificationSuites([path]), linux, path);
+  // An alignment's lockfile beside a Compute file still runs every platform.
+  NodeAssert.deepEqual(
+    computeQualificationSuites(["pnpm-lock.yaml", "apps/server/src/scient/compute/Kernel.ts"]),
+    both,
+  );
+});
+
+NodeTest.test("unit tests and the server's RPC fixture select nothing", () => {
+  for (const path of [
+    "apps/server/src/scient/compute/ComputeSessionService.test.ts",
+    "apps/server/src/scient/compute/ComputeRpcServerTests.ts",
+    "apps/server/src/preview/PortScanner.test.ts",
+    "apps/server/src/atomicWrite.test.ts",
+    "apps/server/src/workspace/WorkspaceEntries.test.ts",
+    "scripts/compute-ci-workflows.test.ts",
+  ])
+    NodeAssert.deepEqual(computeQualificationSuites([path]), neither, path);
+});
+
 NodeTest.test("selection is a union: adding files never removes required coverage", () => {
   const paths = [
     "README.md",
@@ -108,6 +226,10 @@ NodeTest.test("selection is a union: adding files never removes required coverag
       });
     }
   NodeAssert.deepEqual(computeQualificationSuites([]), neither);
+});
+
+NodeTest.test("unrelated changes do not schedule native kernels", () => {
+  NodeAssert.deepEqual(computeQualificationSuites(["README.md", "apps/web/src/App.tsx"]), neither);
 });
 
 NodeTest.test("all result combinations reject failures, cancellations and unexpected skips", () => {

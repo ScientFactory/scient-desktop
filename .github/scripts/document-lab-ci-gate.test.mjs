@@ -10,6 +10,51 @@ import { needsDocumentLab } from "./document-lab-ci-gate.mjs";
 const here = (file) => NodeURL.fileURLToPath(new URL(file, import.meta.url));
 
 NodeTest.test(
+  "Document Lab inputs, provisioning, native helpers, local actions, and workflow changes select qualification",
+  () => {
+    for (const path of [
+      "apps/server/src/scient/documents/docxJob/DocxTrackedReplacement.integration.test.ts",
+      "apps/server/src/scient/documents/docxJob/docxXml.ts",
+      "apps/server/src/mcp/toolkits/documents/docxTrackedReplaceHandler.ts",
+      "apps/server/src/mcp/toolkits/documents/docxTrackedReplaceHandler.test.ts",
+      "apps/server/src/mcp/toolkits/documents/projectDocumentBuild.ts",
+      "apps/server/src/scient/documentExport/index.ts",
+      "apps/server/src/scient/documentArtifacts/store.ts",
+      "apps/server/src/scient/workspace/WorkspaceFileMutations.ts",
+      "apps/server/src/workspace/WorkspaceFileSystem.ts",
+      "apps/server/src/testUtils/gitConfig.setup.ts",
+      "apps/server/package.json",
+      "apps/server/vite.config.ts",
+      "scripts/package.json",
+      "scripts/document-lab-office.mjs",
+      "scripts/local-dev-app.mjs",
+      "native/file-exchange/publication-windows.c",
+      "packages/scient-document-artifacts/src/index.ts",
+      "pnpm-lock.yaml",
+      "package.json",
+      ".github/actions/drop-checkout-credentials/action.yml",
+      ".github/workflows/scient-document-lab-qualification.yml",
+      ".github/scripts/document-lab-ci-gate.mjs",
+      ".github/scripts/lockfile-impact.mjs",
+    ]) {
+      NodeAssert.equal(needsDocumentLab([path]), true, path);
+    }
+  },
+);
+
+NodeTest.test("unrelated MCP server, UI, and documentation changes skip Document Lab", () => {
+  NodeAssert.equal(
+    needsDocumentLab([
+      "apps/server/src/mcp/McpHttpServer.ts",
+      "apps/server/src/scient/accounts/AccountStore.ts",
+      "apps/web/src/components/ChatView.tsx",
+      "docs/user/documents.md",
+    ]),
+    false,
+  );
+});
+
+NodeTest.test(
   "lockfile edits confined to unrelated workspace importers skip Document Lab; root/server/script deps run it",
   () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "doc-lab-gate-"));

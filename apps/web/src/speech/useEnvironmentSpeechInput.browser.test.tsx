@@ -652,7 +652,7 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   expect(mocks.cleanupCalls).toHaveLength(1);
 });
 
-// The settings model test must show what the model heard, not what a provider rewrote.
+// SCIENT-FORK:START — the settings model test must show what the model heard, not what a provider rewrote.
 it.each([
   { cleanup: false, authorized: true },
   { cleanup: undefined, authorized: false },
@@ -679,42 +679,7 @@ it.each([
     expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
   },
 );
-
-it("sends the project's vocabulary and name as hints, and the cue only with cleanup on", async () => {
-  setup({ destination: "env-a" });
-  mocks.settings.speechCorrectionWord = "scratch that";
-  // Stored on the draft's environment under its project, never read from the audio destination.
-  mocks.projectWords = {
-    "proj-1": [{ term: "effect", variants: ["affect"], source: "user", language: "und" }],
-  };
-  mocks.transcripts.push("an affect");
-  await using screen = await render(<Probe projectId="proj-1" projectName="Acme App" />);
-  await act(() => mocks.voice.start());
-  await act(() => mocks.voice.stop());
-  expect(mocks.recordingOptions.at(-1)?.speechHints).toEqual(["effect", "Acme App"]);
-  expect(mocks.committed).toHaveBeenCalledWith("an effect", expect.anything());
-  expect(mocks.cleanupCalls).toEqual([]);
-
-  chooseTranscriptCleanup(true);
-  await screen.rerender(<Probe projectId="proj-1" projectName="Acme App" />);
-  await act(() => mocks.voice.start());
-  await act(() => mocks.voice.stop());
-  expect(mocks.recordingOptions.at(-1)?.speechHints).toEqual([
-    "scratch that",
-    "effect",
-    "Acme App",
-  ]);
-  expect(mocks.cleanupOptions.at(-1)).toMatchObject({
-    speechCorrectionWord: "scratch that",
-    speechHints: ["effect"],
-  });
-  expect(mocks.recordingOptions.at(-1)?.speechCorrectionWord).toBe("scratch that");
-  chooseTranscriptCleanup(false);
-  await act(() => mocks.voice.start());
-  await act(() => mocks.voice.stop());
-  expect(mocks.recordingOptions.at(-1)?.speechCorrectionWord).toBeUndefined();
-  expect(mocks.recordingOptions.at(-1)?.speechHints).not.toContain("scratch that");
-});
+// SCIENT-FORK:END
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });

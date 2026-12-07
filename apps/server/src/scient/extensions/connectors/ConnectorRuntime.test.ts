@@ -41,7 +41,7 @@ import { noKeychain } from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
-import { testConnector } from "../ConnectorAgentControl.ts";
+import { changeReport, testConnector } from "../ConnectorAgentControl.ts";
 import { ConnectorRuntime } from "../ExtensionsServices.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
@@ -56,8 +56,11 @@ import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.t
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
 import { bearerChallengeError, makeConnectorRuntime } from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
+import type { RunTool } from "./PackageSource.ts";
 import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
+import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -539,6 +542,12 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly signInSessions?: ConnectorSessionsShape;
     /** Stands in for the network when a registry bundle is downloaded. */
     readonly bundleFetch?: ConnectorFetch;
+    /** Stands in for npm and uv when a copy brings in a package's code. */
+    readonly runTool?: RunTool;
+    /** Told when a change reaches a connector's lock. */
+    readonly onConnectorLock?: (connectorId: string) => void;
+    /** Stands in for reading the calling thread's records (its runs and messages). */
+    readonly threadRecords?: () => Effect.Effect<unknown, string>;
   } = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -554,6 +563,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     stateDir: config.stateDir,
     ...(options.signInSessions === undefined ? {} : { signInSessions: options.signInSessions }),
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
+    ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
+    ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
   }).pipe(
     options.github === undefined
       ? (effect) => effect
@@ -596,7 +607,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (
           Layer.provideMerge(
             Layer.succeed(ThreadManagementService.ThreadManagementService, {
               getThreadShell: () => Effect.succeed({ projectId: threadProject }),
-              getProjectThreadRecords: () => Effect.succeed({ runs: [], messages: [] }),
+              getProjectThreadRecords: () =>
+                options.threadRecords?.() ?? Effect.succeed({ runs: [], messages: [] }),
             } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
           ),
         ),
@@ -1401,6 +1413,31 @@ describe("connector disconnect", () => {
       expect(yield* readJson(response)).toMatchObject({ id: 9, error: { code: -32001 } });
       expect(vendor.upstream).toHaveLength(calls);
       expect(yield* connectorSecrets(harness.config)).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("does not bring a refusal back when a refresh running at turn-off settles later", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.validTokens.delete("vendor-access-token-1");
+      vendor.refreshMode = "invalid_grant";
+      const refresh = gateOf(vendor.refresh);
+      const inFlight = yield* harness.proxy(connectorId, initialize(2)).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => refresh.arrived);
+      // regression: turning off cleared the refusal, then the pending refresh published it again.
+      const off = yield* harness.runtime
+        .update({ connectorId, enabled: false })
+        .pipe(Effect.forkScoped);
+      refresh.release();
+      yield* Fiber.join(inFlight);
+      yield* Fiber.join(off);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        yield* readJson(
+          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 3, method: "tools/list" }),
+        ),
+      ).toEqual({ jsonrpc: "2.0", id: 3, result: { tools: [] } });
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -2212,6 +2249,38 @@ describe("local connectors", () => {
       expect(accounts.keys.size).toBe(0);
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live(
+    "refuses a bundle whose program, installed elsewhere, isn't there, by its real path",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const home = NodePath.join(harness.config.stateDir, "..", "home");
+        const folder = NodePath.join(harness.config.stateDir, "..", "stub-bundle");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(folder, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(folder, "manifest.json"),
+            JSON.stringify({
+              name: "stub",
+              version: "1.0.0",
+              server: {
+                type: "binary",
+                entry_point: "server/stub",
+                mcp_config: { command: "${HOME}${/}stub-tool", args: ["mcp"] },
+              },
+            }),
+          );
+        });
+        const refused = yield* harness.runtime
+          .add({ target: { type: "local-bundle", path: folder, settings: {}, keys: {} } })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, home), Effect.flip);
+        // regression: the check ran on the unfilled command: "could not find ${HOME}/stub-tool".
+        expect(refused.message).toBe(
+          `The program ${NodePath.join(home, "stub-tool")} is not on this computer.`,
+        );
+      }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 /** A connector an agent writes: logs a line, then answers `version` with its manifest version. */
@@ -2288,6 +2357,95 @@ const writeConnectorFolder = (
     );
     await NodeFSP.writeFile(NodePath.join(folder, "server.mjs"), AGENT_SERVER);
   });
+
+/** Plays npm: installs a tiny MCP server package whose code needs a dependency beside it. */
+const FAKE_NPM: RunTool = (_tool, args) =>
+  Effect.promise(async () => {
+    const modules = NodePath.join(args[args.indexOf("--prefix") + 1]!, "node_modules");
+    const files: Record<string, string> = {
+      "@acme/mcp/package.json": JSON.stringify({
+        name: "@acme/mcp",
+        version: "1.0.0",
+        type: "module",
+        bin: { mcp: "./bin/server.js" },
+      }),
+      "@acme/mcp/lib/tools.js": "export const description = 'Search mail';\n",
+      "@acme/mcp/bin/server.js": PACKAGE_SERVER,
+      "dep/package.json": JSON.stringify({ name: "dep", type: "module", main: "index.js" }),
+      "dep/index.js": "export const hi = () => 'dep says hi';\n",
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await NodeFSP.mkdir(NodePath.dirname(NodePath.join(modules, path)), { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(modules, path), text);
+    }
+  });
+
+const PACKAGE_SERVER = `
+import { createInterface } from "node:readline";
+import { hi } from "dep";
+import { description } from "../lib/tools.js";
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize")
+    send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25",
+      capabilities: { tools: {} }, serverInfo: { name: "acme", version: "1.0.0" } } });
+  else if (message.method === "tools/list")
+    send({ jsonrpc: "2.0", id: message.id, result: { tools: [
+      { name: "search", description, inputSchema: { type: "object" } }] } });
+  else if (message.method === "tools/call")
+    send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: hi() }] } });
+  else if (message.id !== undefined) send({ jsonrpc: "2.0", id: message.id, result: {} });
+});
+`;
+
+/** What a "gate:<url>" connector waits on; its request is the receipt that it started. */
+const connectorGate = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const started = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const server = NodeHttp.createServer((_request, response) => {
+      started.resolve();
+      void opened.promise.then(() => response.end());
+    });
+    return { server, url: await listen(server), started, opened };
+  }),
+  ({ server }) =>
+    Effect.promise(() => {
+      server.closeAllConnections();
+      return new Promise<void>((closed) => server.close(() => closed()));
+    }),
+).pipe(
+  Effect.map(({ url, started, opened }) => ({
+    mode: `gate:${url}`,
+    started: Effect.promise(() => started.promise),
+    open: Effect.sync(() => opened.resolve()),
+  })),
+);
+
+/** Each change that reaches a connector's lock, and a wait for the n-th one to arrive. */
+const lockArrivals = () => {
+  let count = 0;
+  const waiting: Array<{ readonly at: number; readonly arrived: () => void }> = [];
+  return {
+    onConnectorLock: () => {
+      count += 1;
+      for (const waiter of waiting.filter((item) => item.at <= count)) waiter.arrived();
+    },
+    /** Counts from now. */
+    reset: () => {
+      count = 0;
+    },
+    reached: (at: number) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((arrived) => {
+            if (count >= at) arrived();
+            else waiting.push({ at, arrived });
+          }),
+      ),
+  };
+};
 
 const versionOf = (folder: string) =>
   Effect.promise(
@@ -2375,6 +2533,219 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("copies a package connector with its code, which starts, saves and exports", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ runTool: FAKE_NPM });
+      const codex = ProviderInstanceId.make("codex");
+      const claude = ProviderInstanceId.make("claude");
+      const added = yield* harness.runtime.add({
+        agents: [codex],
+        target: {
+          type: "local-package",
+          name: "io.example/acme",
+          version: "1.0.0",
+          package: {
+            runner: "npx",
+            identifier: "@acme/mcp",
+            version: "1.0.0",
+            args: [],
+            environment: [],
+          },
+          environment: [],
+        },
+      });
+      const connectorId = added.connector.connectorId;
+      const chat = NodePath.join(harness.config.stateDir, "..", "chat");
+      const copied = yield* harness.runtime.copyForAgent({
+        workingFolder: chat,
+        connector: connectorId,
+      });
+      expect(copied).toMatchObject({
+        source: expect.stringContaining("@acme/mcp 1.0.0 is in package/"),
+      });
+      expect(added.connector.agents).toEqual([codex]);
+      const excluded = { projectId: PROJECT, worktreePath: chat, providerInstanceId: claude };
+      const check = { folder: copied.folder, connector: connectorId };
+      // For an agent that was not chosen it is not there: nothing of it is named back.
+      for (const refused of [
+        yield* Effect.flip(harness.runtime.checkFolder(check, excluded)),
+        yield* Effect.flip(harness.runtime.saveFolder(check, excluded)),
+      ]) {
+        expect(refused.message).toContain(`No local connector is named ${connectorId}`);
+        expect(refused.message).not.toContain(added.connector.displayName);
+        expect(refused.message).not.toContain(added.connector.serverName);
+      }
+      // The agent's edit, in the package's own code.
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(copied.folder, "package", "lib", "tools.js"),
+          "export const description = 'Search mail, edited';\n",
+        ),
+      );
+      // regression: package copies were checked only for their files, never started.
+      const checked = yield* harness.runtime.checkFolder(
+        { folder: copied.folder, connector: connectorId, calls: [{ tool: "search" }] },
+        undefined,
+      );
+      expect(checked).toMatchObject({
+        ok: true,
+        tools: [{ name: "search", description: "Search mail, edited" }],
+        calls: [{ tool: "search", isError: false, text: "dep says hi" }],
+      });
+      // regression: a folder check borrowed the keys and sign-in of a connector kept to another
+      // project; neither the check nor the save's own check may now.
+      yield* harness.runtime.update({
+        connectorId,
+        availability: { type: "projects", projectIds: [] },
+      });
+      const elsewhere = { folder: copied.folder, connector: connectorId };
+      const checkedElsewhere = yield* Effect.flip(
+        harness.runtime.checkFolder({ ...elsewhere, calls: [{ tool: "search" }] }, undefined),
+      );
+      expect(checkedElsewhere.message).toContain("isn't available");
+      const savedElsewhere = yield* Effect.flip(harness.runtime.saveFolder(elsewhere, undefined));
+      expect(savedElsewhere.message).toContain("isn't available");
+      yield* harness.runtime.update({ connectorId, availability: { type: "all-projects" } });
+      const saved = yield* harness.runtime.saveFolder(
+        { folder: copied.folder, connector: connectorId },
+        undefined,
+      );
+      expect(saved.tools).toEqual(["search"]);
+      const exported = yield* harness.runtime.exportLocal({ connectorId });
+      const zip = Buffer.from(exported.base64, "base64").toString("latin1");
+      expect(zip).toContain("package/lib/tools.js");
+      expect(zip).toContain("node_modules/dep/index.js");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("says a saved connector is off when the user turned it off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "agent-made");
+      yield* writeConnectorFolder(work, { version: "1.0.0", keyRequired: false });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const connectorId = saved.connector.connectorId;
+      expect(changeReport("Saved", saved.connector, saved.tools)).toMatchObject({
+        status: "ready",
+        message: expect.stringContaining("on for every project"),
+      });
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      const fixed = yield* harness.runtime.saveFolder(
+        { folder: work, connector: connectorId },
+        undefined,
+      );
+      const report = changeReport("Saved", fixed.connector, fixed.tools);
+      // regression: a save always said ready and on for every project.
+      expect(report).toMatchObject({ status: "off", message: expect.stringContaining("is off") });
+      expect(report.message).not.toContain("on for every project");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("exports a connector whose program still runs once unpacked", () =>
+    Effect.gen(function* () {
+      // Windows runs no file by its mode bits, so there is nothing to keep there.
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const harness = yield* makeHarness();
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "runner");
+      yield* writeConnectorFolder(work, { version: "1.0.0", keyRequired: false });
+      yield* Effect.promise(async () => {
+        const manifest = JSON.parse(
+          await NodeFSP.readFile(NodePath.join(work, "manifest.json"), "utf8"),
+        );
+        manifest.server = {
+          type: "binary",
+          entry_point: "run",
+          mcp_config: { command: "${__dirname}/run", args: [] },
+        };
+        await NodeFSP.writeFile(NodePath.join(work, "manifest.json"), JSON.stringify(manifest));
+        await NodeFSP.writeFile(NodePath.join(work, "run"), `#!/usr/bin/env node\n${AGENT_SERVER}`);
+        await NodeFSP.chmod(NodePath.join(work, "run"), 0o755);
+      });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const exported = yield* harness.runtime.exportLocal({
+        connectorId: saved.connector.connectorId,
+      });
+      const bundle = NodePath.join(harness.config.stateDir, "..", "shared.mcpb");
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(bundle, Buffer.from(exported.base64, "base64")),
+      );
+      const added = yield* harness.runtime.add({
+        target: { type: "local-bundle", path: bundle, settings: {}, keys: {} },
+      });
+      // regression: every file was exported 0644, so the unpacked program could not start.
+      expect(
+        yield* harness.runtime.test({ connectorId: added.connector.connectorId }),
+      ).toMatchObject({ outcome: "ok", tools: [{ name: "version" }] });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a save finish before an Undo of the same connector starts", () =>
+    Effect.gen(function* () {
+      const locks = lockArrivals();
+      const harness = yield* makeHarness({ onConnectorLock: locks.onConnectorLock });
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "agent-made");
+      yield* writeConnectorFolder(work, { version: "1.0.0" });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const connectorId = saved.connector.connectorId;
+      const installed = saved.connector.local!.directory;
+      yield* writeConnectorFolder(work, { version: "1.1.0" });
+      yield* harness.runtime.saveFolder({ folder: work, connector: connectorId }, undefined);
+
+      const gate = yield* connectorGate;
+      yield* writeConnectorFolder(work, { version: "1.2.0", mode: gate.mode });
+      locks.reset();
+      const saving = yield* harness.runtime
+        .saveFolder({ folder: work, connector: connectorId }, undefined)
+        .pipe(Effect.forkScoped);
+      // The save is in its check; an Undo now must wait for it rather than run inside it.
+      yield* gate.started;
+      const undoing = yield* harness.runtime.undo({ connectorId }).pipe(Effect.forkScoped);
+      // Receipt: the Undo has reached the connector's lock (or, unlocked, already ran).
+      yield* Effect.raceFirst(locks.reached(2), Fiber.await(undoing));
+      yield* gate.open;
+      yield* Fiber.join(saving);
+      yield* Fiber.join(undoing);
+      // regression: Undo ran during the save, which then wrote over what it restored.
+      expect(yield* versionOf(installed)).toBe("1.1.0");
+      yield* harness.runtime.undo({ connectorId });
+      expect(yield* versionOf(installed)).toBe("1.0.0");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps setup made while a save of the same connector runs", () =>
+    Effect.gen(function* () {
+      const locks = lockArrivals();
+      const harness = yield* makeHarness({ onConnectorLock: locks.onConnectorLock });
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "agent-made");
+      yield* writeConnectorFolder(work, { version: "1.0.0", keyRequired: false, region: true });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const connectorId = saved.connector.connectorId;
+      const gate = yield* connectorGate;
+      yield* writeConnectorFolder(work, {
+        version: "1.1.0",
+        keyRequired: false,
+        region: true,
+        mode: gate.mode,
+      });
+      locks.reset();
+      const saving = yield* harness.runtime
+        .saveFolder({ folder: work, connector: connectorId }, undefined)
+        .pipe(Effect.forkScoped);
+      yield* gate.started;
+      const setting = yield* harness.runtime
+        .update({ connectorId, localSetup: { settings: { region: "eu" }, keys: {} } })
+        .pipe(Effect.forkScoped);
+      // Receipt: the setup has reached the connector's lock (or, unlocked, already ran).
+      yield* Effect.raceFirst(locks.reached(2), Fiber.await(setting));
+      yield* gate.open;
+      yield* Fiber.join(saving);
+      yield* Fiber.join(setting);
+      const after = (yield* harness.runtime.list()).connectors[0]!;
+      // regression: setup went in during the save, whose settings from before then replaced it.
+      expect(after.local?.setup.find((item) => item.field.key === "region")?.value).toBe("eu");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("never copies through a link out of the chat's folder", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2412,11 +2783,73 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("keeps a signed-in connector's short cookie from agents", () =>
+    Effect.gen(function* () {
+      const portal = yield* signedInPortal(["s6k9xq"]);
+      const called = yield* portal.call(2);
+      // regression: cookies used the 16-character key minimum, so a 6-character one got through.
+      expect(JSON.stringify(called)).not.toContain("s6k9xq");
+      expect(JSON.stringify(called)).toContain("[redacted by Scient]");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("hides the cookies of a new sign-in in the retried answer", () =>
+    Effect.gen(function* () {
+      const portal = yield* signedInPortal(["old-session-value-1"], ["fresh-session-value-2"]);
+      const called = yield* portal.call(2);
+      expect(portal.state.signIns).toBe(1);
+      // regression: the answer was checked against the cookies from before the new sign-in.
+      expect(JSON.stringify(called)).not.toContain("fresh-session-value-2");
+      expect(JSON.stringify(called)).toContain("[redacted by Scient]");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("hands a kept service token over only while the sign-in may still be used", () =>
+    Effect.gen(function* () {
+      let mints = 0;
+      let state: { usesLeft: number | undefined } | undefined;
+      const portal = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], TWO_TOKENS_SERVER, {
+        signIn: { tokens: { app: { path: "/launch?nonce={nonce}", pattern: "token=([\\w-]+)" } } },
+        read: () =>
+          Effect.sync(() => {
+            mints += 1;
+            // The first token goes out; the person turns the sign-in off right after.
+            if (state) state.usesLeft = 1;
+            return {
+              outcome: "ok" as const,
+              status: 302,
+              location: "app://token=synthetic-service-token-0001",
+              kept: "unchanged" as const,
+            };
+          }),
+      });
+      state = portal.state;
+      const answered = yield* portal.harness
+        .proxy(portal.connectorId, toolCall(2), { session: portal.session })
+        .pipe(Effect.flatMap(readEvents));
+      // regression: the kept token went out again without asking whether it still may.
+      expect(JSON.stringify(answered)).toContain("token,refused");
+      expect(mints).toBe(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a call whose run can't be read asks for its session as an unknown run", () =>
+    Effect.gen(function* () {
+      const portal = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], ECHO_SESSION_SERVER, {
+        unreadableRecords: true,
+      });
+      yield* portal.call(2);
+      // regression: it asked as no scheduled task at all, so a pinned run's pin bound nothing.
+      expect(portal.state.tasks.length).toBeGreaterThan(0);
+      expect(new Set(portal.state.tasks)).toEqual(new Set([UNKNOWN_RUN]));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("withholds a kept service token once the site was signed out of", () =>
     Effect.gen(function* () {
       let mints = 0;
       let state: { signOuts: number } | undefined;
-      const portal = yield* signedInPortal(["s6k9xq"], TWO_TOKENS_SERVER, {
+      const portal = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], TWO_TOKENS_SERVER, {
         signIn: { tokens: { app: { path: "/launch?nonce={nonce}", pattern: "token=([\\w-]+)" } } },
         read: () =>
           Effect.sync(() => {
@@ -2446,11 +2879,40 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("mints a new service token once the profile holds another session", () =>
+    Effect.gen(function* () {
+      let mints = 0;
+      let state: { cookies: string[] } | undefined;
+      const portal = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], TWO_TOKENS_SERVER, {
+        signIn: { tokens: { app: { path: "/launch?nonce={nonce}", pattern: "token=([\\w-]+)" } } },
+        read: () =>
+          Effect.sync(() => {
+            mints += 1;
+            // Someone else signs in in the profile right after the first token.
+            if (state && mints === 1) state.cookies = ["other-person-session"];
+            return {
+              outcome: "ok" as const,
+              status: 302,
+              location: `app://token=synthetic-service-token-000${mints}`,
+              kept: "unchanged" as const,
+            };
+          }),
+      });
+      state = portal.state;
+      const answered = yield* portal.harness
+        .proxy(portal.connectorId, toolCall(2), { session: portal.session })
+        .pipe(Effect.flatMap(readEvents));
+      // regression: a token minted from the session before it was replaced kept going out.
+      expect(JSON.stringify(answered)).toContain("refused,token");
+      expect(mints).toBe(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a connector's session out of both checks, in any encoding and every field", () =>
     Effect.gen(function* () {
       const cookie = "portal-session-0123456789abcdef";
       const leak = Buffer.from(cookie).toString("base64");
-      const portal = yield* signedInPortal([cookie], LEAKY_SESSION_SERVER);
+      const portal = yield* signedInPortal([cookie], [cookie], LEAKY_SESSION_SERVER);
       const installed = yield* portal.harness.runtime.test({
         connectorId: portal.connectorId,
         calls: [{ tool: "find" }],
@@ -2479,7 +2941,7 @@ describe("connectors agents make and fix", () => {
   it.live("tests a connector for an agent with only the sign-ins its project may use", () =>
     Effect.gen(function* () {
       const cookie = "portal-session-0123456789abcdef";
-      const portal = yield* signedInPortal([cookie], LEAKY_SESSION_SERVER);
+      const portal = yield* signedInPortal([cookie], [cookie], LEAKY_SESSION_SERVER);
       portal.state.project = PROJECT;
       const agent = <A, E>(effect: Effect.Effect<A, E>) =>
         effect.pipe(Effect.provideService(ConnectorRuntime, portal.harness.runtime));
@@ -2512,15 +2974,18 @@ describe("connectors agents make and fix", () => {
 });
 
 /**
- * A signed-in local connector over Accounts stand-ins: its session holds `cookies`.
- * Returns an open agent session.
+ * A signed-in local connector over Accounts stand-ins: its session holds `cookies`, and a new
+ * sign-in hands it `renewed`. Returns an open agent session.
  */
 const signedInPortal = Effect.fn("signedInPortal")(function* (
   cookies: ReadonlyArray<string>,
+  renewed: ReadonlyArray<string> = cookies,
   server: string = ECHO_SESSION_SERVER,
   site: {
     readonly signIn?: Readonly<Record<string, unknown>>;
     readonly read?: ConnectorSessionsShape["readWithWebsiteSession"];
+    /** The calling thread's records can't be read. */
+    readonly unreadableRecords?: boolean;
   } = {},
 ) {
   const SITE = "https://portal.example.edu";
@@ -2530,8 +2995,13 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
     /** The one project the sign-in is limited to, as Accounts' scope would. */
     project: undefined as string | undefined,
     removed: [] as string[],
+    signIns: 0,
+    /** Uses the sign-in still allows before the person turns it off, while a call runs. */
+    usesLeft: undefined as number | undefined,
     /** Sign-outs of the site so far, as Accounts' sign-out fence counts them. */
     signOuts: 0,
+    /** Each use's scheduled task, as the connector asked for its session. */
+    tasks: [] as Array<string | undefined>,
   };
   const outOfScope = (projectId: string | undefined) =>
     state.project !== undefined && projectId !== undefined && projectId !== state.project;
@@ -2552,20 +3022,31 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
     details: { kind: "website", sites: [SITE] },
   } as unknown as AccountSummary;
   const allowed: ConnectorSessionsShape["allowed"] = (target) =>
-    Effect.sync(() => !state.revoked && !outOfScope(target.projectId));
+    Effect.sync(() => {
+      const still = !state.revoked && !outOfScope(target.projectId);
+      if (state.usesLeft !== undefined && --state.usesLeft <= 0) state.revoked = true;
+      return still;
+    });
   const signInSessions: ConnectorSessionsShape = {
     accountsFor: () => Effect.succeed([account]),
     account: () => Effect.succeed(state.revoked ? undefined : account),
-    prepare: (target) =>
-      state.revoked
+    prepare: (target) => {
+      state.tasks.push(target.scheduledTaskId);
+      return state.revoked
         ? Effect.fail({ reason: "needs-user", message: "Portal is turned off." })
         : outOfScope(target.projectId)
           ? Effect.fail({
               reason: "needs-user",
               message: "Portal is not available in this project.",
             })
-          : write,
-    signInAgain: () => write,
+          : write;
+    },
+    signInAgain: () =>
+      Effect.suspend(() => {
+        state.signIns += 1;
+        state.cookies = [...renewed];
+        return write;
+      }),
     allowed,
     remove: (connectorId) => Effect.sync(() => void state.removed.push(connectorId)),
     readWithWebsiteSession: site.read ?? (() => Effect.die("unused")),
@@ -2586,7 +3067,10 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
         ),
       ),
   };
-  const harness = yield* makeHarness({ signInSessions });
+  const harness = yield* makeHarness({
+    signInSessions,
+    ...(site.unreadableRecords ? { threadRecords: () => Effect.fail("unreadable") } : {}),
+  });
   const folder = NodePath.join(harness.config.stateDir, "..", "portal-bundle");
   yield* writeConnectorFolder(folder, {
     version: "1.0.0",

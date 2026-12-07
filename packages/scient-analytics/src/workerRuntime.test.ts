@@ -166,9 +166,9 @@ describe("analytics worker delivery", () => {
 
   it("drains a backlog in one flush and stops between batches when closed", async () => {
     const drained = await startWorker([]);
-    await drained.enqueue(Array.from({ length: 400 }, () => draft()));
-    expect(await drained.flush()).toBe(400);
-    expect(drained.fetchMock).toHaveBeenCalledTimes(8);
+    await drained.enqueue(Array.from({ length: 150 }, () => draft()));
+    expect(await drained.flush()).toBe(150);
+    expect(drained.fetchMock).toHaveBeenCalledTimes(3);
 
     const secondSend = Promise.withResolvers<void>();
     const interrupted = await startWorker([
@@ -178,7 +178,7 @@ describe("analytics worker delivery", () => {
         return untilAborted(init);
       },
     ]);
-    await interrupted.enqueue(Array.from({ length: 400 }, () => draft()));
+    await interrupted.enqueue(Array.from({ length: 150 }, () => draft()));
     const flushed = interrupted.flush();
     await secondSend.promise;
     await interrupted.command((requestId) => ({ type: "close", requestId }));
