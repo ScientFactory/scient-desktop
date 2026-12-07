@@ -27,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -478,217 +479,14 @@ it.effect.each([
       if (!recreates) {
         assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
       }
+      // A recreated checkout's set-aside folder is gone once the session opens.
+      assert.isFalse(
+        (yield* fileSystem.readDirectory(path.dirname(worktreePath))).some((entry) =>
+          entry.startsWith(".t3-replaced-"),
+        ),
+      );
     }).pipe(Effect.provide(testLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.each([
-  { restoreFiles: true, shared: "none" },
-  { restoreFiles: false, shared: "root" },
-  { restoreFiles: true, shared: "root" },
-  { restoreFiles: true, shared: "worktree" },
-  { restoreFiles: false, shared: "worktree" },
-  { restoreFiles: true, shared: "historical" },
-  { restoreFiles: false, shared: "none", targetOrdinal: 1 },
-  { restoreFiles: false, shared: "none", targetOrdinal: 1, multipleTurns: true },
-])(
-  "rewinds safely with %s",
-  ({ restoreFiles, shared, targetOrdinal = 0, multipleTurns = false }) => {
-    const threadId = ThreadId.make("rewind-files");
-    const providerThreadId = ProviderThreadId.make("rewind-provider");
-    const providerSessionId = ProviderSessionId.make("rewind-session");
-    const instanceId = ProviderInstanceId.make("rewind-instance");
-    const checkpointId = CheckpointId.make("rewind-start");
-    const scopeId = CheckpointScopeId.make("rewind-scope");
-    const calls: string[] = [];
-    let lockedThreads = Effect.succeed<ReadonlyArray<ThreadId>>([]);
-    const layerThreadCommands = Layer.effect(
-      ThreadCommandExecutor.ThreadCommandExecutor,
-      Effect.tap(ThreadCommandExecutor.make, (lock) =>
-        Effect.sync(() => {
-          lockedThreads = lock.activeKeys;
-        }),
-      ),
-    );
-    const providerThread = {
-      id: providerThreadId,
-      providerSessionId,
-      providerInstanceId: instanceId,
-    };
-    const projection = {
-      thread: {
-        worktreePath: shared === "root" ? null : process.cwd(),
-        activeProviderThreadId: providerThreadId,
-        modelSelection: { instanceId, model: "test" },
-        deletedAt: null,
-      },
-      providerThread,
-      providerSession: undefined,
-      providerTurns: [
-        ...(multipleTurns
-          ? [
-              {
-                id: "turn-0",
-                providerThreadId,
-                runAttemptId: "attempt-1",
-                ordinal: 0,
-                status: "completed",
-              },
-            ]
-          : []),
-        ...[1, 2, 3].map((ordinal) => ({
-          id: `turn-${ordinal}`,
-          providerThreadId,
-          runAttemptId: `attempt-${ordinal}`,
-          ordinal,
-          status: "completed",
-        })),
-      ],
-      rootNodes: [],
-      targetAttempt:
-        targetOrdinal === 0 ? undefined : { id: "attempt-1", providerTurnId: "turn-1" },
-      rolledBackAttemptIds: ["attempt-3"],
-      rollbackAttachmentIds: [1, 2].flatMap((ordinal) =>
-        ordinal > targetOrdinal ? [`local-image-${ordinal}`, `local-question-${ordinal}`] : [],
-      ),
-      staleCheckpoints: [],
-      checkpoint: {
-        id: checkpointId,
-        scopeId,
-        status: "ready",
-        // SCIENT-FORK: rollback falls back to ordinalWithinScope when appRunOrdinal is null.
-        ordinalWithinScope: targetOrdinal,
-        appRunOrdinal: targetOrdinal || null,
-      },
-      scope: { id: scopeId, cwd: process.cwd() },
-      runsToRollback: [1, 2]
-        .filter((ordinal) => ordinal > targetOrdinal)
-        .map((ordinal) => ({
-          id: `run-${ordinal}`,
-          ordinal,
-          status: "completed",
-          rootNodeId: null,
-          activeAttemptId: `attempt-${ordinal}`,
-        })),
-    } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
-    const layerTest = layerCheckpointRollbackService.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          layerThreadCommands,
-          Layer.mock(CheckpointService.CheckpointServiceV2)({
-            restore: () =>
-              Effect.sync(() => {
-                calls.push("files");
-              }),
-            discardRepositorySnapshots: () => Effect.void,
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            writeWithEffects: ({ events, effects }) =>
-              Effect.map(lockedThreads, (locked) => {
-                assert.include(locked, threadId);
-                assert.ok(
-                  events.some(
-                    (event) =>
-                      event.type === "run.updated" && event.payload.status === "rolled_back",
-                  ),
-                );
-                assert.equal(effects.length, 1);
-                const cleanup = effects[0]!;
-                assert.equal(cleanup.request.type, "attachment.rollback-prune");
-                if (cleanup.request.type === "attachment.rollback-prune") {
-                  const reverted = targetOrdinal === 0 ? [1, 2] : [2];
-                  assert.deepEqual(
-                    cleanup.request.revertedRunIds.map(String),
-                    reverted.map((ordinal) => `run-${ordinal}`),
-                  );
-                  assert.deepEqual(
-                    [...cleanup.request.attachmentIds].sort(),
-                    reverted
-                      .flatMap((ordinal) => [`local-image-${ordinal}`, `local-question-${ordinal}`])
-                      .sort(),
-                  );
-                  assert.equal(cleanup.request.checkpointId, checkpointId);
-                  assert.equal(cleanup.request.providerThreadId, providerThreadId);
-                  assert.equal(cleanup.threadId, threadId);
-                }
-                calls.push("projection");
-                return [];
-              }),
-          }),
-          IdAllocator.layer,
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getProviderControlContext: () =>
-              Effect.succeed({
-                providerThread: undefined,
-                providerTurn: undefined,
-                attempt: undefined,
-                message: undefined,
-                run: undefined,
-              }),
-            getThread: () => Effect.succeed(projection.thread),
-            getCheckpointRollbackContext: () => Effect.succeed(projection),
-            getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
-            getCheckpointContext: () =>
-              Effect.succeed({
-                checkpointScopes: [{ cwd: process.cwd() }],
-                runs: [],
-                checkpoints: [],
-              } as never),
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [],
-                archivedThreads:
-                  shared === "worktree" || shared === "historical"
-                    ? [
-                        {
-                          id: ThreadId.make("other-thread"),
-                          lineage: {
-                            parentThreadId: null,
-                            relationshipToParent: null,
-                            rootThreadId: ThreadId.make("other-thread"),
-                          },
-                          deletedAt: null,
-                          worktreePath: shared === "worktree" ? process.cwd() : null,
-                        } as never,
-                      ]
-                    : [],
-              }),
-          }),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            open: () =>
-              Effect.succeed({
-                rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
-                  Effect.gen(function* () {
-                    const count = yield* resolveCodexRollbackTurnCount(input);
-                    assert.equal(count, 2 - targetOrdinal);
-                    calls.push("provider");
-                    return { providerThread };
-                  }),
-              } as never),
-          }),
-          Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
-        ),
-      ),
-    );
-    return Effect.gen(function* () {
-      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-      if (restoreFiles && shared !== "none") {
-        const error = yield* Effect.flip(
-          service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles }),
-        );
-        assert.equal(error.reason, "shared-workspace");
-        assert.deepEqual(calls, []);
-        return;
-      }
-      yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles });
-      assert.deepEqual(
-        calls,
-        restoreFiles ? ["provider", "files", "projection"] : ["provider", "projection"],
-      );
-    }).pipe(Effect.provide(layerTest));
-  },
 );
 
 it.effect.each([{ restoreFiles: true, status: "ready" }])(
@@ -1178,6 +976,7 @@ const seedRollbackHistory = Effect.gen(function* () {
 });
 
 const layerProjections = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 

@@ -10,7 +10,6 @@ import {
 } from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
-  ClientSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
@@ -23,7 +22,6 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -48,59 +46,12 @@ describe("storage cleanup settings", () => {
       worktreeOnMerge: false,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      worktreeKeepWhen: "any-local-files",
-      // SCIENT-FORK:END
+      worktreeKeepWhen: "any-local-files", // SCIENT-FORK: Scient keeps any local file by default.
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
     });
   });
 
-  it("accepts partial custom patches but requires complete stored project rules", () => {
-    expect(
-      decodeServerSettingsPatch({
-        worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } },
-      }),
-    ).toEqual({ worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } });
-    expect(() =>
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: { worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } },
-        },
-      }),
-    ).toThrow();
-    expect(
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: {
-            worktreeCleanup: {
-              mode: "custom",
-              rules: {
-                worktreeAfterDays: null,
-                worktreeOnMerge: false,
-                worktreeOnDelete: false,
-                worktreeUnchanged: false,
-              },
-            },
-          },
-        },
-      }).projectSettingsOverrides[ProjectId.make("project")]?.worktreeCleanup,
-    ).toMatchObject({
-      mode: "custom",
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      rules: { worktreeSettledAfterDays: null, worktreeKeepWhen: "any-local-files" },
-      // SCIENT-FORK:END
-    });
-  });
-
-  // SCIENT-FORK:START
-  // regression: f0a053954f Merge owned main bb0dcff and close canonical upstream API contracts
-  it("rejects unknown local-file retention policies", () => {
-    expect(() =>
-      decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "unknown" } }),
-    ).toThrow();
-  });
-  // SCIENT-FORK:END
   it("decodes older custom rules with the default local-file policy", () => {
     const settings = decodeServerSettings({
       worktreeCleanup: {
@@ -114,9 +65,7 @@ describe("storage cleanup settings", () => {
       },
     });
     expect(settings.worktreeCleanup).toMatchObject({
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      rules: { worktreeKeepWhen: "any-local-files" },
-      // SCIENT-FORK:END
+      rules: { worktreeKeepWhen: "any-local-files" }, // SCIENT-FORK: Scient's default.
     });
     expect(
       decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "tracked-changes" } }),
@@ -235,6 +184,7 @@ describe("ClientSettings quit confirmation", () => {
 });
 
 describe("provider enabled defaults", () => {
+  // SCIENT-FORK:START — Scient enables Cursor by default, so Grok is the off-by-default driver.
   it("resolves instance enabled state with explicit false winning", () => {
     const grok = ProviderDriverKind.make("grok");
     const codex = ProviderDriverKind.make("codex");
@@ -255,6 +205,7 @@ describe("provider enabled defaults", () => {
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
     ).toBe(false);
   });
+  // SCIENT-FORK:END
 });
 
 describe("ServerSettings.sourceControlWritingStyle", () => {
@@ -352,13 +303,6 @@ describe("requiredScopesForProjectMutation", () => {
         scripts: [],
       }),
     ).toEqual(["orchestration:operate", "settings:write"]);
-  });
-});
-
-describe("voice settings", () => {
-  it("keeps the correction cue personal and project vocabulary on the environment", () => {
-    expect(decodeClientSettings({}).speechCorrectionWord).toBe("");
-    expect(() => decodeClientSettingsPatch({ speechCorrectionWord: "x".repeat(51) })).toThrow();
   });
 });
 

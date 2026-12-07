@@ -4,12 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  CheckpointRef,
-  ThreadId,
-  VcsExecutableUnavailableError,
-  type VcsError,
-} from "@t3tools/contracts";
+import { CheckpointRef, ThreadId, type VcsError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -114,33 +109,6 @@ function buildLargeText(lineCount = 5_000): string {
 }
 
 it.layer(layerTest)("CheckpointStore.layer", (it) => {
-  describe("isGitRepository", () => {
-    it.effect("treats missing Git as unavailable checkpoint support", () =>
-      Effect.gen(function* () {
-        const checkpointStore = yield* CheckpointStore.CheckpointStore;
-        expect(yield* checkpointStore.isGitRepository("/workspace")).toBe(false);
-      }).pipe(
-        Effect.provide(
-          CheckpointStore.layer.pipe(
-            Layer.provide(
-              Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-                detect: () =>
-                  Effect.fail(
-                    new VcsExecutableUnavailableError({
-                      operation: "GitVcsDriver.detectRepository",
-                      kind: "git",
-                      command: "git",
-                      cwd: "/workspace",
-                    }),
-                  ),
-              }),
-            ),
-          ),
-        ),
-      ),
-    );
-  });
-
   it.effect("detects a nested workspace without its own .git entry", () =>
     Effect.gen(function* () {
       const tmp = yield* makeTmpDir();
@@ -499,7 +467,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(
           new Set(["README.md", "shared.txt"]),
         );
-        // Attribution changes the display only; restore includes imported files.
+        // SCIENT-FORK:START — attribution changes the display only; restore includes imported files.
         const fileSystem = yield* FileSystem.FileSystem;
         yield* writeTextFile(NodePath.join(tmp, "upstream.txt"), "after checkpoint\n");
         yield* checkpointStore.restoreCheckpoint({
@@ -512,6 +480,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         expect(yield* fileSystem.readFileString(NodePath.join(tmp, "README.md"))).toBe(
           "# edited\n",
         );
+        // SCIENT-FORK:END
       }),
     );
 

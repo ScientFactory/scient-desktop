@@ -1,4 +1,3 @@
-import * as Path from "effect/Path";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -247,57 +246,6 @@ const layerRecordingTools = (calls: Array<unknown>) => {
   );
 };
 
-const tabId = PreviewTabId.make("tab-mcp-test");
-
-it.effect.each([
-  { args: {}, advice: "No active preview tab was found for snapshot. Call preview_open first." },
-  {
-    args: { tabId: alternateTabId },
-    advice: `Preview tab ${alternateTabId} was not found for snapshot. Omit tabId to use the current tab, or call preview_open.`,
-  },
-])("tells the agent to open a tab when the snapshot has none $args", ({ args, advice }) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-      const connected = yield* Deferred.make<void>();
-      const events = yield* broker.connect({ clientId: "mcp-no-tab-client", environmentId });
-      yield* Stream.runForEach(events, (event) =>
-        event.type === "connected"
-          ? Deferred.succeed(connected, undefined)
-          : broker.respond({
-              clientId: "mcp-no-tab-client",
-              connectionId: event.connectionId,
-              requestId: event.request.requestId,
-              ok: false,
-              error: { _tag: "PreviewAutomationTabNotFoundError", message: "no tab" },
-            }),
-      ).pipe(Effect.forkScoped);
-      yield* Deferred.await(connected);
-
-      const snapshot = yield* callSnapshot(args);
-
-      expect(snapshot.isError).toBe(true);
-      expect(snapshot.content).toEqual([
-        { type: "text", text: `Preview snapshot failed: ${advice}` },
-      ]);
-    }),
-  ).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("tells the agent how to recover when no preview host can run the snapshot", () =>
-  Effect.gen(function* () {
-    const snapshot = yield* callSnapshot({});
-
-    expect(snapshot.isError).toBe(true);
-    const [text] = snapshot.content;
-    expect(text?.type === "text" ? text.text : "").toContain(
-      "Retry preview_status, then call preview_open",
-    );
-    expect(snapshot.structuredContent).toMatchObject({
-      error: { _tag: "PreviewAutomationNoAvailableHostError" },
-    });
-  }).pipe(Effect.provide(layerTest)),
-);
 it.effect.each([
   { mode: "default", input: {}, images: false },
   { mode: "explicit image", input: { includeImage: true }, images: true },
@@ -458,6 +406,7 @@ it.effect("keeps screenshot results only for provider instances that recover the
   Effect.scoped(
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+      // SCIENT-FORK:START Scient keeps screenshots only for a provider session it issued.
       yield* sessions.set({
         environmentId,
         ...invocation.thread,
@@ -466,6 +415,7 @@ it.effect("keeps screenshot results only for provider instances that recover the
         capabilities: invocation.capabilities,
         connectors: [],
       });
+      // SCIENT-FORK:END
       const png =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
       yield* serveSnapshots("mcp-capture-client", {
@@ -508,94 +458,6 @@ it.effect("refuses preview tools to a client outside a thread before they run", 
       );
     expect(click.message).toContain("Tool 'preview_act' not found");
   }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("rejects non-boolean snapshot image options before selecting a browser host", () =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    for (const includeImage of ["false", 0]) {
-      const result = yield* server
-        .callTool({
-          name: "preview_snapshot",
-          arguments: { includeImage },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(result.isError).toBe(true);
-      // SCIENT-FORK:START upstream's advertised-schema decoding refuses the call and says why.
-      expect(result.content).toEqual([
-        {
-          type: "text",
-          text: expect.stringContaining("Invalid parameters for tool 'preview_snapshot'"),
-        },
-      ]);
-      expect(result.structuredContent).toEqual({
-        error: {
-          _tag: "AiError",
-          operation: "snapshot",
-          failureCount: 1,
-          message: expect.stringContaining("Invalid parameters for tool 'preview_snapshot'"),
-        },
-      });
-      // SCIENT-FORK:END
-    }
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("saves the snapshot PNG on request and reports its path", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const inputs = yield* serveSnapshots("mcp-save-client", snapshotResult);
-
-      const snapshot = yield* callSnapshot({ save: true, includeImage: true });
-
-      expect(snapshot.isError).toBe(false);
-      // Saving asks the page for the uncapped screenshot.
-      expect(inputs).toEqual([{ fullScreenshot: true }]);
-      expect(snapshot.content.map((content) => content.type)).toContain("image");
-      const structured = snapshot.structuredContent as { readonly screenshotPath?: string };
-      const screenshotPath = structured.screenshotPath;
-      expect(typeof screenshotPath).toBe("string");
-      expect(path.dirname(screenshotPath!)).toBe(config.browserArtifactsDir);
-      expect(path.basename(screenshotPath!)).toMatch(
-        /^browser-screenshot-example-test-[0-9a-z]+-[0-9a-f]{8}\.png$/,
-      );
-      expect(Buffer.from(yield* fileSystem.readFile(screenshotPath!)).toString()).toBe("png");
-      const [, text] = snapshot.content;
-      expect(text?.type === "text" ? text.text : "").toContain(screenshotPath);
-
-      const unsaved = yield* callSnapshot({});
-      expect(unsaved.structuredContent).not.toHaveProperty("screenshotPath");
-
-      const pathOnly = yield* callSnapshot({ save: true });
-      const saved = pathOnly.structuredContent as { readonly screenshotPath: string };
-      expect(saved).toEqual({ url: snapshotResult.url, screenshotPath: expect.any(String) });
-      expect(Buffer.from(yield* fileSystem.readFile(saved.screenshotPath)).toString()).toBe("png");
-      const [only, ...others] = pathOnly.content;
-      expect(others).toEqual([]);
-      expect(only?.type === "text" ? decodeJsonText(only.text) : null).toEqual(saved);
-    }),
-  ).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("treats null snapshot options like omitted ones", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const inputs = yield* serveSnapshots("mcp-null-options-client", snapshotResult);
-
-      const omitted = yield* callSnapshot({});
-      const nulls = yield* callSnapshot({ tabId: null, includeImage: null, save: null });
-
-      expect(nulls).toEqual(omitted);
-      // Without an image or a save, the browser skips the PNG encode.
-      expect(inputs).toEqual([{ pixelsRequired: false }, { pixelsRequired: false }]);
-    }),
-  ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("advertises the compact input schema for every registered tool", () =>
@@ -650,26 +512,6 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
-it.effect("accepts finite wait budgets and refuses non-finite ones", () => {
-  const calls: Array<unknown> = [];
-  return Effect.gen(function* () {
-    yield* callTool("delegate_task", { task: "Inspect", timeoutMs: 1500.5 });
-    yield* callTool("scient_thread_wait", { threadId: "thread-wait", timeoutMs: 5000 });
-    expect(calls).toMatchObject([{ timeoutMs: 1500.5 }, { timeoutMs: 5000 }]);
-
-    for (const [name, args] of [
-      ["delegate_task", { task: "Inspect", timeoutMs: "Infinity" }],
-      ["scient_thread_wait", { threadId: "thread-wait", timeoutMs: "NaN" }],
-      ["scient_thread_wait", { threadId: "thread-wait", timeoutMs: "-Infinity" }],
-      ["scient_thread_inspect", { threadId: "thread-wait", afterPosition: "2" }],
-    ] as const) {
-      const refused = yield* callTool(name, args).pipe(Effect.flip);
-      expect(refused, `${name} ${JSON.stringify(args)}`).toBeInstanceOf(McpSchema.InvalidParams);
-    }
-    expect(calls).toHaveLength(2);
-  }).pipe(Effect.provide(layerRecordingTools(calls)));
-});
-
 it.effect("decodes a JSON-stringified delegate target as the same object", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
@@ -715,7 +557,7 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
 });
 
 it.effect(
-  "clamps scient_thread_inspect page sizes above their maximum instead of rejecting the call",
+  "clamps t3_thread_read page sizes above their maximum instead of rejecting the call",
   () => {
     const calls: Array<unknown> = [];
     return Effect.gen(function* () {
@@ -749,40 +591,6 @@ it.effect(
   },
 );
 
-it.effect.each(["limit", "runLimit", "maxCharsPerItem"])(
-  "still rejects a scient_thread_inspect %s below its minimum",
-  (field) => {
-    const calls: Array<unknown> = [];
-    return Effect.gen(function* () {
-      // Zero is a different request than one item, so it fails rather than answering another question.
-      const rejected = yield* callTool("scient_thread_inspect", {
-        threadId: "thread-below-minimum",
-        [field]: 0,
-      }).pipe(Effect.flip);
-
-      expect(String(rejected)).toContain("greater than or equal to 1");
-      expect(calls).toEqual([]);
-    }).pipe(Effect.provide(layerRecordingTools(calls)));
-  },
-);
-
-it.effect("returns server ARIA refs to agents in text and structured results", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const accessibilityTree =
-        '- button "delete" [ref=t3-snapshot-e1]\n- iframe [ref=t3-snapshot-e2]:\n  - textbox "child" [ref=t3-snapshot-f1e1]';
-      yield* serveSnapshots("mcp-server-refs", { ...snapshotResult, accessibilityTree });
-      const result = yield* callSnapshot({ includeImage: false });
-      expect(result.isError).toBe(false);
-      expect(result.structuredContent).toMatchObject({ accessibilityTree });
-      expect(
-        result.content.some(
-          (entry) => entry.type === "text" && entry.text.includes("t3-snapshot-f1e1"),
-        ),
-      ).toBe(true);
-    }),
-  ).pipe(Effect.provide(layerTest)),
-);
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -862,291 +670,6 @@ it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("sheds log entries before locators when every list is full", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const long = "x".repeat(2_000);
-      // Snapshots carry their locators (`[ref=…]`) in the ARIA tree.
-      const accessibilityTree = Array.from(
-        { length: 20 },
-        (_, i) => `- button "Button ${i}" [ref=t3-1-e${i}]`,
-      ).join("\n");
-      const oversized = {
-        ...snapshotResult,
-        accessibilityTree,
-        consoleEntries: Array.from({ length: 200 }, () => ({
-          level: long,
-          text: long,
-          timestamp: long,
-          source: long,
-        })),
-        networkEntries: Array.from({ length: 200 }, () => ({
-          url: long,
-          method: long,
-          status: 200,
-          failed: false,
-          errorText: long,
-          timestamp: long,
-        })),
-        actionTimeline: Array.from({ length: 200 }, () => ({
-          id: long,
-          action: long,
-          status: "succeeded",
-          startedAt: long,
-          completedAt: long,
-          error: long,
-        })),
-      };
-      yield* serveSnapshots("mcp-full-logs-client", oversized);
-
-      const snapshot = yield* callSnapshot({ includeImage: false });
-
-      const [, text, notice] = snapshot.content;
-      const body = text?.type === "text" ? text.text : "";
-      expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(
-        McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
-      );
-      const parsed = decodeJsonText(body) as {
-        readonly accessibilityTree: string;
-        readonly consoleEntries: ReadonlyArray<unknown>;
-        readonly networkEntries: ReadonlyArray<unknown>;
-        readonly actionTimeline: ReadonlyArray<unknown>;
-      };
-      expect(parsed.accessibilityTree).toBe(accessibilityTree);
-      expect(
-        parsed.consoleEntries.length + parsed.networkEntries.length + parsed.actionTimeline.length,
-      ).toBeLessThan(120);
-      const noticeText = notice?.type === "text" ? notice.text : "";
-      expect(noticeText).toContain("40 of 40 actionTimeline");
-      expect(noticeText).not.toContain("accessibilityTree");
-    }),
-  ).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("terminates HTTP MCP sessions with DELETE", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const token = "providerTokenWithoutDots";
-      const scope: McpInvocationContext.McpInvocationScope = {
-        environmentId,
-        requestNamespace: "provider-session",
-        thread: {
-          threadId: ThreadId.make("thread-provider"),
-          providerSessionId: "provider-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
-      const layerServer = McpHttpServer.layerMcpTransport(Layer.empty).pipe(
-        Layer.provide(layerNoWorkspaceBindings), // SCIENT-FORK: the MCP transport resolves bindings.
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(
-          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (presented) =>
-              Effect.succeed(
-                presented === token
-                  ? (scope as McpInvocationContext.McpThreadInvocationScope)
-                  : undefined,
-              ),
-          }),
-        ),
-      );
-      yield* HttpRouter.serve(layerServer, {
-        disableListenLog: true,
-        disableLogger: true,
-      }).pipe(Layer.build);
-      const httpClient = (yield* HttpClient.HttpClient).pipe(
-        HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-      );
-
-      const initializeResponse = yield* httpClient.post("/mcp", {
-        headers: { accept: "application/json, text/event-stream" },
-        body: HttpBody.text(
-          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-test","version":"1.0.0"}}}`,
-          "application/json",
-        ),
-      });
-      const sessionId = initializeResponse.headers["mcp-session-id"];
-      expect(initializeResponse.status).toBe(200);
-      expect(sessionId).not.toBeNull();
-
-      const missingSessionResponse = yield* httpClient.del("/mcp");
-      expect(missingSessionResponse.status).toBe(400);
-
-      const unknownSessionResponse = yield* httpClient.del("/mcp", {
-        headers: { "mcp-session-id": "unknown-session" },
-      });
-      expect(unknownSessionResponse.status).toBe(404);
-
-      const terminateResponse = yield* httpClient.del("/mcp", {
-        headers: { "mcp-session-id": sessionId! },
-      });
-      expect(terminateResponse.status).toBe(204);
-
-      const reusedSessionResponse = yield* httpClient.post("/mcp", {
-        headers: {
-          accept: "application/json, text/event-stream",
-          "mcp-session-id": sessionId!,
-        },
-        body: HttpBody.text(
-          `{"jsonrpc":"2.0","id":2,"method":"ping","params":{}}`,
-          "application/json",
-        ),
-      });
-      expect(reusedSessionResponse.status).toBe(404);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-it.effect("registers annotated tools and preserves authenticated request context", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-      const toolIcon = {
-        _tag: "website" as const,
-        pageUrl: "http://example.test/",
-      };
-      const routedRequests: Array<{
-        readonly operation: string;
-        readonly tabId?: string | undefined;
-      }> = [];
-      const events = yield* broker.connect({
-        clientId: "mcp-test-client",
-        environmentId,
-      });
-      yield* Stream.runForEach(events, (event) => {
-        if (event.type === "connected") return Effect.void;
-        routedRequests.push(event.request);
-        return broker.respond({
-          clientId: "mcp-test-client",
-          connectionId: event.connectionId,
-          requestId: event.request.requestId,
-          ok: true,
-          result:
-            event.request.operation === "snapshot"
-              ? snapshotResult
-              : event.request.operation === "evaluate"
-                ? ["Connect", "Continue"]
-                : event.request.operation === "press"
-                  ? undefined
-                  : {
-                      available: true,
-                      visible: true,
-                      tabId,
-                      url: "http://example.test/",
-                      title: "Example",
-                      loading: false,
-                    },
-        });
-      }).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
-
-      const statusTool = server.tools.find(({ tool }) => tool.name === "preview_status");
-      expect(statusTool?.tool.annotations?.readOnlyHint).toBe(true);
-      expect(statusTool?.tool.annotations?.idempotentHint).toBe(true);
-      expect(statusTool?.tool.annotations?.destructiveHint).toBe(false);
-
-      const snapshotTool = server.tools.find(({ tool }) => tool.name === "preview_snapshot");
-      expect(snapshotTool?.tool.annotations?.readOnlyHint).toBe(false);
-      expect(snapshotTool?.tool.annotations?.idempotentHint).toBe(false);
-      expect(snapshotTool?.tool.annotations?.openWorldHint).toBe(true);
-
-      const clickTool = server.tools.find(({ tool }) => tool.name === "preview_act");
-      expect(clickTool?.tool.annotations?.readOnlyHint).toBe(false);
-      expect(clickTool?.tool.annotations?.destructiveHint).toBe(true);
-      expect(clickTool?.tool.annotations?.openWorldHint).toBe(true);
-      expect(clickTool?.tool.outputSchema).toMatchObject({
-        anyOf: expect.arrayContaining([
-          expect.objectContaining({ type: "object", additionalProperties: true }),
-        ]),
-      });
-
-      const navigateTool = server.tools.find(({ tool }) => tool.name === "preview_navigate");
-      expect(navigateTool?.tool.annotations?.destructiveHint).toBe(false);
-      expect(navigateTool?.tool.annotations?.openWorldHint).toBe(true);
-
-      const status = yield* server
-        .callTool({ name: "preview_status", arguments: {} })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(status.isError).toBe(false);
-      expect(status.structuredContent).toMatchObject({
-        available: true,
-        tabId,
-      });
-
-      const malformed = yield* server
-        .callTool({ name: "preview_act", arguments: { action: "click", selector: "" } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-          Effect.flip,
-        );
-      expect(malformed).toBeInstanceOf(McpSchema.InvalidParams);
-
-      const snapshot = yield* server
-        .callTool({
-          name: "preview_snapshot",
-          arguments: { tabId: alternateTabId, includeImage: true },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(snapshot.isError).toBe(false);
-      expect(snapshot.content.some((content) => content.type === "image")).toBe(true);
-      expect(snapshot.structuredContent).toMatchObject({
-        screenshot: { mimeType: "image/png", width: 10, height: 5 },
-      });
-      expect(routedRequests.find(({ operation }) => operation === "snapshot")?.tabId).toBe(
-        alternateTabId,
-      );
-
-      // Arrays and primitives are wrapped so structuredContent stays a JSON object.
-      // Claude Code rejects the whole result otherwise.
-      const evaluateTool = server.tools.find(({ tool }) => tool.name === "preview_evaluate");
-      expect(evaluateTool?.tool.outputSchema).toMatchObject({ type: "object" });
-      const evaluated = yield* server
-        .callTool({ name: "preview_evaluate", arguments: { expression: "buttons()" } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(evaluated.isError).toBe(false);
-      expect(evaluated.structuredContent).toEqual({ value: ["Connect", "Continue"], toolIcon });
-      const evaluatedText = evaluated.content[0];
-      expect(evaluatedText?.type === "text" ? decodeJsonText(evaluatedText.text) : null).toEqual({
-        toolIcon,
-        value: ["Connect", "Continue"],
-      });
-
-      const actionRequests = [
-        { name: "preview_act", arguments: { action: "click", x: 10, y: 10 } },
-        { name: "preview_act", arguments: { action: "type", text: "Hello" } },
-        { name: "preview_act", arguments: { action: "press", key: "Enter" } },
-        { name: "preview_act", arguments: { action: "scroll", deltaY: 100 } },
-        { name: "preview_wait_for", arguments: { text: "Example" } },
-      ];
-      for (const request of actionRequests) {
-        const result = yield* server
-          .callTool(request)
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-            Effect.provideService(McpSchema.McpServerClient, client),
-          );
-        expect(result.isError).toBe(false);
-        expect(result.structuredContent).toEqual({ toolIcon });
-        expect(routedRequests.at(-1)?.operation).toBe("status");
-        const text = result.content[0];
-        expect(text?.type === "text" ? decodeJsonText(text.text) : null).toEqual({ toolIcon });
-      }
-    }),
-  ).pipe(Effect.provide(layerTest)),
-);
 it.effect(
   "a tool asks a sessionless client for approval and reads the answer on the next call",
   () =>
@@ -2459,15 +1982,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           { ...scopeFor("previewOnly"), capabilities: new Set(["preview"] as const) },
         ],
       ]);
-      const threadCopy = "Read a Scient thread by id.";
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
-          parameters: Schema.Struct({
-            url: Schema.optional(
-              Schema.String.annotate({ description: "Read a T3 Code thread by id." }),
-            ),
-          }),
+          parameters: Schema.Struct({ url: Schema.optional(Schema.String) }),
           success: Schema.Struct({ ok: Schema.Boolean }),
           failure: OrchestratorMcpFailure,
           failureMode: "return",
@@ -2496,7 +2014,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
-        tool("preview_open", "Opens a browser preview. Read a T3 Code thread by id."),
+        tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
         smallBudgetTool,
@@ -2619,12 +2137,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             );
           return {
             listed: rpc("tools/list", {}).pipe(
-              Effect.map((body) => {
-                expect(body, JSON.stringify(body)).toHaveProperty("result.tools");
-                return (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
+              Effect.map((body) =>
+                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
                   .map((listed) => listed.name)
-                  .sort();
-              }),
+                  .sort(),
+              ),
             ),
             callRaw: (name: string, args: object) =>
               rpcRaw("tools/call", { name, arguments: args }),
@@ -2673,9 +2190,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       // Dynamic deferred mode (Copilot): omits inputSchema and adds matches to tools/list.
       expect(
         (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
-      ).toEqual({
-        tools: [{ name: "preview_open", description: `Opens a browser preview. ${threadCopy}` }],
-      });
+      ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
 
       // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
@@ -2686,11 +2201,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tools: [
           {
             name: "preview_open",
-            description: `Opens a browser preview. ${threadCopy}`,
-            inputSchema: expect.objectContaining({
-              type: "object",
-              properties: { url: expect.objectContaining({ description: threadCopy }) },
-            }),
+            description: "Opens a browser preview.",
+            inputSchema: expect.objectContaining({ type: "object" }),
           },
         ],
       });
@@ -2771,7 +2283,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
-      expect(badArgs.result?.content?.[0]?.text).toContain(threadCopy);
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",

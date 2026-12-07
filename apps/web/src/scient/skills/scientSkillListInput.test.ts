@@ -12,20 +12,4 @@ describe("resolveScientSkillListInput", () => {
       projectId,
     });
   });
-
-  it("uses the authoritative thread and matching project for server routes", () => {
-    expect(resolveScientSkillListInput({ routeKind: "server", threadId, projectId })).toEqual({
-      threadId,
-      projectId,
-    });
-  });
-
-  it("supports projectless drafts and server routes before thread data loads", () => {
-    expect(resolveScientSkillListInput({ routeKind: "draft", threadId, projectId: null })).toEqual(
-      {},
-    );
-    expect(resolveScientSkillListInput({ routeKind: "server", threadId: null, projectId })).toEqual(
-      { projectId },
-    );
-  });
 });

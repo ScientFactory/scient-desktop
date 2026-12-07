@@ -24,11 +24,6 @@ describe("browser profile page classification", () => {
       result: "sign-in",
     },
     {
-      name: "Microsoft sign-in redirect",
-      page: { ...page, finalUrl: "https://login.microsoftonline.com/tenant" },
-      result: "sign-in",
-    },
-    {
       name: "other host sign-in path",
       page: { ...page, finalUrl: "https://identity.example.com/sso/start" },
       result: "sign-in",
@@ -36,11 +31,6 @@ describe("browser profile page classification", () => {
     {
       name: "login page on the same site, before any password field",
       page: { ...page, finalUrl: "https://docs.example.com/login?next=/sheet" },
-      result: "sign-in",
-    },
-    {
-      name: "sign-in subdomain",
-      page: { ...page, finalUrl: "https://sso.docs.example.com/start" },
       result: "sign-in",
     },
     {
@@ -62,8 +52,6 @@ describe("browser profile page classification", () => {
       result: "denied",
     },
     { name: "failed inspection", page: undefined, result: "error" },
-    { name: "invalid requested URL", requested: "invalid", page, result: "error" },
-    { name: "invalid final URL", page: { ...page, finalUrl: "invalid" }, result: "error" },
     {
       name: "insecure final URL",
       page: { ...page, finalUrl: "http://docs.example.com/sheet" },

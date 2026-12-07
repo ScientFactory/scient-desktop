@@ -16,10 +16,6 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
-  // SCIENT-FORK:START
-  resolveProviderSkillSourceKind,
-  scientManagedSkillReleaseKey,
-  // SCIENT-FORK:END
 } from "./providerSkills.ts";
 
 const provider = {
@@ -45,56 +41,6 @@ const provider = {
 } satisfies ServerProvider;
 
 describe("getProviderSkillsForSlashMenu", () => {
-  // SCIENT-FORK:START
-  it("omits project skills from the global composer menu", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "project-review",
-            path: "/workspace/.agents/skills/project-review/SKILL.md",
-            scope: "project",
-            enabled: true,
-          },
-        ],
-        true,
-      ),
-    ).toEqual([]);
-  });
-
-  it("keeps contextual Scient project skills available for explicit selection", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "project-review",
-            path: "scient://skills/project.release%23exact",
-            scope: "project",
-            enabled: true,
-          },
-        ],
-        true,
-      ).map((skill) => skill.name),
-    ).toEqual(["project-review"]);
-  });
-
-  it("omits provider-deactivated skills", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "review",
-            path: "/Users/test/.codex/skills/review/SKILL.md",
-            scope: "user",
-            enabled: false,
-          },
-        ],
-        true,
-      ),
-    ).toEqual([]);
-  });
-
-  // SCIENT-FORK:END
   it("keeps an enabled skill when a disabled duplicate appears first", () => {
     const enabledSkill = {
       name: "babysit-pr",
@@ -114,76 +60,6 @@ describe("getProviderSkillsForSlashMenu", () => {
   });
 });
 
-// SCIENT-FORK:START
-describe("resolveProviderSkillSourceKind", () => {
-  it("recognizes built-in Scient skill releases as app-owned", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "scient://skills/scient.review%400.1.0%23sha256%3Aabc",
-        scope: "personal",
-      }),
-    ).toBe("app");
-  });
-
-  it("keeps explicit project scope authoritative over path heuristics", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.agents/plugins/review/skills/review/SKILL.md",
-        scope: "project",
-      }),
-    ).toBe("project");
-  });
-
-  it("maps standard scopes to source kinds", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/provider/builtin/skills/guide/SKILL.md",
-        scope: "app",
-      }),
-    ).toBe("app");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "repo",
-      }),
-    ).toBe("repo");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "project",
-      }),
-    ).toBe("project");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/Users/julius/.agents/skills/agent-browser/SKILL.md",
-        scope: "user",
-      }),
-    ).toBe("personal");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/usr/local/share/codex/skills/imagegen/SKILL.md",
-        scope: "system",
-      }),
-    ).toBe("system");
-  });
-});
-
-describe("scientManagedSkillReleaseKey", () => {
-  it("recovers the exact managed release identity", () => {
-    expect(
-      scientManagedSkillReleaseKey({
-        path: "scient://skills/scient.review%400.1.0%23sha256%3Aabc",
-      }),
-    ).toBe("scient.review@0.1.0#sha256:abc");
-  });
-
-  it("rejects ordinary paths and malformed encoded identities", () => {
-    expect(scientManagedSkillReleaseKey({ path: "/workspace/SKILL.md" })).toBeNull();
-    expect(scientManagedSkillReleaseKey({ path: "scient://skills/%E0%A4%A" })).toBeNull();
-  });
-});
-
-// SCIENT-FORK:END
 describe("getProviderSlashCommandsForSlashMenu", () => {
   // Claude Code reports each user-invocable skill both as a skill and as a native command.
   const skills = [

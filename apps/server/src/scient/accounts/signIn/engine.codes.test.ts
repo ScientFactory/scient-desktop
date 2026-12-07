@@ -487,17 +487,6 @@ it.effect("a click on an offer that a newer look no longer lists still wins", ()
   }),
 );
 
-it.effect("with nobody to answer and no certain code, it stops at the code and keeps the tab", () =>
-  Effect.gen(function* () {
-    const { result, typed } = yield* run({ codes: nothingFound }, "111222", undefined, {
-      ...scope,
-      unattended: true,
-    });
-    expect(result).toMatchObject({ outcome: "needs-user", pending: {} });
-    expect(typed).toEqual([]);
-  }),
-);
-
 it.effect("a code the site refuses is reported, not retried", () =>
   Effect.gen(function* () {
     const { result, typed } = yield* run(

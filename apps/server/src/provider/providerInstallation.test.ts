@@ -248,6 +248,7 @@ describe("provider installation routing", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  // SCIENT-FORK:START — managed Codex setup is not enabled in Scient.
   it.effect(
     "rejects the deferred Codex installer without acquiring, downloading, or removing a runtime",
     () =>
@@ -276,6 +277,7 @@ describe("provider installation routing", () => {
         assert.deepEqual(harness.calls, []);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+  // SCIENT-FORK:END
 
   it.effect("protects another instance's binary found through its own PATH", () =>
     Effect.gen(function* () {

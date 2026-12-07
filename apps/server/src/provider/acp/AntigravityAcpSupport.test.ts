@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,12 +14,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
-  antigravityClientInfo,
   antigravityPermissionDisposition,
+  // SCIENT-FORK: Scient keeps 1.4.5 runtimes, so it has no antigravityServesT3Code floor.
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
-  isQualifiedAntigravityRelease,
   waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
@@ -60,46 +58,24 @@ function makeModelRuntime(
   };
 }
 
-describe("Antigravity release gates", () => {
-  it.each([
-    { version: "1.4.1", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.2", filter: true, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.4", filter: true, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.5", filter: true, native: true, ownName: false, advertisedAppend: false },
-    { version: "1.4.6", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.5.0", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.5.1", filter: false, native: false, ownName: true, advertisedAppend: false },
-    { version: "1.5.7", filter: false, native: false, ownName: true, advertisedAppend: true },
-    { version: "1.3.0", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: undefined, filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "unknown", filter: false, native: false, ownName: false, advertisedAppend: false },
-  ])(
-    "$version: workflow filter $filter, qualified reads $native, advertised system append $advertisedAppend, own client name $ownName",
-    ({ version, filter, native, ownName, advertisedAppend }) => {
-      const initialize = {
-        protocolVersion: 1,
-        ...(advertisedAppend
-          ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
-          : {}),
-        ...(version === undefined ? {} : { agentInfo: { name: "antigravity-acp", version } }),
-      };
-      // Helpers send no append, so only the workflow filter can apply.
-      expect(antigravitySessionMeta(initialize)).toEqual(
-        filter ? { antigravity: { disabledTools: ["run_workflow"] } } : undefined,
-      );
-      const antigravity = {
-        ...(filter ? { disabledTools: ["run_workflow"] } : {}),
-        ...(native || advertisedAppend
-          ? { systemPrompt: { append: "<pull_request_linking/>" } }
-          : {}),
-      };
-      expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
-        filter || native || advertisedAppend ? { antigravity } : undefined,
-      );
-      expect(isQualifiedAntigravityRelease(version)).toBe(native);
-      expect(antigravityClientInfo(version).name).toBe(ownName ? "scient" : "zed");
-    },
-  );
+// SCIENT-FORK: no antigravityServesT3Code; Scient's release gates are in AntigravityAcpSupport.scient.test.ts.
+
+describe("Antigravity system prompt append", () => {
+  it.each([false, true])("advertised append %s", (advertisedAppend) => {
+    const initialize = {
+      protocolVersion: 1,
+      ...(advertisedAppend
+        ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+        : {}),
+    };
+    // Helpers send no append.
+    expect(antigravitySessionMeta(initialize)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
+      advertisedAppend
+        ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
+        : undefined,
+    );
+  });
 });
 
 describe("Antigravity Auto", () => {
@@ -159,17 +135,19 @@ describe("Antigravity Auto", () => {
         toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
       });
+      // SCIENT-FORK:START — Scient's MCP server is named "scient".
       for (const t3Call of [
         request("Run mcp_scient_scient_thread_list?"),
-        request("MCP Tool delegate_task", { ServerName: "scient", ToolName: "delegate_task" }),
         request("Run mcp_scient_tool_search?"),
         request("Run mcp_scient_tool_call?", { name: "preview_status", arguments: {} }),
+        request("MCP Tool delegate_task", { ServerName: "scient", ToolName: "delegate_task" }),
         request("MCP Tool tool_call", {
           ServerName: "scient",
           ToolName: "tool_call",
           Arguments: { name: "preview_status", arguments: {} },
         }),
       ]) {
+        // SCIENT-FORK:END
         expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
         expect(
           antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, t3Call),
@@ -181,6 +159,7 @@ describe("Antigravity Auto", () => {
           ),
         ).toBe("deny");
       }
+      // SCIENT-FORK:START — Scient's MCP server is named "scient"; T3's name is just another server.
       for (const otherCall of [
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
@@ -196,14 +175,13 @@ describe("Antigravity Auto", () => {
         }),
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
-        // SCIENT-FORK: T3's server name names no Scient server.
+        request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
         request("Run mcp_t3-code_t3_thread_list?"),
         request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
         request("Run mcp_scient_preview_status", {
           CommandLine: "Run mcp_scient_preview_status",
         }),
         // A directly called tool's rawInput is its own arguments, whatever their names.
-        // SCIENT-FORK:START — Scient's server name, so the title check decides.
         request("Run mcp_github_create_issue", {
           ServerName: "scient",
           ToolName: "delegate_task",
@@ -211,8 +189,8 @@ describe("Antigravity Auto", () => {
         request("Running create_issue", { ServerName: "scient", ToolName: "delegate_task" }),
         // call_mcp_tool is titled for the tool it calls.
         request("MCP Tool create_issue", { ServerName: "scient", ToolName: "delegate_task" }),
-        // SCIENT-FORK:END
       ]) {
+        // SCIENT-FORK:END
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }
     },
@@ -220,32 +198,6 @@ describe("Antigravity Auto", () => {
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
-  it.effect(
-    "applies each reasoning choice as its exact native model, including after cold resume",
-    () =>
-      Effect.gen(function* () {
-        const options = ["high", "medium", "low"].map((level) => ({
-          value: `gemini-3.8-flash-${level}`,
-          name: level,
-        }));
-        const { runtime, selections } = makeModelRuntime([
-          {
-            ...modelConfig,
-            currentValue: options[0]!.value,
-            options,
-          },
-        ]);
-        for (const { value } of options) {
-          const selected = yield* applyAntigravityAcpModelSelection({
-            runtime,
-            model: value,
-            mapError: (cause) => cause,
-          });
-          expect(selected).toBe(value);
-        }
-        expect(selections).toEqual(options.map(({ value }) => value));
-      }),
-  );
   it.effect("restores the saved model instead of the cold-resume default", () =>
     Effect.gen(function* () {
       const { runtime, selections } = makeModelRuntime();
@@ -492,89 +444,6 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         },
       ]);
     }),
-  );
-
-  it.effect.each([
-    {
-      case: "a Gemini model id",
-      model: { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-      linked: true,
-    },
-    {
-      case: "an opaque id named Gemini",
-      model: { id: "agy-model", name: "Gemini 4 Carbon" },
-      linked: true,
-    },
-    { case: "an unknown model", model: { id: "agy-custom", name: "Custom" }, linked: false },
-    { case: "an unlisted opaque id", model: { id: "agy-custom", name: undefined }, linked: false },
-    { case: "an unresolved model", model: undefined, linked: false },
-    {
-      case: "a Claude model",
-      model: { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
-      linked: false,
-    },
-    {
-      case: "an unqualified runtime",
-      agentVersion: "1.4.1",
-      model: { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-      linked: false,
-    },
-    {
-      case: "a Windows host",
-      platform: "win32" as const,
-      model: { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-      linked: false,
-    },
-    {
-      case: "a clip over 20 MiB",
-      model: { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-      linked: false,
-      sizeBytes: 20 * 1024 * 1024 + 1,
-    },
-  ])(
-    "links an MP4 for $case only when supported",
-    ({ agentVersion = "1.4.5", platform = "linux", model, linked, ...size }) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeAttachmentFixture();
-        const clip = {
-          ...textAttachment,
-          id: "clip",
-          name: "clip.mp4",
-          mimeType: "video/mp4",
-          sizeBytes: 6 * 1024 * 1024,
-          ...size,
-        };
-        const upload = yield* fixture.write(clip, "");
-        yield* fixture.fs.truncate(upload.filePath, clip.sizeBytes);
-        const prompt = yield* buildAntigravityPrompt({
-          input: "What colors appear?",
-          attachments: [clip],
-          resolveAttachmentPath: fixture.resolve,
-          promptCapabilities: { image: true, audio: true, embeddedContext: true },
-          agentVersion,
-          currentModel: model,
-        }).pipe(
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fixture.fs,
-            stream: () => Effect.die("Linked video is read by the agent").pipe(Stream.fromEffect),
-          }),
-        );
-        expect(prompt).toEqual([
-          { type: "text", text: "What colors appear?" },
-          ...(linked
-            ? [
-                {
-                  type: "resource_link",
-                  uri: upload.uri,
-                  name: "clip.mp4",
-                  mimeType: "video/mp4",
-                  size: clip.sizeBytes,
-                },
-              ]
-            : []),
-        ]);
-      }),
   );
 
   it.effect.each([undefined])(

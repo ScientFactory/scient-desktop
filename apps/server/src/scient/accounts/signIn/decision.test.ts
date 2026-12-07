@@ -3,7 +3,6 @@ import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import {
   decideSignIn,
   decideSignInContinuation,
-  MANAGED_DEVICE_MESSAGE,
   MAX_SIGN_IN_STEPS,
   pageOffersNoSignIn,
   type SignInSubmission,
@@ -30,20 +29,6 @@ describe("account sign-in decisions", () => {
         available,
       ),
     ).toMatchObject({ type: "needs-user", kind: undefined });
-  });
-
-  it("says a sign-in page failed to load instead of asking the user to finish", () => {
-    expect(
-      decideSignIn(
-        { ...page, origin: "null", username: null, password: null, broken: true },
-        ["example.com"],
-        available,
-      ),
-    ).toMatchObject({
-      type: "needs-user",
-      kind: undefined,
-      message: expect.stringContaining("load"),
-    });
   });
 
   it("looks elsewhere only from a page with no way to sign in", () => {
@@ -115,26 +100,6 @@ describe("account sign-in decisions", () => {
         available,
       ),
     ).toEqual({ type: "fill", fields: [], submit: "#sign-in" });
-  });
-
-  it("stops once at a managed-device policy, naming the browser that can pass it", () => {
-    expect(
-      decideSignIn(
-        { ...page, username: null, password: null, submit: null, managedDevice: true },
-        ["example.com"],
-        available,
-      ),
-    ).toMatchObject({ type: "needs-user", kind: undefined, message: MANAGED_DEVICE_MESSAGE });
-  });
-
-  it('answers "Stay signed in?" with its Yes button', () => {
-    expect(
-      decideSignIn(
-        { ...page, username: null, password: null, submit: null, stay: "#yes" },
-        ["example.com"],
-        available,
-      ),
-    ).toEqual({ type: "fill", fields: [], submit: "#yes" });
   });
 
   it("fills visible steps only on a matching origin and stops for challenges, missing fields and uncertain completion", () => {

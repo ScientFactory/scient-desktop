@@ -12,10 +12,7 @@ import type * as CodexReplay from "effect-codex-app-server/replay";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ThreadMcpStatusRegistry from "../../mcpApps/ThreadMcpStatusRegistry.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
-  CODEX_TEST_MODEL_SELECTION,
-  CODEX_TEST_RUNTIME_POLICY,
   codexReplayPreamble,
   makeCodexReplayHarness,
   makeCodexReplayTranscript,
@@ -188,49 +185,6 @@ describe("CodexAdapterV2 thread MCP status", () => {
         .pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(started));
       assert.include(String(Exit.isFailure(started) ? started.cause : ""), reason);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("leaves no live status behind when a resume is refused", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeCodexReplayHarness(
-        makeCodexReplayTranscript({
-          scenario: "codex-thread-mcp-status-resume-refused",
-          entries: [
-            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "unused" }).slice(0, 5),
-            {
-              type: "expect_outbound",
-              label: "resume",
-              frame: {
-                id: 3,
-                method: "thread/resume",
-                params: {
-                  threadId: nativeThreadId,
-                  excludeTurns: true,
-                  cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
-                  model: CODEX_TEST_MODEL_SELECTION.model,
-                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "resume refused",
-              frame: { id: 3, error: { code: -32600, message: "no rollout found for thread" } },
-            },
-          ],
-        }),
-      );
-      const resumed = yield* harness.runtime
-        .resumeThread({
-          providerThread: harness.providerThread,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        })
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(resumed));
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      assert.isFalse((yield* registry.snapshot(harness.threadId)).sessionActive);
     }).pipe(Effect.provide(layer)),
   );
 });

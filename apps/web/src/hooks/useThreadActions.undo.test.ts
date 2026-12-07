@@ -1,13 +1,4 @@
-// SCIENT-FORK:START
-import {
-  EnvironmentId,
-  ThreadId,
-  MessageId,
-  TurnId,
-  type ScientCompletedAnswer,
-  type OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
-// SCIENT-FORK:END
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -26,9 +17,6 @@ const commands = vi.hoisted(() => ({
   unsettle: vi.fn(),
   snooze: vi.fn(),
   unsnooze: vi.fn(),
-  // SCIENT-FORK:START
-  markUnread: vi.fn(),
-  // SCIENT-FORK:END
   reorderActive: vi.fn(),
 }));
 const router = vi.hoisted(() => {
@@ -66,22 +54,7 @@ vi.mock("./useHandleNewThread", () => ({
 vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
 vi.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => vi.fn() }));
-// SCIENT-FORK:START
-const attention = vi.hoisted(() => ({
-  serverConfigLoaded: true,
-  markUnread: vi.fn(),
-  markVisited: vi.fn(),
-}));
-vi.mock("../uiStateStore", () => ({
-  useUiStateStore: (
-    selector: (state: {
-      markThreadUnread: typeof attention.markUnread;
-      markThreadVisited: typeof attention.markVisited;
-    }) => unknown,
-  ) =>
-    selector({ markThreadUnread: attention.markUnread, markThreadVisited: attention.markVisited }),
-}));
-// SCIENT-FORK:END
+vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 const threadShell = vi.hoisted(() => ({
@@ -94,32 +67,19 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
-  // SCIENT-FORK:START
-  latestCompletedAnswer: undefined as ScientCompletedAnswer | null | undefined,
-  latestRun: {
-    status: "completed" as OrchestrationV2RunStatus,
-    completedAt: "2026-10-04T12:00:00.000Z",
-  },
-  // SCIENT-FORK:END
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  // SCIENT-FORK:START — the mark-unread cases also cover an unloaded server config.
-  readEnvironmentServerConfigLoaded: () => attention.serverConfigLoaded,
-  // SCIENT-FORK:END
+  readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
     switch (command) {
-      // SCIENT-FORK:START
-      case threadEnvironment.markUnread:
-        return commands.markUnread;
-      // SCIENT-FORK:END
       case threadEnvironment.pin:
         return commands.pin;
       case threadEnvironment.unpin:
@@ -164,11 +124,6 @@ beforeEach(() => {
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
-  // SCIENT-FORK:START
-  attention.serverConfigLoaded = true;
-  attention.markUnread.mockReset();
-  threadShell.latestCompletedAnswer = undefined;
-  // SCIENT-FORK:END
   threadShell.pinOrderKey = "a0";
   threadShell.pinnedAt = null;
   threadShell.activeOrderKey = null;
@@ -326,36 +281,3 @@ describe("settle and snooze Undo", () => {
     });
   });
 });
-// SCIENT-FORK:START
-describe("local mark-unread canonical answer", () => {
-  it("rewinds against the earlier completed answer, not a later answerless run", () => {
-    attention.serverConfigLoaded = false;
-    threadShell.latestCompletedAnswer = {
-      turnId: TurnId.make("old-run"),
-      messageId: MessageId.make("old-answer"),
-      completedAt: "2026-10-04T10:00:00.000Z",
-    };
-    useThreadActions().markThreadUnread(target);
-    expect(attention.markUnread).toHaveBeenCalledExactlyOnceWith(
-      expect.any(String),
-      "2026-10-04T10:00:00.000Z",
-    );
-    expect(commands.markUnread).not.toHaveBeenCalled();
-  });
-  it("does not invent an answer when canonical projection is explicit null", () => {
-    attention.serverConfigLoaded = false;
-    threadShell.latestCompletedAnswer = null;
-    useThreadActions().markThreadUnread(target);
-    expect(attention.markUnread).toHaveBeenCalledExactlyOnceWith(expect.any(String), null);
-  });
-  it("retains the explicit server mark-unread command for tracking-capable environments", () => {
-    useThreadActions().markThreadUnread(target);
-    expect(commands.markUnread).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId },
-    });
-    expect(attention.markUnread).not.toHaveBeenCalled();
-  });
-});
-
-// SCIENT-FORK:END

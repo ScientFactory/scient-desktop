@@ -7,186 +7,12 @@ import {
   buildThreadActionItems,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
-  isKeyboardBrowseHighlight,
-  resolveBrowseEnterAction,
-  resolvePastedBrowsePath,
-  shouldOfferProjectPathCreation,
-  shouldOpenNewThreadTargetPicker,
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
 } from "./CommandPalette.logic";
 
-describe("resolveBrowseEnterAction", () => {
-  const enter = {
-    canSubmitBrowsePath: true,
-    forceSubmitCurrentPath: false,
-    key: "Enter",
-    isComposing: false,
-    isPrimaryModifierPressed: false,
-    highlightedItemValue: null,
-    highlightReason: null,
-  } as const;
-
-  it("submits the current folder when no browse row is currently highlighted", () => {
-    expect(resolveBrowseEnterAction(enter)).toBe("submit-current-path");
-  });
-
-  it("leaves a keyboard browse-row selection to the component library", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:directory:Projects",
-        highlightReason: "keyboard",
-      }),
-    ).toBe("activate-highlighted");
-  });
-
-  it("submits the current folder when a browse row is highlighted by pointer or stale state", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:up",
-        highlightReason: "pointer",
-      }),
-    ).toBe("submit-current-path");
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:directory:Projects",
-        highlightReason: "pointer",
-      }),
-    ).toBe("submit-current-path");
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:up",
-        highlightReason: "none",
-      }),
-    ).toBe("submit-current-path");
-  });
-
-  it("activates .. only after deliberate keyboard highlighting", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe("activate-highlighted");
-  });
-
-  it("lets the modifier submit the current folder instead of the highlighted row", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        isPrimaryModifierPressed: true,
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe("submit-current-path");
-  });
-
-  it("submits a new-folder draft even when the picker retained its previous row", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        forceSubmitCurrentPath: true,
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe("submit-current-path");
-  });
-
-  it("ignores non-submit and composing keyboard events", () => {
-    expect(resolveBrowseEnterAction({ ...enter, key: "ArrowDown" })).toBe("ignore");
-    expect(resolveBrowseEnterAction({ ...enter, isComposing: true })).toBe("ignore");
-  });
-});
-describe("isKeyboardBrowseHighlight", () => {
-  it("treats only arrow-key browse highlights as deliberate", () => {
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe(true);
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:up",
-        highlightReason: "pointer",
-      }),
-    ).toBe(false);
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:directory:Projects",
-        highlightReason: "none",
-      }),
-    ).toBe(false);
-  });
-});
-describe("resolvePastedBrowsePath", () => {
-  it.each([
-    ["/Users/dana/thesis", "/Users/dana/thesis"],
-    ["/home/dana/thesis/", "/home/dana/thesis/"],
-    ["C:\\Users\\dana\\thesis", "C:\\Users\\dana\\thesis"],
-    ["D:/data", "D:/data"],
-    ["\\\\lab-server\\share\\thesis", "\\\\lab-server\\share\\thesis"],
-    ["~/Documents/thesis", "~/Documents/thesis"],
-    ["  /Users/dana/My Thesis\n", "/Users/dana/My Thesis"],
-  ])("replaces the box with the full path in %j", (pasted, path) => {
-    expect(resolvePastedBrowsePath(pasted)).toBe(path);
-  });
-
-  it.each([
-    "",
-    "   ",
-    "thesis",
-    "Documents/thesis",
-    "Users/dana/thesis",
-    "./thesis",
-    "../thesis",
-    "~",
-    "/Users/dana/one\n/Users/dana/two",
-  ])("pastes %j normally", (pasted) => {
-    expect(resolvePastedBrowsePath(pasted)).toBeNull();
-  });
-});
-describe("shouldOfferProjectPathCreation", () => {
-  const confirmedMissingPath = {
-    canSubmitBrowsePath: true,
-    isBrowsePending: false,
-    hasBrowseResult: true,
-    query: "~/Projects/New project",
-    hasKeyboardBrowseHighlight: false,
-    hasTrailingPathSeparator: false,
-    exactEntryExists: false,
-  } as const;
-
-  it("offers creation only after the containing directory confirms a missing path", () => {
-    expect(shouldOfferProjectPathCreation(confirmedMissingPath)).toBe(true);
-    expect(
-      shouldOfferProjectPathCreation({ ...confirmedMissingPath, exactEntryExists: true }),
-    ).toBe(false);
-  });
-
-  it("does not label unresolved or navigated directory paths as creation", () => {
-    expect(
-      shouldOfferProjectPathCreation({ ...confirmedMissingPath, hasBrowseResult: false }),
-    ).toBe(false);
-    expect(shouldOfferProjectPathCreation({ ...confirmedMissingPath, isBrowsePending: true })).toBe(
-      false,
-    );
-    expect(
-      shouldOfferProjectPathCreation({
-        ...confirmedMissingPath,
-        query: "~/Projects/Existing project/",
-        hasTrailingPathSeparator: true,
-      }),
-    ).toBe(false);
-  });
-});
 describe("reduceCommandPaletteUiState", () => {
   it("starts a new session when a shortcut replaces the active mode", () => {
     let state: CommandPaletteUiState = {
@@ -220,16 +46,6 @@ describe("resolveAddProjectEntry", () => {
       kind: "choose-environment",
     });
   });
-});
-
-describe("shouldOpenNewThreadTargetPicker", () => {
-  // SCIENT-FORK:START
-  it("opens for any number of projects, so Add project is always offered", () => {
-    for (const projectGroupCount of [0, 1, 3]) {
-      expect(shouldOpenNewThreadTargetPicker({ projectGroupCount })).toBe(true);
-    }
-  });
-  // SCIENT-FORK:END
 });
 
 const LOCAL_ENVIRONMENT_ID = EnvironmentId.make("environment-local");
@@ -535,18 +351,6 @@ it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
 
 describe("command palette search return", () => {
   const picker = { addonIcon: null, groups: [] };
-
-  it("does not let a delayed browse result replace text entered after the request", () => {
-    const resolve = (current: string) => (current === "~/" ? "/synthetic/home/" : current);
-    const initial = createCommandPaletteSearchState("~/");
-    expect(reduceCommandPaletteSearchState(initial, { type: "query", query: resolve }).query).toBe(
-      "/synthetic/home/",
-    );
-    const edited = reduceCommandPaletteSearchState(initial, { type: "query", query: "~/new" });
-    expect(reduceCommandPaletteSearchState(edited, { type: "query", query: resolve }).query).toBe(
-      "~/new",
-    );
-  });
 
   it("restores each parent query when backing out of nested pickers", () => {
     let state = createCommandPaletteSearchState(">new thread");

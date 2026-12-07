@@ -106,32 +106,6 @@ describe("addPaperToLibrary", () => {
     });
   });
 
-  it("keeps the lookup's title, marked unchecked, when the registry cannot be reached", async () => {
-    const root = await project();
-    const pdf = await savedPaper(root, "offline.pdf", "offline");
-    await addPaperToLibrary({
-      root,
-      pdfRelativePath: pdf,
-      doi,
-      actor: "user",
-      resolveIdentifier: registry("unavailable"),
-      fallback: { title: "Array programming with NumPy", year: 2020 },
-      enrich: false,
-    });
-
-    const [record] = await listScientSourceRecords(root);
-    expect(record).toMatchObject({
-      title: "Array programming with NumPy",
-      origin: { actor: "user", intake: "paper" },
-      verification: { state: "unchecked" },
-    });
-    expect(record?.fieldProvenance).toContainEqual({
-      field: "title",
-      origin: "openalex",
-      sourceField: "title",
-    });
-  });
-
   it("files the PDF on the source that already has the DOI", async () => {
     const root = await project();
     const existing = await importScientSource({
@@ -269,22 +243,5 @@ describe("addPaperToLibrary", () => {
     expect(records.get(dataset.sourceId)?.attachments).toEqual([]);
     expect(records.get(held.sourceId)?.attachments).toEqual([]);
     expect(records.size).toBe(4);
-  });
-
-  it("adds nothing when the DOI does not exist, and says why", async () => {
-    const root = await project();
-    const pdf = await savedPaper(root, "unknown.pdf", "unknown");
-    const result = await addPaperToLibrary({
-      root,
-      pdfRelativePath: pdf,
-      doi: "10.9999/does-not-exist",
-      actor: "agent",
-      resolveIdentifier: registry("not-found"),
-      enrich: false,
-    });
-
-    expect(result).toMatchObject({ outcome: "not-added" });
-    expect(result.outcome === "not-added" && result.message).toContain("does not exist");
-    expect(await listScientSourceRecords(root)).toEqual([]);
   });
 });

@@ -174,7 +174,7 @@ function formatProtection(
   ];
 }
 
-export function formatServiceStatus(
+function formatServiceStatus(
   status: BootService.BootServiceStatus,
   cliVersion: string,
   repairCommand?: string,

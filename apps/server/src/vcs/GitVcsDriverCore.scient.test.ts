@@ -1,167 +1,138 @@
+// @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as PlatformError from "effect/PlatformError";
+import * as Scope from "effect/Scope";
 
+import { GitCommandError } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
-import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
-  prefix: "t3-git-vcs-driver-scient-test-",
+  prefix: "t3-git-vcs-driver-test-",
 });
 const layerTest = GitVcsDriver.layer.pipe(
   Layer.provideMerge(layerServerConfig),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-const isUntrackedListing = (command: ChildProcess.Command) =>
-  ChildProcess.isStandardCommand(command) &&
-  command.args.includes("ls-files") &&
-  command.args.includes("--others");
+const makeTmpDir = (
+  prefix = "git-vcs-driver-test-",
+): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Scope.Scope> =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped({ prefix }));
+  });
 
-// GitVcsDriverCore.test.ts covers the backoff for a listing over the 5,000-path cap.
+const writeTextFile = (
+  cwd: string,
+  relativePath: string,
+  contents: string,
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const filePath = pathService.join(cwd, relativePath);
+    yield* fileSystem.makeDirectory(pathService.dirname(filePath), { recursive: true });
+    yield* fileSystem.writeFileString(filePath, contents);
+  });
+
+const git = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  env?: NodeJS.ProcessEnv,
+): Effect.Effect<string, GitCommandError, GitVcsDriver.GitVcsDriver> =>
+  Effect.gen(function* () {
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const result = yield* driver.execute({
+      operation: "GitVcsDriver.test.git",
+      cwd,
+      args,
+      ...(env ? { env } : {}),
+      timeoutMs: 10_000,
+    });
+    return result.stdout.trim();
+  });
+
+const initRepoWithCommit = (cwd: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    yield* git(cwd, ["init"]);
+    yield* fileSystem.writeFileString(
+      pathService.join(cwd, ".git", "config"),
+      "[user]\n\temail = test@test.com\n\tname = Test\n[maintenance]\n\tauto = false\n",
+      { flag: "a" },
+    );
+    yield* writeTextFile(cwd, "README.md", "# test\n");
+    yield* git(cwd, ["add", "."]);
+    yield* git(cwd, ["commit", "-m", "initial commit"]);
+  });
+
+// regression: 9fcc80891c0 kept the review index's racy-clean safeguards.
+it.layer(layerTest)("GitVcsDriver core integration (Scient)", (it) => {
+  it.effect(
+    "retains racily clean tracked edits when adding untracked files to the review index",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // Model a filesystem where same-size edits share the cached stat timestamp.
+        yield* git(cwd, ["config", "core.trustctime", "false"]);
+        yield* git(cwd, ["config", "core.checkStat", "minimal"]);
+        const timestamp = 1_577_836_800;
+        const trackedPath = path.join(cwd, "tracked.txt");
+        yield* writeTextFile(cwd, "tracked.txt", "before\n");
+        yield* fs.utimes(trackedPath, timestamp, timestamp);
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked fixture"]);
+        const indexPath = path.resolve(
+          cwd,
+          (yield* git(cwd, ["rev-parse", "--git-path", "index"])).trim(),
+        );
+        yield* fs.utimes(indexPath, timestamp, timestamp);
+        const indexBefore = yield* fs.readFile(indexPath);
+        const indexMtimeBefore = (yield* fs.stat(indexPath)).mtime;
+        yield* writeTextFile(cwd, "tracked.txt", "after!\n");
+        yield* fs.utimes(trackedPath, timestamp, timestamp);
+        yield* writeTextFile(cwd, "untracked.txt", "new\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const dirty = preview.sources.find((source) => source.kind === "working-tree")!;
+        assert.deepStrictEqual(dirty.files, [
+          {
+            path: "tracked.txt",
+            previousPath: null,
+            changeType: "change",
+            additions: 1,
+            deletions: 1,
+          },
+          {
+            path: "untracked.txt",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
+        assert.include(dirty.diff, "-before");
+        assert.include(dirty.diff, "+after!");
+        assert.deepStrictEqual(yield* fs.readFile(indexPath), indexBefore);
+        assert.deepStrictEqual((yield* fs.stat(indexPath)).mtime, indexMtimeBefore);
+      }),
+  );
+});
+
 it.layer(layerTest)("branch change totals", (it) => {
-  // A listing that fails (here: output past the limit) backs off like one over the cap.
-  it.effect("do not repeat an untracked listing that failed", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const outer = yield* GitVcsDriver.GitVcsDriver;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "git-untracked-error-" });
-      yield* outer.execute({
-        operation: "GitVcsDriver.test.git",
-        cwd,
-        args: ["init", "--quiet"],
-        timeoutMs: 10_000,
-      });
-      yield* outer.execute({
-        operation: "GitVcsDriver.test.git",
-        cwd,
-        args: ["config", "user.email", "test@test.com"],
-        timeoutMs: 10_000,
-      });
-      yield* outer.execute({
-        operation: "GitVcsDriver.test.git",
-        cwd,
-        args: ["config", "user.name", "Test"],
-        timeoutMs: 10_000,
-      });
-      yield* fs.writeFileString(path.join(cwd, "README.md"), "# test\n");
-      yield* outer.execute({
-        operation: "GitVcsDriver.test.git",
-        cwd,
-        args: ["add", "."],
-        timeoutMs: 10_000,
-      });
-      yield* outer.execute({
-        operation: "GitVcsDriver.test.git",
-        cwd,
-        args: ["commit", "--quiet", "-m", "initial"],
-        timeoutMs: 10_000,
-      });
-      yield* fs.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
-      let listings = 0;
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      // Stands in for a listing that floods its output past the 16 MiB limit.
-      const flood = ChildProcess.make(process.execPath, [
-        "-e",
-        "const b = Buffer.alloc(1 << 20, 120); (function w() { process.stdout.write(b, w); })();",
-      ]);
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.suspend(() => {
-          if (
-            ChildProcess.isStandardCommand(command) &&
-            command.args.includes("ls-files") &&
-            command.args.includes("--others")
-          ) {
-            listings++;
-            return delegate.spawn(flood);
-          }
-          return delegate.spawn(command);
-        }),
-      );
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provide(layerServerConfig),
-      );
-      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-      assert.strictEqual((yield* read).branchChanges, undefined);
-      yield* read;
-      assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
-      yield* TestClock.adjust("1 minute");
-      yield* read;
-      assert.strictEqual(listings, 2);
-    }),
-  );
-
-  // A slow listing would otherwise be repeated by every read that a file change starts meanwhile.
-  it.effect("share one listing between overlapping status reads", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const outer = yield* GitVcsDriver.GitVcsDriver;
-      const git = (cwd: string, args: ReadonlyArray<string>) =>
-        outer.execute({ operation: "GitVcsDriver.test.git", cwd, args, timeoutMs: 10_000 });
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "git-untracked-shared-" });
-      yield* git(cwd, ["init", "--quiet", "--initial-branch=main"]);
-      yield* git(cwd, ["config", "user.email", "test@test.com"]);
-      yield* git(cwd, ["config", "user.name", "Test"]);
-      yield* fs.writeFileString(path.join(cwd, "README.md"), "# test\n");
-      yield* git(cwd, ["add", "."]);
-      yield* git(cwd, ["commit", "--quiet", "-m", "initial"]);
-      yield* fs.writeFileString(path.join(cwd, "notes.txt"), "one\ntwo\n");
-
-      const firstListing = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const secondReadAtListing = yield* Deferred.make<void>();
-      let listings = 0;
-      let branchChecks = 0;
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-          if (isUntrackedListing(command) && ++listings === 1) {
-            yield* Deferred.succeed(firstListing, undefined);
-            yield* Deferred.await(release);
-          }
-          const handle = yield* delegate.spawn(command);
-          // A read's branch check is its last Git command before the listing.
-          const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
-          if (!args.includes("refs/heads/main") || ++branchChecks !== 2) return handle;
-          return ChildProcessSpawner.makeHandle({
-            ...handle,
-            exitCode: handle.exitCode.pipe(
-              Effect.tap(() => Deferred.succeed(secondReadAtListing, undefined)),
-            ),
-          });
-        }),
-      );
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provide(layerServerConfig),
-      );
-      const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-
-      const first = yield* Effect.forkChild(read);
-      yield* Deferred.await(firstListing);
-      const second = yield* Effect.forkChild(read);
-      yield* Deferred.await(secondReadAtListing);
-      yield* Deferred.succeed(release, undefined);
-      const totals = { baseRef: null, insertions: 2, deletions: 0 };
-      assert.deepStrictEqual((yield* Fiber.join(first)).branchChanges, totals);
-      assert.deepStrictEqual((yield* Fiber.join(second)).branchChanges, totals);
-      assert.strictEqual(listings, 1, "the second read used the listing already running");
-    }),
-  );
-
   // Git ends a porcelain fetch with `maintenance run --auto`, detached by default: outside the
   // server's process group, it survives a quit, and on some Git versions several repack one
   // repository at once. The repository below would repack on its next fetch (two packs, limit

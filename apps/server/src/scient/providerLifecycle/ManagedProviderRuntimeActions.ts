@@ -303,7 +303,7 @@ export function nativeProviderRuntimeBackendLabel(platform: NodeJS.Platform): st
   return "Linux native";
 }
 
-export function makeManagedProviderRuntimeDiagnostics(input: {
+function makeManagedProviderRuntimeDiagnostics(input: {
   readonly executable: string;
   readonly source: ProviderRuntimeSummary["source"];
   readonly managedVersion: string | null;

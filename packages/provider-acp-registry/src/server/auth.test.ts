@@ -113,6 +113,7 @@ const makeHarness = (
               }),
             authenticate: (methodId) =>
               Effect.gen(function* () {
+                // SCIENT-FORK: Scient's ACP authenticate takes a method id or request.
                 authenticated.push(typeof methodId === "string" ? methodId : methodId.methodId);
                 if (authenticateError !== undefined) {
                   return yield* authenticateError;
@@ -128,7 +129,7 @@ const makeHarness = (
                     },
                     { requestId: "login", method: "elicitation/create" },
                   );
-                return {};
+                return {}; // SCIENT-FORK: Scient's authenticate returns the ACP response.
               }),
             start: () =>
               Effect.gen(function* () {

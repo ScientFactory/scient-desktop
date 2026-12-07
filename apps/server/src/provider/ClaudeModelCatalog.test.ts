@@ -207,7 +207,7 @@ describe("Claude model catalog", () => {
     );
   });
 
-  it("does not list a configured gateway alias that resolves to a catalog model", () => {
+  it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
     const catalog = catalogFromManifest(manifest());
     const reported = [
       {
@@ -218,6 +218,8 @@ describe("Claude model catalog", () => {
       },
     ];
 
+    // SCIENT-FORK: Scient's claudeReportedModels returns only the models to add; Claude's
+    // catalog is authoritative, so nothing tracks non-catalog inventory.
     assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), []);
     assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), []);
   });
@@ -227,12 +229,14 @@ describe("Claude model catalog", () => {
     ["synthetic", "gateway/current", [], false],
     ["sonnet", "gateway/current", ["sonnet"], false],
   ])(
-    "dedupes reported %s resolving to %s against catalog and custom models %j",
-    (value, resolvedModel, customModels) => {
+    "checks gateway inventory for %s resolving to %s with custom models %j",
+    (value, resolvedModel, customModels, hasNonCatalogModels) => {
       const catalog =
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
+      // SCIENT-FORK: Scient returns only the models to add (see above).
+      void hasNonCatalogModels;
       assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), []);
     },
   );

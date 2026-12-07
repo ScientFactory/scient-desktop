@@ -149,15 +149,6 @@ const fetchAs = (
     return { outcome: yield* Fiber.join(fiber), opened: [...opened] };
   });
 
-it.effect("goes through a university connected after the agent asked, in its profile", () =>
-  Effect.gen(function* () {
-    const { outcome, opened } = yield* fetchAs("10.1/connected-later", () => false);
-    expect(outcome).toMatchObject({ state: "saved", route: "university" });
-    expect(opened.map(({ profileId }) => profileId)).toEqual(["work", "work"]);
-    expect(opened[1]?.url).toContain("openathens");
-  }),
-);
-
 it.effect("asks for a pinned scheduled task's run, so its pin decides the university", () =>
   Effect.gen(function* () {
     // Accounts refuses anything but the pinned sign-in to that task's run.

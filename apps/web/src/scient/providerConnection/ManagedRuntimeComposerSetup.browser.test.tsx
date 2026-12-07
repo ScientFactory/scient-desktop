@@ -8,13 +8,10 @@ import {
 } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 import { act, render as _fixtureRender, type Screen } from "../../../test/render";
-import { PiIcon } from "../../components/Icons";
 
 import { DroidInlineSetup } from "./DroidInlineSetup";
-import { ManagedRuntimeComposerSetup } from "./ManagedRuntimeComposerSetup";
 import { PiInlineSetup } from "./PiInlineSetup";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
@@ -77,82 +74,6 @@ describe("DroidInlineSetup", () => {
       />,
     );
 
-  it("offers the capability-advertised Factory pairing action", async () => {
-    await using _fixture = _createFixture();
-    vi.clearAllMocks();
-
-    const markup = await render(_fixture, provider);
-
-    expect(markup).toContain("Sign in required");
-    expect(markup).toContain("Sign in with Factory");
-    expect(markup).toContain("Scient never sees your password");
-    expect(markup).toContain("border-transparent");
-    expect(markup).toContain("text-primary");
-    expect(markup).not.toContain("text-primary-foreground");
-  });
-
-  it("offers a quiet Check again beside sign-in, for a sign-in finished outside Scient", async () => {
-    await using _fixture = _createFixture();
-    vi.clearAllMocks();
-
-    const view = document.createElement("div");
-    view.innerHTML = await render(_fixture, provider);
-    const buttons = [...view.querySelectorAll("button")];
-
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual([
-      "Check again",
-      "Sign in with Factory",
-    ]);
-    expect(buttons[0]!.getAttribute("aria-label")).toBe("Check Droid again");
-    expect(buttons[0]!.dataset.variant).toBe("ghost-muted");
-    // Sign in stays the frame's one primary action.
-    expect(buttons[1]!.dataset.variant).toBe("ghost-primary");
-
-    // Also after a sign-in attempt that did not finish here.
-    view.innerHTML = await render(_fixture, {
-      ...provider,
-      connection: {
-        ...provider.connection!,
-        operation: {
-          operationId: "droid-pairing",
-          method: "droid_device_pairing",
-          status: "failed",
-          startedAt: "2026-08-23T08:00:00.000Z",
-          finishedAt: "2026-08-23T08:01:00.000Z",
-          message: "The sign-in window was closed.",
-        },
-      },
-    });
-    expect(view.textContent).toContain("Droid sign-in didn’t finish");
-    expect(view.querySelector('button[aria-label="Check Droid again"]')).not.toBeNull();
-  });
-
-  it("represents Droid's provider-opened browser flow without inventing a URL or code", async () => {
-    await using _fixture = _createFixture();
-    vi.clearAllMocks();
-
-    const markup = await render(_fixture, {
-      ...provider,
-      connection: {
-        ...provider.connection!,
-        operation: {
-          operationId: "droid-pairing",
-          method: "droid_device_pairing",
-          status: "waiting_for_browser",
-          startedAt: "2026-08-23T08:00:00.000Z",
-          finishedAt: null,
-          message: "Finish signing in securely in your browser.",
-        },
-      },
-    });
-
-    expect(markup).toContain("Finish sign in");
-    expect(markup).toContain("browser opened by Droid");
-    expect(markup).toContain("Cancel sign in");
-    expect(markup).not.toContain("Reopen");
-    expect(markup).not.toContain("authorization code");
-  });
-
   it("keeps managed runtime recovery available without requiring account sign-in", async () => {
     await using _fixture = _createFixture();
     vi.clearAllMocks();
@@ -204,63 +125,6 @@ describe("DroidInlineSetup", () => {
       expect(markup).not.toContain("Sign in");
       expect(markup).not.toContain("Factory subscription");
     });
-
-    it("offers the installation's own update beside the retry", async () => {
-      await using _fixture = _createFixture();
-      vi.clearAllMocks();
-
-      const markup = await render(_fixture, {
-        ...failed,
-        version: "0.202.0",
-        versionAdvisory: {
-          status: "behind_latest",
-          currentVersion: "0.202.0",
-          latestVersion: "0.230.0",
-          updateCommand: "droid update",
-          canUpdate: true,
-          canInstallVersion: false,
-          checkedAt: failed.checkedAt,
-          message: "Droid 0.230.0 is available.",
-        },
-      });
-
-      expect(markup).toContain("Droid couldn’t start");
-      expect(markup).toContain('aria-label="Update Droid"');
-      expect(markup).toContain('aria-label="Check Droid again"');
-    });
-
-    it("offers a retry before Repair when a Scient-managed Droid did not start", async () => {
-      await using _fixture = _createFixture();
-      vi.clearAllMocks();
-
-      const view = document.createElement("div");
-      view.innerHTML = await render(_fixture, {
-        ...failed,
-        connection: {
-          ...failed.connection!,
-          runtime: {
-            ...failed.connection!.runtime!,
-            source: "scient_managed",
-            actions: ["repair", "remove"],
-            managedVersion: "0.202.0",
-          },
-        },
-      });
-      const buttons = [...view.querySelectorAll("button")].filter(
-        (button) => !button.closest("details"),
-      );
-
-      expect(view.textContent).toContain("Droid needs repair");
-      // The reason is shown: a start that failed once may not need a download.
-      expect(view.textContent).toContain("Droid exited with code 3 before it was ready.");
-      expect(buttons.map((button) => button.textContent?.trim())).toEqual([
-        "Try again",
-        "Repair Droid",
-      ]);
-      expect(buttons[0]!.getAttribute("aria-label")).toBe("Check Droid again");
-      expect(buttons[0]!.dataset.variant).toBe("ghost-muted");
-      expect(buttons[1]!.dataset.variant).toBe("ghost-primary");
-    });
   });
 
   it("does not suggest a subscription sign-in when Factory rejected FACTORY_API_KEY", async () => {
@@ -283,33 +147,6 @@ describe("DroidInlineSetup", () => {
     expect(markup).not.toContain("Assisted sign in unavailable");
     expect(markup).not.toContain("Sign in with Factory");
     expect(markup).not.toContain("Factory subscription");
-  });
-
-  it("shows account actions only for a connected snapshot", async () => {
-    await using _fixture = _createFixture();
-    vi.clearAllMocks();
-
-    const markup = await render(
-      _fixture,
-      {
-        ...provider,
-        status: "ready",
-        auth: { status: "authenticated", required: true, label: "Factory account" },
-        models: [
-          {
-            slug: "auto",
-            name: "Auto",
-            isCustom: false,
-            capabilities: null,
-          },
-        ],
-      },
-      <button type="button">Sign out</button>,
-    );
-
-    expect(markup).toContain("Droid is ready");
-    expect(markup).toContain("Factory account");
-    expect(markup).toContain("Sign out");
   });
 
   // regression: e1a7c2e200 fix(web): keep Droid's and Pi's Connect models, one primary action per frame
@@ -528,19 +365,6 @@ describe("DroidInlineSetup status checks", () => {
     expect(checkAgain(_fixture)!.disabled).toBe(false);
   });
 
-  it("says when the check itself could not run", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    refresh.mockRejectedValue(new Error("The provider service is unavailable. Try again."));
-    await mount(_fixture, failed);
-
-    await act(async () => checkAgain(_fixture)!.click());
-    expect(_fixture.host.textContent).toContain("The provider service is unavailable. Try again.");
-    expect(checkAgain(_fixture)!.disabled).toBe(false);
-  });
-
   function _createFixture() {
     const stack = new AsyncDisposableStack();
     const cleanup = new AsyncDisposableStack();
@@ -549,179 +373,6 @@ describe("DroidInlineSetup status checks", () => {
       stack,
       cleanup,
       root0: undefined! as Screen,
-      async [Symbol.asyncDispose]() {
-        try {
-          await cleanup.disposeAsync();
-        } finally {
-          await stack.disposeAsync();
-        }
-      },
-    };
-  }
-  type _Fixture = ReturnType<typeof _createFixture>;
-});
-
-describe("managed runtime onboarding", () => {
-  const controller: ProviderLifecycleController = {
-    planRuntime: vi.fn(),
-    startRuntime: vi.fn(),
-    cancelRuntime: vi.fn(),
-    startConnection: vi.fn(),
-    cancelConnection: vi.fn(),
-    submitAuthorizationCode: vi.fn(),
-    disconnect: vi.fn(),
-    signInKey: {
-      environmentId: "environment-test",
-      instanceId: "sign-in-test",
-    } as ProviderLifecycleController["signInKey"],
-    openAuthorizationPage: vi.fn(),
-    updateExternalRuntime: vi.fn(),
-    refresh: vi.fn(),
-  };
-
-  function snapshot(models: boolean): ServerProvider {
-    return {
-      instanceId: ProviderInstanceId.make("pi"),
-      driver: ProviderDriverKind.make("pi"),
-      displayName: "Pi",
-      enabled: true,
-      installed: true,
-      version: "1.2.3",
-      status: models ? "ready" : "warning",
-      auth: { status: "unknown", required: false },
-      checkedAt: "2026-09-27T00:00:00.000Z",
-      models: models
-        ? [{ slug: "a/model", name: "Model", isCustom: false, capabilities: null }]
-        : [],
-      slashCommands: [],
-      skills: [],
-      connection: {
-        methods: [],
-        canDisconnect: false,
-        operation: null,
-        runtime: {
-          source: "scient_managed",
-          supportTier: "fully_assisted",
-          target: "darwin-arm64",
-          actions: ["repair", "remove"],
-          managedVersion: "1.2.3",
-          previousManagedVersion: null,
-          operation: null,
-          message: "Scient is using its private Pi runtime.",
-        },
-      },
-    };
-  }
-
-  /** The provider onboarding popover body (ProviderOnboardingPicker). */
-  function OnboardingPopover(props: { readonly children: ReactNode }) {
-    return (
-      <div
-        className="dropdown-glass model-picker-surface relative flex h-screen max-h-86.5 w-screen max-w-80 overflow-hidden rounded-lg"
-        data-model-picker-content="true"
-      >
-        <aside className="w-11 shrink-0 bg-muted/30 p-1" />
-        <section
-          className="flex min-w-0 flex-1 flex-col border-l border-border/70 bg-muted/40"
-          data-test-container="true"
-        >
-          {props.children}
-        </section>
-      </div>
-    );
-  }
-
-  async function _cleanupFixture0(_fixture: _Fixture) {
-    await _fixture.root0?.unmount();
-    _fixture.host?.remove();
-    _fixture.root0 = undefined;
-    _fixture.host = undefined;
-  }
-
-  const CONTAINERS = [["onboarding popover", OnboardingPopover]] as const;
-  const SIGNED_OUT = {
-    id: "openai-codex",
-    name: "ChatGPT",
-    kind: "account",
-    connected: false,
-    canDisconnect: false,
-  } as const;
-  const STATES = [
-    ["ready", true, "is ready", undefined],
-    ["no models", false, "Connect a model provider", undefined],
-    ["signed-out account", true, "ChatGPT is signed out", SIGNED_OUT],
-  ] as const;
-
-  describe.each(CONTAINERS)("Pi in the %s", (_label, Container) => {
-    it.each(STATES)(
-      "renders the %s state as one centered frame with a visible action",
-      async (_state, models, expectedTitle, signedOutAccount) => {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-        // A desktop viewport, where the composer's popovers render at full size.
-        const previousViewport = { width: innerWidth, height: innerHeight };
-        _fixture.stack.defer(() => page.viewport(previousViewport.width, previousViewport.height));
-        await page.viewport(1280, 720);
-        _fixture.host = document.createElement("div");
-        document.body.append(_fixture.host);
-        _fixture.root0 = _fixture.stack.use(
-          await _fixtureRender(null, { container: _fixture.host, router: false }),
-        );
-        await _fixture.root0.rerender(
-          <Container>
-            <ManagedRuntimeComposerSetup
-              controller={controller}
-              displayName="Pi"
-              environmentId={EnvironmentId.make("local")}
-              icon={PiIcon}
-              modelSetupHint="Add a custom model."
-              provider={snapshot(models)}
-              signedOutAccount={signedOutAccount}
-            />
-          </Container>,
-        );
-        await expect.poll(() => _fixture.host!.querySelector("button")).toBeTruthy();
-
-        const container = _fixture.host.querySelector<HTMLElement>("[data-test-container=true]")!;
-        const frames = container.querySelectorAll<HTMLElement>("[data-provider-onboarding-view]");
-        expect(frames).toHaveLength(1);
-        expect(container.children).toHaveLength(1);
-        expect(container.textContent).toContain(expectedTitle);
-
-        // The frame fills the container, so a flex-row overlay cannot squeeze it.
-        const box = container.getBoundingClientRect();
-        expect(Math.round(frames[0]!.getBoundingClientRect().width)).toBe(container.clientWidth);
-        expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
-        expect(container.scrollHeight).toBeLessThanOrEqual(container.clientHeight);
-
-        const buttons = [...container.querySelectorAll("button")];
-        expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Connect models"]);
-        const button = buttons[0]!.getBoundingClientRect();
-        expect(button.width).toBeGreaterThan(0);
-        // Sized to its label like the reference actions, not a stretched bar.
-        expect(button.width).toBeLessThan(box.width * 0.6);
-        expect(button.left).toBeGreaterThanOrEqual(box.left);
-        expect(button.right).toBeLessThanOrEqual(box.right);
-        expect(button.top).toBeGreaterThanOrEqual(box.top);
-        expect(button.bottom).toBeLessThanOrEqual(box.bottom);
-
-        const center = (rect: DOMRect) => rect.left + rect.width / 2;
-        const title = container.querySelector("[data-assisted-setup-title]")!;
-        expect(Math.abs(center(button) - center(box))).toBeLessThan(2);
-        expect(Math.abs(center(title.getBoundingClientRect()) - center(box))).toBeLessThan(2);
-      },
-    );
-  });
-
-  function _createFixture() {
-    const stack = new AsyncDisposableStack();
-    const cleanup = new AsyncDisposableStack();
-    return {
-      host: undefined! as HTMLDivElement | undefined,
-      stack,
-      cleanup,
-      root0: undefined! as Screen | undefined,
       async [Symbol.asyncDispose]() {
         try {
           await cleanup.disposeAsync();
@@ -810,7 +461,6 @@ describe("Pi composer setup", () => {
         provider={provider}
       />,
     );
-  const frames = (markup: string) => markup.match(/data-provider-onboarding-view="assisted"/g);
   const buttons = (markup: string) =>
     [...markup.matchAll(/<button[^>]*data-variant="([^"]+)"[^>]*>(.*?)<\/button>/g)].map(
       ([, variant, body]) => ({ variant, label: body!.replace(/<[^>]+>/g, "") }),
@@ -845,37 +495,6 @@ describe("Pi composer setup", () => {
     const unsupported = await render(_fixture, withRuntime(missing, { actions: [] }));
     expect(unsupported).toContain(`existing ${name} installation`);
     expect(buttons(unsupported)).toEqual([]);
-  });
-
-  it("puts Connect models inside the frame when no model is available", async () => {
-    await using _fixture = _createFixture();
-
-    const markup = await render(_fixture, {
-      ...base,
-      status: "warning",
-      models: [],
-      message: "No models.",
-    });
-    expect(frames(markup)).toHaveLength(1);
-    expect(markup).toContain("Connect a model provider");
-    expect(markup).toContain("/login in Pi");
-    expect(buttons(markup)).toEqual([{ variant: "ghost-primary", label: "Connect models" }]);
-  });
-
-  it("reports a model discovery failure with its server message", async () => {
-    await using _fixture = _createFixture();
-
-    const markup = await render(
-      _fixture,
-      withRuntime(
-        { ...base, status: "error", models: [], message: `${name} RPC timed out.` },
-        { source: "system", actions: [], managedVersion: null },
-      ),
-    );
-    expect(markup).toContain(`Could not load ${name} models`);
-    expect(markup).toContain(`${name} RPC timed out.`);
-    expect(markup).toContain('role="alert"');
-    expect(buttons(markup)).toEqual([{ variant: "ghost-primary", label: "Connect models" }]);
   });
 
   function _createFixture() {

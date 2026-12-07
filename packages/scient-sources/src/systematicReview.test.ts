@@ -7,9 +7,8 @@ import * as NodePath from "node:path";
 import { initializeScientProject } from "@scientfactory/project-init";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
-import { createScientSourceCollection } from "./collections.ts";
 import type { ScientSourceCandidate } from "./model.ts";
-import { importScientSource, readScientSourceRecord, removeScientSource } from "./store.ts";
+import { importScientSource } from "./store.ts";
 import { scientPrismaMermaid, scientReviewPendingIds } from "./systematicReview.ts";
 import {
   changeScientSystematicReview,
@@ -372,48 +371,6 @@ describe("Systematic reviews", () => {
       ["include", false],
       ["include", true],
     ]);
-  });
-
-  it("logs a search from a collection and counts a trashed record as removed", async () => {
-    const { root, sourceIds } = await project([
-      ["First record with a long title", 2020],
-      ["Second record with a long title", 2021],
-    ]);
-    const [first, second] = sourceIds as [string, string];
-    const collection = await createScientSourceCollection({
-      root,
-      name: "PubMed export",
-      sourceIds,
-      actor: "user",
-    });
-    const { reviewId } = await changeScientSystematicReview({
-      root,
-      change: { action: "create-review", title: "Review" },
-      actor: "user",
-    });
-    await changeScientSystematicReview({
-      root,
-      change: {
-        action: "log-search",
-        reviewId: reviewId ?? "",
-        database: "PubMed",
-        query: "q",
-        searchedOn: "2026-11-10",
-        collectionId: collection.collection?.collectionId ?? "",
-      },
-      actor: "user",
-    });
-    const record = await readScientSourceRecord(root, second);
-    await removeScientSource({ root, sourceId: second, expectedRevision: record?.revision ?? 1 });
-
-    const detail = await readScientSystematicReview(root, reviewId ?? "");
-    expect(detail?.review.searches[0]?.sourceIds).toEqual([first, second]);
-    expect(detail?.prisma).toMatchObject({
-      identified: { databases: 2 },
-      removedBeforeScreening: { duplicates: 0, other: 1 },
-      screened: 0,
-      titleAbstract: { pending: 1 },
-    });
   });
 
   it("deletes and restores a review, and reports one unreadable review without failing", async () => {

@@ -45,18 +45,6 @@ describe("another computer's line", () => {
     expect(kind({ shared: [] })).toBe("on-connect");
   });
 
-  it("adds what needs the user there, across profiles", () => {
-    const line = view({
-      shared: [
-        share({ needsYou: ["github.com"], kept: 3, waiting: 2 }),
-        share({ needsYou: ["github.com", "overleaf.com"], waiting: 1 }),
-      ],
-      universities: ["HUJI"],
-    });
-    expect(line.needsYou).toEqual(["github.com", "overleaf.com"]);
-    expect(line).toMatchObject({ kept: 3, waiting: 3, universities: ["HUJI"] });
-  });
-
   it("names the persistent profiles that stay here, with why", () => {
     const record = (overrides = {}) => ({ ...defaultBrowserProfileRecord("work"), ...overrides });
     expect(

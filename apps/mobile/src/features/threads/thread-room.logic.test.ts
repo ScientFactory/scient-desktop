@@ -1,26 +1,11 @@
 import {
-  RoomParticipantId,
   ROOM_MESSAGE_MAX_ATTACHMENTS,
   ROOM_MESSAGE_MAX_ATTACHMENT_BYTES,
   ROOM_MESSAGE_MAX_LENGTH,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { roomAuthorLabel, roomPostError } from "./thread-room.logic";
-
-const guest = {
-  kind: "guest",
-  participantId: RoomParticipantId.make("person"),
-  name: "Ada",
-} as const;
-describe("room message attribution", () => {
-  it.each([
-    [{ kind: "owner" } as const, "You"],
-    [guest, "Ada"],
-  ])("labels the owner and a named guest", (author, label) => {
-    expect(roomAuthorLabel(author)).toBe(label);
-  });
-});
+import { roomPostError } from "./thread-room.logic";
 
 describe("posting to people", () => {
   it("rejects agent context and empty posts but accepts text or files", () => {

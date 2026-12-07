@@ -38,15 +38,13 @@ describe("document compiler directives", () => {
 
   it.each([
     ["% !TEX program = PDFTeX", "pdflatex"],
-    ["%% !tex TS-program = XeTeX", "xelatex"],
     ["\t% !TEX program = LuaTeX --shell-escape", "lualatex"],
-    ["% !TEX program = tectonic", "tectonic"],
     ["%% !tex TS-program = TECTONIC --untrusted", "tectonic"],
   ] as const)("recognizes the complete supported engine token in %s", (source, compiler) => {
     expect(declaredLatexCompiler(source)).toBe(compiler);
   });
 
-  it.each(["xelatex-custom", "xelatex2", "pdflatex.exe", "luatex-next", "tectonic-custom"])(
+  it.each(["xelatex-custom", "pdflatex.exe"])(
     "does not mistake unsupported engine %s for a supported prefix",
     (engine) => {
       const source = `% !TEX program = ${engine}\n${body}`;

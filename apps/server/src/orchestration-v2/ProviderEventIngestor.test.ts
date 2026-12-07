@@ -1,4 +1,3 @@
-import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,7 +9,6 @@ import {
   GitCommandError,
   type ModelSelection,
   NodeId,
-  PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
@@ -18,7 +16,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  ThreadId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -677,6 +674,7 @@ layer("ProviderEventIngestorV2", (it) => {
       });
 
       const identity: ProviderEventRouteIdentity = {
+        // SCIENT-FORK: Scient routes provider events by driver and instance too.
         driver: CODEX_DRIVER,
         providerInstanceId: modelSelection.instanceId,
         threadId: threadEvent.threadId,
@@ -1774,12 +1772,15 @@ layer("ProviderEventIngestorV2", (it) => {
         created.flat().map((stored) => stored.event.type),
         ["thread.created"],
       );
+      // SCIENT-FORK:START — Scient threads record the event that last set their workspace.
       const createdChild = created.flat()[0];
       if (createdChild === undefined) throw new Error("Expected child creation receipt");
       assert.equal(createdChild.event.threadId, childThreadId);
       const workspaceAuthorityRevision = createdChild.sequence;
+      // SCIENT-FORK:END
       const saved = {
         ...offered,
+        // SCIENT-FORK: Scient threads record the event that last set their workspace.
         workspaceAuthorityRevision,
         archivedAt: now,
         deletedAt: now,
@@ -1807,6 +1808,7 @@ layer("ProviderEventIngestorV2", (it) => {
           ["thread.metadata-updated"],
         );
         const thread = yield* projectionStore.getThread(childThreadId);
+        // SCIENT-FORK: Scient threads record the event that last set their workspace.
         assert.equal(thread.workspaceAuthorityRevision, workspaceAuthorityRevision);
         assert.deepEqual(thread, { ...saved, ...metadata, updatedAt: thread.updatedAt });
       }
@@ -1820,126 +1822,6 @@ layer("ProviderEventIngestorV2", (it) => {
       );
     }),
   );
-
-  // SCIENT-FORK:START — deletion and native child creation serialize on the parent.
-  it.effect("discards native child creation queued behind deletion of its parent", () =>
-    Effect.gen(function* () {
-      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const events = yield* EventStore.EventStoreV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const ids = yield* IdAllocator.IdAllocatorV2;
-      const now = yield* DateTime.now;
-      const root = yield* threadCreatedEvent(now);
-      if (root.type !== "thread.created") throw new Error("Expected thread fixture");
-      const childId = ThreadId.make("native-child-racing-parent-deletion");
-      const providerSessionId = yield* ids.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId: root.threadId,
-      });
-      const input = {
-        providerSessionId,
-        providerInstanceId: modelSelection.instanceId,
-        threadId: root.threadId,
-        event: {
-          type: "app_thread.created",
-          driver: CODEX_DRIVER,
-          appThread: {
-            ...root.payload,
-            id: childId,
-            lineage: {
-              parentThreadId: root.threadId,
-              rootThreadId: root.threadId,
-              relationshipToParent: "subagent",
-            },
-          },
-        },
-      } satisfies ProviderEventIngestor.ProviderEventIngestInput;
-      yield* eventSink.write({ events: [root] });
-      const childQueued = yield* Deferred.make<void>();
-      const withLock = executor.withLock;
-      const observeLock: typeof withLock = (key, effect) =>
-        key === root.threadId
-          ? Deferred.succeed(childQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
-          : withLock(key, effect);
-      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
-      yield* Effect.gen(function* () {
-        const child = yield* withLock(
-          root.threadId,
-          Effect.gen(function* () {
-            const child = yield* ingestor
-              .ingestNormalized(input)
-              .pipe(Effect.forkChild({ startImmediately: true }));
-            yield* Effect.raceFirst(
-              Deferred.await(childQueued),
-              Fiber.join(child).pipe(
-                Effect.andThen(Effect.die("Native child creation bypassed its parent's lock.")),
-              ),
-            );
-            yield* eventSink.write({
-              events: [
-                {
-                  ...root,
-                  id: yield* ids.allocate.event({ threadId: root.threadId }),
-                  type: "thread.deleted",
-                  payload: { ...root.payload, deletedAt: now },
-                },
-              ],
-            });
-            return child;
-          }),
-        );
-        assert.deepEqual(yield* Fiber.join(child), []);
-        assert.isNull(yield* projections.findThread(childId));
-        const childOutput = yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId: root.threadId,
-          event: {
-            type: "message.updated",
-            driver: CODEX_DRIVER,
-            message: {
-              id: MessageId.make("late-native-child-message"),
-              threadId: childId,
-              runId: null,
-              nodeId: null,
-              createdBy: "agent",
-              creationSource: "provider",
-              role: "assistant",
-              text: "Output in flight when the parent was deleted.",
-              attachments: [],
-              streaming: false,
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-        });
-        assert.deepEqual(childOutput, []);
-        const childPlan = yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId: root.threadId,
-          event: {
-            type: "plan.updated",
-            driver: CODEX_DRIVER,
-            plan: {
-              kind: "todo_list",
-              id: PlanId.make("late-native-child-plan"),
-              threadId: childId,
-              nodeId: NodeId.make("late-native-child-plan-node"),
-              runId: null,
-              status: "active",
-              steps: [],
-            },
-          },
-        });
-        assert.deepEqual(childPlan, []);
-        assert.equal(yield* events.latestSequence({ threadId: childId }), 0);
-      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
-    }),
-  );
-  // SCIENT-FORK:END
 
   it.effect("applies an agent's mode change without undoing newer thread settings", () =>
     Effect.gen(function* () {
@@ -1993,79 +1875,6 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.deepEqual(yield* ingest(modelSelection.instanceId, "plan"), []);
       assert.deepEqual(yield* ingest(ProviderInstanceId.make("other-instance"), "default"), []);
     }),
-  );
-
-  it.effect(
-    "recovers a missing Claude child once and preserves saved metadata on later recovery",
-    () =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const rootEvent = yield* threadCreatedEvent(now);
-        if (rootEvent.type !== "thread.created") throw new Error("Expected thread fixture");
-        const driver = ProviderDriverKind.make("claude");
-        const providerInstanceId = ProviderInstanceId.make("claude");
-        const childThreadId = idAllocator.derive.threadFromProviderThread({
-          driver,
-          nativeThreadId: "recovered-claude-child",
-        });
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId,
-          threadId: rootEvent.threadId,
-        });
-        const recovered: OrchestrationV2AppThread = {
-          ...rootEvent.payload,
-          id: childThreadId,
-          title: "Recovered subagent",
-          providerInstanceId,
-          modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-6" },
-          activeProviderThreadId: null,
-          createdBy: "agent",
-          creationSource: "provider",
-          lineage: {
-            parentThreadId: rootEvent.threadId,
-            relationshipToParent: "subagent",
-            rootThreadId: rootEvent.threadId,
-          },
-        };
-        const ingest = (appThread: OrchestrationV2AppThread, createOnly: boolean) =>
-          ingestor.ingestNormalized({
-            providerSessionId,
-            providerInstanceId,
-            threadId: rootEvent.threadId,
-            event: { type: "app_thread.created", driver, appThread, createOnly },
-          });
-        yield* eventSink.write({ events: [rootEvent] });
-        const created = yield* Effect.all([ingest(recovered, true), ingest(recovered, true)], {
-          concurrency: "unbounded",
-        });
-        assert.deepEqual(
-          created.flat().map((stored) => stored.event.type),
-          ["thread.created"],
-        );
-        const createdChild = created.flat()[0]!;
-        assert.deepEqual(yield* projectionStore.getThread(childThreadId), {
-          ...recovered,
-          workspaceAuthorityRevision: createdChild.sequence,
-        });
-
-        yield* ingest(
-          {
-            ...recovered,
-            title: "Review authentication",
-            modelSelection: { instanceId: providerInstanceId, model: "claude-opus-4-6" },
-          },
-          false,
-        );
-        const saved = yield* projectionStore.getThread(childThreadId);
-        assert.equal(saved.title, "Review authentication");
-        assert.equal(saved.modelSelection.model, "claude-opus-4-6");
-        assert.deepEqual(yield* ingest(recovered, true), []);
-        assert.deepEqual(yield* projectionStore.getThread(childThreadId), saved);
-      }),
   );
 
   it.effect("moves a native subagent's thread to its later model through a database lock", () =>

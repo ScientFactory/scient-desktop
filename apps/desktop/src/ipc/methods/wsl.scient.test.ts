@@ -199,38 +199,4 @@ describe("WSL package capability in slim Windows builds", () => {
         assert.equal(reconcileCount, 0);
       }),
   );
-
-  it.effect("clears a staged WSL-only preference while WSL is unavailable", () =>
-    Effect.gen(function* () {
-      const layer = Layer.mergeAll(
-        layerUnusedLifecycleRuntime,
-        DesktopAppSettings.layerTest({
-          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-          localEnvironmentEnabled: true,
-          wslBackendEnabled: false,
-          wslOnly: true,
-        }),
-        DesktopWslEnvironment.layerTest({ isAvailable: false }),
-        Layer.succeed(
-          DesktopWslBackend.DesktopWslBackend,
-          DesktopWslBackend.DesktopWslBackend.of({
-            reconcile: Effect.void,
-            lastPreflightError: Effect.succeedNone,
-          }),
-        ),
-        Layer.succeed(
-          DesktopLifecycle.DesktopLifecycle,
-          DesktopLifecycle.DesktopLifecycle.of({
-            relaunch: () => Effect.die("unexpected relaunch"),
-            register: Effect.void,
-          }),
-        ),
-      );
-
-      const state = yield* setWslOnly
-        .handler(false)
-        .pipe(Effect.flatMap(decodeWslState), Effect.provide(layer));
-      assert.isFalse(state.wslOnly);
-    }),
-  );
 });

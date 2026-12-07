@@ -3,7 +3,11 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { discoverClaudeSkills, mergeClaudeReportedSkills } from "./ClaudeSkills.ts";
+import {
+  discoverClaudeSkills,
+  mergeClaudeReportedSkills,
+  setClaudeSkillEnabled,
+} from "./ClaudeSkills.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { makeProviderRegistryMock } from "../testUtils/providerRegistryMock.ts";
 import { makeProviderSkillManagement } from "../../scient/skills/ProviderSkillManagement.ts";
@@ -91,3 +95,107 @@ it.effect(
       });
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it("merges SDK-reported bundled skills with filesystem scope metadata", () => {
+  assert.deepEqual(
+    mergeClaudeReportedSkills(
+      [
+        {
+          name: "project-review",
+          path: "/workspace/.agents/skills/project-review/SKILL.md",
+          scope: "project",
+          enabled: true,
+        },
+      ],
+      [
+        {
+          name: "dataviz",
+          description: "Build data visualizations.",
+        },
+        {
+          name: "project-review",
+          description: "Review this project.",
+        },
+      ],
+    ),
+    [
+      {
+        name: "dataviz",
+        description: "Build data visualizations.",
+        path: "claude://skills/dataviz",
+        scope: "app",
+        enabled: true,
+        enabledReadOnlyReason: "Managed by Claude",
+      },
+      {
+        name: "project-review",
+        description: "Review this project.",
+        path: "/workspace/.agents/skills/project-review/SKILL.md",
+        scope: "project",
+        enabled: true,
+      },
+    ],
+  );
+});
+
+it.layer(NodeServices.layer)("Claude skill overrides (Scient)", (it) => {
+  it.effect("updates one user override while preserving unrelated JSONC settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      yield* fs.makeDirectory(configDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(configDir, "settings.json"),
+        [
+          "{",
+          "  // keep this comment",
+          '  "theme": "dark",',
+          '  "skillOverrides": {',
+          '    "kept": "name-only",',
+          "  },",
+          "}",
+          "",
+        ].join("\n"),
+      );
+
+      yield* setClaudeSkillEnabled({
+        config: { homePath: configDir },
+        environment: {},
+        name: "review",
+        scope: "user",
+        enabled: false,
+      });
+
+      const updated = yield* fs.readFileString(path.join(configDir, "settings.json"));
+      assert.match(updated, /\/\/ keep this comment/);
+      assert.match(updated, /"theme": "dark"/);
+      assert.match(updated, /"kept": "name-only"/);
+      assert.match(updated, /"review": "off"/);
+    }),
+  );
+
+  it.effect("refuses malformed settings without overwriting them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      yield* fs.makeDirectory(configDir, { recursive: true });
+      const settingsPath = path.join(configDir, "settings.json");
+      yield* fs.writeFileString(settingsPath, "{ invalid");
+
+      const exit = yield* setClaudeSkillEnabled({
+        config: { homePath: configDir },
+        environment: {},
+        name: "review",
+        scope: "user",
+        enabled: true,
+      }).pipe(Effect.exit);
+
+      assert.equal(exit._tag, "Failure");
+      assert.equal(yield* fs.readFileString(settingsPath), "{ invalid");
+    }),
+  );
+});

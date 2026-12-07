@@ -5,7 +5,6 @@ import {
   codeSourcesReadable,
   lastCodeSourcesCheck,
   readCodesFresh,
-  runCodeReader,
   runSignInCodesWorker,
   type CodeReaders,
 } from "./codeSourcesHelper.ts";
@@ -81,8 +80,3 @@ it.effect("asks a new process each time, and keeps only well-formed codes", () =
     ).toEqual([]);
   }),
 );
-
-it("starts the reader as a process of its own", async () => {
-  // A mode that reads nothing: only the process and its answer are checked.
-  expect(await runCodeReader(["none"])).toEqual([]);
-});

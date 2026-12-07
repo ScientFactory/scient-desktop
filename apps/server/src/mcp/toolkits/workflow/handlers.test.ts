@@ -159,6 +159,7 @@ it.effect(
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
+              // SCIENT-FORK: Scient's tool name.
               name: "scient_workflow",
               arguments: {
                 action: "signal",
@@ -210,6 +211,7 @@ it.effect(
           ),
         ),
       );
+      // SCIENT-FORK: Scient's tool name.
       expect(result.refusals).toEqual([
         "Tool 'scient_workflow' not found",
         "Tool 'scient_workflow' not found",

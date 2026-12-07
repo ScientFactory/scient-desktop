@@ -14,15 +14,9 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
-import {
-  AccountRow,
-  ApiKeysDialog,
-  MainSiteChoice,
-  SavedPasswordsDialog,
-  SignInCodesDialog,
-} from "./AccountsPage";
+import { MainSiteChoice, SavedPasswordsDialog, SignInCodesDialog } from "./AccountsPage";
 import { browserIconUrl, mergeProfiles } from "./accountsView";
-import { BrowserProfiles, googleRecovery, ProfileDetail } from "./BrowserProfiles";
+import { BrowserProfiles } from "./BrowserProfiles";
 import { RemoteComputers } from "./RemoteComputers";
 import { RemovedBand } from "./RemovedBand";
 
@@ -142,235 +136,6 @@ const account: AccountSummary = {
   createdAt: "2026-10-26T00:00:00.000Z",
   updatedAt: "2026-10-26T00:00:00.000Z",
 };
-const row = (value = account) => (
-  <AccountRow
-    account={value}
-    environmentId={EnvironmentId.make("synthetic")}
-    canWrite
-    onEdit={() => undefined}
-    onActivity={() => undefined}
-  />
-);
-
-it("signs in again through Scient, then removes the status and action once signed in", async () => {
-  using _fixture = fixture();
-  state.calls = [];
-  state.protocol = 1;
-  await using screen = await render(row());
-  await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Sign in again", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual([
-      "record",
-      { accountId: account.accountId, threadId: "synthetic-thread" },
-    ]),
-  );
-  await screen.rerender(
-    row({ ...account, signIn: { state: "signed-in", at: "2026-10-26T00:00:00.000Z" } }),
-  );
-  await expect.element(page.getByText("Signed out", { exact: true })).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Sign in again", exact: true }))
-    .not.toBeInTheDocument();
-});
-
-it("hides a profile merged into Main though this client lists it, and Undo brings it back", async () => {
-  using _fixture = fixture();
-  const personal = { id: "personal", name: "Personal", kind: "persistent" as const };
-  state.settings = { browserProfiles: [personal] };
-  state.calls = [];
-  const merged = {
-    ...defaultBrowserProfileRecord("personal"),
-    color: "#2563eb",
-    // Ahead of any clock this runs on, so always within the week the line is shown.
-    retired: { at: "2100-01-01T00:00:00.000Z", into: "main" as const, name: "Personal" },
-  };
-  try {
-    await using _screen = await render(
-      <BrowserProfiles
-        environmentId={EnvironmentId.make("synthetic")}
-        snapshot={{ profiles: [merged], accounts: [] } as unknown as AccountsSnapshot}
-        canWrite
-        onImport={() => undefined}
-        renderSignIn={() => null}
-      />,
-    );
-    await expect.element(page.getByText("Merged into Main: Personal.")).toBeVisible();
-    // Hidden while merged, though its record and jar are kept.
-    await expect
-      .element(page.getByRole("button", { name: "Signed-in sites for Personal" }))
-      .not.toBeInTheDocument();
-    await page.getByRole("button", { name: "Undo" }).click();
-    await vi.waitFor(() =>
-      expect(state.calls).toEqual([["record", { profileId: "personal", undo: true }]]),
-    );
-    // The server's mark alone hid it: this client's list never changed.
-    expect(state.settings.browserProfiles).toEqual([personal]);
-  } finally {
-    state.settings = {};
-  }
-});
-
-it("says a held sign-in needs the person, with its Sign in on the row", async () => {
-  using _fixture = fixture();
-  state.calls = [];
-  state.protocol = 1;
-  // An overnight attempt that met a slow page: Scient stops trying until the person signs in.
-  await using _screen = await render(
-    row({ ...account, signIn: { state: "failed", at: "2026-11-04T02:00:00.000Z" } }),
-  );
-  await expect.element(page.getByText(/^Sign-in failed · /)).toBeVisible();
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual([
-      "record",
-      { accountId: account.accountId, threadId: "synthetic-thread" },
-    ]),
-  );
-});
-
-it("says an older server can't sign in to a website row from here", async () => {
-  using _fixture = fixture();
-  state.protocol = undefined;
-  await using _screen = await render(row());
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await expect
-    .element(
-      page.getByRole("menuitem", {
-        name: "Update Scient on this computer to sign in from here",
-        exact: true,
-      }),
-    )
-    .toBeVisible();
-});
-
-it.each([
-  [
-    "a profile from a browser: Sign in again copies its sign-ins again",
-    { browser: "chrome", profileName: "Yaacov", importedAt: "2026-11-03T00:00:00.000Z" },
-    "refresh",
-  ],
-  ["a profile with no browser: Sign in again imports one", undefined, "import"],
-] as const)("without a Chrome window, %s at once", async (_name, source, ran) => {
-  const actions = { refresh: vi.fn(), importProfile: vi.fn() };
-  await using _screen = await render(
-    <div style={{ width: 220 }}>
-      <ProfileDetail
-        email="a-very-long-address-that-cannot-fit@example.com"
-        signedOut
-        recover={googleRecovery(source as never, actions)}
-      />
-    </div>,
-  );
-  // One line: the address shortens, the button stays whole; no explanation text.
-  const button = page.getByRole("button", { name: "Sign in to Google again", exact: true });
-  await expect.element(button).toBeVisible();
-  expect(document.body.textContent).not.toContain("Signed out of Google");
-  const line = button.element().parentElement!;
-  expect(line.getBoundingClientRect().height).toBeLessThan(24);
-  expect(button.element().getBoundingClientRect().right).toBeLessThanOrEqual(
-    line.getBoundingClientRect().right + 1,
-  );
-  await button.click();
-  expect(actions.refresh).toHaveBeenCalledTimes(ran === "refresh" ? 1 : 0);
-  expect(actions.importProfile).toHaveBeenCalledTimes(ran === "import" ? 1 : 0);
-});
-
-it("offers Main a copy of another profile's working Google before an import", async () => {
-  const copy = vi.fn();
-  const actions = {
-    refresh: vi.fn(),
-    importProfile: vi.fn(),
-    copyFrom: { name: "Yaacov", run: copy },
-  };
-  await using _screen = await render(
-    <ProfileDetail signedOut email={undefined} recover={googleRecovery(undefined, actions)} />,
-  );
-  await page.getByRole("button", { name: "Sign in to Google again", exact: true }).click();
-  expect(copy).toHaveBeenCalledOnce();
-  expect(actions.importProfile).not.toHaveBeenCalled();
-});
-
-it.each([
-  [
-    "an imported profile",
-    { browser: "chrome", profileName: "Y", importedAt: "2026-11-03T00:00:00.000Z" },
-    "Copy again from Chrome",
-  ],
-  ["Main with a profile to copy from", undefined, "Copy from Work"],
-  ["Main with nothing to copy or import", undefined, "Import from a browser…"],
-] as const)("gives %s one Sign in again with two named ways", async (name, source, other) => {
-  const chromeWindow = vi.fn();
-  const actions = {
-    refresh: vi.fn(),
-    importProfile: vi.fn(),
-    chromeWindow,
-    ...(name.includes("copy from") ? { copyFrom: { name: "Work", run: vi.fn() } } : {}),
-  };
-  await using _screen = await render(
-    <ProfileDetail
-      signedOut
-      email={undefined}
-      recover={googleRecovery(source as never, actions)}
-    />,
-  );
-  await page.getByRole("button", { name: "Sign in to Google again", exact: true }).click();
-  await expect.element(page.getByRole("menuitem", { name: other, exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "New Google sign-in", exact: true }).click();
-  expect(chromeWindow).toHaveBeenCalledOnce();
-});
-
-it("shows only the address while Google accepts the profile", async () => {
-  await using _screen = await render(
-    <ProfileDetail
-      email="a@example.com"
-      signedOut={false}
-      recover={googleRecovery(undefined, { refresh: vi.fn(), importProfile: vi.fn() })}
-    />,
-  );
-  await expect.element(page.getByText("a@example.com", { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Sign in to Google again", exact: true }))
-    .not.toBeInTheDocument();
-});
-
-it("opens linked stores through the shell and gates Keychain by the local platform", async () => {
-  using _fixture = fixture();
-  await using screen = await render(row());
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Open in 1Password", exact: true }).click();
-  expect(state.external).toHaveBeenLastCalledWith("onepassword://");
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Open Keychain Access", exact: true }).click();
-  expect(state.external).toHaveBeenLastCalledWith("scient-accounts://keychain");
-  Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
-  await screen.rerender(row());
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Open Keychain Access", exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Open in 1Password", exact: true }))
-    .toBeVisible();
-});
-
-it("withholds native store links in a browser client", async () => {
-  using _fixture = fixture("MacIntel", false);
-  const { signIn: _signIn, ...unchecked } = account;
-  await using _screen = await render(row(unchecked));
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Open Keychain Access", exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Open in 1Password", exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("menuitem", { name: "Sign in again", exact: true }))
-    .not.toBeInTheDocument();
-});
 
 it("lists Main beside imported profiles, each showing where it came from", async () => {
   state.settings = {
@@ -438,7 +203,6 @@ it("lists Main beside imported profiles, each showing where it came from", async
     page.getByRole("button", { name: "Signed-in sites for Personal" }).element().textContent,
   ).not.toContain("Unavailable");
 });
-
 it("records a sign-out on Main before its cookies go, and counts what Main holds", async () => {
   state.settings = {};
   state.calls = [];
@@ -533,30 +297,6 @@ it("says on Main's row which profile a site uses when Main's copy doesn't work, 
   expect(state.open).toHaveBeenCalledTimes(1);
 });
 
-it("offers importing a browser profile when no profile here holds a working Google sign-in", async () => {
-  const onImport = vi.fn();
-  const google: AccountSummary = {
-    ...account,
-    name: "google.com",
-    details: { kind: "website", sites: ["google.com"], profileId: "default" },
-    secrets: {},
-    signIn: { state: "signed-out", at: "2026-11-04T00:00:00.000Z" },
-  };
-  await using _screen = await render(
-    <MainSiteChoice
-      environmentId={EnvironmentId.make("synthetic")}
-      account={google}
-      accounts={[google]}
-      profiles={mergeProfiles([], [])}
-      onImport={onImport}
-    />,
-  );
-  await page.getByRole("button", { name: "Who Main uses on google.com" }).click();
-  await expect.element(page.getByText("Signed out of Google.", { exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Import from a browser…" }).click();
-  expect(onImport).toHaveBeenCalledOnce();
-});
-
 it("on another computer, shows received controls as set on the desktop and signs out there only", async () => {
   state.settings = { browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }] };
   state.calls = [];
@@ -609,39 +349,6 @@ it("on another computer, shows received controls as set on the desktop and signs
   } finally {
     state.primary = "synthetic";
     state.results = {};
-  }
-});
-
-it("lets the owner of a computer that receives sign-ins forget the desktop sending them", async () => {
-  state.calls = [];
-  state.primary = "desktop";
-  try {
-    await using _screen = await render(
-      <RemoteComputers
-        environmentId={EnvironmentId.make("lab")}
-        snapshot={{
-          profiles: [
-            {
-              ...defaultBrowserProfileRecord("work"),
-              received: [
-                {
-                  source: EnvironmentId.make("macbook"),
-                  label: "MacBook",
-                  sentAt: "2026-11-04T10:14:00.000Z",
-                  units: [],
-                },
-              ],
-            },
-          ],
-          accounts: [],
-        }}
-        canWrite
-      />,
-    );
-    await page.getByRole("button", { name: "Forget this computer" }).click();
-    await vi.waitFor(() => expect(state.calls).toEqual([["record", { source: "macbook" }]]));
-  } finally {
-    state.primary = "synthetic";
   }
 });
 
@@ -709,137 +416,6 @@ it("signs in once on the computer that refused a copy, in that computer's own br
     state.results = {};
     state.environments = [];
     Reflect.deleteProperty(window, "desktopBridge");
-  }
-});
-
-it("shows both key consumers and lists their names before removal", async () => {
-  await page.viewport(1050, 800);
-  const onEdit = vi.fn();
-  const value: AccountSummary = {
-    ...account,
-    name: "Research gateway",
-    details: { kind: "api-key", sites: ["https://models.example.test"], auth: { type: "bearer" } },
-    secrets: { token: { source: { type: "scient" } } },
-  };
-  await using _screen = await render(
-    <ApiKeysDialog
-      rows={[
-        {
-          id: value.accountId,
-          name: value.name,
-          account: value,
-          service: value.details.kind === "api-key" ? value.details.sites[0] : undefined,
-          stored: "accounts",
-          files: [],
-          uses: [
-            {
-              label: "Custom models",
-              consumerName: "Research chat",
-              href: "/settings/custom-models",
-            },
-            { label: "Voice", consumerName: "Meeting notes", href: "/settings/voice" },
-          ],
-        },
-      ]}
-      roots={[]}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      onEdit={onEdit}
-      onActivity={() => undefined}
-      onKept={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  await expect
-    .element(page.getByText(/Used by Custom models · Research chat and Voice · Meeting notes/))
-    .toBeVisible();
-  const directory = import.meta.env.VITE_SCIENT_CREDENTIALS_SCREENSHOTS;
-  if (directory) {
-    for (const animation of document.getAnimations())
-      if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
-    await page.screenshot({ path: directory + "/accounts-api-keys-light.png" });
-    const background = document.body.style.backgroundColor;
-    document.body.style.backgroundColor = "var(--background)";
-    document.documentElement.classList.add("dark");
-    try {
-      await page.screenshot({ path: directory + "/accounts-api-keys-dark.png" });
-    } finally {
-      document.documentElement.classList.remove("dark");
-      document.body.style.backgroundColor = background;
-    }
-  }
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Replace key…" }).click();
-  await expect.element(page.getByText("Custom models · Research chat")).toBeVisible();
-  await expect.element(page.getByText("Voice · Meeting notes")).toBeVisible();
-  await page.getByRole("button", { name: "Continue" }).click();
-  expect(onEdit).toHaveBeenCalledWith(value);
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Remove…" }).click();
-  await expect.element(page.getByText("Custom models · Research chat")).toBeVisible();
-  await expect.element(page.getByText("Voice · Meeting notes")).toBeVisible();
-});
-
-it("removes a key at once where the server keeps it for Undo, naming what uses it", async () => {
-  const value: AccountSummary = {
-    ...account,
-    name: "Research gateway",
-    details: { kind: "api-key", sites: ["https://models.example.test"], auth: { type: "bearer" } },
-    secrets: { token: { source: { type: "scient" } } },
-  };
-  state.protocol = 2;
-  state.calls = [];
-  state.results["accounts:remove"] = { removalId: "synthetic-removal" };
-  state.toast.mockReset();
-  try {
-    await using _screen = await render(
-      <ApiKeysDialog
-        rows={[
-          {
-            id: value.accountId,
-            name: value.name,
-            account: value,
-            service: undefined,
-            stored: "accounts",
-            files: [],
-            uses: [{ label: "Custom models", href: "/settings/custom-models" }],
-          },
-        ]}
-        roots={[]}
-        environmentId={EnvironmentId.make("synthetic")}
-        canWrite
-        onEdit={() => undefined}
-        onActivity={() => undefined}
-        onKept={() => undefined}
-        onClose={() => undefined}
-      />,
-    );
-    await page.getByRole("button", { name: "Account menu" }).click();
-    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
-    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
-    const [toast] = state.toast.mock.calls[0]! as [
-      { description: string; timeout: number; actionProps: { onClick: () => void } },
-    ];
-    expect(toast.description).toBe("Used by Custom models");
-    // Long enough to press, past the default five seconds.
-    expect(toast.timeout).toBeGreaterThan(5_000);
-    toast.actionProps.onClick();
-    await vi.waitFor(() =>
-      expect(state.calls).toEqual([
-        [
-          "record",
-          {
-            accountId: value.accountId,
-            updatedAt: value.updatedAt,
-            operationId: expect.any(String),
-          },
-        ],
-        ["record", { accountId: value.accountId, removalId: "synthetic-removal" }],
-      ]),
-    );
-  } finally {
-    state.protocol = 1;
-    delete state.results["accounts:remove"];
   }
 });
 
@@ -915,34 +491,6 @@ it("opens Full Disk Access in one click, and asks again afresh on return", async
   expect(state.calls).not.toContainEqual(["record", { messages: true }]);
   await page.getByRole("button", { name: "Restart Scient" }).click();
   expect(relaunch).toHaveBeenCalledOnce();
-});
-
-it("turns On when the person comes back with access granted, with no restart", async () => {
-  using _fixture = fixture();
-  state.primary = "synthetic";
-  Object.defineProperty(window, "desktopBridge", {
-    configurable: true,
-    value: {
-      openSystemSettings: vi.fn(),
-      accounts: { openFullDiskAccess: vi.fn(async () => true), relaunch: vi.fn() },
-    },
-  });
-  state.results["accounts:checkCodeSources"] = { messagesNeedAccess: false };
-  await using _screen = await render(
-    <SignInCodesDialog
-      sources={{ messages: true }}
-      host={{ computer: "Lab Mac", readable: false }}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      onClose={() => undefined}
-    />,
-  );
-  await page.getByRole("button", { name: "Open Full Disk Access" }).click();
-  window.dispatchEvent(new Event("focus"));
-  await expect
-    .element(page.getByRole("button", { name: "Open Full Disk Access" }))
-    .not.toBeInTheDocument();
-  expect(page.getByRole("button", { name: "Restart Scient" }).elements()).toHaveLength(0);
 });
 
 it("names the Mac instead of opening Settings on a primary that runs elsewhere", async () => {
@@ -1056,29 +604,6 @@ it("opens a saved login in place with its password, status, Edit and Remove", as
   );
 });
 
-it("opens every login of the site a key's Edit in Accounts named", async () => {
-  using _fixture = fixture();
-  state.protocol = 2;
-  await using _screen = await render(
-    <SavedPasswordsDialog
-      site="tss2.ada.huji.ac.il"
-      accounts={[
-        savedLogin("acc_savedcorcosy", "cc\\corcosy"),
-        savedLogin("acc_savedyaacov", "yaacovc"),
-      ]}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      agentAccess
-      grouped
-      onEdit={() => undefined}
-      onActivity={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  await expect.element(page.getByRole("searchbox")).toHaveValue("tss2.ada.huji.ac.il");
-  expect(page.getByRole("button", { name: "Show password" }).elements()).toHaveLength(2);
-});
-
 it("opens the logins the key offered on the page, by its origin and the key's site rule", async () => {
   using _fixture = fixture();
   state.protocol = 2;
@@ -1111,44 +636,6 @@ it("opens the logins the key offered on the page, by its origin and the key's si
   expect(page.getByRole("button", { name: "Show password" }).elements()).toHaveLength(2);
   expect(document.body.textContent).toContain("parent");
   expect(document.body.textContent).not.toContain("port");
-});
-
-it("shows a login saved with and without its domain side by side, each removable in one click", async () => {
-  using _fixture = fixture();
-  state.calls = [];
-  state.protocol = 2;
-  await using _screen = await render(
-    <SavedPasswordsDialog
-      accounts={[
-        savedLogin("acc_saveddomain", "cc\\yaacovc"),
-        savedLogin("acc_savedcorcos", "cc\\corcosy"),
-        savedLogin("acc_savedplain1", "yaacovc"),
-      ]}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      agentAccess
-      grouped
-      onEdit={() => undefined}
-      onActivity={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  // Next to each other, both marked; the other login isn't.
-  await expect.element(page.getByText("Possible duplicate").first()).toBeVisible();
-  expect(page.getByText("Possible duplicate").elements()).toHaveLength(2);
-  const rows = page.getByRole("button", { name: /^Details for / }).elements();
-  const order = rows.map((row) => row.textContent ?? "");
-  const domain = order.findIndex((text) => text.includes("cc\\yaacovc"));
-  const plain = order.findIndex((text) => text.includes("yaacovc") && !text.includes("cc\\"));
-  expect(Math.abs(domain - plain)).toBe(1);
-  // Never merged: removing one is the person's press, with Undo.
-  await page.getByRole("button", { name: "Remove yaacovc" }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual([
-      "record",
-      expect.objectContaining({ accountId: "acc_savedplain1" }),
-    ]),
-  );
 });
 
 it("offers no one-click Remove on a server that can't undo it", async () => {

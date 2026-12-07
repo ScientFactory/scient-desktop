@@ -1,9 +1,13 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { serverEnvironment } from "~/state/server";
 
-import type { ServerUpdateTarget } from "../ServerUpdateAction";
-import type { UpdateEverythingRun } from "./updateEverything.logic";
+import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+import type { RestoredRetry, UpdateEverythingRun } from "./updateEverything.logic";
 import {
+  publishQualifiedUpdateRunServers,
+  retryFailedUpdateRunServers,
   saveUpdateEverythingResult,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
@@ -116,5 +120,92 @@ describe("the server handoff saved across a relaunch", () => {
     expect(run?.machines).toHaveLength(1);
     expect(run?.machines[0]).toMatchObject({ environmentId, handedOffVersion: "9.9.9" });
     expect(run?.machines[0]).not.toHaveProperty("handedOffSelfUpdate");
+  });
+});
+
+describe("retryFailedUpdateRunServers after a relaunch", () => {
+  it("retries a row restored after a relaunch with the target it is given", () => {
+    const environmentId = EnvironmentId.make("restored");
+    const currentId = EnvironmentId.make("restored-current");
+    // Rendered as current, but the server went back to the old version before the click.
+    const staleId = EnvironmentId.make("restored-stale");
+    using _config = vi.spyOn(serverEnvironment, "configValueAtom").mockImplementation((id) =>
+      Atom.make({
+        environment: { serverVersion: id === currentId ? "9.9.9" : "9.9.8" },
+      } as unknown as ServerConfig),
+    );
+    setUpdateEverythingRun(() => ({
+      localVersion: null,
+      phase: "servers",
+      restartAt: null,
+      machines: [
+        {
+          environmentId,
+          label: "restored",
+          updatesProviders: false,
+          server: null,
+          handedOffVersion: "9.9.9",
+          startedAt: 0,
+          result: "failed",
+          failure: "Not back after 32 minutes",
+          providerFailure: null,
+        },
+        {
+          environmentId: currentId,
+          label: "restored-current",
+          updatesProviders: false,
+          server: null,
+          handedOffVersion: "9.9.9",
+          startedAt: 0,
+          result: "failed",
+          failure: "Not back after 32 minutes",
+          providerFailure: null,
+        },
+        {
+          environmentId: staleId,
+          label: "restored-stale",
+          updatesProviders: false,
+          server: null,
+          handedOffVersion: "9.9.9",
+          startedAt: 0,
+          result: "failed",
+          failure: "Not back after 32 minutes",
+          providerFailure: null,
+        },
+      ],
+    }));
+    const target: ServerUpdateTarget = {
+      environmentId,
+      serverLabel: "restored",
+      selfUpdate: "boot-service",
+      targetVersion: "9.9.9",
+    };
+    const update = vi.fn(
+      (_target: ServerUpdateTarget) => new Promise<ServerUpdateOutcome>(() => {}),
+    );
+
+    publishQualifiedUpdateRunServers([target]);
+    retryFailedUpdateRunServers(
+      update,
+      new Map<EnvironmentId, RestoredRetry>([
+        [environmentId, target],
+        [currentId, "current"],
+        [staleId, "current"],
+      ]),
+    );
+    publishQualifiedUpdateRunServers([]);
+
+    let run: UpdateEverythingRun | null = null;
+    setUpdateEverythingRun((current) => {
+      run = current;
+      return null;
+    });
+    expect(update.mock.calls.map(([called]) => called)).toEqual([target]);
+    // Downloading again, not "restarting" from the old handoff, and retryable if it fails again.
+    expect((run as UpdateEverythingRun | null)?.machines).toMatchObject([
+      { result: null, server: target, handedOffVersion: null },
+      { result: "done", failure: null },
+      { result: "failed", failure: "Not back after 32 minutes" },
+    ]);
   });
 });

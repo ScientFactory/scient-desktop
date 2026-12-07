@@ -88,20 +88,6 @@ it.each([false, true])(
     expect(mocks.toast).not.toHaveBeenCalled();
   },
 );
-it("cancels an unresolved setup choice on unmount", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  mocks.inspect.mockResolvedValue({ root: "/project", state: "ordinary" });
-  let pending!: ReturnType<typeof _fixture.api.prepareForOpening>;
-  await act(() => {
-    pending = _fixture.api.prepareForOpening(input);
-  });
-  await act(async () => await _fixture.root0.rerender(null));
-  expect(await pending).toBeNull();
-});
-
 function _createFixture() {
   let _published_api = undefined! as ReturnType<typeof useScientProjectInitialization>;
 

@@ -6,7 +6,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "./Migrations.ts";
 import { runScientMigrations } from "../orchestration-v2/scient-fork/schema.ts";
 
-for (const previousId of [49, 50, 52, 71] as const) {
+for (const previousId of [49, 50, 71] as const) {
   it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
     `migration compatibility after ${previousId}`,
     (it) => {

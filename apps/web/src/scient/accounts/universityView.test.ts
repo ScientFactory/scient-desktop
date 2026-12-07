@@ -91,11 +91,6 @@ describe("the Library's word on a university", () => {
     expect(universityWaiting("signed-out")).toBe(false);
   });
 
-  it("says it couldn't check rather than repeating an old answer", () => {
-    const unseen = group(row("acc_huji"));
-    expect(universityStatus(unseen, {}, undefined, true)).toBe("unclear");
-  });
-
   it("signs in through the row with the saved password, and keeps a sibling's failed try in view", () => {
     const directory = row("acc_huji", { state: "signed-in", at: "2026-11-25T10:00:00.000Z" });
     const legacy = {

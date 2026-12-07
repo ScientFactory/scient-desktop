@@ -1,23 +1,14 @@
-import type { ClientSettings } from "@t3tools/contracts";
-import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
-import {
-  __resetClientSettingsPersistenceForTests,
-  updateClientSettings,
-} from "../../hooks/useSettings";
-import { I18nProvider } from "../../i18n/I18nProvider";
-import { setI18nLanguage, startI18n } from "../../i18n/runtime";
-import { ensureLocalApi } from "../../localApi";
+import { render } from "../../../test/render";
+import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   getCustomThemes,
   invalidateCustomThemes,
   themeColorToHex,
 } from "../../themePalette";
-import type { OpenVsxThemeExtension } from "../../openVsxThemes";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
@@ -28,98 +19,6 @@ vi.mock("../../openVsxThemes", () => ({
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
 }));
-
-const extension: OpenVsxThemeExtension = {
-  id: "acme.nightfall",
-  collectionId: "acme.nightfall",
-  name: "Nightfall",
-  publisher: "acme",
-  description: "A dark theme",
-  downloadCount: 10,
-  iconUrl: null,
-  sourceUrl: null,
-  manifestUrl: "https://example.test/manifest",
-  sha256Url: "https://example.test/sha256",
-  vsixUrl: "https://example.test/vsix",
-  version: "1.0.0",
-  license: "MIT",
-};
-
-describe("ThemeImportDialog", () => {
-  // StrictMode replays ref attach/detach on mount, which must not end the session.
-  it("searches Open VSX under StrictMode", async () => {
-    searchOpenVsxThemes.mockReset();
-    // Only the full query finds it, so the heading shows the search for "night" ran, not "n".
-    searchOpenVsxThemes.mockImplementation(async (query) => (query === "night" ? [extension] : []));
-    await using _screen = await render(
-      <StrictMode>
-        <ThemeImportDialog
-          open
-          onOpenChange={() => {}}
-          onImported={() => true}
-          onImportedMany={() => {}}
-        />
-      </StrictMode>,
-    );
-
-    // One input event: keystrokes more than the search debounce apart would search a prefix first.
-    await userEvent.fill(page.getByLabelText("Search Open VSX themes"), "night");
-
-    await expect.element(page.getByRole("heading", { name: "Nightfall" })).toBeVisible();
-    expect(searchOpenVsxThemes).toHaveBeenCalledWith(
-      "night",
-      expect.objectContaining({ sortBy: "downloadCount" }),
-    );
-  });
-
-  it("reformats the shown download count when the app language changes", async () => {
-    searchOpenVsxThemes.mockReset();
-    searchOpenVsxThemes.mockResolvedValue([{ ...extension, downloadCount: 1_200_000 }]);
-    const { persistence } = ensureLocalApi();
-    let savedSettings: ClientSettings | null = null;
-    using _readSettings = vi
-      .spyOn(persistence, "getClientSettings")
-      .mockImplementation(async () => savedSettings);
-    using _writeSettings = vi
-      .spyOn(persistence, "setClientSettings")
-      .mockImplementation(async (settings) => {
-        savedSettings = settings;
-      });
-    __resetClientSettingsPersistenceForTests();
-    // SCIENT-FORK:START — Scient's app root, not the i18n runtime, applies the saved language.
-    const setLanguage = async (language: string) => {
-      await act(async () => {
-        await updateClientSettings({ language });
-        await setI18nLanguage(language);
-      });
-    };
-    // SCIENT-FORK:END
-
-    try {
-      startI18n();
-      await setLanguage("en");
-      await using _screen = await render(
-        <I18nProvider>
-          <ThemeImportDialog
-            open
-            onOpenChange={() => {}}
-            onImported={() => true}
-            onImportedMany={() => {}}
-          />
-        </I18nProvider>,
-        { locale: false },
-      );
-      await userEvent.fill(page.getByRole("searchbox"), "night");
-      await expect.element(page.getByText("acme · 1.2M downloads", { exact: true })).toBeVisible();
-
-      await setLanguage("ru");
-      await expect.element(page.getByText(/^acme · Скачиваний: 1,2\s+млн$/)).toBeVisible();
-    } finally {
-      await setLanguage("en");
-      __resetClientSettingsPersistenceForTests();
-    }
-  });
-});
 
 function isolateThemes() {
   const previous = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);

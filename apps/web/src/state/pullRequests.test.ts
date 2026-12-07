@@ -11,9 +11,6 @@ import {
   type PullRequestListResult,
   type PullRequestSummary,
 } from "@t3tools/contracts";
-// SCIENT-FORK:START
-import type { PullRequestFilterOptions } from "@t3tools/contracts";
-// SCIENT-FORK:END
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -54,9 +51,6 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 });
 import { environmentProjects } from "./projects";
 import {
-  // SCIENT-FORK:START
-  mergePullRequestFilterOptionsView,
-  // SCIENT-FORK:END
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -144,36 +138,6 @@ describe("pull request summary cache", () => {
   });
 });
 
-// SCIENT-FORK:START
-describe("pull request filter-option state", () => {
-  it("keeps healthy options and exposes host failures alongside environment failures", () => {
-    const labels = [{ name: "release", color: null }];
-    const authors = [{ login: "octocat", name: null, avatarUrl: null }];
-    const partialFailure = "Some repositories could not be searched.";
-    const queryError = "The environment request failed.";
-
-    const view = mergePullRequestFilterOptionsView(
-      [
-        [
-          EnvironmentId.make("healthy"),
-          { labels, authors, references: [], truncated: false } satisfies PullRequestFilterOptions,
-        ],
-        [
-          EnvironmentId.make("partial"),
-          { labels: [], authors: [], references: [], truncated: false, partialFailure },
-        ],
-      ],
-      queryError,
-    );
-
-    expect(view.labels).toEqual(labels);
-    expect(view.authors).toEqual(authors);
-    expect(view.truncated).toBe(false);
-    expect(view.error?.split("\n")).toEqual([queryError, partialFailure]);
-  });
-});
-
-// SCIENT-FORK:END
 describe("pull request observations", () => {
   const fromSummary = (value: PullRequestSummary, observedAt: number) =>
     observePullRequestMetadata({ metadata: null, checks: null }, observed(value, observedAt));

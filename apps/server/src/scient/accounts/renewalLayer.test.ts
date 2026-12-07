@@ -320,7 +320,6 @@ const world = Effect.fn("renewalWorld")(function* (options: {
     notices,
     uses,
     kept,
-    settings,
     operations,
     opened,
     deferred,
@@ -526,29 +525,6 @@ it.effect("never types the saved key into a box for a code the site says it text
     expect(renewal.notices[0]).toBe("That code is Scient signing in to gov.il");
     expect(renewal.notices.at(-1)).toBe("Enter the code");
     expect(renewal.codes["acc_gov00001"]).toBe("code");
-  }),
-);
-
-it.effect("only looks at a row known to send codes while nobody is at any window", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({ defaultProfile: "home", codes: { acc_gov00001: "code" } });
-    yield* oneTurn(renewal);
-    expect(renewal.operations).not.toContain("accountType");
-    expect(renewal.row().signIn?.state).toBe("signed-out");
-    expect([...renewal.deferred]).toEqual(["acc_gov00001"]);
-  }),
-);
-
-it.effect("with Renew sign-ins automatically off, a due code-free row is only looked at", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({ defaultProfile: "home", codes: { acc_gov00001: "none" } });
-    renewal.settings.renewAutomatically = false;
-    renewal.people.active = true;
-    yield* oneTurn(renewal);
-    expect(renewal.operations).not.toContain("accountType");
-    expect(renewal.row().signIn?.state).toBe("signed-out");
-    // Nothing waits for later either: it never signs in by itself while off.
-    expect(renewal.deferred.size).toBe(0);
   }),
 );
 

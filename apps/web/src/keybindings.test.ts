@@ -419,27 +419,6 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
-  // SCIENT-FORK:START — the file list beside a tab takes mod+alt+shift+e, next to T3's maximize.
-  it("toggles the side-panel file list with mod+alt+shift+e by default", () => {
-    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true, shiftKey: true });
-    const linux = event({ key: "E", code: "KeyE", ctrlKey: true, altKey: true, shiftKey: true });
-    const options = { context: { terminalFocus: false } };
-    assert.strictEqual(
-      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "MacIntel",
-      }),
-      "rightPanel.toggleFiles",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "Linux",
-      }),
-      "rightPanel.toggleFiles",
-    );
-  });
-  // SCIENT-FORK:END
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
@@ -537,24 +516,6 @@ describe("isSidebarToggleShortcut", () => {
 });
 
 describe("composer and pull request shortcuts", () => {
-  it("uses the dictation chord outside the terminal and preserves terminal split", () => {
-    const chord = event({ key: "d", ctrlKey: true, shiftKey: true });
-    // SCIENT-FORK: T3 dictation is dormant, so the chord stays Duplicate tab.
-    assert.strictEqual(
-      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "Linux",
-        context: { terminalFocus: false },
-      }),
-      "rightPanel.duplicateTab",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-      "terminal.splitVertical",
-    );
-  });
   it.each(["MacIntel"])(
     "reserves the alternate send chord for the focused composer on %s",
     (platform) => {

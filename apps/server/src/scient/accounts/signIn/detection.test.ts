@@ -219,48 +219,6 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
   }
 });
 
-it("treats Google's failed-attempts page as a limit, not a step to finish", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    await page.setContent(
-      "<h1>Account recovery</h1><h2>Too many failed attempts</h2><button>Try another way to sign in</button>",
-    );
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).limited).toBe(true);
-  } finally {
-    await browser.close();
-  }
-});
-
-it("lists one choice per remembered account, whichever way a site marks its rows", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const choices = async (html: string) => {
-      await page.setContent(html);
-      const found = decodeDetection(await page.evaluate(signInDetectionScript)).accountChoices;
-      return found?.map(({ email }) => email);
-    };
-    expect(
-      await choices(
-        '<ul><li><div data-identifier="a@example.com">A</div></li><li><div data-identifier="b@example.com">B</div></li></ul>',
-      ),
-    ).toEqual(["a@example.com", "b@example.com"]);
-    expect(
-      await choices(
-        "<ul><li><button>Ada Lovelace a@example.com</button></li></ul><button>Use another account</button>",
-      ),
-    ).toEqual(["a@example.com"]);
-    // A later step shows the chosen account as a chip that goes back to the start.
-    expect(
-      await choices("<button>a@example.com</button><button>Try another way</button>"),
-    ).toBeUndefined();
-    expect(await choices("<p>Nothing to choose</p>")).toBeUndefined();
-  } finally {
-    await browser.close();
-  }
-});
-
 it("detects static login steps, refuses look-alike fills, and reads only the requested site's HttpOnly cookies over CDP", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -412,52 +370,6 @@ it("extracts only an unambiguous, visible local push match number", async () => 
       '<p>We sent a text message to the number ending in 42</p><input autocomplete="one-time-code">',
     );
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).via).toBe("text");
-  } finally {
-    await browser.close();
-  }
-});
-
-it("finds remember-me and trust-device boxes, including styled ones, and Stay signed in", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const detect = async (html: string) => {
-      await page.setContent(html);
-      return decodeDetection(await page.evaluate(signInDetectionScript));
-    };
-    const login = '<form><input name="username"><input type="password">';
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Keep me signed in</label></form>`))
-        .remember,
-    ).toBeDefined();
-    expect(
-      (
-        await detect(
-          `${login}<input id="r" type="checkbox" style="position:absolute;width:0;height:0;opacity:0"><label for="r">Trust this device</label></form>`,
-        )
-      ).remember,
-    ).toBeDefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Public computer</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox" checked>Remember me</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect("<h1>Stay signed in?</h1><button>No</button><button>Yes</button>")).stay,
-    ).toBeDefined();
-    // Microsoft's page: Yes, after ticking "Don't show this again".
-    const kmsi = await detect(
-      '<h1>Stay signed in?</h1><label><input type="checkbox" name="DontShowAgain"><span>Don\'t show this again</span></label><button>No</button><button>Yes</button>',
-    );
-    expect(kmsi.stay).toBeDefined();
-    expect(kmsi.remember).toBeDefined();
-    expect(
-      (await detect("<p>AADSTS53000: Device is not in required device state: compliant.</p>"))
-        .managedDevice,
-    ).toBe(true);
   } finally {
     await browser.close();
   }

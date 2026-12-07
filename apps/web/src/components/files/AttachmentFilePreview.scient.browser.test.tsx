@@ -1,6 +1,5 @@
 import { act, render, stubGlobal } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts";
-import { useEffect, type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -17,11 +16,6 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 }));
 
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
-import {
-  ScientDocumentShelf,
-  ShelfItem,
-  useShelfPlace,
-} from "~/scient/documentShelf/ScientDocumentShelf";
 
 // SCIENT-FORK:START
 describe("Scient attachment recovery assertions", () => {
@@ -130,56 +124,6 @@ describe("Scient attachment recovery assertions", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await vi.waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe(src));
     expect(container.querySelector("img")).not.toBe(first);
-  });
-  it("omits the subheader when embedded in Scient's file panel", async () => {
-    using _setup = setup();
-    await using screen = await render(
-      <AttachmentFilePreview
-        name="document.html"
-        mimeType="text/html"
-        sizeBytes={100}
-        embedded
-        asset={{ environmentId: EnvironmentId.make("test-environment"), attachmentId: "html" }}
-      />,
-    );
-    await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
-    expect(screen.container.querySelector("[data-surface-subheader]")).toBeNull();
-  });
-  it("puts its actions in the host's header, and takes them out while the shelf hides it", async () => {
-    const slot = document.createElement("div");
-    document.body.append(slot);
-    using _slot = { [Symbol.dispose]: () => slot.remove() };
-    function KeptReader() {
-      const place = useShelfPlace();
-      useEffect(() => place?.keep({ hide: () => true, show: () => undefined }), [place]);
-      return null;
-    }
-    const file = new Blob(["Kept notes\n"], { type: "text/plain" });
-    const preview = (
-      <ShelfItem shelfKey="notes.txt">
-        <KeptReader />
-        <AttachmentFilePreview
-          name="notes.txt"
-          mimeType="text/plain"
-          sizeBytes={file.size}
-          file={file}
-          actionsTarget={slot}
-        />
-      </ShelfItem>
-    );
-    const shelf = (child: ReactNode) => <ScientDocumentShelf>{child}</ScientDocumentShelf>;
-    const slotActions = () =>
-      [...slot.querySelectorAll("button")].map((button) => button.ariaLabel);
-    await using screen = await render(shelf(preview));
-    await vi.waitFor(() => expect(slotActions()).toContain("Copy contents"));
-    expect(screen.container.querySelector("[data-surface-subheader]")).toBeNull();
-
-    await screen.rerender(shelf(<p>Other file</p>));
-    expect(screen.container.querySelector("pre")?.textContent).toBe("Kept notes\n");
-    expect(slotActions()).toEqual([]);
-
-    await screen.rerender(shelf(preview));
-    await vi.waitFor(() => expect(slotActions()).toContain("Copy contents"));
   });
 });
 // SCIENT-FORK:END

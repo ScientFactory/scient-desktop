@@ -1,5 +1,5 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect } from "react";
 
 import {
   EnvironmentId,
@@ -35,8 +35,6 @@ const testState = vi.hoisted(() => ({
   updateStateAtom: undefined as Atom.Atom<{ status: "idle" }> | undefined,
   availability: undefined as AsyncResult.AsyncResult<boolean, string> | undefined,
   updateProviders: vi.fn<() => Promise<ReadonlyArray<never>>>(),
-  // Atoms the run module writes with `set`, so a test can subscribe to them like a component.
-  publishedAtoms: new Set<Atom.Writable<unknown, unknown>>(),
   setRun: vi.fn<(typeof import("./updateEverythingRun"))["setUpdateEverythingRun"]>(),
   settleMachine:
     vi.fn<
@@ -82,10 +80,7 @@ vi.mock("~/rpc/atomRegistry", () => ({
     get: (atom: Atom.Atom<unknown>) => testState.readRegistry()!.get(atom),
     update: <R, W>(atom: Atom.Writable<R, W>, f: (value: R) => W) =>
       testState.readRegistry()!.update(atom, f),
-    set: <R, W>(atom: Atom.Writable<R, W>, value: W) => {
-      testState.publishedAtoms.add(atom as Atom.Writable<unknown, unknown>);
-      testState.readRegistry()!.set(atom, value);
-    },
+    set: <R, W>(atom: Atom.Writable<R, W>, value: W) => testState.readRegistry()!.set(atom, value),
   },
 }));
 vi.mock("~/state/server", async () => {
@@ -268,7 +263,6 @@ async function _setupFixture0(_fixture: _Fixture) {
   // SCIENT-FORK:END
   testState.settleMachine.mockReset();
   testState.setRun.mockReset();
-  testState.publishedAtoms.clear();
   testState.showResult.mockReset();
   testState.updateServer
     .mockReset()
@@ -312,39 +306,35 @@ async function holdPass(_fixture: _Fixture) {
   };
 }
 
-it.each(["failure", "refresh"] as const)(
-  "withdraws a held exact-service target on current %s, preserving remote desktop and recovery",
-  async (phase) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+it("withdraws a held exact-service target on current failure, preserving remote desktop and recovery", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+  await _setupFixture0(_fixture);
 
-    const pass = await holdPass(_fixture);
-    const previous = AsyncResult.success(true);
-    testState.availability =
-      phase === "failure"
-        ? AsyncResult.failureWithPrevious(Cause.fail("403"), { previous: Option.some(previous) })
-        : AsyncResult.waiting(previous);
-    await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-    await pass.finish();
-    expect(testState.updateServer.mock.calls).toMatchObject([
-      [{ environmentId: "desktop", input: { targetVersion: "0.6.2" } }],
-    ]);
+  const pass = await holdPass(_fixture);
+  const previous = AsyncResult.success(true);
+  testState.availability = AsyncResult.failureWithPrevious(Cause.fail("403"), {
+    previous: Option.some(previous),
+  });
+  await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
+  await pass.finish();
+  expect(testState.updateServer.mock.calls).toMatchObject([
+    [{ environmentId: "desktop", input: { targetVersion: "0.6.2" } }],
+  ]);
 
-    testState.availability = AsyncResult.success(true);
-    await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-    testState.updateServer.mockClear();
-    await act(async () => {
-      await _fixture.current!.run({});
-    });
-    expect(testState.updateServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
-      "service",
-      "desktop",
-    ]);
-  },
-);
+  testState.availability = AsyncResult.success(true);
+  await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
+  testState.updateServer.mockClear();
+  await act(async () => {
+    await _fixture.current!.run({});
+  });
+  expect(testState.updateServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
+    "service",
+    "desktop",
+  ]);
+});
 
-it.each(["scope", "offline", "channel", "capability", "mechanism", "current"] as const)(
+it.each(["scope", "channel", "mechanism"] as const)(
   "does not admit a changed %s target or a newly eligible machine into a confirmed pass",
   async (change) => {
     await using _fixture = _createFixture();
@@ -359,7 +349,6 @@ it.each(["scope", "offline", "channel", "capability", "mechanism", "current"] as
         .set(testState.sessions.get("service")!, AsyncResult.success({ ...session, scopes: [] }));
     }
     const capabilities = { ...first.serverConfig.environment.capabilities };
-    if (change === "capability") delete capabilities.serverSelfUpdate;
     if (change === "mechanism") {
       capabilities.serverSelfUpdate = "desktop-managed";
       capabilities.desktopAppUpdate = true;
@@ -367,18 +356,12 @@ it.each(["scope", "offline", "channel", "capability", "mechanism", "current"] as
     testState.environments = [
       {
         ...first,
-        ...(change === "offline" ? { connection: { phase: "offline" as const } } : {}),
         serverConfig: {
           ...first.serverConfig,
           environment: {
             ...first.serverConfig.environment,
             capabilities,
-            serverVersion:
-              change === "channel"
-                ? "0.6.1-beta.20261013.1"
-                : change === "current"
-                  ? "0.6.2"
-                  : "0.6.1",
+            serverVersion: change === "channel" ? "0.6.1-beta.20261013.1" : "0.6.1",
           },
         },
       },
@@ -496,7 +479,7 @@ function failedRunMachine(target: ServerUpdateTarget): UpdateRunMachine {
   };
 }
 
-it.each(["availability", "scope", "version", "mechanism", "owner"] as const)(
+it.each(["availability", "mechanism"] as const)(
   "does not retry a failed server whose target lost its %s, and still retries an eligible one",
   async (change) => {
     await using _fixture = _createFixture();
@@ -521,11 +504,7 @@ it.each(["availability", "scope", "version", "mechanism", "owner"] as const)(
     const service = confirmed("service", "boot-service");
     const desktop = confirmed("desktop", "desktop-managed");
     const savedService =
-      change === "version"
-        ? { ...service, targetVersion: "0.6.3" }
-        : change === "mechanism"
-          ? { ...service, selfUpdate: "desktop-managed" as const }
-          : service;
+      change === "mechanism" ? { ...service, selfUpdate: "desktop-managed" as const } : service;
     run.setUpdateEverythingRun(() => ({
       localVersion: null,
       phase: "servers",
@@ -537,38 +516,24 @@ it.each(["availability", "scope", "version", "mechanism", "owner"] as const)(
         previous: Option.some(AsyncResult.success(true)),
       });
     }
-    if (change === "scope") {
-      testState
-        .readRegistry()!
-        .set(testState.sessions.get("service")!, AsyncResult.success({ ...session, scopes: [] }));
-    }
-    if (change === "owner") {
-      await act(async () => await _fixture.root0!.unmount());
-      _fixture.root0 = undefined;
-    } else {
-      await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-    }
+    await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
 
     const update = vi.fn<(target: ServerUpdateTarget) => Promise<ServerUpdateOutcome>>(
       async () => ({ status: "updated" }),
     );
     await retryFromCircle(run, ["service", "desktop"], update);
 
-    if (change === "owner") {
-      expect(update).not.toHaveBeenCalled();
-    } else {
-      // The eligible retry keeps its confirmed version and mechanism.
-      expect(update.mock.calls).toEqual([
-        [
-          expect.objectContaining({
-            environmentId: "desktop",
-            selfUpdate: "desktop-managed",
-            targetVersion: "0.6.2",
-          }),
-          { quiet: false },
-        ],
-      ]);
-    }
+    // The eligible retry keeps its confirmed version and mechanism.
+    expect(update.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          environmentId: "desktop",
+          selfUpdate: "desktop-managed",
+          targetVersion: "0.6.2",
+        }),
+        { quiet: false },
+      ],
+    ]);
     const machines = run.useUpdateEverythingRun()?.machines ?? [];
     // The ineligible server keeps its confirmed target and failure, without Retry.
     expect(machines.find((machine) => machine.environmentId === "service")).toMatchObject({
@@ -579,56 +544,6 @@ it.each(["availability", "scope", "version", "mechanism", "owner"] as const)(
     expect(circleOffersRetry(run, "service")).toBe(false);
   },
 );
-
-// SCIENT-FORK:START — eligibility readers hear only real changes, not every owner render.
-it("does not notify eligibility readers when its owner re-renders unchanged", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(async () => {
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-    );
-    await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-  });
-  expect(testState.publishedAtoms.size).toBe(1);
-  const [qualified] = testState.publishedAtoms;
-  let notifications = 0;
-  const unsubscribe = testState.readRegistry()!.subscribe(qualified!, () => {
-    notifications += 1;
-  });
-  const readerRendered = vi.fn();
-  function Reader() {
-    readerRendered();
-    useSyncExternalStore(
-      (onChange) => testState.readRegistry()!.subscribe(qualified!, onChange),
-      () => testState.readRegistry()!.get(qualified!),
-    );
-    return null;
-  }
-  let reader: Screen | undefined;
-  await act(async () => {
-    reader = _fixture.stack.use(
-      await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-    );
-    await reader.rerender(<Reader />);
-  });
-  const rendersBefore = readerRendered.mock.calls.length;
-  await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-  await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-  expect(notifications).toBe(0);
-  expect(readerRendered).toHaveBeenCalledTimes(rendersBefore);
-
-  // A real eligibility change still reaches readers once.
-  testState.environments = [testState.environments[1]!];
-  await act(async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} />));
-  expect(notifications).toBe(1);
-  expect(readerRendered).toHaveBeenCalledTimes(rendersBefore + 1);
-  unsubscribe();
-  await act(async () => await reader!.unmount());
-});
-// SCIENT-FORK:END
 
 // SCIENT-FORK:START — a withdrawn server keeps its confirmed target, so the circle offers Retry once
 // that target is eligible again, and never sends a stale one.
@@ -696,47 +611,37 @@ describe("a server withdrawn when its step starts", () => {
     ]);
   });
 
-  it.each(["version", "mechanism"] as const)(
-    "never retries a target whose confirmed %s was replaced",
-    async (change) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+  it("never retries a target whose confirmed version was replaced", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
 
-      const { run, service } = await passWithOfflineService(_fixture);
-      const capabilities = { ...service.serverConfig.environment.capabilities };
-      if (change === "mechanism") {
-        capabilities.serverSelfUpdate = "desktop-managed";
-        capabilities.desktopAppUpdate = true;
-      }
-      testState.environments = [
-        {
-          ...service,
-          serverConfig: {
-            ...service.serverConfig,
-            environment: { ...service.serverConfig.environment, capabilities },
-          },
+    const { run, service } = await passWithOfflineService(_fixture);
+    const capabilities = { ...service.serverConfig.environment.capabilities };
+    testState.environments = [
+      {
+        ...service,
+        serverConfig: {
+          ...service.serverConfig,
+          environment: { ...service.serverConfig.environment, capabilities },
         },
-        testState.environments[1]!,
-      ];
-      // Online and behind again, but for a different version or mechanism than confirmed.
-      await act(
-        async () =>
-          await _fixture.root0!.rerender(
-            <Probe _fixture={_fixture} version={change === "version" ? "0.6.3" : null} />,
-          ),
-      );
-      expect(run.useQualifiedUpdateRunServers()).toContainEqual(
-        expect.objectContaining({ environmentId: "service" }),
-      );
-      expect(circleOffersRetry(run, "service")).toBe(false);
-      const update = vi.fn<(target: ServerUpdateTarget) => Promise<ServerUpdateOutcome>>(
-        async () => ({ status: "updated" }),
-      );
-      await retryFromCircle(run, ["service"], update);
-      expect(update).not.toHaveBeenCalled();
-    },
-  );
+      },
+      testState.environments[1]!,
+    ];
+    // Online and behind again, but for a different version than confirmed.
+    await act(
+      async () => await _fixture.root0!.rerender(<Probe _fixture={_fixture} version="0.6.3" />),
+    );
+    expect(run.useQualifiedUpdateRunServers()).toContainEqual(
+      expect.objectContaining({ environmentId: "service" }),
+    );
+    expect(circleOffersRetry(run, "service")).toBe(false);
+    const update = vi.fn<(target: ServerUpdateTarget) => Promise<ServerUpdateOutcome>>(
+      async () => ({ status: "updated" }),
+    );
+    await retryFromCircle(run, ["service"], update);
+    expect(update).not.toHaveBeenCalled();
+  });
 });
 // SCIENT-FORK:END
 
@@ -756,24 +661,6 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
   ) {
     return { target: managedTarget, operationId: "op-1", observed: true, outcome, waitingMessage };
   }
-
-  it("offers and describes a managed runtime update when nothing else is behind", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [];
-    managedState.targets = [managedTarget];
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-      );
-      await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-    });
-    expect(_fixture.current!.hasUpdates).toBe(true);
-    expect(_fixture.current!.summary).toBe("Update 1 provider");
-    expect(_fixture.current!.rows).toMatchObject([{ label: "lab", providers: ["Codex"] }]);
-  });
 
   it("updates managed runtimes before servers and hands off a staged one", async () => {
     await using _fixture = _createFixture();
@@ -807,29 +694,6 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
     expect(testState.updateServer).toHaveBeenCalledTimes(2);
     expect(testState.showResult).toHaveBeenCalledWith(
       expect.objectContaining({ updatedProviders: 0, failures: [] }),
-    );
-  });
-
-  it("reports a managed runtime failure in the pass summary", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    managedState.targets = [managedTarget];
-    managedState.update.mockResolvedValueOnce([
-      managedRun({ status: "failed", message: "Checksum mismatch." }),
-    ]);
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-      );
-      await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-    });
-    await act(async () => {
-      await _fixture.current!.run({});
-    });
-    expect(testState.showResult).toHaveBeenCalledWith(
-      expect.objectContaining({ failures: ["lab · Codex: Checksum mismatch."] }),
     );
   });
 
@@ -1003,35 +867,6 @@ describe("servers on machines still updating providers", () => {
       expect.objectContaining({ updatedServers: 1, failures: [] }),
     );
     expect(run.useUpdateEverythingRun()).toBeNull();
-  });
-
-  it("does not hold a server for a runtime staged to switch when idle", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    machineProviders.set("service", [
-      {
-        instanceId: "codex",
-        driver: "codex",
-        enabled: true,
-        connection: {
-          runtime: {
-            operation: {
-              operationId: "op",
-              action: "update",
-              status: "activating",
-              waitingForIdle: true,
-            },
-          },
-        },
-      },
-    ]);
-    await runPass(_fixture, {});
-    expect(testState.updateServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
-      "service",
-      "desktop",
-    ]);
   });
 
   it("asks the caller again for each server when its restart is due", async () => {

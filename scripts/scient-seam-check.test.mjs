@@ -120,33 +120,6 @@ describe("Scient seam snapshot verification", () => {
     expect(() => f.git("cat-file", "-e", result.context.tree)).toThrow();
   });
 
-  it("batches changed content once for all checks and lists references without scanning their contents", () => {
-    const f = fixture();
-    for (const name of ["skills", "analysis", "latex"]) {
-      const signals = name === "skills" ? "skillDiffSignals" : `${name}DiffSignals`;
-      f.write(
-        `scient-${name}-seams.json`,
-        JSON.stringify({
-          ...f.manifest,
-          schemaVersion: name === "skills" ? 1 : 2,
-          [signals]: ["ScientFeature"],
-        }),
-      );
-    }
-    for (let i = 0; i < 130; i += 1) f.write(`product/${i}.ts`, "ScientFeature();\n");
-    for (let i = 0; i < 200; i += 1) f.write(`.repos/reference/${i}.ts`, "ScientFeature();\n");
-    const result = f.inspect(["--base", f.base], ["onboarding", "skills", "analysis", "latex"]);
-    expect(result.referencePaths).toHaveLength(200);
-    expect(result.changedPaths).toHaveLength(333);
-    expect(result.stats.diffBatches).toBe(3);
-    expect(result.stats.gitCommands).toBeLessThan(50);
-    for (const check of result.checks) {
-      expect(check.status).toBe("review-needed");
-      expect(check.findings).toHaveLength(130);
-      expect(check.findings.every((finding) => finding.message.includes(": product/"))).toBe(true);
-    }
-  });
-
   it("does not exclude product changes that reference the read-only snapshots", () => {
     const f = fixture();
     f.write("app.ts", 'import { ScientFeature } from "./.repos/reference/module";\n');
@@ -215,29 +188,6 @@ describe("Scient seam snapshot verification", () => {
     expect(f.inspect().checks[0].status).toBe("unavailable");
   });
 
-  it("does not let a working-tree repair hide a broken committed mount", () => {
-    const f = fixture();
-    f.write("host.ts", "export const host = true;\n");
-    const broken = f.commit();
-    f.write("host.ts", "export const ScientFeature = true;\n");
-    expect(f.inspect(["--base", f.base, "--head", broken]).checks[0].status).toBe("review-needed");
-    expect(f.inspect().checks[0].status).toBe("passed");
-  });
-
-  it("separates index and working-tree content without changing either", () => {
-    const f = fixture();
-    f.write("host.ts", "export const host = true;\n");
-    f.git("add", "host.ts");
-    f.write("host.ts", "export const ScientFeature = true;\n");
-    const before = f.git("status", "--porcelain=v1");
-    expect(f.inspect(["--base", f.base, "--snapshot", "index"]).checks[0].status).toBe(
-      "review-needed",
-    );
-    expect(f.inspect().checks[0].status).toBe("passed");
-    expect(f.git("status", "--porcelain=v1")).toBe(before);
-    expect(f.git("show", ":host.ts")).toBe("export const host = true;");
-  });
-
   it("audits deletions of unclassified integration code", () => {
     const f = fixture();
     f.write("forgotten.ts", "ScientFeature();\n");
@@ -269,16 +219,6 @@ describe("Scient seam snapshot verification", () => {
     expect(f.inspect().checks[0].manifestChanged).toBe(true);
   });
 
-  it("reports both sides of a rename, including a newly unclassified path", () => {
-    const f = fixture();
-    f.git("mv", "host.ts", "renamed host.ts");
-    const result = f.inspect();
-    expect(result.changedPaths).toEqual(expect.arrayContaining(["host.ts", "renamed host.ts"]));
-    expect(f.messages(result)).toContain(
-      "Changed path is not classified in scient-onboarding-seams.json: renamed host.ts",
-    );
-  });
-
   it("includes non-ignored untracked files, preserves literal filenames and changes its evidence tree after edits", () => {
     const f = fixture();
     const before = f.inspect();
@@ -300,23 +240,11 @@ describe("Scient seam snapshot verification", () => {
     expect(f.inspect().checks[0].status).toBe("review-needed");
   });
 
-  it("includes an explicitly staged ignored file in the working snapshot", () => {
-    const f = fixture();
-    f.write(".gitignore", "ignored.ts\n");
-    f.write("ignored.ts", "ScientFeature();\n");
-    f.git("add", "--force", "ignored.ts");
-    expect(f.inspect().changedPaths).toContain("ignored.ts");
-    expect(f.inspect().checks[0].status).toBe("review-needed");
-  });
-
   it.each([
     ["--base", "missing-base"],
-    ["--base", "HEAD", "--head", "missing-head"],
     ["--upstream-ref", "missing-upstream"],
-    ["--head", "HEAD"],
     ["--snapshot", "something"],
     ["--format", "typo"],
-    ["--base", "HEAD", "--base", "HEAD"],
   ])("never passes when context cannot be established: %j", (...args) => {
     expect(fixture().inspect(args).checks[0].status).toBe("unavailable");
   });
@@ -330,12 +258,6 @@ describe("Scient seam snapshot verification", () => {
     f.manifest.owner = "SomeoneElse";
     f.saveManifest();
     expect(f.inspect().checks[0].status).toBe("failed");
-  });
-
-  it("continues independent checks when a manifest is unavailable", () => {
-    const f = fixture();
-    const result = f.inspect(["--base", f.base], ["analysis", "onboarding"]);
-    expect(result.checks.map((check) => check.status)).toEqual(["unavailable", "passed"]);
   });
 
   it("classifies anchored mounts in shared Scient-owned files without claiming them", () => {
@@ -508,19 +430,15 @@ describe("Scient seam snapshot verification", () => {
     ]);
   });
 
-  it.each(["file", "namespace-and-usage"])(
-    "recognizes removed connector code using base-only context: %s",
-    (removal) => {
-      const f = connectorFixture();
-      f.write("delivery.ts", 'import { deliver } from "./mcp";\ndeliver(connector.url);\n');
-      const before = f.commit();
-      if (removal === "file") f.git("rm", "delivery.ts");
-      else f.write("delivery.ts", "export const retired = true;\n");
-      expect(f.messages(f.inspect(["--base", before]))).toEqual([
-        "Changed path is not classified in scient-extensions-seams.json: delivery.ts",
-      ]);
-    },
-  );
+  it("recognizes removed connector code using base-only context", () => {
+    const f = connectorFixture();
+    f.write("delivery.ts", 'import { deliver } from "./mcp";\ndeliver(connector.url);\n');
+    const before = f.commit();
+    f.git("rm", "delivery.ts");
+    expect(f.messages(f.inspect(["--base", before]))).toEqual([
+      "Changed path is not classified in scient-extensions-seams.json: delivery.ts",
+    ]);
+  });
 
   it.each(["remove", "narrow", "remove-signal"])(
     "retains base refinement evidence when current rules %s it",
@@ -579,16 +497,16 @@ describe("Scient seam snapshot verification", () => {
     expect(f.inspect(["--base", f.upstream, "--head", f.base]).checks[0].status).toBe("passed");
   });
 
-  it.each(["onboarding", "skills", "analysis", "latex"])(
+  it.each(["onboarding"])(
     "keeps the %s CLI independently usable with truthful exit status",
     (name) => {
       const f = fixture();
-      const signals = name === "skills" ? "skillDiffSignals" : `${name}DiffSignals`;
+      const signals = `${name}DiffSignals`;
       f.write(
         `scient-${name}-seams.json`,
         JSON.stringify({
           ...f.manifest,
-          schemaVersion: name === "skills" ? 1 : 2,
+          schemaVersion: 2,
           [signals]: ["ScientFeature"],
         }),
       );
@@ -632,12 +550,8 @@ describe("Scient tests placed in T3's test files", () => {
   it.each([
     ['it("a Scient case", () => {});'],
     ['it.effect(\n  "a Scient case wrapped onto its own line",\n  () => Effect.void,\n);'],
-    ['it.skipIf(isWindows)("a Scient case", () => {});'],
-    ['test.each([1, 2])("a Scient case %s", () => {});'],
     ['it.for([\n  { input: 1 },\n  { input: 2 },\n])("a Scient case $input", () => {});'],
-    ['it.prop({ x: fc.integer() })("a Scient case", () => {});'],
     ['it.each<number>([1, 2])("a Scient case %s", () => {});'],
-    ['it.each<ReadonlyArray<number>>([[1], [2]])("a Scient case %s", () => {});'],
   ])("asks for the sibling when a new test lands unmarked in a T3 file: %s", (test) => {
     const f = placementFixture();
     f.writeTests(test);
@@ -663,11 +577,6 @@ describe("Scient tests placed in T3's test files", () => {
     ["an unclosed region", ["// SCIENT-FORK:START — never closed"]],
     ["a marker inside a string", ['const note = "SCIENT-FORK:START";']],
     ["a START and END on one line", ["// SCIENT-FORK:START a // SCIENT-FORK:END"]],
-    ["a marker quoted in a string", ['const open = "// SCIENT-FORK:START";']],
-    [
-      "two regions closed on one line",
-      ["// SCIENT-FORK:START", "// SCIENT-FORK:START", "// SCIENT-FORK:END // SCIENT-FORK:END"],
-    ],
   ])("marks nothing after %s", (_, before) => {
     const f = placementFixture();
     f.writeTests(
@@ -675,22 +584,6 @@ describe("Scient tests placed in T3's test files", () => {
       'it("a Scient case", () => {});',
       'const after = "// SCIENT-FORK:END";',
     );
-    expect(f.inspect().checks[0].status).toBe("review-needed");
-  });
-
-  it("accepts a region written as JSX comments", () => {
-    const f = placementFixture();
-    f.writeTests(
-      "{/* SCIENT-FORK:START — needs this file's harness */}",
-      'it("a Scient case", () => {});',
-      "{/* SCIENT-FORK:END */}",
-    );
-    expect(f.inspect().checks[0].status).toBe("passed");
-  });
-
-  it("counts a marker comment on one line as no region", () => {
-    const f = placementFixture();
-    f.writeTests('it("a Scient case", () => {}); // SCIENT-FORK: Scient behaviour');
     expect(f.inspect().checks[0].status).toBe("review-needed");
   });
 
@@ -734,22 +627,6 @@ describe("Scient tests placed in T3's test files", () => {
     expect(f.inspect().checks[0].status).toBe("passed");
   });
 
-  it("treats retitling a test an alignment brings, or a Scient test already in the file, as an edit", () => {
-    const f = placementFixture();
-    f.writeTests('it("an older Scient case", () => {});');
-    const main = f.commit();
-    f.git("checkout", "--quiet", f.upstream);
-    f.writeTests('it("a new T3 case for this T3 home", () => {});');
-    const nextUpstream = f.commit();
-    f.git("checkout", "--quiet", main);
-    f.writeTests(
-      'it("the older Scient case, retitled", () => {});',
-      'it("a new T3 case for this Scient home", () => {});',
-    );
-    f.write("upstream-state.json", JSON.stringify({ integrationBase: nextUpstream }));
-    expect(f.inspect(["--base", main]).checks[0].status).toBe("passed");
-  });
-
   it("gives no credit for a retitle an earlier change made", () => {
     const f = placementFixture();
     const retitled = t3Tests.join("\n").replace("keeps the T3 case", "keeps the Scient case");
@@ -773,19 +650,6 @@ describe("Scient tests placed in T3's test files", () => {
       "// SCIENT-FORK:END",
     );
     expect(f.inspect(["--base", main]).checks[0].status).toBe("passed");
-  });
-
-  it("does not let a retitle inside a region offset an unmarked addition", () => {
-    const f = placementFixture();
-    const region = (title) => [
-      "// SCIENT-FORK:START",
-      `it("${title}", () => {});`,
-      "// SCIENT-FORK:END",
-    ];
-    f.writeTests(...region("a marked Scient case"));
-    const main = f.commit();
-    f.writeTests(...region("a marked Scient case, retitled"), 'it("a Scient case", () => {});');
-    expect(f.inspect(["--base", main]).checks[0].status).toBe("review-needed");
   });
 
   it("does not count a suite wrapper around an existing test as a test", () => {

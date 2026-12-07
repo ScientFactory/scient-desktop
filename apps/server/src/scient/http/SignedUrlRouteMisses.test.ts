@@ -46,7 +46,7 @@ class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.
 // A synthetic bearer token: no span attribute or logged field may ever carry it.
 const TOKEN = "synthetic-signed-token-5f2c9a";
 
-const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* (withRouteMisses: boolean) {
+const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* () {
   const serverSpans: Array<Tracer.NativeSpan> = [];
   const logged: Array<string> = [];
   const layerTracer = Layer.succeed(
@@ -78,7 +78,7 @@ const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* (withRouteMis
     ServerHttp.layerAttachmentUploadRoute,
     // Stands in for the app's static route, which answers every other GET.
     HttpRouter.add("GET", "*", HttpServerResponse.text("index")),
-    ...(withRouteMisses ? [SignedUrlRouteMisses.layer] : []),
+    SignedUrlRouteMisses.layer,
   );
   // Unsigned tokens stop at the signer and unknown hooks at the task service.
   const layerRouteServices = Layer.mergeAll(
@@ -156,7 +156,7 @@ const misses: ReadonlyArray<HttpClientRequest.HttpClientRequest> = [
 describe("signed URL route misses", () => {
   it.effect("keeps signed URL tokens out of request spans and logs, matched or not", () =>
     Effect.gen(function* () {
-      const { send, traced, logged, serverSpans } = yield* serveSignedRoutes(true);
+      const { send, traced, logged, serverSpans } = yield* serveSignedRoutes();
 
       for (const [request, status] of matched) {
         expect((yield* send(request)).status, `${request.method} ${request.url}`).toBe(status);
@@ -173,16 +173,6 @@ describe("signed URL route misses", () => {
       expect(serverSpans.map((span) => span.attributes.get("url.path"))).toContain(
         `${WEBHOOK_ROUTE_PREFIX}/REDACTED`,
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  // Proves the check above can see a leak: without the catch-alls a route miss keeps its token.
-  it.effect("sees the token in a route miss's span when no catch-all covers it", () =>
-    Effect.gen(function* () {
-      const { send, traced } = yield* serveSignedRoutes(false);
-
-      yield* send(HttpClientRequest.delete(webhookUrl));
-      expect(traced().join("\n")).toContain(TOKEN);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

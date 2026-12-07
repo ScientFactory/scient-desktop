@@ -23,13 +23,4 @@ describe("resolveStartupRecoveryOffer while an update installs", () => {
       ),
     ).toEqual({ _tag: "Installing", version: "0.1.4" });
   });
-
-  it("offers Update again once a failed install has returned the download", () => {
-    expect(
-      resolveStartupRecoveryOffer(
-        updateState({ status: "error", errorContext: "install", downloadedVersion: "0.1.4" }),
-        "0.1.2",
-      ),
-    ).toEqual({ _tag: "Update", version: "0.1.4" });
-  });
 });

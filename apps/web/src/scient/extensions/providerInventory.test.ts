@@ -227,22 +227,4 @@ describe("page-owned provider inventory", () => {
     expect(output.last().providers).toEqual([]);
     request.dispose();
   });
-
-  it("honors empty lists, provider removal and snapshot reset while retaining evicted roots", () => {
-    const roots = new Set(["/a", "/b"]);
-    const previous = [provider([snapshot("/a"), snapshot("/b")])];
-    const removedPlugin = mergeProviderInventory(
-      previous,
-      [provider([{ ...snapshot("/b"), plugins: [] }])],
-      roots,
-    );
-    expect(removedPlugin[0]?.workspaceSnapshots).toEqual([
-      snapshot("/a"),
-      { ...snapshot("/b"), plugins: [] },
-    ]);
-    expect(mergeProviderInventory(previous, [provider()], roots)[0]?.workspaceSnapshots).toEqual(
-      [],
-    );
-    expect(mergeProviderInventory(previous, [], roots)).toEqual([]);
-  });
 });

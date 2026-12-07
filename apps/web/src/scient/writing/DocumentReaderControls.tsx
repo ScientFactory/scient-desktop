@@ -98,7 +98,7 @@ export interface ReaderSearch {
  * no frame. Click and type. Once there is a query, the count and two small
  * arrows appear at its end.
  */
-export function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
+function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
   const gt = useGT();
   const input = useRef<HTMLInputElement>(null);
   const { focusRequest } = props;

@@ -133,7 +133,7 @@ export function formatVoiceTimer(ms: number): string {
   return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
 }
 
-export function describeVoiceRecorderError(kind: VoiceRecorderErrorKind): string {
+function describeVoiceRecorderError(kind: VoiceRecorderErrorKind): string {
   switch (kind) {
     case "permission-denied":
       return m(msg("Allow microphone access in your system privacy settings, then try again."));

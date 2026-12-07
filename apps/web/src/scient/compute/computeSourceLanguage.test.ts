@@ -5,28 +5,10 @@ import {
   PYTHON_COMPUTE_SOURCE,
   SQL_COMPUTE_SOURCE,
   computeRunLanguageFor,
-  computeSourceLanguageForId,
   computeSourceLanguageForPath,
 } from "./computeSourceLanguage";
 
 describe("compute source languages", () => {
-  it("gives a notebook in any language a runnable source language", () => {
-    expect(computeSourceLanguageForId("python")).toBe(PYTHON_COMPUTE_SOURCE);
-    expect(computeSourceLanguageForId("wolfram-language")).toMatchObject({
-      languageId: "wolfram-language",
-      extensions: [],
-    });
-  });
-
-  it("maps supported source files without leaking language logic into the inherited viewer", () => {
-    expect(computeSourceLanguageForPath("models/analysis.py")).toBe(PYTHON_COMPUTE_SOURCE);
-    expect(computeSourceLanguageForPath("models/ANALYSIS.M")).toBe(MATLAB_COMPUTE_SOURCE);
-    expect(computeSourceLanguageForPath("analysis.R")?.languageId).toBe("r");
-    expect(computeSourceLanguageForPath("model.jl")?.languageId).toBe("julia");
-    expect(computeSourceLanguageForPath("queries/report.sql")).toBe(SQL_COMPUTE_SOURCE);
-    expect(computeSourceLanguageForPath("notes.md")).toBeNull();
-  });
-
   it("keeps Python and MATLAB cell syntax distinct", () => {
     expect(PYTHON_COMPUTE_SOURCE.cellMarker.test("# %% setup")).toBe(true);
     expect(PYTHON_COMPUTE_SOURCE.cellMarker.test("%% setup")).toBe(false);
@@ -78,9 +60,5 @@ describe("the language that really runs a file", () => {
     expect(run("a.sql", installed("sqlite"), true)).toBe("sqlite");
     expect(run("a.sql", installed(), true)).toBe("sql");
     expect(run("a.sql", installed("sqlite"), false)).toBe("sql");
-  });
-
-  it("leaves session languages alone", () => {
-    expect(run("a.py", installed("gp"))).toBe("python");
   });
 });

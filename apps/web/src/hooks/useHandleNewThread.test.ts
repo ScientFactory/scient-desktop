@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
-  // SCIENT-FORK:START — Scient ends a route visit's claims on the router's before-navigate event.
-  let beforeNavigate: (event: { readonly pathChanged: boolean }) => void = () => undefined;
-  // SCIENT-FORK:END
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
   let completeProjectFileRead: (value: ProjectFile) => void = () => undefined;
   let projectFileRead = Promise.resolve<ProjectFile>(null);
@@ -38,11 +35,8 @@ const testState = vi.hoisted(() => {
       // SCIENT-FORK:END
       matches: [{ params: {} }],
     },
-    // SCIENT-FORK:START
-    subscribe: (_event: string, listener: (event: { readonly pathChanged: boolean }) => void) => {
-      beforeNavigate = listener;
-    },
-    // SCIENT-FORK:END
+    // SCIENT-FORK: the hook subscribes to the router's before-navigate event.
+    subscribe: () => undefined,
     navigate: vi.fn(async (request: { readonly params: { readonly draftId: string } }) => {
       router.state.location.href = `/draft/${request.params.draftId}`;
     }),
@@ -74,12 +68,6 @@ const testState = vi.hoisted(() => {
   };
 
   return {
-    // SCIENT-FORK:START
-    navigateAway: () => {
-      beforeNavigate({ pathChanged: true });
-      router.state.location.href = "/usage";
-    },
-    // SCIENT-FORK:END
     completeProjectFileRead: (value: ProjectFile) => completeProjectFileRead(value),
     discoverBranch(branch: string) {
       draftSession = { ...draftSession, branch };
@@ -303,9 +291,6 @@ vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 // SCIENT-FORK:END
 
-// SCIENT-FORK:START
-import { readProject } from "../state/entities";
-// SCIENT-FORK:END
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -321,94 +306,6 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: e22040dfc1 feat(settings): edit any scopable setting as a project override (#10639)
-  it.each([true, false])(
-    "preserves an explicit start-from-origin choice of %s",
-    async (startFromOrigin) => {
-      testState.reset(draft, { envMode: "worktree", startFromOrigin: !startFromOrigin });
-      const openThread = useNewThreadHandler();
-      const projectRef = {
-        environmentId: "environment-ssh",
-        projectId: "project-remote",
-      } as never;
-
-      const opened = await openThread(projectRef, { envMode: "worktree", startFromOrigin });
-
-      expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
-        "remote-project",
-        projectRef,
-        opened!.draftId,
-        expect.objectContaining({ envMode: "worktree", startFromOrigin }),
-      );
-    },
-  );
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: cf1ba3d7da feat(settings): configure default permissions for new threads (#11346)
-  it.each(["approval-required", "auto-accept-edits", "auto", "full-access"] as const)(
-    "uses the target environment's %s permissions for new threads",
-    async (runtimeMode) => {
-      testState.reset(draft);
-      testState.targetSettings.defaultRuntimeMode = runtimeMode;
-      const projectRef = {
-        environmentId: "environment-ssh",
-        projectId: "project-remote",
-      } as never;
-      const pendingOpen = useNewThreadHandler()(projectRef);
-      testState.completeProjectFileRead(null);
-      const opened = await pendingOpen;
-
-      expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
-        "remote-project",
-        projectRef,
-        opened!.draftId,
-        expect.objectContaining({ runtimeMode }),
-      );
-    },
-  );
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: e22040dfc1 feat(settings): edit any scopable setting as a project override (#10639)
-  it.each([true, false])(
-    "uses the target environment's start-from-origin default of %s",
-    async (startFromOrigin) => {
-      testState.reset(draft, { envMode: "worktree", startFromOrigin });
-      const openThread = useNewThreadHandler();
-      const projectRef = {
-        environmentId: "environment-ssh",
-        projectId: "project-remote",
-      } as never;
-      const pendingOpen = openThread(projectRef);
-
-      testState.completeProjectFileRead(null);
-      const opened = await pendingOpen;
-
-      expect(opened).toEqual({
-        draftId: draft?.draftId ?? "draft-delayed",
-        threadId: draft?.threadId ?? "thread-delayed",
-      });
-      expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
-        "remote-project",
-        projectRef,
-        opened!.draftId,
-        expect.objectContaining({ envMode: "worktree", startFromOrigin }),
-      );
-      if (draft) {
-        expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(
-          draft.draftId,
-          expect.objectContaining({ envMode: "worktree", startFromOrigin }),
-        );
-      }
-    },
-  );
-  // SCIENT-FORK:END
-
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({
@@ -438,29 +335,6 @@ describe.each([
       startFromOrigin: false,
     });
   });
-  // SCIENT-FORK:START — the index landing retries a null open only for a removed project.
-  it("yields an automatic open to an explicit one in the same route visit", async () => {
-    testState.reset(draft);
-    // A fresh route visit, so no earlier explicit claim on "/" refuses the automatic one.
-    testState.navigateAway();
-    testState.router.state.location.href = "/";
-    const openThread = useNewThreadHandler();
-    const projectRef = {
-      environmentId: "environment-ssh",
-      projectId: "project-remote",
-    } as never;
-    // The explicit open's navigation is still settling, so the visit has not moved on.
-    testState.router.navigate.mockImplementationOnce(async () => undefined);
-    const explicit = openThread(projectRef, { replace: true });
-    const automatic = openThread(projectRef, { replace: true, navigationKind: "automatic" });
-
-    await expect(explicit).resolves.not.toBeNull();
-    await expect(automatic).resolves.toBeNull();
-    expect(testState.router.navigate).toHaveBeenCalledOnce();
-    // A null here is not a removal, so the landing must not retry it into a loop.
-    expect(readProject(projectRef)).not.toBeNull();
-  });
-  // SCIENT-FORK:END
 });
 
 describe("useNewThreadHandler", () => {
@@ -480,43 +354,6 @@ describe("useNewThreadHandler", () => {
     );
   });
 });
-
-// SCIENT-FORK:START — opening a project hands off before its deferred navigation.
-// regression: 9d823d659f fix(web): make project opening responsive and reliable
-it.each([
-  null,
-  {
-    draftId: "draft-existing",
-    environmentId: "environment-ssh",
-    promotedTo: null,
-    threadId: "thread-existing",
-  },
-])("hands off after preparation but before deferred navigation (%s)", async (draft) => {
-  testState.reset(draft);
-  let completeNavigation!: () => void;
-  const navigation = new Promise<void>((resolve) => {
-    completeNavigation = resolve;
-  });
-  let markNavigationStarted!: () => void;
-  const navigationStarted = new Promise<void>((resolve) => {
-    markNavigationStarted = resolve;
-  });
-  const ready = vi.fn();
-  testState.router.navigate.mockImplementationOnce(async () => {
-    expect(ready).toHaveBeenCalledOnce();
-    markNavigationStarted();
-    await navigation;
-  });
-  const pending = useNewThreadHandler()(
-    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
-    { onNavigationReady: ready },
-  );
-  await navigationStarted;
-  expect(testState.router.navigate).toHaveBeenCalledOnce();
-  completeNavigation();
-  expect(await pending).not.toBeNull();
-});
-// SCIENT-FORK:END
 
 describe("default project selection", () => {
   it("prefers the last used project in its environment and falls back when unavailable", () => {

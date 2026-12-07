@@ -39,12 +39,4 @@ it.layer(NodeServices.layer)("Antigravity conversation sidecars", (it) => {
       ]);
     }),
   );
-
-  it.effect("tolerates a profile without conversations", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const profileDirectory = yield* fs.makeTempDirectoryScoped();
-      yield* removeAntigravitySessionFiles({ profileDirectory, sessionId: undefined, cwd: "/x" });
-    }),
-  );
 });

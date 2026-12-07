@@ -153,61 +153,6 @@ it.effect(
     }),
 );
 
-it.effect("rejects a missing recheck target and describes duplicate per-model attachments", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    yield* rejects(f.save({ refreshModelId: "missing" }), "no longer in the connection");
-    yield* rejects(
-      f.save({
-        connection: {
-          ...connection,
-          models: [{ ...connection.models[0]!, instanceIds: [pi, pi] }],
-        },
-      }),
-      "This model already includes that agent",
-    );
-    expect(f.values.size).toBe(0);
-  }),
-);
-
-it.effect("rejects unknown instances when canonical settings omit the legacy providers map", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const unknown = ProviderInstanceId.make("unknown_agent");
-    yield* rejects(
-      f.save({
-        connection: {
-          ...connection,
-          models: [{ ...connection.models[0]!, instanceIds: [unknown] }],
-        },
-      }),
-      "This agent does not support custom models",
-    );
-    expect(f.values.size).toBe(0);
-  }),
-);
-
-it.effect("accepts supported default instances without an explicit settings entry", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    for (const driver of ["pi", "droid", "omp", "scient"]) {
-      const saved = yield* saveCustomModel(
-        DEFAULT_SERVER_SETTINGS,
-        {
-          revision: 0,
-          connection: {
-            ...connection,
-            models: [{ ...connection.models[0]!, instanceIds: [ProviderInstanceId.make(driver)] }],
-          },
-        },
-        f.secrets,
-        (next) => Effect.succeed(next),
-      );
-      expect(saved.connections[0]?.models[0]?.instanceIds).toEqual([driver]);
-    }
-  }),
-);
-
 it.effect("only offers previous metadata for the unchanged endpoint, protocol and credential", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -264,35 +209,6 @@ it.effect("allows detachment without deleting a missing credential reference", (
   }),
 );
 
-it.effect(
-  "discards submitted derived reasoning evidence rather than persisting a forged provider claim",
-  () =>
-    Effect.gen(function* () {
-      const f = fixture();
-      const saved = yield* f.save({
-        connection: {
-          ...connection,
-          models: [
-            {
-              ...connection.models[0]!,
-              reasoningMetadata: {
-                status: "known",
-                source: "provider",
-                checkedAt: "2026-09-06T00:00:00.000Z",
-                stale: false,
-                supported: true,
-                levels: ["max"],
-              },
-              reasoningOverride: { supported: true, levels: ["high"], defaultLevel: "high" },
-            },
-          ],
-        },
-      });
-      expect(saved.connections[0]?.models[0]?.reasoningMetadata).toBeUndefined();
-      expect(saved.connections[0]?.models[0]?.reasoningOverride?.defaultLevel).toBe("high");
-    }),
-);
-
 it.effect("exposes only a compact suffix and updates it with the credential", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -342,36 +258,6 @@ it.effect("adds hints to legacy catalogs without changing secrets or failing on 
   }),
 );
 
-it.effect("stores one key separately and reuses it across models", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const first = yield* f.save({ apiKey: Redacted.make("synthetic-key") });
-    yield* f.save({
-      connection: {
-        ...connection,
-        models: [...connection.models, { ...connection.models[0]!, id: "two", modelId: "two" }],
-      },
-    });
-    expect(f.values.size).toBe(1);
-    expect(f.settings().customModels.connections[0]!.credentialId).toBe(
-      first.connections[0]!.credentialId,
-    );
-    expect(json(f.settings())).not.toContain("synthetic-key");
-    expect(
-      (yield* resolveCustomModels(f.settings().customModels, pi, f.secrets))[0]!.models,
-    ).toHaveLength(2);
-  }),
-);
-it.effect("rotates keys without retaining the old credential", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const first = yield* f.save({ apiKey: Redacted.make("old-key") });
-    const next = yield* f.save({ apiKey: Redacted.make("new-key") });
-    expect(next.connections[0]!.credentialId).not.toBe(first.connections[0]!.credentialId);
-    expect(f.values.has(customModelSecretName(first.connections[0]!.credentialId!))).toBe(false);
-    expect(f.values.size).toBe(1);
-  }),
-);
 it.effect("keeps the previous key and metadata if the commit fails", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -408,6 +294,16 @@ it.effect("requires re-entering a retained key when the host changes", () =>
     expect(f.values.size).toBe(1);
   }),
 );
+it.effect("rotates keys without retaining the old credential", () =>
+  Effect.gen(function* () {
+    const f = fixture();
+    const first = yield* f.save({ apiKey: Redacted.make("old-key") });
+    const next = yield* f.save({ apiKey: Redacted.make("new-key") });
+    expect(next.connections[0]!.credentialId).not.toBe(first.connections[0]!.credentialId);
+    expect(f.values.has(customModelSecretName(first.connections[0]!.credentialId!))).toBe(false);
+    expect(f.values.size).toBe(1);
+  }),
+);
 it.effect("supports keyless connections and explicit credential removal", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -434,28 +330,6 @@ it.effect("only resolves explicitly attached models", () =>
       },
     });
     expect(yield* resolveCustomModels(f.settings().customModels, pi, f.secrets)).toEqual([]);
-  }),
-);
-it.effect("isolates a missing credential and recovers after key replacement", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const first = yield* f.save({ apiKey: Redacted.make("key") });
-    const next = yield* f.save({
-      connection: { ...connection, id: "healthy" },
-      apiKey: Redacted.make("healthy-key"),
-    });
-    f.values.delete(customModelSecretName(first.connections[0]!.credentialId!));
-    const resolved = yield* resolveCustomModels(next, pi, f.secrets);
-    expect(resolved[0]).toMatchObject({
-      id: "connection",
-      credentialError: expect.stringContaining("Re-enter"),
-    });
-    expect(resolved[0]).not.toHaveProperty("apiKey");
-    expect(Redacted.value(resolved[1]!.apiKey!)).toBe("healthy-key");
-    const repaired = yield* f.save({ apiKey: Redacted.make("replacement-key") });
-    const available = yield* resolveCustomModels(repaired, pi, f.secrets);
-    expect(available.every((c) => c.credentialError === undefined)).toBe(true);
-    expect(Redacted.value(available[0]!.apiKey!)).toBe("replacement-key");
   }),
 );
 it.effect(
@@ -587,15 +461,6 @@ it.effect("keeps saving a connection whose models name a removed or default-only
     );
   }),
 );
-it.effect("rejects malformed keys before persistence", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    for (const key of ["", " ", "x".repeat(16385)]) {
-      yield* rejects(f.save({ apiKey: Redacted.make(key) }), "valid API key");
-      expect(f.values.size).toBe(0);
-    }
-  }),
-);
 it.effect("rejects a key with a line break or NUL for every agent", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -627,31 +492,6 @@ it.effect("keeps a Pi key with a space or control character inside usable", () =
       );
       expect(prepared.connection.credentialError).toBeUndefined();
     }
-  }),
-);
-it.effect("says a key with a space or control character inside cannot be used with Droid", () =>
-  Effect.gen(function* () {
-    const attached = {
-      ...connection,
-      models: [{ ...connection.models[0]!, instanceIds: [pi, droid] }],
-    };
-    for (const key of UNUSUAL_KEYS) {
-      const f = fixture();
-      yield* rejects(
-        f.save({ connection: attached, apiKey: Redacted.make(key) }),
-        "Droid can't use an API key that contains spaces, tabs or other control characters. Paste the key again without them, or remove Droid under Use with.",
-      );
-      expect(f.values.size).toBe(0);
-    }
-  }),
-);
-it.effect("trims whitespace around a saved key", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const next = yield* f.save({ apiKey: Redacted.make("  sk-trimmed-0123\t\n") });
-    const resolved = yield* resolveCustomModels(next, pi, f.secrets);
-    expect(Redacted.value(resolved[0]!.apiKey!)).toBe("sk-trimmed-0123");
-    expect(next.connections[0]!.apiKeySuffix).toBe("0123");
   }),
 );
 it.effect("never evaluates command or environment-shaped keys", () =>

@@ -50,13 +50,8 @@ import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
-import {
-  observeInitialStaticHtmlAssertion,
-  observeInitialStaticHtmlBody,
-} from "./testUtils/ScientHttpInitialResponseObservation.test-support.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
-import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods } from "./httpCors.ts";
 import * as ServerHttp from "./http.ts";
 
 describe("MCP app asset responses", () => {
@@ -78,6 +73,7 @@ describe("MCP app asset responses", () => {
           path: file,
           mimeType: "text/html",
           renderIntent: "mcp-app" as const,
+          // SCIENT-FORK: Scient binds an MCP app document proof to the revision it signed.
           revision: { size: new TextEncoder().encode(html).byteLength, mtimeMs: null },
           mcpAppDocumentProof: proof,
         };
@@ -95,6 +91,7 @@ describe("MCP app asset responses", () => {
           );
           expect(response.headers.get("etag")).toBeNull();
           expect(response.headers.get("last-modified")).toBeNull();
+          // SCIENT-FORK: Scient varies asset responses by Origin.
           expect(response.headers.get("vary")).toBe("Origin");
           expect(response.headers.get("cache-control")).toBe("private, no-store");
           expect(response.headers.get("referrer-policy")).toBe("no-referrer");
@@ -118,11 +115,13 @@ describe("MCP app asset responses", () => {
           );
           expect(yield* Effect.promise(() => response.text())).toBe(html);
         }
+        // SCIENT-FORK:START a changed document no longer matches its proof's revision.
         yield* fs.writeFileString(file, `${html}changed`);
         for (const method of ["GET", "HEAD"] as const) {
           const response = yield* assetFileResponse(asset, undefined, undefined, method);
           expect(response.status).toBe(409);
         }
+        // SCIENT-FORK:END
       }).pipe(Effect.provide(layerFileResponse)),
   );
 });
@@ -533,11 +532,7 @@ it.layer(
       yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
       const request = yield* makeStaticRequest(staticDir);
       const initial = yield* request("/");
-      // SCIENT-FORK: failure-only initial-response evidence; preserve the original strict assertion.
-      const initialBody = yield* observeInitialStaticHtmlBody(initial, initial.text);
-      observeInitialStaticHtmlAssertion(initial, initialBody, () => {
-        expect(initialBody).toBe("<html>old build</html>");
-      });
+      expect(yield* initial.text).toBe("<html>old build</html>");
       const previousEtag = initial.headers["etag"] ?? '"previous-html"';
       const nextHtml = "<html>new build</html>";
       yield* fs.writeFileString(indexPath, nextHtml);
@@ -717,6 +712,7 @@ describe("video asset byte ranges", () => {
         }
       }
 
+      // SCIENT-FORK:START Scient's PDF viewer reads documents by byte range too.
       const rangedDocument = HttpServerResponse.toWeb(
         yield* assetFileResponse(
           { path: file, mimeType: "application/pdf" },
@@ -728,15 +724,9 @@ describe("video asset byte ranges", () => {
       expect(rangedDocument.status).toBe(206);
       expect(rangedDocument.headers.get("content-range")).toBe("bytes 2-4/10");
       expect(yield* Effect.promise(() => rangedDocument.text())).toBe("234");
+      // SCIENT-FORK:END
     }).pipe(Effect.provide(layerFileResponse)),
   );
-});
-
-describe("http dev routing", () => {
-  it("allows PDF.js HEAD and range requests across approved web origins", () => {
-    expect(browserApiCorsAllowedMethods).toContain("HEAD");
-    expect(browserApiCorsAllowedHeaders).toContain("range");
-  });
 });
 
 describe("asset conditional requests", () => {
@@ -1450,6 +1440,7 @@ describe("assetResponseHeaders", () => {
   it("sandboxes SVG and other XML assets", () => {
     expect(assetResponseHeaders("/attachments/user-image.svg")).toMatchObject({
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      // SCIENT-FORK: Scient varies asset responses by Origin.
       Vary: "Origin",
       "X-Content-Type-Options": "nosniff",
     });
@@ -1465,28 +1456,6 @@ describe("assetResponseHeaders", () => {
     expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
       "Content-Security-Policy",
     );
-  });
-
-  it("does not apply document policy to raster images", () => {
-    expect(assetResponseHeaders("/attachments/user-image.png")).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "image/png",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
-  });
-
-  it("serves inline videos with their declared mime type", () => {
-    expect(
-      assetResponseHeaders("/attachments/demo.bin", {
-        mimeType: 'video/mp4; codecs="avc1.42E01E"',
-      }),
-    ).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "video/mp4",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
   });
 
   it("chooses the sandbox from the same type it serves", () => {

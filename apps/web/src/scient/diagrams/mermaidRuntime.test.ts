@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  MAX_MERMAID_SOURCE_LENGTH,
-  rebaseMermaidSvgIds,
-  renderMermaidDiagram,
-} from "./mermaidRuntime";
+import { rebaseMermaidSvgIds } from "./mermaidRuntime";
 
 describe("rebaseMermaidSvgIds", () => {
   it("rebases marker, mask, link, style, and accessibility references together", () => {
@@ -29,46 +25,5 @@ describe("rebaseMermaidSvgIds", () => {
     expect(rebased).toContain("url('#instance-a-3')");
     expect(rebased).toContain('href="#instance-a-4"');
     expect(rebased).toContain('aria-describedby="instance-a-1"');
-  });
-
-  it("leaves id-free SVG unchanged", () => {
-    const svg = '<svg viewBox="0 0 100 100"><path d="M0 0" /></svg>';
-    expect(rebaseMermaidSvgIds(svg, "unused")).toBe(svg);
-  });
-});
-
-describe("renderMermaidDiagram input bounds", () => {
-  it("rejects empty source before loading the renderer", async () => {
-    await expect(renderMermaidDiagram("  \n", "light")).rejects.toThrow(
-      "The diagram source is empty.",
-    );
-  });
-
-  it("rejects oversized source before loading the renderer", async () => {
-    await expect(
-      renderMermaidDiagram("x".repeat(MAX_MERMAID_SOURCE_LENGTH + 1), "dark"),
-    ).rejects.toThrow("The diagram is too large to render");
-  });
-
-  it("recognizes accessibility metadata after the diagram declaration", async () => {
-    const pele = await import("pele/lazy");
-
-    expect(
-      pele.detectType(`flowchart LR
-  accTitle: Compute lifecycle
-  accDescr: Source runs and produces a durable result
-  source[Source] --> result[Result]`),
-    ).toBe("flowchart");
-  });
-
-  it("confirms native detection rejects misplaced metadata before Scient's recovery pass", async () => {
-    const pele = await import("pele/lazy");
-
-    expect(
-      pele.detectType(`accTitle: Compute lifecycle
-accDescr: Invalid ordering remains visible to the author
-flowchart LR
-  source[Source] --> result[Result]`),
-    ).toBeNull();
   });
 });

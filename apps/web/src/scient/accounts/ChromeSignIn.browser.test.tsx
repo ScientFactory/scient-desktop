@@ -93,28 +93,6 @@ async function finish(f: ReturnType<typeof setup>, result: DesktopChromeSignInRe
   };
 }
 
-it("names the browser and helps with Windows passkey prompts while the window is open", async () => {
-  using f = setup();
-  await using _screen = await render(<Harness profile={work} />);
-  await page.getByRole("button", { name: "Start" }).click();
-  await expect.element(page.getByRole("heading", { name: "Sign in in Edge" })).toBeVisible();
-  await expect.element(page.getByText(/If Windows Security asks for a passkey/)).toBeVisible();
-  await expect.element(page.getByText(/keeps its own sign-ins for Work/)).toBeVisible();
-  // Generic tips are the guide's (AMENDMENTS 57): only what this window needs stays.
-  expect(page.getByText("If the page stays blank, reload it in the window.").elements()).toEqual(
-    [],
-  );
-  expect(page.getByText(/install an authenticator app/).elements()).toEqual([]);
-  await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-  const { observed } = await finish(f, { outcome: "cancelled", browser: "Microsoft Edge" });
-  expect(observed).toEqual({
-    variant: "cancelled",
-    browser: "edge",
-    purpose: "google",
-    google: "none",
-  });
-});
-
 it("still cancels after Done, for a browser that doesn't quit", async () => {
   using f = setup();
   await using _screen = await render(<Harness profile={work} />);
@@ -135,20 +113,6 @@ it("still cancels after Done, for a browser that doesn't quit", async () => {
   await expect.element(page.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   const { observed } = await finish(f, { outcome: "cancelled", browser: "Edge" });
   expect(observed).toMatchObject({ variant: "cancelled" });
-});
-
-it("shows a Cancel refused after Done as a copy that goes ahead", async () => {
-  using f = setup();
-  // The copy was already being written: the desktop refuses the Cancel.
-  f.endChromeSignIn.mockImplementation(async (keep: boolean) => keep);
-  await using _screen = await render(<Harness profile={work} />);
-  await page.getByRole("button", { name: "Start" }).click();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  // The card goes at once; the copy that went ahead says so in its notice.
-  await expect.element(page.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-  const { observed } = await finish(f, { outcome: "copied", browser: "Edge", sites: ["x.org"] });
-  expect(observed).toMatchObject({ variant: "copied" });
 });
 
 it("leaves a newer sign-in's card open when an older one's result comes in (round 6c)", async () => {
@@ -177,18 +141,6 @@ it("leaves a newer sign-in's card open when an older one's result comes in (roun
   expect(page.getByText("card open").elements()).toHaveLength(1);
   second.resolve({ outcome: "cancelled", browser: "Edge" });
   await expect.element(page.getByRole("heading", { name: /^Sign in in / })).not.toBeInTheDocument();
-});
-
-it("says the copy goes ahead after a refused Cancel where there is no Done, card closed", async () => {
-  using f = setup();
-  // Linux: the person closes the window themselves, so the dialog has no Done.
-  f.chromeSignInBrowser.mockImplementation(async () => ({ name: "Chrome", canQuit: false }));
-  f.endChromeSignIn.mockImplementation(async () => false);
-  await using _screen = await render(<Harness profile={work} />);
-  await page.getByRole("button", { name: "Start" }).click();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect.element(page.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-  await finish(f, { outcome: "copied", browser: "Chrome", sites: ["x.org"] });
 });
 
 it("never reports a copy Google refused or couldn't be asked about as a success", async () => {

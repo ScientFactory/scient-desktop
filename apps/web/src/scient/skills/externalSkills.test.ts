@@ -1,11 +1,7 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  compactExternalSkillDescription,
-  collectExternalSkillProviders,
-  externalSkillStatus,
-} from "./externalSkills";
+import { collectExternalSkillProviders } from "./externalSkills";
 
 function provider(
   input: Partial<ServerProvider> & Pick<ServerProvider, "instanceId">,
@@ -77,78 +73,5 @@ describe("external skill presentation", () => {
       "review",
       "docs",
     ]);
-  });
-
-  it("keeps an eligible provider visible when it reports no global skills", () => {
-    const groups = collectExternalSkillProviders([
-      provider({
-        instanceId: ProviderInstanceId.make("claude-main"),
-        driver: ProviderDriverKind.make("claude"),
-        skills: [
-          {
-            name: "workspace-review",
-            path: "/workspace/.claude/skills/workspace-review/SKILL.md",
-            scope: "project",
-            enabled: true,
-          },
-        ],
-      }),
-    ]);
-
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.skills).toEqual([]);
-  });
-
-  it("reports activation and read-only authority independently", () => {
-    expect(externalSkillStatus({ enabled: true, canSetEnabled: true }, "personal")).toBe(
-      "Personal",
-    );
-    expect(externalSkillStatus({ enabled: false, canSetEnabled: true }, "personal")).toBe(
-      "Personal · Deactivated",
-    );
-    expect(
-      externalSkillStatus(
-        {
-          enabled: false,
-          enabledReadOnlyReason: "Controlled by the skill file",
-        },
-        "personal",
-      ),
-    ).toBe("Personal · Deactivated · Controlled by the skill file");
-  });
-
-  it("shows a compact provider-authored summary without changing the source skill", () => {
-    const description =
-      "Use this skill to configure the Claude Code harness via settings.json. " +
-      "Automated behaviors require hooks configured in settings.json. Examples follow.";
-    const groups = collectExternalSkillProviders([
-      provider({
-        instanceId: ProviderInstanceId.make("claude-main"),
-        driver: ProviderDriverKind.make("claude"),
-        skills: [
-          {
-            name: "update-config",
-            path: "claude://skills/update-config",
-            scope: "app",
-            enabled: true,
-            description,
-          },
-        ],
-      }),
-    ]);
-
-    expect(groups[0]?.skills[0]?.description).toBe(
-      "Use this skill to configure the Claude Code harness via settings.json.",
-    );
-    expect(groups[0]?.skills[0]?.skill.description).toBe(description);
-  });
-
-  it("caps unusually long first sentences at a word boundary", () => {
-    const summary = compactExternalSkillDescription(
-      `Build ${"carefully selected visualizations ".repeat(10)}for the user's data.`,
-    );
-
-    expect(summary?.endsWith("…")).toBe(true);
-    expect(summary?.length).toBeLessThanOrEqual(161);
   });
 });

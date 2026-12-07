@@ -305,7 +305,7 @@ function SidebarUtilityItem({
 }
 
 // SCIENT-FORK: exported for Scient's update-pill and utility-row tests.
-export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   // SCIENT-FORK:START — the footer row and the Scient icon rail share the utility actions.
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();

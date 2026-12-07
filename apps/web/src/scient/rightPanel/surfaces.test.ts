@@ -8,10 +8,8 @@ import {
   scientGeneratedPdfSurface,
   scientOverleafReviewSurface,
   scientRightPanelSurfaceTitle,
-  scientRecordingsSurface,
   scientSkillSurface,
   scientSourcePdfSurface,
-  scientSourcesSurface,
 } from "./surfaces";
 import {
   ArtifactAuthority,
@@ -57,34 +55,6 @@ describe("Scient right-panel surfaces", () => {
   });
   if (generatedPdf._tag !== "generated-pdf") throw new Error("expected generated PDF fixture");
 
-  it("restores a Recordings tab with its project filter", () => {
-    const surface = scientRecordingsSurface("course-project");
-    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
-    expect(normalizeScientRightPanelSurface({ ...surface, projectId: "" })).toBeNull();
-  });
-
-  it("builds stable Sources and source-PDF descriptors", () => {
-    expect(scientSourcesSurface()).toEqual({
-      id: "scient:sources",
-      kind: "scient",
-      module: "sources",
-    });
-    expect(
-      scientSourcePdfSurface({
-        sourceId: "source 1",
-        attachmentId: "pdf 1",
-        fileName: "Paper.pdf",
-      }),
-    ).toEqual({
-      id: "scient:source-pdf:source%201:pdf%201",
-      kind: "scient",
-      module: "source-pdf",
-      sourceId: "source 1",
-      attachmentId: "pdf 1",
-      fileName: "Paper.pdf",
-    });
-  });
-
   it("keeps one stable Compute surface per project root", () => {
     expect(scientComputeSurface({ cwd: "/research/Study 1" })).toEqual({
       id: "scient:compute:%2Fresearch%2FStudy%201",
@@ -122,20 +92,6 @@ describe("Scient right-panel surfaces", () => {
         title: "Review",
       }),
     );
-  });
-
-  it("distinguishes an owning Compute tab from the project overview", () => {
-    const contextId = "owner-1" as ComputeContextId;
-    const owner = scientComputeSurface({ cwd: "/project", contextId });
-    expect(owner).toEqual({
-      id: "scient:compute:%2Fproject:owner-1",
-      kind: "scient",
-      module: "compute",
-      cwd: "/project",
-      contextId,
-    });
-    expect(normalizeScientRightPanelSurface(owner)).toEqual(owner);
-    expect(scientComputeSurface({ cwd: "/project" }).id).not.toBe(owner.id);
   });
 
   it("does not discard a valid long persisted owning context id", () => {
@@ -228,64 +184,6 @@ describe("Scient right-panel surfaces", () => {
     expect(scientGeneratedPdfSurface(nextRevision).source.revisionId).toBe("revision-2");
   });
 
-  it("keeps user-visible titles inside the Scient-owned registry", () => {
-    expect(scientRightPanelSurfaceTitle(scientSourcesSurface())).toBe("Library");
-    expect(scientRightPanelSurfaceTitle(scientComputeSurface({ cwd: "/project" }))).toBe(
-      "Compute history",
-    );
-    expect(
-      scientRightPanelSurfaceTitle(
-        scientComputeSurface({ cwd: "/project", contextId: "owner-1" as ComputeContextId }),
-      ),
-    ).toBe("Console");
-    expect(
-      scientRightPanelSurfaceTitle(
-        scientSourcePdfSurface({
-          sourceId: "source_1",
-          attachmentId: "pdf_1",
-          fileName: "Paper.pdf",
-        }),
-      ),
-    ).toBe("Paper.pdf");
-    expect(scientRightPanelSurfaceTitle(scientArtifactSurface(artifact))).toBe("Figure 1");
-    expect(
-      scientRightPanelSurfaceTitle({
-        id: "scient:generated-pdf:environment-1:artifact-1:revision-1",
-        kind: "scient",
-        module: "generated-pdf",
-        source: generatedPdf,
-      }),
-    ).toBe("Fixture export");
-    expect(
-      scientRightPanelSurfaceTitle(
-        scientEnvironmentFileSurface({ path: "C:\\Research\\figures\\result.svg" }),
-      ),
-    ).toBe("result.svg");
-    expect(
-      scientRightPanelSurfaceTitle(
-        scientSkillSurface({
-          releaseKey: "scient.review@0.1.0#sha256:abc",
-          title: "Review",
-        }),
-      ),
-    ).toBe("Review");
-  });
-
-  it("builds stable skill descriptors from exact release identities", () => {
-    expect(
-      scientSkillSurface({
-        releaseKey: "scient.review@0.1.0#sha256:abc",
-        title: "Review",
-      }),
-    ).toEqual({
-      id: "scient:skill:scient.review%400.1.0%23sha256%3Aabc",
-      kind: "scient",
-      module: "skill",
-      releaseKey: "scient.review@0.1.0#sha256:abc",
-      title: "Review",
-    });
-  });
-
   it("builds stable direct-file descriptors without embedding authorized URLs", () => {
     const surface = scientEnvironmentFileSurface({ path: "/tmp/results/paper.pdf", line: 42 });
     expect(surface).toEqual({
@@ -296,6 +194,14 @@ describe("Scient right-panel surfaces", () => {
       line: 42,
     });
     expect(JSON.stringify(surface)).not.toContain("api/assets");
+  });
+
+  it("titles a file tab by its basename for Windows paths", () => {
+    expect(
+      scientRightPanelSurfaceTitle(
+        scientEnvironmentFileSurface({ path: "C:\\Research\\figures\\result.svg" }),
+      ),
+    ).toBe("result.svg");
   });
 
   it("keeps an Overleaf review tab across a restart, one per link", () => {

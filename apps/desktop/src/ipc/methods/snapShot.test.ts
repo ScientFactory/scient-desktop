@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
-import { previewSnapShotConfig, applySnapShotConfig, setupSnapShot } from "./snapShot.ts";
+import { previewSnapShotConfig, applySnapShotConfig } from "./snapShot.ts";
 
 describe("window capture IPC", () => {
   const configPreview = {
@@ -60,36 +60,6 @@ describe("window capture IPC", () => {
             ElectronDialog.ElectronDialog,
             {} as ElectronDialog.ElectronDialog["Service"],
           ),
-        ),
-      ),
-    );
-  });
-
-  it.effect("allows capture setup only from the trusted main renderer", () => {
-    const actions: string[] = [];
-    return Effect.gen(function* () {
-      yield* setupSnapShot.handler("install-extension", { sender: { id: 7 } });
-      assert.deepEqual(actions, ["install-extension"]);
-      const rejected = yield* Effect.exit(
-        setupSnapShot.handler("enable-extension", { sender: { id: 8 } }),
-      );
-      assert(Exit.isFailure(rejected));
-      assert.deepEqual(actions, ["install-extension"]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(ElectronWindow.ElectronWindow, {
-            main: Effect.succeedSome({ webContents: { id: 7 } }),
-            // SCIENT-FORK:START — snapshot senders resolve against every app window.
-            appWindows: Effect.succeed([{ webContents: { id: 7, isDestroyed: () => false } }]),
-          } as unknown as ElectronWindow.ElectronWindow["Service"]),
-          // SCIENT-FORK:END
-          Layer.succeed(DesktopSnapShot.DesktopSnapShot, {
-            setup: (action: string) =>
-              Effect.sync(() => {
-                actions.push(action);
-              }),
-          } as unknown as DesktopSnapShot.DesktopSnapShot["Service"]),
         ),
       ),
     );

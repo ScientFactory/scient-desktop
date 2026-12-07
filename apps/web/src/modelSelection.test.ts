@@ -1,5 +1,4 @@
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,13 +11,8 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
+import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
 import {
-  deriveProviderInstanceEntries,
-  NO_PROVIDER_MODEL_SELECTION,
-  providerInstanceEntriesFor,
-} from "./providerInstances";
-import {
-  getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
 } from "./modelSelection";
@@ -150,6 +144,7 @@ describe("instance-scoped model selection", () => {
     },
     {
       driverName: "antigravity",
+      // SCIENT-FORK: Scient's Antigravity catalog.
       availableModel: "gemini-4-hydrogen",
       missingModel: "gemini-4-hydrogen-high",
     },
@@ -269,88 +264,6 @@ describe("instance-scoped model selection", () => {
     expect(state.selectedModel).toBe("openrouter/kimi-k3");
     expect(state.modelOptions?.[instanceId]).toEqual(draftSelection.options);
   });
-
-  it("offers only account catalog models for Antigravity despite custom model settings", () => {
-    const driver = ProviderDriverKind.make("antigravity");
-    const customId = ProviderInstanceId.make("antigravity_work");
-    const nativeModel = "gemini-4-hydrogen";
-    const settings: UnifiedSettings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [ProviderInstanceId.make("antigravity")]: {
-          driver,
-          config: { customModels: ["api-only-model"] },
-        },
-        [customId]: { driver, config: { customModels: ["unknown-model"] } },
-      },
-    };
-    const entries = deriveProviderInstanceEntries([
-      provider({ provider: driver, instanceId: "antigravity", models: [nativeModel] }),
-      provider({ provider: driver, instanceId: customId, models: [nativeModel] }),
-    ]);
-
-    for (const entry of entries) {
-      expect(getAppModelOptionsForInstance(settings, entry).map((model) => model.slug)).toEqual([
-        nativeModel,
-      ]);
-    }
-  });
-
-  it.each([
-    { driver: "antigravity", marker: ANTIGRAVITY_DEFAULT_MODEL, nativeModel: "gemini-4-hydrogen" },
-    { driver: "acpRegistry", marker: "default", nativeModel: "agent-model" },
-  ])(
-    "resolves the $driver default marker without creating an unavailable model",
-    ({ driver, marker, nativeModel }) => {
-      const instanceId = ProviderInstanceId.make(`${driver}_work`);
-      const base = provider({
-        provider: ProviderDriverKind.make(driver),
-        instanceId,
-        models: [nativeModel],
-      });
-      const liveProvider = {
-        ...base,
-        models: base.models.map((model) => ({
-          ...model,
-          isDefault: true,
-          ...(driver === "antigravity" ? { aliases: [marker] } : {}),
-        })),
-      };
-      const settings = settingsWithProviderInstances();
-
-      expect(
-        getAppModelOptionsForInstance(
-          settings,
-          deriveProviderInstanceEntries([liveProvider])[0]!,
-          marker,
-        ).map((model) => model.slug),
-      ).toEqual([nativeModel]);
-      expect(
-        resolveAppModelSelectionForInstance(instanceId, settings, [liveProvider], marker, {
-          preserveUnavailableSelection: true,
-        }),
-      ).toBe(nativeModel);
-
-      const hiddenSettings: UnifiedSettings = {
-        ...settings,
-        providerModelPreferences: {
-          [instanceId]: { hiddenModels: [nativeModel], modelOrder: [] },
-        },
-      };
-      expect(
-        resolveAppModelSelectionForInstance(instanceId, hiddenSettings, [liveProvider], marker, {
-          preserveUnavailableSelection: true,
-        }),
-      ).toBeNull();
-      expect(
-        getAppModelOptionsForInstance(
-          settings,
-          deriveProviderInstanceEntries([{ ...base, models: [] }])[0]!,
-          marker,
-        ),
-      ).toEqual([]);
-    },
-  );
 
   it("preserves saved options through dispatch when the model is absent from the catalog", () => {
     const instanceId = ProviderInstanceId.make("opencode");

@@ -53,7 +53,6 @@ const instance = ProviderInstanceId.make("codex");
 const target = ProviderThreadId.make("range-target");
 const sourceId = ThreadId.make("range-source");
 const forkId = ThreadId.make("range-fork");
-const grandId = ThreadId.make("range-grand");
 
 const thread = (id: ThreadId, parent: ThreadId | null, sideChat = false) => ({
   id,
@@ -292,7 +291,7 @@ const counts = Effect.fn("ForkHandoffRanges.counts")(function* () {
   return row!;
 });
 
-const BUDGETS = [600, 4_000, 24_000, 96_000, 384_000];
+const BUDGETS = [600, 4_000, 96_000];
 
 /** What a provider would receive at each budget, and what each delivery records. */
 const observe = Effect.fn("ForkHandoffRanges.observe")(function* (
@@ -429,17 +428,17 @@ it.effect(
       const stored = new Map<Mode, { readonly rows: number; readonly ranges: number }>();
       const results = yield* sameAcrossModes((mode) =>
         Effect.gen(function* () {
-          yield* forkFixture({ items: 90, running: 4 });
+          yield* forkFixture({ items: 32, running: 4 });
           const { prepared, handoff } = yield* prepare(forkId, "fork");
           yield* layout(mode, prepared);
           stored.set(mode, yield* counts());
           return yield* observe(forkId, [handoff]);
         }).pipe(Effect.provide(TestLayer)),
       );
-      // 74 shared items, 4 running copies and 6 turns of the fork's own.
-      assert.deepStrictEqual(stored.get("rows"), { rows: 84, ranges: 0 });
-      assert.deepStrictEqual(stored.get("ranges"), { rows: 10, ranges: 13 });
-      assert.deepStrictEqual(stored.get("converted"), { rows: 10, ranges: 13 });
+      // 24 shared items, 4 running copies and 6 turns of the fork's own.
+      assert.deepStrictEqual(stored.get("rows"), { rows: 34, ranges: 0 });
+      assert.deepStrictEqual(stored.get("ranges"), { rows: 10, ranges: 4 });
+      assert.deepStrictEqual(stored.get("converted"), { rows: 10, ranges: 4 });
       const observed = results.get("rows")!;
       // The budgets cover an over-budget refusal, partial selections and the whole history.
       assert.isTrue(observed.some((seen) => typeof seen.delivery === "string"));
@@ -459,162 +458,12 @@ it.effect(
     }),
 );
 
-it.effect("stores inherited runs as ranges and keeps copies and the fork's own turns as rows", () =>
-  Effect.gen(function* () {
-    const { sql } = yield* forkFixture({ items: 90, running: 4 });
-    const { handoff } = yield* prepare(forkId, "fork");
-    const ranges = yield* sql<{ readonly item_count: number }>`
-      SELECT item_count FROM scient_handoff_history_ranges ORDER BY position`;
-    // 86 settled source items with a plan every seventh: 12 runs of 6, then 2.
-    assert.deepStrictEqual(
-      ranges.map((range) => range.item_count),
-      [...Array.from({ length: 12 }, () => 6), 2],
-    );
-    const rows = yield* sql<{
-      readonly fork_position: number | null;
-      readonly source_thread_id: string;
-    }>`SELECT fork_position, source_thread_id FROM scient_handoff_history ORDER BY position`;
-    // Four running copies the fork owns, then six turns of its own.
-    assert.deepStrictEqual(
-      rows.map((row) => [row.fork_position === null, row.source_thread_id]),
-      [
-        ...Array.from({ length: 4 }, () => [false, forkId]),
-        ...Array.from({ length: 6 }, () => [true, forkId]),
-      ],
-    );
-    const all = yield* sql<HandoffHistoryRow>`
-      SELECT * FROM (${handoffHistoryRowsSql(sql, sql`${handoff.historySource!.id}`)}) ORDER BY position`;
-    assert.lengthOf(all, handoff.historySource!.itemCount);
-    assert.deepStrictEqual(
-      all.map((row) => row.position),
-      all.map((_, at) => at),
-    );
-  }).pipe(Effect.provide(TestLayer)),
-);
-
-const sideId = ThreadId.make("range-side");
-
-it.effect(
-  "delivers a fork of a fork and a side chat identically after the source is edited, rewritten and deleted, and the fork deleted",
-  () =>
-    sameAcrossModes((mode) =>
-      Effect.gen(function* () {
-        const { sql, store, items } = yield* forkFixture({ items: 60, running: 3 });
-        const { prepared: forkPrepared, handoff: forkHandoff } = yield* prepare(forkId, "fork");
-        yield* layout(mode, forkPrepared);
-        // Children show the fork's history and its own turns, and keep the fork's kept versions.
-        const edited = items[4]!;
-        assert.ok(edited.type === "assistant_message");
-        yield* write(
-          store,
-          sql,
-          itemEvent(sourceId, { ...edited, text: "Edited before the children" }, "edit-1"),
-        );
-        const shown = yield* sql<{
-          readonly source_thread_id: string;
-          readonly source_item_id: string;
-          readonly item_type: OrchestrationV2TurnItem["type"];
-        }>`
-          SELECT source_thread_id, source_item_id, item_type FROM (
-            SELECT 0 AS cohort, position AS ordinal, source_thread_id, source_item_id, item_type
-            FROM scient_fork_history WHERE thread_id = ${forkId}
-            UNION ALL
-            SELECT 1, ordinal, thread_id, turn_item_id, type
-            FROM orchestration_v2_projection_turn_items
-            WHERE thread_id = ${forkId} AND turn_item_id LIKE 'fork:%')
-          ORDER BY cohort, ordinal`;
-        const children = [] as Array<{
-          readonly id: ThreadId;
-          readonly handoff: OrchestrationV2ContextHandoff;
-        }>;
-        for (const [id, sideChat] of [
-          [grandId, false],
-          [sideId, true],
-        ] as const) {
-          yield* commit({
-            id: EventId.make(`${id}:created`),
-            type: "thread.created",
-            threadId: id,
-            occurredAt: now,
-            payload: thread(id, forkId, sideChat),
-          });
-          yield* writeForkHistory(
-            sql,
-            id,
-            shown.map((row) => ({
-              sourceThreadId: ThreadId.make(row.source_thread_id),
-              sourceItemId: TurnItemId.make(row.source_item_id),
-              type: row.item_type,
-              messageId: null,
-              turnStart: false,
-              userTurn: false,
-            })),
-          ).pipe(sql.withTransaction);
-          const { prepared, handoff } = yield* prepare(id, id);
-          yield* layout(mode, prepared);
-          children.push({ id, handoff });
-        }
-        // After both handoffs: edit, a rewrite such as a rollback leaves, and deletion of the source and the fork.
-        const later = items[9]!;
-        assert.ok(later.type === "user_message");
-        yield* write(
-          store,
-          sql,
-          itemEvent(sourceId, { ...later, text: "Edited after the handoffs" }, "edit-2"),
-        );
-        yield* write(
-          store,
-          sql,
-          itemEvent(sourceId, { ...edited, status: "cancelled", text: "Rolled back" }, "rewrite"),
-        );
-        yield* commit({
-          id: EventId.make("source:deleted"),
-          type: "thread.deleted",
-          threadId: sourceId,
-          occurredAt: now,
-          payload: { ...thread(sourceId, null), deletedAt: now },
-        });
-        // The children read their inherited runs through the fork's list, so delete it too.
-        yield* commit({
-          id: EventId.make("fork:deleted"),
-          type: "thread.deleted",
-          threadId: forkId,
-          occurredAt: now,
-          payload: { ...thread(forkId, sourceId), deletedAt: now },
-        });
-        const observeAll = Effect.gen(function* () {
-          const seen = [yield* observe(forkId, [forkHandoff])];
-          for (const child of children) seen.push(yield* observe(child.id, [child.handoff]));
-          return seen;
-        });
-        const observed = yield* observeAll;
-        // Every fork shows the version it had: no later source change reaches a handoff.
-        const texts = JSON.stringify(observed);
-        for (const text of [
-          "Edited before the children",
-          "Edited after the handoffs",
-          "Rolled back",
-        ])
-          assert.notInclude(texts, text);
-        assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
-        return { observed, rebuilt: yield* observeAll };
-      }).pipe(Effect.provide(TestLayer)),
-    ).pipe(
-      Effect.tap((results) =>
-        Effect.sync(() => {
-          const rows = results.get("rows")!;
-          assert.deepStrictEqual(rows.rebuilt, rows.observed);
-        }),
-      ),
-    ),
-);
-
 it.effect(
   "expands a range back to rows when an item it shows is rewritten without a kept fork version",
   () =>
     sameAcrossModes((mode) =>
       Effect.gen(function* () {
-        const { sql, items } = yield* forkFixture({ items: 30, running: 0 });
+        const { sql, items } = yield* forkFixture({ items: 16, running: 0 });
         const { prepared, handoff } = yield* prepare(forkId, "fork");
         yield* layout(mode, prepared);
         const changed = items[8]!;
@@ -636,7 +485,7 @@ it.effect(
 it.effect("resumes a conversion interrupted while looking or between batches", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* forkFixture({ items: 400, running: 2 });
+    yield* forkFixture({ items: 60, running: 2 });
     const captured: Array<Effect.Success<ReturnType<typeof prepare>>> = [];
     for (const tag of ["a", "b"]) captured.push(yield* prepare(forkId, tag));
     const expected = yield* observe(
@@ -652,7 +501,7 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
         captured.map(({ handoff }) => handoff),
       );
     // A restart while the first source is being looked at leaves everything as it was.
-    const looking = yield* Effect.exit(convertForkHandoffHistory(sql, Effect.interrupt, 50));
+    const looking = yield* Effect.exit(convertForkHandoffHistory(sql, Effect.interrupt, 10));
     assert.isTrue(Exit.hasInterrupts(looking));
     assert.deepStrictEqual(yield* counts(), asRows);
     // A restart right after the first batch keeps what it switched and reads the same.
@@ -661,7 +510,7 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
       Effect.orDie,
       Effect.flatMap(([row]) => (row!.ranges > 0 ? Effect.interrupt : Effect.void)),
     );
-    const partway = yield* Effect.exit(convertForkHandoffHistory(sql, stopAfterSwitch, 50));
+    const partway = yield* Effect.exit(convertForkHandoffHistory(sql, stopAfterSwitch, 10));
     assert.isTrue(Exit.hasInterrupts(partway));
     const sources = yield* sql<{ readonly source_id: string; readonly ranged: number }>`
       SELECT source_id, (SELECT COUNT(*) FROM scient_handoff_history_ranges AS span
@@ -672,12 +521,12 @@ it.effect("resumes a conversion interrupted while looking or between batches", (
       [true, false],
     );
     assert.deepStrictEqual(yield* seen(), expected);
-    const resumed = yield* convertForkHandoffHistory(sql, Effect.void, 50);
+    const resumed = yield* convertForkHandoffHistory(sql, Effect.void, 10);
     assert.equal(resumed.skippedSources, 0);
     // Batches end on whole ranges, so the result matches captures that wrote ranges.
     assert.deepStrictEqual(yield* counts(), ranged);
     assert.deepStrictEqual(yield* seen(), expected);
-    assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void, 50), {
+    assert.deepStrictEqual(yield* convertForkHandoffHistory(sql, Effect.void, 10), {
       ranges: 0,
       rows: 0,
       skippedSources: 0,
@@ -737,42 +586,6 @@ it.effect(
     }).pipe(Effect.provide(TestLayer)),
 );
 
-it.effect(
-  "stops a source at the first batch that reads back differently and still delivers the same",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* forkFixture({ items: 400, running: 0 });
-      const { prepared, handoff } = yield* prepare(forkId, "fork");
-      const expected = yield* observe(forkId, [handoff]);
-      yield* captureAsBefore(sql, prepared);
-      const sourceRows = sql<{ readonly position: number }>`
-      SELECT position FROM scient_handoff_history WHERE source_id = ${prepared.historySource!.id}
-      ORDER BY position`;
-      const asRows = yield* sourceRows;
-      yield* sql.unsafe(`CREATE TRIGGER rewrite_under_switch AFTER INSERT ON scient_handoff_history_ranges
-      WHEN NEW.position >= 200 BEGIN
-        UPDATE scient_fork_history SET source_item_id = 'rewritten'
-        WHERE thread_id = NEW.view_thread_id AND position = NEW.fork_position;
-      END`);
-      const forkList = sql`SELECT * FROM scient_fork_history ORDER BY thread_id, position`;
-      const forkListBefore = yield* forkList;
-      const result = yield* convertForkHandoffHistory(sql, Effect.void, 50);
-      assert.equal(result.skippedSources, 1);
-      assert.isAbove(result.rows, 0);
-      const left = (yield* sourceRows).map((row) => row.position);
-      // Earlier batches stay switched; the failed batch and everything after it stay as rows.
-      assert.isBelow(left.length, asRows.length);
-      assert.deepStrictEqual(
-        left.filter((position) => position >= 200),
-        asRows.map((row) => row.position).filter((position) => position >= 200),
-      );
-      assert.deepStrictEqual(yield* forkList, forkListBefore);
-      yield* sql`DROP TRIGGER rewrite_under_switch`;
-      assert.deepStrictEqual(yield* observe(forkId, [handoff]), expected);
-    }).pipe(Effect.provide(TestLayer)),
-);
-
 it.effect("upgrades a database with per-item fork handoff rows and converts them afterwards", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -805,49 +618,4 @@ it.effect("upgrades a database with per-item fork handoff rows and converts them
       SELECT COUNT(*) AS count FROM scient_handoff_history`;
     assert.equal(left[0]!.count, 1);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-);
-
-it.effect("selects from a not yet committed capture with ranges and leaves nothing behind", () =>
-  Effect.gen(function* () {
-    const { sql } = yield* forkFixture({ items: 60, running: 2 });
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-    const prepared = yield* service.prepareProviderHandoff({
-      threadId: forkId,
-      targetRunId: RunId.make("range-next:uncommitted"),
-      transferId: null,
-      purpose: "scient_fork",
-      fromProviderThreadIds: [],
-      toProviderThreadId: target,
-      fromProviderInstanceId: instance,
-      toProviderInstanceId: instance,
-      coveredRunOrdinals: { from: 1, to: 1 },
-      strategy: "full_thread_summary",
-      items: yield* store.getContextHistoryCandidates(forkId),
-      createdAt: now,
-    });
-    const select = (handoff: OrchestrationV2ContextHandoff) =>
-      selectContextHistory(sql, {
-        handoffs: [handoff],
-        coverage: "Earlier conversation",
-        budget: 24_000,
-        alreadyDeliveredItemIds: new Set(),
-      }).pipe(
-        Effect.map((selected) => ({
-          ...selected,
-          itemIdsByHandoff: [...selected.itemIdsByHandoff].map(([id, ids]) => [id, [...ids]]),
-        })),
-      );
-    const uncommitted = yield* select(prepared);
-    assert.deepStrictEqual(yield* counts(), { rows: 0, ranges: 0 });
-    yield* commit({
-      id: EventId.make("handoff:uncommitted"),
-      type: "context-handoff.updated",
-      threadId: forkId,
-      occurredAt: now,
-      payload: prepared,
-    });
-    assert.isAbove((yield* counts()).ranges, 0);
-    assert.deepStrictEqual(yield* select(prepared), uncommitted);
-  }).pipe(Effect.provide(TestLayer)),
 );

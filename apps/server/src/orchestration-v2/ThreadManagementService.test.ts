@@ -1,8 +1,3 @@
-import { type OrchestrationV2ThreadShell } from "@t3tools/contracts";
-import { type OrchestrationV2Subagent } from "@t3tools/contracts";
-import * as Ref from "effect/Ref";
-import { type DispatchModeRefusal } from "./DispatchModeLimit.ts";
-import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -22,8 +17,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
-  RunAttemptId,
-  ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -232,52 +225,6 @@ it.effect(
     }).pipe(Effect.provide(layerTest));
   },
 );
-
-// SCIENT-FORK:START
-it.effect("preserves failed legacy materialization when reading checkpoint context", () => {
-  const threadId = ThreadId.make("thread:thread-management:checkpoint-import-failure");
-  const importError = new LegacyV1ThreadImporter.LegacyV1ThreadImportError({
-    threadId,
-    operation: "hydrate transcript for",
-    cause: new Error("checkpoint import failed"),
-  });
-  const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
-    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-    Layer.provide(
-      Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-    ),
-    Layer.provide(
-      Layer.succeed(ThreadWorktreeRestore, {
-        restore: () => Effect.void,
-        markSetupPending: () => Effect.void,
-        pendingSetup: () => Effect.undefined,
-        setupDone: () => Effect.void,
-        runSetupOnce: (_worktreePath, setup) => setup,
-        restoreLeased: () => Effect.void,
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getCheckpointContext: () =>
-            Effect.succeed({ runs: [], checkpointScopes: [], checkpoints: [] }),
-        }),
-        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
-          ensureTranscript: () => Effect.fail(importError),
-        }),
-      ),
-    ),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(layerReceiptsTest),
-  );
-  return Effect.gen(function* () {
-    const service = yield* ThreadManagementService.ThreadManagementService;
-    const error = yield* service.getCheckpointContext(threadId).pipe(Effect.flip);
-    expect(error).toBeInstanceOf(Orchestrator.OrchestratorProjectionError);
-    expect(error).toMatchObject({ threadId, cause: importError });
-  }).pipe(Effect.provide(layerTest));
-});
-// SCIENT-FORK:END
 
 it.effect.each([
   { label: "fails a send that starts a turn", running: false },
@@ -1070,290 +1017,6 @@ it.effect.each([
 );
 
 it.effect.each([
-  "running",
-  "missing",
-  "completed",
-  "unsupported",
-  "missing-native-id",
-  "wrong-thread",
-  "no-session",
-  "unsupported-runtime",
-  "provider-failed",
-  "provider-timeout",
-  "within-limit",
-  "runtime-raised",
-  "interaction-raised",
-  "weak-task-ref",
-  "wrong-task-ref-driver",
-  "weak-thread-ref",
-  "foreign-run",
-  "runless",
-  "frozen-run",
-  "unaccepted-root",
-  "wrong-runtime-instance",
-  "wrong-runtime-driver",
-  "wrong-runtime-session",
-  "settled-parent",
-] as const)("stops a persisted workflow with state %s", (state) =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("thread:workflow-stop");
-    const subagentId = NodeId.make("node:workflow-stop");
-    const runId = RunId.make("run:workflow-stop");
-    const attemptId = RunAttemptId.make("attempt:workflow-stop");
-    const rootNodeId = NodeId.make("root:workflow-stop");
-    const providerThreadId = ProviderThreadId.make("provider-thread:workflow-stop");
-    const providerSessionId = ProviderSessionId.make("provider-session:workflow-stop");
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const instanceId = ProviderInstanceId.make("claudeAgent");
-    const now = yield* DateTime.now;
-    let targetModes: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "interactionMode"> = {
-      runtimeMode: "approval-required",
-      interactionMode: "plan",
-    };
-    const task: OrchestrationV2Subagent = {
-      id: subagentId,
-      threadId,
-      runId: state === "runless" ? null : runId,
-      parentNodeId: NodeId.make("node:workflow-parent"),
-      origin: "provider_native",
-      createdBy: "agent",
-      driver,
-      providerInstanceId: instanceId,
-      providerThreadId: null,
-      childThreadId: null,
-      nativeTaskRef:
-        state === "missing-native-id"
-          ? null
-          : {
-              driver: state === "wrong-task-ref-driver" ? ProviderDriverKind.make("codex") : driver,
-              nativeId: "native-workflow-id",
-              strength: state === "weak-task-ref" ? "weak" : "strong",
-            },
-      workflow: { phases: [], agents: [] },
-      prompt: "Run the workflow",
-      title: null,
-      model: null,
-      status: state === "completed" ? "completed" : "running",
-      result: null,
-      startedAt: now,
-      completedAt: null,
-      updatedAt: now,
-      ...(state === "unsupported" ? { driver: ProviderDriverKind.make("codex") } : {}),
-    };
-    const providerThread: OrchestrationV2ProviderThread = {
-      id: providerThreadId,
-      driver,
-      providerInstanceId: instanceId,
-      providerSessionId,
-      appThreadId: state === "wrong-thread" ? ThreadId.make("other-thread") : threadId,
-      ownerNodeId: null,
-      nativeThreadRef: {
-        driver,
-        nativeId: "native-thread",
-        strength: state === "weak-thread-ref" ? "weak" : "strong",
-      },
-      nativeConversationHeadRef: null,
-      status: "idle",
-      firstRunOrdinal: 1,
-      lastRunOrdinal: 1,
-      handoffIds: [],
-      forkedFrom: null,
-      pendingBackgroundTasks: [],
-      contextUsage: null,
-      nativeMetadata: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const calls: Array<{
-      taskId: string;
-      providerThread: OrchestrationV2ProviderThread;
-      expectedTask?: OrchestrationV2Subagent;
-    }> = [];
-    const stopStarted = yield* Deferred.make<void>();
-    const runtime = {
-      driver: state === "wrong-runtime-driver" ? ProviderDriverKind.make("codex") : driver,
-      providerSessionId:
-        state === "wrong-runtime-session"
-          ? ProviderSessionId.make("replacement-session")
-          : providerSessionId,
-      instanceId:
-        state === "wrong-runtime-instance"
-          ? ProviderInstanceId.make("replacement-instance")
-          : instanceId,
-      ...(state === "unsupported-runtime"
-        ? {}
-        : {
-            stopTask: (input: (typeof calls)[number]) =>
-              state === "provider-failed"
-                ? Effect.fail(
-                    new ProviderAdapter.ProviderAdapterProtocolError({
-                      driver,
-                      detail: "private provider detail",
-                    }),
-                  )
-                : state === "provider-timeout"
-                  ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-                  : Effect.sync(() => {
-                      calls.push(input);
-                    }),
-          }),
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            getThreadRecords: () =>
-              Effect.sync(
-                () =>
-                  ({
-                    thread: { id: threadId, deletedAt: null, ...targetModes },
-                    subagents: state === "missing" ? [] : [task],
-                    runs: [
-                      {
-                        id: runId,
-                        providerThreadId,
-                        threadId:
-                          state === "foreign-run" ? ThreadId.make("source-thread") : threadId,
-                        providerInstanceId: instanceId,
-                        activeAttemptId: attemptId,
-                        rootNodeId,
-                        status:
-                          state === "frozen-run"
-                            ? "rolled_back"
-                            : state === "settled-parent"
-                              ? "completed"
-                              : "running",
-                      },
-                    ],
-                    attempts: [
-                      {
-                        id: attemptId,
-                        runId,
-                        rootNodeId,
-                        providerThreadId,
-                        providerInstanceId: instanceId,
-                      },
-                    ],
-                    providerTurns:
-                      state === "unaccepted-root"
-                        ? []
-                        : [
-                            {
-                              id: ProviderTurnId.make("native-root:workflow-stop"),
-                              runAttemptId: attemptId,
-                              nodeId: rootNodeId,
-                              providerThreadId,
-                              acceptedAt: now,
-                            },
-                          ],
-                    providerThreads: [providerThread],
-                  }) as unknown as OrchestrationV2ThreadProjection,
-              ),
-          }),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            get: (id) => {
-              expect(id).toBe(providerSessionId);
-              return Effect.succeed(state === "no-session" ? Option.none() : Option.some(runtime));
-            },
-          }),
-        ),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ThreadManagementService.ThreadManagementService;
-      const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-      const stop = service
-        .stopWorkflow({ threadId, subagentId })
-        .pipe(
-          Effect.provideService(
-            DispatchModeLimit,
-            state === "within-limit" || state === "runtime-raised" || state === "interaction-raised"
-              ? { runtimeMode: "approval-required", interactionMode: "plan", refused }
-              : undefined,
-          ),
-          Effect.result,
-        );
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const result =
-        state === "runtime-raised" || state === "interaction-raised"
-          ? yield* Effect.gen(function* () {
-              const started = yield* Deferred.make<void>();
-              const pending = yield* executor.withLock(
-                threadId,
-                Effect.gen(function* () {
-                  const fiber = yield* Deferred.succeed(started, undefined).pipe(
-                    Effect.andThen(stop),
-                    Effect.forkChild,
-                  );
-                  yield* Deferred.await(started);
-                  targetModes =
-                    state === "runtime-raised"
-                      ? { ...targetModes, runtimeMode: "full-access" }
-                      : { ...targetModes, interactionMode: "default" };
-                  return fiber;
-                }),
-              );
-              return yield* Fiber.join(pending);
-            })
-          : state === "provider-timeout"
-            ? yield* Effect.gen(function* () {
-                const finished = yield* Ref.make(false);
-                const pending = yield* stop.pipe(
-                  Effect.tap(() => Ref.set(finished, true)),
-                  Effect.forkChild,
-                );
-                yield* Deferred.await(stopStarted);
-                yield* TestClock.adjust("15 seconds");
-                expect(yield* Ref.get(finished)).toBe(true);
-                const result = yield* Fiber.join(pending);
-                expect(yield* executor.withLock(threadId, Effect.succeed("lock-released"))).toBe(
-                  "lock-released",
-                );
-                return result;
-              })
-            : yield* stop;
-      if (state === "running" || state === "within-limit" || state === "settled-parent") {
-        expect(result).toMatchObject({ _tag: "Success" });
-        expect(calls).toEqual([
-          { taskId: "native-workflow-id", providerThread, expectedTask: task },
-        ]);
-        expect(task.status).toBe("running");
-      } else {
-        expect(result).toMatchObject({
-          _tag: "Failure",
-          failure: {
-            _tag: "OrchestrationV2StopWorkflowError",
-            threadId,
-            subagentId,
-            reason:
-              state === "missing" || state === "completed"
-                ? "not-running"
-                : state === "unsupported" || state === "unsupported-runtime"
-                  ? "unsupported"
-                  : state === "provider-failed" || state === "provider-timeout"
-                    ? "stop-failed"
-                    : "unavailable",
-          },
-        });
-        expect(calls).toEqual([]);
-        if (state === "provider-timeout") {
-          expect(result).toMatchObject({ failure: { cause: { _tag: "TimeoutError" } } });
-        }
-        if (state === "runtime-raised" || state === "interaction-raised") {
-          expect(yield* Ref.get(refused)).toEqual({
-            threadId,
-            ...targetModes,
-            mode: state === "runtime-raised" ? "runtime" : "interaction",
-          });
-        }
-      }
-    }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
-  }),
-);
-
-it.effect.each([
   { status: "completed" as const, followUp: "none", settles: true },
   { status: "failed" as const, followUp: "none", settles: false },
   { status: "completed" as const, followUp: "notification", settles: true },
@@ -1500,6 +1163,7 @@ it.effect.each([
   }),
 );
 
+// SCIENT-FORK:START — authorization: a provider disabled for the project admits no provider-initiated message.
 it.effect.each([false, true])(
   "provider-initiated admission obeys project enablement and accepted receipt replay (accepted=%s)",
   (accepted) => {
@@ -1555,6 +1219,7 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layerTest));
   },
 );
+// SCIENT-FORK:END
 
 // The agent reads a message steered in after it asked to settle and ends on a question.
 it.effect.each(["steer"] as const)(

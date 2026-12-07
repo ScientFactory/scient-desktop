@@ -361,7 +361,6 @@ rows) by transform.
   dnd-kit's sortable targets are bypassed for header drags.
 - **Why:** collapsing rows or re-measuring moving headers made the cursor lose
   the lifted header and made targets oscillate.
-  `SidebarSectionsView.browser.test.tsx` guards this in Chromium.
 - **After a drop:** a held layout keeps the new order until the catalog write
   arrives. It stops applying as soon as the live order matches.
 

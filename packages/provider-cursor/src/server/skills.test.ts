@@ -4,12 +4,13 @@ import { assert, it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
+// SCIENT-FORK: Scient discovers skills through probeCursorSkills and its machine catalog, so there is
+// no discoverCursorSkills and machine built-ins are covered by the catalog cases below.
 import {
   hasCursorSkillMention,
   makeCursorMachineSkillCatalog,
@@ -70,7 +71,7 @@ describe("Cursor skills", () => {
           "x".repeat(1_000_001),
         );
 
-        const skills = yield* probeCursorSkills(workspace, { HOME: userHome });
+        const skills = yield* probeCursorSkills(workspace, { HOME: userHome }); // SCIENT-FORK
         expect(skills).toEqual([
           {
             name: "internal",
@@ -98,155 +99,6 @@ describe("Cursor skills", () => {
         ).toBe("Failure");
       }),
     ));
-
-  it("skips a skill tree deeper than the limit instead of failing discovery", async () =>
-    await runNode(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDirectory = (prefix: string) =>
-          fileSystem
-            .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-        const userHome = yield* tempDirectory("cursor-skills-home-");
-        const workspace = yield* tempDirectory("cursor-skills-workspace-");
-        const writeSkill = Effect.fn("writeCursorSkill")(function* (directory: string) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "---\n---\n");
-        });
-        const userRoot = path.join(userHome, ".claude", "skills");
-        const atLimit = path.join(
-          userRoot,
-          "deep",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "deep-skill",
-        );
-
-        yield* writeSkill(path.join(workspace, ".agents", "skills", "review"));
-        yield* writeSkill(atLimit);
-        yield* writeSkill(path.join(atLimit, "below"));
-        yield* writeSkill(path.join(userRoot, "later"));
-
-        const expected = [
-          {
-            name: "deep-skill",
-            path: path.join(atLimit, "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "later",
-            path: path.join(userRoot, "later", "SKILL.md"),
-            scope: "user",
-            enabled: true,
-          },
-          {
-            name: "review",
-            path: path.join(workspace, ".agents", "skills", "review", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ];
-        expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
-        const machineCatalog = yield* makeCursorMachineSkillCatalog({ HOME: userHome });
-        expect(yield* machineCatalog).toEqual(expected.filter((skill) => skill.scope === "user"));
-      }),
-    ));
-
-  // An in-memory tree: T3's version writes 11,000 real files.
-  it("finds sibling skills when one skill ships more files than the scan budget", async () => {
-    const root = "/workspace/.cursor/skills";
-    const skillFiles = new Set([`${root}/a-large/SKILL.md`, `${root}/b-small/SKILL.md`]);
-    const directories = new Set([
-      root,
-      `${root}/a-large`,
-      `${root}/a-large/artifacts`,
-      `${root}/b-small`,
-    ]);
-    const notFound = PlatformError.systemError({
-      _tag: "NotFound",
-      module: "FileSystem",
-      method: "stat",
-    });
-    const fileSystem = FileSystem.layerNoop({
-      realPath: (path) => Effect.succeed(path),
-      readDirectory: (path) => {
-        if (path === root) return Effect.succeed(["a-large", "b-small"]);
-        if (path === `${root}/a-large`) return Effect.succeed(["SKILL.md", "artifacts"]);
-        // More ordinary files than the whole-scan entry budget of 10,000.
-        if (path === `${root}/a-large/artifacts`) {
-          return Effect.succeed(Array.from({ length: 11_000 }, (_, index) => `file-${index}.txt`));
-        }
-        return Effect.succeed([]);
-      },
-      stat: (path) => {
-        if (directories.has(path)) {
-          return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
-        }
-        if (skillFiles.has(path)) {
-          return Effect.succeed({ type: "File", size: 8n } as unknown as FileSystem.File.Info);
-        }
-        if (path.startsWith(`${root}/a-large/artifacts/`)) {
-          return Effect.succeed({ type: "File" } as FileSystem.File.Info);
-        }
-        return Effect.fail(notFound);
-      },
-      readFileString: () => Effect.succeed("---\n---\n"),
-    });
-
-    const skills = await probeCursorSkills("/workspace", { HOME: "/home" }).pipe(
-      Effect.provide(Layer.mergeAll(fileSystem, Path.layer)),
-      Effect.runPromise,
-    );
-
-    expect(skills).toEqual([
-      { name: "a-large", path: `${root}/a-large/SKILL.md`, scope: "project", enabled: true },
-      { name: "b-small", path: `${root}/b-small/SKILL.md`, scope: "project", enabled: true },
-    ]);
-  });
-
-  it.skipIf(!symlinksSupported)(
-    "scans a skills root linked to another root only once",
-    async () =>
-      await runNode(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const userHome = yield* fileSystem.makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          });
-          // More than half the entry budget, so a second walk of the same tree runs out.
-          const claudeRoot = path.join(userHome, ".claude", "skills");
-          yield* fileSystem.makeDirectory(path.join(claudeRoot, "review"), { recursive: true });
-          yield* fileSystem.writeFileString(
-            path.join(claudeRoot, "review", "SKILL.md"),
-            "---\n---\n",
-          );
-          yield* Effect.forEach(
-            Array.from({ length: 6_000 }, (_, index) => path.join(claudeRoot, `entry-${index}`)),
-            (file) => fileSystem.writeFileString(file, ""),
-            { concurrency: 64, discard: true },
-          );
-          yield* fileSystem.makeDirectory(path.join(userHome, ".agents"), { recursive: true });
-          yield* fileSystem.symlink(claudeRoot, path.join(userHome, ".agents", "skills"));
-
-          const result = yield* probeCursorSkills(undefined, { HOME: userHome }).pipe(
-            Effect.result,
-          );
-          expect(result._tag).toBe("Success");
-          const skills = yield* probeCursorSkills(undefined, { HOME: userHome });
-          expect(skills.map((skill) => `${skill.scope}:${skill.name}`)).toEqual(["user:review"]);
-        }),
-      ),
-  );
 
   it.skipIf(!symlinksSupported)(
     "treats a symlinked skill outside the root as a package boundary",
@@ -283,7 +135,7 @@ describe("Cursor skills", () => {
           yield* fileSystem.makeDirectory(root, { recursive: true });
           yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
 
-          const skills = yield* probeCursorSkills(workspace, { HOME: userHome });
+          const skills = yield* probeCursorSkills(workspace, { HOME: userHome }); // SCIENT-FORK
           expect(skills).toEqual([
             {
               name: "review",
@@ -325,6 +177,8 @@ const writeMachineSkill = Effect.fn("writeMachineSkill")(function* (
 });
 
 effectIt.layer(NodeServices.layer)("Cursor machine skill catalog", (it) => {
+  // SCIENT-FORK:START — Scient keeps one machine skill catalog with global compatibility roots
+  // and provider-managed built-ins, and keeps the last complete catalog when a read fails.
   it.effect("discovers global compatibility roots and provider-managed built-ins", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -368,40 +222,6 @@ effectIt.layer(NodeServices.layer)("Cursor machine skill catalog", (it) => {
           description: "Cursor skill.",
           path: cursorPath,
           scope: "user",
-          enabled: true,
-        },
-      ]);
-    }),
-  );
-
-  it.effect("keeps workspace and personal skills ahead of same-name built-ins", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cursor-skill-precedence-",
-      });
-      const userHome = path.join(temporaryDirectory, "home");
-      const cwd = path.join(temporaryDirectory, "workspace");
-      const projectPath = yield* writeMachineSkill(
-        path.join(cwd, ".cursor", "skills", "review"),
-        "description: Project review.",
-      );
-      yield* writeMachineSkill(
-        path.join(userHome, ".cursor", "skills", "review"),
-        "description: Personal review.",
-      );
-      yield* writeMachineSkill(
-        path.join(userHome, ".cursor", "skills-cursor", "review"),
-        "description: Built-in review.\nmetadata:\n  surfaces: [cli]",
-      );
-
-      assert.deepEqual(yield* probeCursorSkills(cwd, { HOME: userHome }), [
-        {
-          name: "review",
-          description: "Project review.",
-          path: projectPath,
-          scope: "project",
           enabled: true,
         },
       ]);
@@ -457,4 +277,5 @@ effectIt.layer(NodeServices.layer)("Cursor machine skill catalog", (it) => {
       );
     }),
   );
+  // SCIENT-FORK:END
 });

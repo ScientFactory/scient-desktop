@@ -69,7 +69,7 @@ export interface AccountingTrend {
 const MODEL_ACRONYMS = new Set(["ai", "api", "glm", "gpt", "llm", "vl"]);
 
 /** Readable fallback for old/cached analytics rows that predate catalog names. */
-export function formatAccountingModelName(model: string): string {
+function formatAccountingModelName(model: string): string {
   const slug = model.split("/").at(-1) ?? model;
   const withoutSnapshot = slug.replace(/-(?:19|20)\d{2}(?:-?\d{2}){2}$/u, "");
   return withoutSnapshot

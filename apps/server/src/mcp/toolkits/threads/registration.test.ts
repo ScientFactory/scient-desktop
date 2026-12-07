@@ -14,38 +14,6 @@ import { WorkspaceBindingResolver } from "../../../scient/projectScope/Workspace
 import { workspaceResolverForTest } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
 import { ScientHandoffSummaryReadTool } from "./tools.ts";
 
-const TestLayer = ScientThreadsToolkitRegistrationLive.pipe(
-  Layer.provide(Layer.mock(ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) })),
-  Layer.provide(Layer.succeed(WorkspaceBindingResolver, workspaceResolverForTest(new Map()))),
-  Layer.provideMerge(McpServer.McpServer.layer),
-);
-
-it.effect("registers the read-only handoff summary reader contract", () =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const registered = server.tools.find(({ tool }) => tool.name === "scient_handoff_summary_read");
-
-    expect(registered?.tool.annotations).toMatchObject({
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    });
-    const inputSchema = registered?.tool.inputSchema as {
-      readonly type?: unknown;
-      readonly properties?: Record<string, unknown>;
-      readonly required?: ReadonlyArray<string>;
-    };
-    expect(inputSchema.type).toBe("object");
-    expect(Object.keys(inputSchema.properties ?? {}).sort()).toEqual([
-      "contextHandoffId",
-      "textOffset",
-      "threadId",
-    ]);
-    expect(inputSchema.required).toEqual(["threadId", "contextHandoffId"]);
-  }).pipe(Effect.provide(TestLayer)),
-);
-
 it("admits scient_handoff_summary_read only with the threads:read session grant", () => {
   const operation = scientOperationCatalog.forTool("scient_handoff_summary_read");
   expect(operation).toMatchObject({

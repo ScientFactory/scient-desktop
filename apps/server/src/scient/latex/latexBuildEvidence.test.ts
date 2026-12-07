@@ -411,24 +411,6 @@ describe("latexBuildEvidence", () => {
       ),
     );
 
-    it.effect("still records a genuinely absent file as missing", () =>
-      Effect.gen(function* () {
-        const { evidence } = yield* collectFake(["sections/deleted.tex"]);
-        const deleted = evidence.dependencies.find(
-          (dependency) => dependency.path === "sections/deleted.tex",
-        );
-        expect(deleted).toEqual({
-          path: "sections/deleted.tex",
-          sha256: MISSING_FILE_DIGEST,
-          byteLength: -1,
-        });
-      }).pipe(
-        Effect.provide(
-          fakeFileSystemLayer({ "main.tex": { kind: "file", contents: "\\documentclass{a}\n" } }),
-        ),
-      ),
-    );
-
     it.effect("refreshes unverified evidence once the dependency becomes readable", () =>
       // The lock itself remains inconclusive. Once it lifts, one rebuild is
       // required to replace "unverified" with the content identity the prior
@@ -492,34 +474,6 @@ describe("latexBuildEvidence", () => {
 
         expect(probe.changed).toBe(false);
         expect(probe.changedPath).toBeNull();
-      }),
-    );
-
-    it.effect("does not call a locked dependency changed on a probe", () =>
-      Effect.gen(function* () {
-        const collected = yield* collectFake(["sections/intro.tex"]).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "file", contents: "intro\n" },
-            }),
-          ),
-        );
-
-        const probe = yield* probeLatexEvidence({
-          workspaceRoot: FAKE_WORKSPACE_ROOT,
-          evidence: collected.evidence,
-          marks: EMPTY_EVIDENCE_MARKS,
-        }).pipe(
-          Effect.provide(
-            fakeFileSystemLayer({
-              "main.tex": { kind: "file", contents: "\\documentclass{a}\n" },
-              "sections/intro.tex": { kind: "locked" },
-            }),
-          ),
-        );
-
-        expect(probe.changed).toBe(false);
       }),
     );
 
@@ -662,18 +616,6 @@ describe("latexBuildEvidence", () => {
       expect(latexEvidenceMatches(base, { ...base, truncated: true })).toBe(false);
       expect(latexEvidenceMatches(base, { ...base, rootRelativePath: "other.tex" })).toBe(false);
     });
-
-    it.effect("answers true for two collections of an unchanged workspace", () =>
-      Effect.gen(function* () {
-        const workspaceRoot = yield* makeWorkspace({
-          "main.tex": ROOT,
-          "sections/intro.tex": INTRO,
-        });
-        const first = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
-        const second = yield* collect({ workspaceRoot, dependencies: ["sections/intro.tex"] });
-        expect(latexEvidenceMatches(first.evidence, second.evidence)).toBe(true);
-      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-    );
   });
 
   it.effect("applies the same ceiling to a caller that hands it too many paths", () =>

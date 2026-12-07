@@ -6,73 +6,22 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { assert, describe, it } from "@effect/vitest";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { vi } from "vite-plus/test";
-
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 
 import { cli } from "../binCli.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+// SCIENT-FORK: Scient's command tree authorities.
+import { layerCliAuthority } from "./cliAuthority.scient.testkit.ts";
 
 vi.mock("node:fs", { spy: true });
 
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-
-// The full command tree requires these execution authorities even when a
-// fixture invokes another subcommand. Their state belongs to a scoped test profile.
-const layerCliAuthority = Layer.mergeAll(
-  ThreadCommandExecutor.layer,
-  ProjectCloneTracker.layer.pipe(
-    Layer.provide(
-      SourceControlRepositoryService.layer.pipe(
-        Layer.provide(GitVcsDriver.layer),
-        Layer.provide(
-          SourceControlProviderRegistry.layer.pipe(
-            Layer.provide(BuiltInDrivers.layer),
-            Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          ),
-        ),
-      ),
-    ),
-    Layer.provide(GitVcsDriver.layer),
-    Layer.provide(
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-      ),
-    ),
-    Layer.provide(VcsProcess.layer),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(FeatureFlags.layerTest()),
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-    Layer.provide(
-      ServerConfig.layerTest("/", { prefix: "scient-cli-authority-test-" }).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-  ),
-);
 
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(
@@ -82,6 +31,7 @@ const runCli = (args: ReadonlyArray<string>) =>
         NodeCrypto.layer,
         NetService.layer,
         TestConsole.layer,
+        // SCIENT-FORK: Scient's command tree authorities.
         layerCliAuthority,
       ),
     ),

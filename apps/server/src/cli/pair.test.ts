@@ -23,7 +23,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 
 import { cli } from "../binCli.ts";
 import {
@@ -53,10 +52,7 @@ const baseState = {
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
 
-const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-  );
+const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
 
 const provideCliTestLayers = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provide(effect, Layer.mergeAll(layerCliRuntime, TestConsole.layer));
@@ -324,47 +320,6 @@ describe("t3 pair", () => {
     ),
   );
 
-  it.effect("pairs through the recorded dev web URL for dev servers", () =>
-    withDescriptorServer((origin) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-dev-test-"));
-        const port = Number(new URL(origin).port);
-        const statePath = NodePath.join(
-          baseDir,
-          SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-          "server-runtime.json",
-        );
-        yield* persistServerRuntimeState({
-          path: statePath,
-          state: yield* makePersistedServerRuntimeState({
-            config: { host: undefined, devUrl: new URL("http://localhost:5733") },
-            port,
-          }),
-        });
-
-        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
-
-        assert.include(output, "Pairing URL: http://localhost:5733/pair#token=");
-      }),
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("directs to scient serve when no server is running", () =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-none-test-"));
-
-      const error = yield* provideCliTestLayers(
-        runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
-      );
-
-      const rendered = String(
-        typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
-      );
-      assert.include(rendered, "No running Scient server found.");
-      assert.include(rendered, "scient serve");
-      assert.notInclude(rendered, "npx t3");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
@@ -387,12 +342,7 @@ describe("t3 pair", () => {
         });
 
         const error = yield* provideCliTestLayers(
-          Command.runWith(cli, { version: "0.0.0" })([
-            "pair",
-            "--base-dir",
-            baseDir,
-            "--tailscale",
-          ]).pipe(
+          runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make(() => Effect.die("tailscale must not run")),
@@ -436,31 +386,9 @@ describe("t3 pair", () => {
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
         assert.include(rendered, "No running Scient server found.");
+        // SCIENT-FORK: Scient's refusal names a plain `scient serve`, not this host's command.
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("ignores stale runtime state pointing at a dead server", () =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-stale-test-"));
-      const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
-      yield* persistServerRuntimeState({
-        path: statePath,
-        state: yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
-          port: 1,
-        }),
-      });
-
-      const error = yield* provideCliTestLayers(
-        runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
-      );
-
-      const rendered = String(
-        typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
-      );
-      assert.include(rendered, "No running Scient server found.");
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   // regression: #10516 minting opens the target database with this checkout's

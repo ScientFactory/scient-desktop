@@ -304,7 +304,7 @@ const resolveWelcomeBase = Effect.gen(function* () {
   } as const;
 });
 
-export const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
+const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
@@ -382,7 +382,7 @@ export const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   return targets satisfies AutoBootstrapWelcomeTargets;
 });
 
-export const completeAutoBootstrapWelcome = <E, R>(
+const completeAutoBootstrapWelcome = <E, R>(
   bootstrap: Effect.Effect<AutoBootstrapWelcomeTargets, E, R>,
 ) =>
   bootstrap.pipe(

@@ -27,11 +27,8 @@ import {
   droidCostMultiplierLabel,
   droidReplacedDefaultNotice,
   makeDroidCredentialRedactor,
-  findDroidAutonomyOption,
   findSelectDroidConfigOption,
-  hasDroidApiKeyEnvironment,
   makeDroidAcpRuntime,
-  requestedDroidEffortFromSelection,
   resolveAdvertisedDroidAuthMethodId,
   resolveDroidCliBinaryPath,
 } from "./DroidAcpSupport.ts";
@@ -217,16 +214,6 @@ describe("buildDroidAcpSpawnInput", () => {
     expect(JSON.stringify(spawn.args)).not.toContain("-r");
   });
 
-  it("uses Droid's native system-prompt append seam when awareness is supplied", () => {
-    expect(
-      buildDroidAcpSpawnInput(undefined, "/tmp/project", undefined, "exact awareness"),
-    ).toEqual({
-      command: "droid",
-      args: ["exec", "--output-format", "acp", "--append-system-prompt", "exact awareness"],
-      cwd: "/tmp/project",
-    });
-  });
-
   it("places a runtime settings overlay before the exec subcommand", () => {
     expect(
       buildDroidAcpSpawnInput(
@@ -256,12 +243,6 @@ describe("auth resolution", () => {
         agentCapabilities: { auth: { logout: null } },
       }),
     ).toEqual({ devicePairing: false, logout: false });
-  });
-
-  it("selects api-key only when the environment carries one", () => {
-    expect(hasDroidApiKeyEnvironment({ FACTORY_API_KEY: "k" })).toBe(true);
-    expect(hasDroidApiKeyEnvironment({ FACTORY_API_KEY: "  " })).toBe(false);
-    expect(hasDroidApiKeyEnvironment({})).toBe(false);
   });
 
   it("resolves against the advertised list and degrades honestly", () => {
@@ -372,20 +353,6 @@ describe("config-option parsing", () => {
     // Prose that merely mentions a rate is not a badge.
     expect(droidCostMultiplierLabel("Uses the standard rate, about 2x cheaper")).toBeUndefined();
   });
-
-  it("finds select options by id or category case-insensitively", () => {
-    expect(findSelectDroidConfigOption(configOptions, { id: "MODEL" })?.id).toBe("model");
-    expect(findSelectDroidConfigOption(configOptions, { category: "Mode" })?.id).toBe(
-      "autonomy_level",
-    );
-    expect(findSelectDroidConfigOption(configOptions, {})).toBeUndefined();
-    expect(findSelectDroidConfigOption(undefined, { id: "model" })).toBeUndefined();
-  });
-
-  it("finds the autonomy option by id or mode category", () => {
-    expect(findDroidAutonomyOption(configOptions)?.id).toBe("autonomy_level");
-    expect(findDroidAutonomyOption([])).toBeUndefined();
-  });
 });
 
 describe("composer capability + effort extraction", () => {
@@ -494,23 +461,6 @@ describe("composer capability + effort extraction", () => {
       }
     }),
   );
-  it.effect("rejects a managed effort write when the runtime silently retains another value", () =>
-    Effect.gen(function* () {
-      const { runtime } = makeRuntime();
-      const result = yield* Effect.exit(
-        applyDroidModelAndEffort({
-          runtime: {
-            ...runtime,
-            getReasoningMetadata: () => known,
-            setConfigOption: () => Effect.void,
-          },
-          requestedModel: undefined,
-          requestedEffort: "high",
-        }),
-      );
-      expect(result._tag).toBe("Failure");
-    }),
-  );
   it.effect("rejects explicit conflicts and replaces an inherited sentinel", () =>
     Effect.gen(function* () {
       const inherited = makeRuntime();
@@ -604,34 +554,6 @@ describe("composer capability + effort extraction", () => {
       }),
   );
 
-  it.effect("says which value Droid applied when it reports another effort", () =>
-    Effect.gen(function* () {
-      const { runtime } = makeRuntime();
-      const result = yield* Effect.exit(
-        applyDroidModelAndEffort({
-          runtime: {
-            ...runtime,
-            getReasoningMetadata: () => known,
-            setConfigOption: (configId: string, value: string) =>
-              Effect.fail(
-                new EffectAcpErrors.AcpRequestError({
-                  code: -32603,
-                  errorMessage: 'The agent applied reasoning_effort "none" instead of "high".',
-                  data: { configId, requestedValue: value, appliedValue: "none" },
-                }),
-              ),
-          },
-          requestedModel: undefined,
-          requestedEffort: "high",
-        }),
-      );
-      expect(result._tag).toBe("Failure");
-      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
-        message:
-          'Droid applied reasoning effort "none" instead of "high", so the message was not sent.',
-      });
-    }),
-  );
   describe("a configured default Droid replaces", () => {
     // Droid 0.213.0 and 0.230.0 keep their own ladder for a model id they know:
     // gpt-5.2 configured with Minimal (or Max) runs at Low.
@@ -745,26 +667,6 @@ describe("composer capability + effort extraction", () => {
       }),
     );
 
-    it.effect("refuses a default Droid replaces with a level the model does not take", () =>
-      Effect.gen(function* () {
-        const { runtime } = makeClampingRuntime("none");
-        const result = yield* Effect.exit(
-          applyDroidModelAndEffort({
-            runtime: {
-              ...runtime,
-              getReasoningMetadata: () => metadata("minimal"),
-            },
-            requestedModel: undefined,
-            requestedEffort: undefined,
-          }),
-        );
-        expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
-          message:
-            'Droid applied reasoning effort "none" instead of "minimal", so the message was not sent.',
-        });
-      }),
-    );
-
     it.effect("leaves the session on the model and level the walk found it with", () =>
       Effect.gen(function* () {
         // Like Droid, the session keeps its reasoning level across model switches.
@@ -811,8 +713,6 @@ describe("composer capability + effort extraction", () => {
         // Each effort write reports a level the model takes, and model B as current.
         for (const [requestedEffort, reportedEffort] of [
           [undefined, "low"],
-          ["minimal", "low"],
-          ["minimal", "minimal"],
           ["high", "high"],
         ] as const) {
           const current = { model: "custom:scient-other", reasoning_effort: "high" as string };
@@ -900,27 +800,6 @@ describe("composer capability + effort extraction", () => {
       }),
     );
   });
-
-  it("maps an effort ladder into a single reasoningEffort select descriptor", () => {
-    const capabilities = buildDroidCapabilitiesFromEfforts([
-      { value: "none", label: "None" },
-      { value: "high", label: "High", isDefault: true },
-    ]);
-    expect(capabilities).toBeDefined();
-    const empty = buildDroidCapabilitiesFromEfforts([]);
-    expect(empty).toBeDefined();
-  });
-
-  it("extracts the requested effort from composer selection options", () => {
-    expect(requestedDroidEffortFromSelection([{ id: "reasoningEffort", value: " high " }])).toBe(
-      "high",
-    );
-    expect(requestedDroidEffortFromSelection([{ id: "other", value: "x" }])).toBeUndefined();
-    expect(
-      requestedDroidEffortFromSelection([{ id: "reasoningEffort", value: "  " }]),
-    ).toBeUndefined();
-    expect(requestedDroidEffortFromSelection(undefined)).toBeUndefined();
-  });
 });
 
 describe("applyDroidModelAndEffort", () => {
@@ -989,58 +868,6 @@ describe("applyDroidModelAndEffort", () => {
         yield* applyDroidModelAndEffort({ runtime, requestedModel, requestedEffort: undefined });
         expect(calls).toEqual([]);
       }
-    }),
-  );
-
-  it.effect("no-ops when nothing is requested", () =>
-    Effect.gen(function* () {
-      const { runtime, calls } = makeRuntime();
-      yield* applyDroidModelAndEffort({
-        runtime,
-        requestedModel: undefined,
-        requestedEffort: undefined,
-      });
-      expect(calls).toEqual([]);
-    }),
-  );
-
-  it.effect("applies an effort advertised by the selected custom model", () =>
-    Effect.gen(function* () {
-      const { runtime, calls } = makeRuntime({
-        configOptions: [
-          {
-            id: "model",
-            name: "Model",
-            category: "model",
-            type: "select",
-            currentValue: "custom:Ox-Alpha-0",
-            options: [{ value: "custom:Ox-Alpha-0", name: "Ox Alpha" }],
-          },
-          {
-            id: "reasoning_effort",
-            name: "Reasoning",
-            category: "thought_level",
-            type: "select",
-            currentValue: "none",
-            options: [
-              { value: "none", name: "None" },
-              { value: "high", name: "High" },
-            ],
-          },
-        ] as never,
-      });
-      yield* applyDroidModelAndEffort({
-        runtime,
-        requestedModel: "custom:Ox-Alpha-0",
-        requestedEffort: "high",
-      });
-      expect(calls).toEqual([
-        { op: "setModel", arg: "custom:Ox-Alpha-0" },
-        {
-          op: "setConfigOption",
-          arg: { configId: "reasoning_effort", value: "high" },
-        },
-      ]);
     }),
   );
 

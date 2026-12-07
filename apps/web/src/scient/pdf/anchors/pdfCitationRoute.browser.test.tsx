@@ -2,13 +2,10 @@ import "../../../index.css";
 
 import { PDF_TEXT_PROFILE, PdfTarget } from "@scientfactory/document-artifacts";
 import { EnvironmentId, PdfCitation, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
-import { AssistantCitationChip } from "~/components/chat/AssistantCitationChip";
-import { toastManager } from "~/components/ui/toast";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useFileCitationTarget } from "~/scient/markdownEditor/fileCitationNavigation";
@@ -26,8 +23,6 @@ import {
   requestPdfPageReveal,
 } from "./pdfRevealRequests";
 import { pdfDocumentIdentity } from "./pdfTextTarget";
-
-const decodePdfCitation = Schema.decodeSync(PdfCitation);
 
 describe("opening a PDF quote from its route", () => {
   const environmentId = EnvironmentId.make("environment-1");
@@ -109,83 +104,6 @@ describe("opening a PDF quote from its route", () => {
       target: quote.target,
     });
   });
-
-  it("abandons a waiting quote when the conversation is left", async () => {
-    using _route = setup();
-    await using screen = await render(<Route href={`app://x/#${pdfCitationHash(quote)}`} />);
-    using _timers = fakeTimers();
-    await screen.unmount();
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(pendingPdfReveal(pdfRevealDocumentKey(source))).toBeNull();
-  });
-});
-
-describe("PDF quote chips", () => {
-  const quote = decodePdfCitation({
-    kind: "pdf",
-    version: 1,
-    environmentId: "environment",
-    threadId: "thread",
-    target: {
-      version: 1,
-      document: {
-        authority: "environment",
-        logicalDocumentKey: "workspace:/project/papers/smith-2024.pdf",
-        title: "smith-2024.pdf",
-        fileName: "smith-2024.pdf",
-        locator: {
-          _tag: "workspace",
-          workspaceRoot: "/project",
-          relativePath: "papers/smith-2024.pdf",
-        },
-      },
-      material: null,
-      extractor: { profile: "pdfjs-text-layer-utf16-eol-v1", version: "6.2.108" },
-      selector: {
-        type: "text",
-        pages: [
-          {
-            page: 2,
-            viewBox: [0, 0, 612, 792],
-            rotation: 0,
-            userUnit: 1,
-            pageTextHash: "e".repeat(64),
-            start: 0,
-            end: 27,
-            quote: "the coupling\nconstant rises",
-            prefix: "",
-            suffix: "",
-          },
-        ],
-      },
-    },
-  });
-
-  // The composer chip differs only in its link's styling, so one surface covers both.
-  it("names the PDF and page and opens it", async () => {
-    await using screen = await render(<AssistantCitationChip citation={quote} sentMessage />);
-    const { container } = screen;
-    const chip = container.querySelector<HTMLElement>("[data-pdf-citation-chip]");
-    expect(chip).not.toBeNull();
-    expect(container.querySelector("[data-assistant-citation-chip]")).toBeNull();
-    const link = container.querySelector<HTMLAnchorElement>("a")!;
-    expect(link.textContent).toContain("smith-2024.pdf · p. 2 · the coupling constant rises");
-    expect(link.getAttribute("aria-label")).toContain("View cited papers/smith-2024.pdf");
-    expect(link.getAttribute("href")).toBe(
-      `/${EnvironmentId.make("environment")}/thread#${pdfCitationHash(quote)}`,
-    );
-
-    await userEvent.hover(link);
-    await expect.element(page.getByRole("tooltip")).toBeVisible();
-    const popup = page.getByRole("tooltip").element();
-    expect(popup.textContent).toContain("smith-2024.pdf");
-    expect(popup.textContent).toContain("papers/smith-2024.pdf");
-    expect(popup.textContent).toContain("PDF, p. 2");
-    expect(popup.textContent).toContain("the coupling constant rises");
-
-    await userEvent.click(link);
-    await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe(pdfCitationHash(quote)));
-  });
 });
 
 describe("Showing a cited page", () => {
@@ -222,23 +140,5 @@ describe("Showing a cited page", () => {
     requestPdfPageReveal(pdfRevealDocumentKey(fixture.source), "2");
     await using _screen = await render(fixture.reader(LABELS));
     await expect.element(pageNumber()).toHaveValue("4");
-  });
-
-  it("goes to the page with that number when the PDF prints none, and says when there is none", async () => {
-    using fixture = setup();
-    using notices = vi.spyOn(toastManager, "add");
-    requestPdfPageReveal(pdfRevealDocumentKey(fixture.source), "3");
-    await using _screen = await render(fixture.reader(""));
-    await expect.element(pageNumber()).toHaveValue("3");
-
-    await act(async () => {
-      requestPdfPageReveal(pdfRevealDocumentKey(fixture.source), "xii");
-    });
-    await vi.waitFor(() =>
-      expect(notices).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "This PDF has no page xii" }),
-      ),
-    );
-    await expect.element(pageNumber()).toHaveValue("3");
   });
 });

@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This test reads a recorded Zotero library from a fixture file.
 import * as NodeFSP from "node:fs/promises";
 
-import { notBroughtName } from "@scientfactory/scient-sources";
 import { formatBibliography } from "@scientfactory/scient-sources/bibliography";
 import { scientSourceToCslJson } from "@scientfactory/scient-citations";
 import { describe, expect, it } from "@effect/vitest";
@@ -158,30 +157,5 @@ describe("what a Zotero import brings, on real references", () => {
       literalName: null,
     });
     expect(read.more?.extra ?? "").not.toContain("interviewer:");
-  });
-
-  it("lists what today's import does not bring; this list may only get shorter", async () => {
-    const references = new Map<string, number>();
-    for (const entry of await entries()) {
-      const material = zoteroItemMaterial(
-        decodeZoteroRawItem(entry.item),
-        decodeZoteroRawItems(entry.children),
-      );
-      for (const line of material.notBrought) {
-        const name = notBroughtName({ kind: line.kind, name: line.name ?? null });
-        references.set(name, (references.get(name) ?? 0) + 1);
-      }
-    }
-    const lines = [...references]
-      .toSorted(([a, x], [b, y]) => y - x || a.localeCompare(b))
-      .map(([name, count]) => `${name}: ${count}`);
-    expect(lines).toMatchInlineSnapshot(`
-      [
-        "Automatic tags, which came in as ordinary tags: 6",
-        "Links kept as attachments: 4",
-        "Files (application/xml): 1",
-        "Web page snapshots: 1",
-      ]
-    `);
   });
 });

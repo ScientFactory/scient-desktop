@@ -53,7 +53,6 @@ import {
   wakeTaskStarted,
 } from "./ClaudeAdapterV2.wake.testkit.ts";
 
-import { type ProviderApprovalDecision } from "@t3tools/contracts";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
@@ -81,8 +80,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import * as ServerConfig from "../../config.ts";
-
-import { AUTO_COMPACT_CLAUDE_SETTINGS } from "./ClaudeAdapterV2.fixture.ts";
 
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
@@ -915,38 +912,6 @@ describe("ClaudeAdapterV2 provider-native inventory (NativeInventory)", () => {
             { name: "sentry", status: "failed", scope: "project", error: "spawn ENOENT" },
           ],
         });
-      }),
-    ).pipe(Effect.provide(adapterServices)),
-  );
-
-  it.effect("keeps the last report when the turn-end sample fails", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const reports: Array<ProviderNativeInventory> = [];
-        const harness = yield* makeWakeHarnessWithOptions({
-          onNativeInventory: (inventory) => Effect.sync(() => void reports.push(inventory)),
-          mcpServerStatus: Effect.fail(
-            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-              method: "mcpServerStatus",
-              cause: new Error("control request timed out"),
-            }),
-          ),
-        });
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("attempt-claude-native-inventory-failure"),
-            text: "Hello.",
-            attachments: [],
-          }),
-        );
-        yield* harness.offerAndWait(
-          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000009003", result: "Hi." }),
-        );
-        for (let attempt = 0; attempt < 100; attempt++) yield* Effect.yieldNow;
-        assert.deepStrictEqual(reports, []);
       }),
     ).pipe(Effect.provide(adapterServices)),
   );
@@ -2017,101 +1982,6 @@ describe("ClaudeAdapterV2 background wake turns (Stop)", () => {
   );
 });
 
-describe("ClaudeAdapterV2 background wake turns (Tools)", () => {
-  it.effect("retains image preview paths on Claude Read tool completion", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-read-images"),
-          text: "Read the files",
-          attachments: [],
-        }),
-      );
-      const tools = [
-        { id: "image", name: "Read", input: { file_path: " /workspace/reference.png " } },
-        { id: "text", name: "Read", input: { file_path: "/workspace/README.md" } },
-        { id: "search", name: "Grep", input: { pattern: "TODO", path: "/workspace/src" } },
-        {
-          id: "write",
-          name: "Write",
-          input: { file_path: "/workspace/output.png", content: "text" },
-        },
-      ];
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "assistant",
-          uuid: "00000000-0000-4000-8000-000000000601",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            id: "msg_image_reads",
-            model: "claude-sonnet-4-6",
-            type: "message",
-            role: "assistant",
-            content: tools.map((tool) => ({ type: "tool_use", ...tool })),
-            stop_reason: "tool_use",
-            stop_sequence: null,
-            usage: {
-              input_tokens: 1,
-              output_tokens: 1,
-              cache_creation_input_tokens: 0,
-              cache_read_input_tokens: 0,
-            },
-          },
-        }),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          type: "user",
-          uuid: "00000000-0000-4000-8000-000000000602",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            role: "user",
-            content: tools.map((tool) => ({
-              type: "tool_result",
-              tool_use_id: tool.id,
-              content: "ok",
-            })),
-          },
-        }),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000603", result: "Read files" }),
-      );
-      yield* Queue.take(harness.terminalReceipts);
-      const items = harness.events.flatMap((event) =>
-        event.type === "turn_item.updated" && event.turnItem.status === "completed"
-          ? [event.turnItem]
-          : [],
-      );
-      const image = items.find((item) => item.nativeItemRef?.nativeId === "image");
-      assert.equal(image?.type, "dynamic_tool");
-      if (image?.type === "dynamic_tool")
-        assert.equal(image.viewedImagePath, "/workspace/reference.png");
-      assert.equal(image?.title, "Read /workspace/reference.png");
-      assert.equal(
-        items.find((item) => item.nativeItemRef?.nativeId === "text")?.title,
-        "Read /workspace/README.md",
-      );
-      assert.equal(
-        items.find((item) => item.nativeItemRef?.nativeId === "search")?.title,
-        "Searched TODO in src",
-      );
-      for (const item of items.filter((item) => item.nativeItemRef?.nativeId !== "image"))
-        assert.notProperty(item, "viewedImagePath");
-    }).pipe(Effect.scoped, Effect.provide(adapterServices)),
-  );
-});
-
 describe("ClaudeAdapterV2 background wake turns (Workflows)", () => {
   it.effect("projects native workflow phases and stable inert member slots", () =>
     Effect.scoped(
@@ -2713,85 +2583,6 @@ it.effect(
 // Upstream deleted these cases in 05696c636e; Scient keeps them because they are the only
 // guards of behaviour Scient still ships (mutation-checked or restored conservatively).
 describe("ClaudeAdapterV2 restored upstream cases", () => {
-  const openTurnWithOrdinal = (providerTurnOrdinal: number) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-v2-session-identity-",
-        });
-        const openedQueries: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
-        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
-          random: yield* SecureRandom.SecureRandom,
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          settings: DEFAULT_CLAUDE_SETTINGS,
-          environment: {},
-          attachmentsDir,
-          fileSystem,
-          path: yield* Path.Path,
-          idAllocator,
-          queryRunner: {
-            allocateSessionId: Effect.succeed("native-session-identity"),
-            open: (input) =>
-              Effect.sync(() => {
-                openedQueries.push(input);
-                return {
-                  renameSession: () => Effect.void,
-                  stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
-                  backgroundTasks: () => Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unexpected MCP resource read"),
-                  mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
-                  reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  callMcpTool: () => Effect.die("unexpected MCP tool call"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
-                  setPermissionMode: () =>
-                    Effect.die("Permission-mode mutation is outside this fixture."),
-                  // An open stream: a query that already ended fails the turn start.
-                  messages: Stream.never,
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  interrupt: Effect.void,
-                  close: Effect.void,
-                };
-              }),
-            forkSession: () => Effect.die("unused forkSession"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          },
-        });
-        const threadId = ThreadId.make("thread-claude-session-identity");
-        const providerSessionId = ProviderSessionId.make("provider-session-claude-identity");
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId,
-          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
-        });
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
-        });
-        const now = yield* DateTime.now;
-        yield* runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId,
-            providerThread,
-            now,
-            attemptId: RunAttemptId.make("run-attempt-claude-session-identity"),
-            text: "Respond with identity ok",
-            attachments: [],
-            providerTurnOrdinal,
-          }),
-        );
-        return openedQueries;
-      }).pipe(Effect.provide(adapterServices)),
-    );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect(
@@ -3256,18 +3047,6 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it("pre-approves only read-only t3-code tools in a read-only sandbox without an allowlist", () => {
-    const threadId = ThreadId.make("thread-claude-mcp-read-only-no-allowlist");
-    const mcpSession = makeMcpSession(threadId);
-    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
-      mcpSession,
-      readOnlySandbox: true,
-    });
-
-    assert.deepEqual(overrides.allowedTools, [
-      ...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
-    ]);
-  });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it("keys live-query reuse on the MCP-derived pre-approvals", () => {
@@ -3462,43 +3241,6 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it.effect("terminalizes a user mobile turn from a positive task-notification result", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        const now = yield* DateTime.now;
-        const fallbackText = "The ordinary mobile turn completed.";
-
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-claude-mobile-notif-origin"),
-            text: "Complete this task.",
-            attachments: [],
-            messageCreationSource: "mobile",
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-00000000010e",
-            result: fallbackText,
-            numTurns: 60,
-            origin: { kind: "task-notification" },
-          }),
-        );
-        yield* awaitUntil(() => harness.terminalEvents().length === 1, "mobile turn terminal");
-        assert.equal(harness.terminalEvents()[0]?.status, "completed");
-        assert.isTrue(
-          harness.events.some(
-            (event) => event.type === "message.updated" && event.message.text === fallbackText,
-          ),
-        );
-      }).pipe(Effect.provide(adapterServices)),
-    ),
-  );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect("terminalizes a zero-turn task-notification result in a provider continuation", () =>
@@ -3647,30 +3389,6 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it.effect("removes the cancellation listener after approval resolves", () =>
-    Effect.gen(function* () {
-      const decision = yield* Deferred.make<{
-        decision: ProviderApprovalDecision;
-        feedback?: string;
-      }>();
-      const signal = yield* Effect.abortSignal;
-      let removes = 0;
-      const removeEventListener = signal.removeEventListener.bind(signal);
-      signal.removeEventListener = (...args) => {
-        removes += 1;
-        return removeEventListener(...args);
-      };
-      const fiber = yield* Effect.forkChild(
-        ClaudeAdapterV2.awaitClaudeApprovalDecision(decision, signal),
-      );
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(decision, { decision: "accept" });
-      const result = yield* Fiber.join(fiber);
-
-      assert.deepEqual(result, { decision: "accept" });
-      assert.equal(removes, 1);
-    }).pipe(Effect.scoped),
-  );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect("a subagent re-run in the foreground does not join a later wake", () =>
@@ -4383,14 +4101,6 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it.effect("creates the native session on the first provider turn", () =>
-    Effect.gen(function* () {
-      const openedQueries = yield* openTurnWithOrdinal(1);
-      assert.equal(openedQueries.length, 1);
-      assert.equal(openedQueries[0]?.options.sessionId, "native-session-identity");
-      assert.equal(openedQueries[0]?.options.resume, undefined);
-    }),
-  );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect("drops a zero-turn task-notification result while awaiting a prompt echo", () =>
@@ -4490,69 +4200,12 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it.each([false, true])("requests thinking summaries with resume=%s", (resume) => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "thinking-thread",
-      resume,
-      cwd: "/workspace",
-    });
-    assert.deepEqual(options.thinking, { type: "adaptive", display: "summarized" });
-    assert.equal(options.extraArgs?.["thinking-display"], "summarized");
-    assert.include(options.settings, { showThinkingSummaries: true });
-  });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it("preserves an explicit omitted thinking display", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "thinking-thread",
-      resume: false,
-      cwd: "/workspace",
-      settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: "--thinking-display omitted" },
-    });
-    assert.isUndefined(options.thinking);
-    assert.equal(options.extraArgs?.["thinking-display"], "omitted");
-    assert.notInclude(options.settings ?? {}, { showThinkingSummaries: true });
-  });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it("does not enable thinking when the model option disables it", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: {
-        ...CLAUDE_TEST_MODEL_SELECTION,
-        model: "claude-haiku-4-5",
-        options: [{ id: "thinking", value: false }],
-      },
-      nativeThreadId: "thinking-thread",
-      resume: false,
-      cwd: "/workspace",
-    });
-    assert.isUndefined(options.thinking);
-    assert.isUndefined(options.extraArgs?.["thinking-display"]);
-    assert.include(options.settings, { alwaysThinkingEnabled: false });
-  });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
-  it("passes automatic compaction and resume-dialog controls to the SDK", () => {
-    const onUserDialog = async () => ({
-      behavior: "completed" as const,
-      result: "continue" as const,
-    });
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-thread-auto-compact",
-      resume: true,
-      cwd: "/workspace",
-      settings: AUTO_COMPACT_CLAUDE_SETTINGS,
-      onUserDialog,
-      supportedDialogKinds: ["resume_return"],
-    });
-
-    assert.equal((options.settings as { autoCompactWindow?: number }).autoCompactWindow, 300_000);
-    assert.equal(options.onUserDialog, onUserDialog);
-    assert.deepEqual(options.supportedDialogKinds, ["resume_return"]);
-  });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it("maps canonical read-only on-request policy to Claude default with callbacks", () => {

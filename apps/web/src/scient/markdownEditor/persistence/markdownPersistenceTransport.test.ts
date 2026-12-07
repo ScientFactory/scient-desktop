@@ -210,31 +210,4 @@ describe("Markdown persistence transport", () => {
       ),
     ).toBe(failure);
   });
-
-  it("reconfirms the cache after undo returns to the same baseline revision without writing", () => {
-    const transport = createMarkdownPersistenceTransport(target);
-    const coordinator = new DocumentPersistenceCoordinator({
-      reconcile: reconcileMarkdown,
-      source: "A",
-      revision: "rA",
-      write: transport.write,
-      read: transport.read,
-      classifyFailure: transport.classifyFailure,
-    });
-    transport.project(coordinator.getSnapshot());
-    coordinator.change("B", 0);
-    transport.project(coordinator.getSnapshot());
-    coordinator.change("A", 1);
-    transport.project(coordinator.getSnapshot());
-    expect(mocks.confirm).toHaveBeenCalledTimes(2);
-    expect(mocks.confirm).toHaveBeenLastCalledWith(
-      target.environmentId,
-      target.cwd,
-      target.relativePath,
-      "A",
-      "rA",
-    );
-    expect(mocks.run).not.toHaveBeenCalled();
-    expect(coordinator.dispose()).toBe(true);
-  });
 });

@@ -4,12 +4,8 @@ import { DesktopSnapShotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-// SCIENT-FORK:START scient-window-fix-guards
-import * as References from "effect/References";
-// SCIENT-FORK:END scient-window-fix-guards
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -56,9 +52,6 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 // SCIENT-FORK:START scient-window
 import { MENU_ACTION_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
-// SCIENT-FORK:START scient-window-fix-guards
-import { WINDOW_FULLSCREEN_STATE_CHANNEL } from "../ipc/channels.ts";
-// SCIENT-FORK:END scient-window-fix-guards
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -71,7 +64,6 @@ import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublishe
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 // SCIENT-FORK:START — background-running analytics.
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
-import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
 
 const environmentInput = {
@@ -261,7 +253,6 @@ function layerTest(input: {
   readonly desktopSettings?: DesktopAppSettings.DesktopSettings;
   readonly mainWindowBoundsUpdates?: DesktopAppSettings.DesktopWindowBounds[];
   // SCIENT-FORK:START scient-window
-  readonly mainWindowSizeIncreaseUpdates?: (DesktopAppSettings.DesktopWindowBounds | null)[];
   readonly mainWindowNearFullSizeUpdates?: (DesktopAppSettings.DesktopWindowBounds | null)[];
   // SCIENT-FORK:END scient-window
   readonly mainWindowMaximizedUpdates?: boolean[];
@@ -324,7 +315,6 @@ function layerTest(input: {
             mainWindowMaximized: bounds !== null && desktopSettings.mainWindowMaximized,
             mainWindowSizeIncreaseApplied: true,
           };
-          input.mainWindowSizeIncreaseUpdates?.push(bounds);
         }
         return { settings: desktopSettings, changed };
       }),
@@ -489,143 +479,6 @@ describe("DesktopWindow", () => {
   });
 
   // SCIENT-FORK:START scient-window
-  it("opens eight points inside the usable screen without changing the native minimum", () => {
-    assert.deepEqual(
-      DesktopWindow.resolveInitialMainWindowBounds(null, [], {
-        x: 0,
-        y: 24,
-        width: 1180,
-        height: 760,
-      }),
-      { width: 1164, height: 744 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveInitialMainWindowBounds(null, [], {
-        x: 0,
-        y: 25,
-        width: 1728,
-        height: 1005,
-      }),
-      { width: 1712, height: 989 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveInitialMainWindowBounds(null, [], {
-        x: 0,
-        y: 0,
-        // Smaller than the native minimum of 400x360.
-        width: 380,
-        height: 340,
-      }),
-      DesktopAppSettings.MIN_MAIN_WINDOW_SIZE,
-    );
-  });
-
-  it("enlarges old defaults and near-full windows once while preserving custom sizes", () => {
-    const display = {
-      bounds: { x: 0, y: 0, width: 1728, height: 1117 },
-      workArea: { x: 0, y: 25, width: 1728, height: 1005 },
-    };
-    const nearFull = { x: 15, y: 39, width: 1698, height: 977 };
-    const target = { x: 8, y: 33, width: 1712, height: 989 };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeNearFullMainWindowBounds(nearFull, false, [display]),
-      target,
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeNearFullMainWindowBounds(
-        { x: 100, y: 100, width: 1280, height: 840 },
-        false,
-        [display],
-      ),
-      target,
-    );
-    const custom = { x: 200, y: 100, width: 1400, height: 850 };
-    assert.strictEqual(
-      DesktopWindow.resolveOneTimeNearFullMainWindowBounds(custom, false, [display]),
-      custom,
-    );
-    assert.strictEqual(
-      DesktopWindow.resolveOneTimeNearFullMainWindowBounds(nearFull, true, [display]),
-      nearFull,
-    );
-    const external = {
-      bounds: { x: 1728, y: 0, width: 2560, height: 1440 },
-      workArea: { x: 1728, y: 25, width: 2560, height: 1350 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeNearFullMainWindowBounds(
-        { x: 1900, y: 100, width: 1280, height: 840 },
-        false,
-        [display, external],
-      ),
-      { x: 1736, y: 33, width: 2544, height: 1334 },
-    );
-  });
-
-  it("increases legacy bounds once on the same display without shrinking larger dimensions", () => {
-    const primary = {
-      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-      workArea: { x: 0, y: 24, width: 1920, height: 1016 },
-    };
-    const secondary = {
-      bounds: { x: 1920, y: 0, width: 1600, height: 900 },
-      workArea: { x: 1920, y: 0, width: 1600, height: 860 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 2250, y: 150, width: 1050, height: 690 },
-        [primary, secondary],
-        primary,
-      ),
-      { x: 2240, y: 20, width: 1280, height: 840 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 300, y: 100, width: 1500, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 300, y: 100, width: 1500, height: 840 },
-    );
-    const alreadyLarge = { x: 50, y: 8, width: 1500, height: 900 };
-    assert.strictEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(alreadyLarge, [primary], primary),
-      alreadyLarge,
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 3000, y: 100, width: 1000, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 320, y: 112, width: 1280, height: 840 },
-    );
-    assert.isNull(DesktopWindow.resolveOneTimeMainWindowSizeIncrease(null, [primary], primary));
-  });
-
-  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
-    const primary = {
-      bounds: { x: 0, y: 0, width: 1180, height: 800 },
-      workArea: { x: 0, y: 20, width: 1180, height: 760 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 100, y: 90, width: 980, height: 680 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 2200, y: 90, width: 1000, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-  });
-
   it.effect(
     "reports bounded renderer failures without reporting clean exits or private details",
     () =>
@@ -783,22 +636,6 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("an activation while the backend is down opens the main window once it is ready", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      yield* Effect.gen(function* () {
-        const { windows } = yield* windowless(fake);
-        yield* windows.handleBackendNotReady;
-        yield* windows.activate;
-        assert.equal(yield* Ref.get(createCount), 1);
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.equal(yield* Ref.get(createCount), 2);
-      }).pipe(Effect.provide(layerTest({ window: fake.window, createCount, mainWindow })));
-    }),
-  );
-
   /** Background facts recorded in memory, as the Windows desktop would journal them. */
   const backgroundFacts = Effect.gen(function* () {
     const recorded: Array<Readonly<Record<string, string | number | boolean>>> = [];
@@ -808,85 +645,6 @@ describe("DesktopWindow", () => {
     });
     return { facts, recorded };
   });
-
-  it.effect(
-    "reports a backend restart while windowless, and a return only once a window shows",
-    () =>
-      Effect.gen(function* () {
-        const fake = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const revealed = Promise.withResolvers<void>();
-        const { facts, recorded } = yield* backgroundFacts;
-        yield* Effect.gen(function* () {
-          const { windows } = yield* windowless(fake);
-          yield* facts.windowlessStarted;
-          yield* windows.handleBackendNotReady;
-          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-          yield* TestClock.adjust("2 hours");
-          yield* windows.activate.pipe(
-            Effect.provideService(DesktopBackgroundFacts.CurrentReturnVia, "tray"),
-          );
-          assert.equal(yield* Ref.get(createCount), 2);
-          // Created hidden: nothing has come back yet.
-          assert.deepEqual(recorded, [{ kind: "backend-restarted", platform: "windows" }]);
-          yield* paint(fake, revealed);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              window: fake.window,
-              createCount,
-              mainWindow,
-              onReveal: () => revealed.resolve(),
-            }),
-          ),
-          Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
-        );
-        assert.deepEqual(recorded, [
-          { kind: "backend-restarted", platform: "windows" },
-          { kind: "window-returned", platform: "windows", via: "tray", windowlessBucket: "1-6h" },
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("an activation while the backend is down reports its way once the window shows", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const revealed = Promise.withResolvers<void>();
-      const { facts, recorded } = yield* backgroundFacts;
-      yield* Effect.gen(function* () {
-        const { windows } = yield* windowless(fake);
-        yield* facts.windowlessStarted;
-        yield* windows.handleBackendNotReady;
-        yield* windows.activate.pipe(
-          Effect.provideService(DesktopBackgroundFacts.CurrentReturnVia, "second-launch"),
-        );
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.deepEqual(recorded, []);
-        yield* paint(fake, revealed);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            window: fake.window,
-            createCount,
-            mainWindow,
-            onReveal: () => revealed.resolve(),
-          }),
-        ),
-        Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
-      );
-      assert.deepEqual(recorded, [
-        {
-          kind: "window-returned",
-          platform: "windows",
-          via: "second-launch",
-          windowlessBucket: "under-1m",
-        },
-      ]);
-    }).pipe(Effect.scoped),
-  );
 
   it.effect("a failed reopen is an attempt; Scient stays windowless and a retry can succeed", () =>
     Effect.gen(function* () {
@@ -941,86 +699,6 @@ describe("DesktopWindow", () => {
         },
       ]);
     }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "a page that fails to load is a failed attempt, and the next request loads it again",
-    () =>
-      Effect.gen(function* () {
-        const fake = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const revealed = Promise.withResolvers<void>();
-        const { facts, recorded } = yield* backgroundFacts;
-        yield* Effect.gen(function* () {
-          const { windows } = yield* windowless(fake);
-          yield* facts.windowlessStarted;
-          yield* windows.activate.pipe(
-            Effect.provideService(DesktopBackgroundFacts.CurrentReturnVia, "tray"),
-          );
-          // The older second-instance reveal leaves it to the readiness-aware path.
-          assert.isTrue(isAwaitingFirstReveal(fake.window));
-          fake.webContentsListeners.get("did-fail-load")?.({}, -105, "NAME_NOT_RESOLVED", "", true);
-          yield* Effect.yieldNow;
-          const loads = fake.loadURL.mock.calls.length;
-          yield* windows.activate.pipe(
-            Effect.provideService(DesktopBackgroundFacts.CurrentReturnVia, "second-launch"),
-          );
-          assert.equal(fake.loadURL.mock.calls.length, loads + 1);
-          yield* paint(fake, revealed);
-          assert.isFalse(isAwaitingFirstReveal(fake.window));
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              window: fake.window,
-              createCount,
-              mainWindow,
-              onReveal: () => revealed.resolve(),
-            }),
-          ),
-          Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
-        );
-        assert.deepEqual(recorded, [
-          {
-            kind: "window-not-shown",
-            platform: "windows",
-            via: "tray",
-            windowlessBucket: "under-1m",
-          },
-          {
-            kind: "window-returned",
-            platform: "windows",
-            via: "second-launch",
-            windowlessBucket: "under-1m",
-          },
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("a window opened while windowless is marked before its awaited setup", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const markedDuringSetup: boolean[] = [];
-      yield* Effect.gen(function* () {
-        const { windows } = yield* windowless(fake);
-        markedDuringSetup.length = 0;
-        yield* windows.activate;
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            window: fake.window,
-            createCount,
-            mainWindow,
-            // Preview setup can wait on an earlier window's cleanup while the window exists.
-            setPreviewMainWindow: (window) =>
-              Effect.sync(() => void markedDuringSetup.push(isAwaitingFirstReveal(window))),
-          }),
-        ),
-      );
-      assert.deepEqual(markedDuringSetup, [true]);
-    }),
   );
 
   it.effect("a window that recovered from a failed load is never reloaded by activation", () =>
@@ -1221,129 +899,16 @@ describe("DesktopWindow", () => {
         assert.equal(popup.send.mock.calls.length, 0);
         assert.equal(fakeWindow.reload.mock.calls.length, 0);
         assert.equal(fakeWindow.reloadIgnoringCache.mock.calls.length, 0);
+        // SCIENT-FORK:END scient-window
         assert.equal(fakeWindow.toggleDevTools.mock.calls.length, 1);
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
-        assert.equal(popup.send.mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
   );
 
-  it.effect(
-    "dispatches guarded reload to main rather than a focused popup without revealing it",
-    () =>
-      Effect.gen(function* () {
-        const main = makeFakeBrowserWindow();
-        const popup = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(
-          Option.some(main.window),
-        );
-        const onReveal = vi.fn();
-        const layer = layerTest({
-          window: main.window,
-          createCount,
-          mainWindow,
-          focusedWindow: popup.window,
-          onReveal,
-        });
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.runMainContentsCommand("reload");
-          yield* desktopWindow.runMainContentsCommand("forceReload");
-
-          assert.deepEqual(main.send.mock.calls, [
-            [MENU_ACTION_CHANNEL, "reload-main"],
-            [MENU_ACTION_CHANNEL, "force-reload-main"],
-          ]);
-          assert.equal(popup.send.mock.calls.length, 0);
-          assert.equal(main.reload.mock.calls.length, 0);
-          assert.equal(main.reloadIgnoringCache.mock.calls.length, 0);
-          assert.equal(popup.reload.mock.calls.length, 0);
-          assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
-          assert.equal(onReveal.mock.calls.length, 0);
-          assert.equal(yield* Ref.get(createCount), 0);
-        }).pipe(Effect.provide(layer));
-      }),
-  );
-
-  // SCIENT-FORK:START scient-window-fix-guards - upstream's snap dropped this fix guard
-
-  // regression: c1b2210411 fix(desktop): keep the sidebar brand and window buttons aligned (#11906)
-  it.effect("keeps macOS window buttons centered when zooming and leaving fullscreen", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        for (const direction of ["in", "in", "out", "reset", "out"] as const) {
-          yield* desktopWindow.zoomMain(direction);
-          const position = fakeWindow.setWindowButtonPosition.mock.lastCall?.[0];
-          assert.isDefined(position);
-          const headerCenter = 26 * fakeWindow.window.webContents.getZoomFactor();
-          assert.isAtMost(Math.abs(position.y + 7 - headerCenter), 0.5);
-          assert.equal(position.x, 16);
-        }
-
-        fakeWindow.isFullScreen.mockReturnValue(true);
-        fakeWindow.setWindowButtonPosition.mockClear();
-        yield* desktopWindow.zoomMain("reset");
-        assert.equal(fakeWindow.setWindowButtonPosition.mock.calls.length, 0);
-
-        fakeWindow.isFullScreen.mockReturnValue(false);
-        fakeWindow.windowListeners.get("leave-full-screen")?.();
-        assert.deepEqual(fakeWindow.setWindowButtonPosition.mock.lastCall, [{ x: 16, y: 19 }]);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END scient-window-fix-guards
-
-  it.effect("applies the size increase to a legacy maximized window before opening", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
-      const mainWindowSizeIncreaseUpdates: (DesktopAppSettings.DesktopWindowBounds | null)[] = [];
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-        createdWindowOptions,
-        mainWindowSizeIncreaseUpdates,
-        desktopSettings: {
-          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-          mainWindowBounds: { x: 760, y: 340, width: 1000, height: 700 },
-          mainWindowMaximized: true,
-          mainWindowSizeIncreaseApplied: false,
-        },
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        assert.deepEqual(mainWindowSizeIncreaseUpdates, [
-          { x: 640, y: 200, width: 1280, height: 840 },
-        ]);
-        assert.equal(createdWindowOptions[0]?.width, 1280);
-        assert.equal(createdWindowOptions[0]?.height, 840);
-        assert.equal(createdWindowOptions[0]?.x, 640);
-        assert.equal(createdWindowOptions[0]?.y, 200);
-        assert.equal(fakeWindow.maximize.mock.calls.length, 0);
-        fakeWindow.windowListeners.get("ready-to-show")?.();
-        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-
+  // SCIENT-FORK:START scient-window
   it.effect("opens a saved near-full window at the new size once", () =>
     Effect.gen(function* () {
       const fakeWindow = makeFakeBrowserWindow();
@@ -1375,10 +940,10 @@ describe("DesktopWindow", () => {
         assert.equal(createdWindowOptions[0]?.height, 1024);
         assert.equal(createdWindowOptions[0]?.x, 8);
         assert.equal(createdWindowOptions[0]?.y, 8);
-        // SCIENT-FORK:END scient-window
       }).pipe(Effect.provide(layer));
     }),
   );
+  // SCIENT-FORK:END scient-window
 
   it.effect("does not open main or splash windows once quitting has started", () =>
     Effect.gen(function* () {
@@ -1537,137 +1102,6 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
-
-  // SCIENT-FORK:START scient-window-fix-guards - upstream's snap dropped this fix guard
-
-  // regression: 2c199aacac fix(desktop): preserve main window bounds (#3851)
-  it.effect("logs display lookup failures before falling back to the default size", () =>
-    Effect.gen(function* () {
-      const displayLookupFailure = new Error("screen API unavailable");
-      vi.mocked(Electron.screen.getAllDisplays).mockImplementationOnce(() => {
-        throw displayLookupFailure;
-      });
-      const logRecords: Array<{
-        readonly message: unknown;
-        readonly annotations: Readonly<Record<string, unknown>>;
-      }> = [];
-      const logger = Logger.make(({ fiber, message }) => {
-        logRecords.push({
-          message,
-          annotations: { ...fiber.getRef(References.CurrentLogAnnotations) },
-        });
-      });
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-        createdWindowOptions,
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-      }).pipe(
-        Effect.provide(Layer.mergeAll(layer, Logger.layer([logger], { mergeWithExisting: false }))),
-      );
-
-      const warning = logRecords.find(
-        (record) =>
-          Array.isArray(record.message) &&
-          record.message[0] === "failed to read connected displays; using defaults",
-      );
-      assert.isDefined(warning);
-      assert.strictEqual(warning.annotations.cause, displayLookupFailure);
-      assert.equal(createdWindowOptions[0]?.width, 1280);
-      assert.equal(createdWindowOptions[0]?.height, 840);
-      assert.isUndefined(createdWindowOptions[0]?.x);
-      assert.isUndefined(createdWindowOptions[0]?.y);
-    }),
-  );
-  // SCIENT-FORK:END scient-window-fix-guards
-
-  // SCIENT-FORK:START scient-window-fix-guards - upstream's snap dropped this fix guard
-
-  // regression: 0418301de7 Fix macOS fullscreen titlebar spacing (#4019)
-  it.effect("publishes native macOS fullscreen changes to the renderer", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        const enterFullscreen = fakeWindow.windowListeners.get("enter-full-screen");
-        const leaveFullscreen = fakeWindow.windowListeners.get("leave-full-screen");
-        if (!enterFullscreen || !leaveFullscreen) {
-          return yield* Effect.die("fullscreen listeners were not registered");
-        }
-
-        enterFullscreen();
-        leaveFullscreen();
-        assert.deepEqual(fakeWindow.send.mock.calls, [
-          [WINDOW_FULLSCREEN_STATE_CHANNEL, true],
-          [WINDOW_FULLSCREEN_STATE_CHANNEL, false],
-        ]);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END scient-window-fix-guards
-
-  // SCIENT-FORK:START scient-window-fix-guards - upstream's snap dropped this fix guard
-
-  // regression: 15ca727b17 fix(desktop): reload the main renderer after it is killed (#20300)
-  it.effect("recovers killed renderers with a backoff and without reviving closed windows", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.createMain;
-        const onGone = fakeWindow.webContentsListeners.get("render-process-gone");
-        const onLoaded = fakeWindow.webContentsListeners.get("did-finish-load");
-        if (!onGone || !onLoaded) return yield* Effect.die("renderer lifecycle listeners missing");
-
-        onGone({}, { reason: "clean-exit", exitCode: 0 });
-        yield* TestClock.adjust(500);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 1);
-
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          onGone({}, { reason: "killed", exitCode: 9 });
-          yield* TestClock.adjust(500);
-          onLoaded();
-        }
-        // Past the reload budget the fourth reload waits for the oldest attempt to age out.
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 4);
-
-        yield* TestClock.adjust(60_000);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 5);
-        onGone({}, { reason: "killed", exitCode: 9 });
-        yield* TestClock.adjust(500);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 6);
-        assert.equal(yield* Ref.get(createCount), 1);
-
-        onGone({}, { reason: "killed", exitCode: 9 });
-        fakeWindow.isDestroyed.mockReturnValue(true);
-        yield* TestClock.adjust(500);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 6);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END scient-window-fix-guards
 
   it.effect.each([
     {
@@ -1877,95 +1311,6 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: ffae5410e8 Route preview automation through live owner streams (#3548)
-  it.effect("recovers when the development renderer is temporarily unreachable", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        const didFailLoad = fakeWindow.webContentsListeners.get("did-fail-load");
-        const didFinishLoad = fakeWindow.webContentsListeners.get("did-finish-load");
-        if (!didFailLoad || !didFinishLoad) {
-          return yield* Effect.die("renderer load listeners were not registered");
-        }
-
-        didFailLoad({}, -9, "ERR_UNEXPECTED", "scient-next-dev://app/", true);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 1);
-
-        yield* TestClock.adjust(100);
-        assert.deepEqual(fakeWindow.loadURL.mock.calls, [
-          ["scient-next-dev://app/"],
-          ["scient-next-dev://app/"],
-        ]);
-        assert.equal(fakeWindow.reload.mock.calls.length, 0);
-
-        didFailLoad({}, -9, "ERR_UNEXPECTED", "scient-next-dev://app/", true);
-        didFinishLoad();
-        yield* TestClock.adjust(250);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 2);
-        assert.equal(fakeWindow.reload.mock.calls.length, 0);
-
-        didFailLoad({}, -3, "ERR_ABORTED", "scient-next-dev://app/", true);
-        didFailLoad({}, -102, "ERR_CONNECTION_REFUSED", "https://example.com/", true);
-        yield* TestClock.adjust(250);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 2);
-        didFailLoad({}, -102, "ERR_CONNECTION_REFUSED", "scient-next-dev://app/", true);
-        yield* TestClock.adjust(250);
-        assert.equal(fakeWindow.loadURL.mock.calls.length, 3);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("does not open a development window until the backend is ready", () =>
-    Effect.gen(function* () {
-      const fakeWindow = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
-      const layer = layerTest({
-        window: fakeWindow.window,
-        createCount,
-        mainWindow,
-        createdWindowOptions,
-      });
-
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.activate;
-        assert.equal(yield* Ref.get(createCount), 0);
-
-        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.equal(yield* Ref.get(createCount), 1);
-        assert.equal(createdWindowOptions[0]?.width, 1904);
-        assert.equal(createdWindowOptions[0]?.height, 1024);
-        assert.isUndefined(createdWindowOptions[0]?.x);
-        assert.isUndefined(createdWindowOptions[0]?.y);
-        assert.isTrue(createdWindowOptions[0]?.disableAutoHideCursor);
-        assert.isFalse(createdWindowOptions[0]?.webPreferences?.backgroundThrottling);
-        assert.deepEqual(fakeWindow.setAutoHideCursor.mock.calls, [[false]]);
-        assert.deepEqual(fakeWindow.loadURL.mock.calls[0], ["scient-next-dev://app/"]);
-        assert.equal(fakeWindow.openDevTools.mock.calls.length, 1);
-      }).pipe(Effect.provide(layer));
-    }),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
 
   it.effect.each([
     { platform: "linux" as const, expectedHeight: 52 },

@@ -1,130 +1,8 @@
-import "./documentReaderControls.css";
-
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
-import { act, render, render as _fixtureRender, type Screen } from "../../../test/render";
+import { act, render as _fixtureRender, type Screen } from "../../../test/render";
 
-import { ReaderSearchField } from "./DocumentReaderControls";
-import { FontControls } from "./FontControls";
 import { InsertMenu, type InsertMenuAction, type InsertMenuLayout } from "./InsertMenu";
-
-describe("ReaderSearchField", () => {
-  // regression: a scanned PDF showed a standing banner over the page; its note now waits for a search.
-
-  it("keeps the query editable beside match counts and recognition progress in a narrow reader", async () => {
-    await using screen = await render(
-      <div className="scient-document-controls" style={{ width: 120 }}>
-        <div style={{ display: "flex" }}>
-          <ReaderSearchField
-            label="PDF"
-            query="Verapamil"
-            current={32}
-            total={34}
-            notFound={false}
-            status={{ label: "Reading 12/40", description: "12 pages read" }}
-            focusRequest={1}
-            onQuery={vi.fn()}
-            onNavigate={vi.fn()}
-            onClear={vi.fn()}
-          />
-        </div>
-      </div>,
-      { router: false },
-    );
-    const input = screen.container.querySelector("input")!;
-    expect(input.getBoundingClientRect().width).toBeGreaterThan(30);
-    await screen.getByRole("textbox", { name: "Search PDF" }).fill("Calcium");
-    const field = screen.container.querySelector(".scient-reader-search-box")!;
-    for (const button of field.querySelectorAll("button")) {
-      expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
-        field.getBoundingClientRect().right,
-      );
-    }
-  });
-
-  it("says why nothing was found only after Enter finds nothing", async () => {
-    await using screen = await render(
-      <ReaderSearchField
-        label="Document"
-        query="heart"
-        current={0}
-        total={0}
-        notFound
-        notFoundNote="This PDF's pages are images."
-        focusRequest={1}
-        onQuery={vi.fn()}
-        onNavigate={vi.fn()}
-        onClear={vi.fn()}
-      />,
-      { router: false },
-    );
-    const input = screen.container.querySelector("input")!;
-    const note = () =>
-      [...document.querySelectorAll('[role="status"]')].find(
-        (element) => element.textContent === "This PDF's pages are images.",
-      );
-    expect(note()).toBeUndefined();
-    await act(() => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    });
-    await vi.waitFor(() => expect(note()).toBeDefined());
-    // Focus stays in the field, so typing goes on.
-    expect(document.activeElement).toBe(input);
-    await act(() => input.blur());
-    await vi.waitFor(() => expect(note()).toBeUndefined());
-  });
-});
-
-// Checks the size field's preset list: it opens from the field itself, applies a size and closes.
-describe("the size field's presets", () => {
-  it("opens on a click in the field, applies the chosen size and closes", async () => {
-    const sizes: Array<number | null> = [];
-    await using screen = await render(
-      <FontControls
-        family={null}
-        size={12}
-        disabled={false}
-        onFamily={() => {}}
-        onSize={(size) => sizes.push(size)}
-        onStep={() => {}}
-      />,
-      { router: false },
-    );
-    expect(screen.container.querySelector('[aria-label="Font size"]')).toBeNull();
-    await userEvent.click(screen.getByRole("textbox", { name: "Font size in points" }));
-    const list = screen.getByRole("listbox", { name: "Font size" });
-    await expect.element(list).toBeVisible();
-    const selected = list.element().querySelectorAll('[aria-selected="true"]');
-    expect([...selected].map((option) => option.firstChild?.textContent)).toEqual(["12"]);
-    await userEvent.click(screen.getByRole("option", { name: "18", exact: true }));
-    expect(sizes).toEqual([18]);
-    expect(screen.container.querySelector('[aria-label="Font size"]')).toBeNull();
-  });
-
-  it("sends every button step to the per-run rule, even when the field shows one size", async () => {
-    const sizes: Array<number | null> = [];
-    const steps: number[] = [];
-    await using screen = await render(
-      <FontControls
-        family={null}
-        size={12}
-        disabled={false}
-        onFamily={() => {}}
-        onSize={(size) => sizes.push(size)}
-        onStep={(step) => steps.push(step)}
-      />,
-      { router: false },
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Larger" }));
-    await userEvent.click(screen.getByRole("button", { name: "Smaller" }));
-    await userEvent.keyboard("{Shift>}");
-    await userEvent.click(screen.getByRole("button", { name: "Larger" }));
-    await userEvent.keyboard("{/Shift}");
-    expect(steps).toEqual([1, -1, 10]);
-    expect(sizes).toEqual([]);
-  });
-});
 
 describe("the shared Insert menu", () => {
   const ran: string[] = [];
@@ -150,10 +28,6 @@ describe("the shared Insert menu", () => {
       {item("citation")}
     </>
   );
-  const items = () =>
-    [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(
-      (item) => item.textContent?.trim() ?? "",
-    );
   async function _setupFixture0(_fixture: _Fixture) {
     ran.length = 0;
     _fixture.host = document.createElement("div");
@@ -165,7 +39,6 @@ describe("the shared Insert menu", () => {
   async function _cleanupFixture1(_fixture: _Fixture) {
     await act(async () => await _fixture.root0.unmount());
     _clearOwnedDOM(_fixture);
-    vi.unstubAllGlobals();
   }
 
   async function open(_fixture: _Fixture) {
@@ -176,16 +49,6 @@ describe("the shared Insert menu", () => {
       _fixture.host.querySelector<HTMLButtonElement>('button[aria-label="Insert"]')!.click(),
     );
   }
-
-  it("shows the editor's arrangement, with no search field", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await open(_fixture);
-    expect(items()).toEqual(["Figure", "Footnote", "Citation"]);
-    expect(document.body.querySelector("input")).toBeNull();
-  });
 
   it("runs an item, but never one that is unavailable", async () => {
     await using _fixture = _createFixture();

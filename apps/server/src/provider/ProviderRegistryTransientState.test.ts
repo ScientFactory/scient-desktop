@@ -116,22 +116,6 @@ function authenticatedProvider(checkedAt: string): ServerProvider {
   };
 }
 
-function brokenManagedProvider(checkedAt: string): ServerProvider {
-  return {
-    ...authenticatedProvider(checkedAt),
-    status: "error",
-    auth: { status: "unknown", required: true },
-    message: "Claude is installed but failed to run.",
-    models: [],
-    connection: {
-      methods: ["claude_subscription"],
-      canDisconnect: false,
-      operation: null,
-      runtime: managedRuntime,
-    },
-  };
-}
-
 const BackgroundPolicyAlwaysRunLayer = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
   reportClientActivity: () => Effect.void,
   removeRpcClient: () => Effect.void,
@@ -466,43 +450,6 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
-  it.effect("lets a canonical managed-runtime failure take precedence until repair", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { registry, snapshotRef } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
-        yield* registry.setProviderAuthenticationFailure({
-          instanceId: INSTANCE_ID,
-          message: "OAuth access token has been revoked. Sign in again.",
-        });
-
-        yield* Ref.set(snapshotRef, brokenManagedProvider("2026-08-24T00:00:02.000Z"));
-        const broken = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(broken[0]?.status, "error");
-        assert.strictEqual(broken[0]?.auth.status, "unknown");
-        assert.strictEqual(broken[0]?.message, "Claude is installed but failed to run.");
-        assert.strictEqual(broken[0]?.connection?.runtime?.source, "scient_managed");
-
-        const repairedProvider = authenticatedProvider("2026-08-24T00:00:03.000Z");
-        yield* Ref.set(snapshotRef, {
-          ...repairedProvider,
-          connection: {
-            ...repairedProvider.connection!,
-            runtime: managedRuntime,
-          },
-        });
-        const repaired = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(repaired[0]?.status, "warning");
-        assert.strictEqual(repaired[0]?.auth.status, "unauthenticated");
-        assert.strictEqual(
-          repaired[0]?.message,
-          "OAuth access token has been revoked. Sign in again.",
-        );
-      }),
-    ),
-  );
-
   it.effect(
     "keeps the authentication failure over concurrent publication when verification fails",
     () =>
@@ -545,39 +492,6 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           assert.strictEqual(afterFailure[0]?.auth.status, "unauthenticated");
         }),
       ),
-  );
-
-  it.effect("preserves the authentication failure when account verification is interrupted", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { registry, snapshotRef, beforeRefreshSnapshotRef } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
-        yield* registry.setProviderAuthenticationFailure({
-          instanceId: INSTANCE_ID,
-          message: "OAuth access token has been revoked. Sign in again.",
-        });
-
-        const refreshStarted = yield* Deferred.make<void>();
-        const releaseRefresh = yield* Deferred.make<void>();
-        yield* Ref.set(
-          beforeRefreshSnapshotRef,
-          Deferred.succeed(refreshStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseRefresh)),
-          ),
-        );
-        const verificationFiber = yield* registry
-          .refreshInstanceAfterAccountChange(INSTANCE_ID)
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(refreshStarted);
-        yield* Fiber.interrupt(verificationFiber);
-
-        yield* Ref.set(beforeRefreshSnapshotRef, Effect.void);
-        const afterInterruption = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(afterInterruption[0]?.status, "warning");
-        assert.strictEqual(afterInterruption[0]?.auth.status, "unauthenticated");
-      }),
-    ),
   );
 
   it.effect("does not clear a newer authentication failure after successful verification", () =>

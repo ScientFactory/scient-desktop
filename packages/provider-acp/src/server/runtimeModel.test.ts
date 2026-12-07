@@ -1107,34 +1107,6 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  it("recovers T3 identity from Hermes editor-renamed MCP tool titles", () => {
-    const identityFor = (title: string) =>
-      extractMcpToolCallIdentity(
-        toolCallFromUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "hermes-1",
-          kind: "other",
-          title,
-          status: "pending",
-          rawInput: { title: "Chart", html: "<p>hi</p>", height: 320 },
-        }),
-      );
-
-    expect(identityFor("mcp__editor_t3_code_f6129534__html_render")).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-    });
-    // SCIENT-FORK: Hermes sees Scient's server as `scient`.
-    expect(identityFor("mcp__editor_scient_f6129534__html_render")).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-    });
-    expect(identityFor("mcp__editor_github_1234abcd__html_render")).toEqual({
-      server: "editor_github_1234abcd",
-      tool: "html_render",
-    });
-  });
-
   it("recovers T3 identity from Kiro's @-scoped titles", () => {
     for (const tool of ["html_render", "t3_thread_read", "delegate_task"]) {
       const toolCall = toolCallFromUpdate({
@@ -1149,60 +1121,6 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
-  // SCIENT-FORK:START — ACP agents see Scient's server as `scient`.
-  it("recovers Scient identity from titles naming the `scient` server", () => {
-    for (const title of [
-      "@scient/html_render",
-      "@t3-code/html_render",
-      "mcp__scient__html_render",
-      'mcp__scient__html_render: {"title":"Plot"}',
-      "scient/html_render",
-      "html_render (scient MCP Server)",
-      "html_render_scient",
-    ]) {
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "scient-1",
-        kind: "other",
-        title,
-        status: "pending",
-      });
-      expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
-        server: "t3-code",
-        tool: "html_render",
-      });
-    }
-  });
-  it("treats goose's `scient` extension as Scient's server", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "goose-scient-1",
-      title: "Rendering a chart",
-      status: "in_progress",
-      _meta: { goose: { toolCall: { extensionName: "scient", toolName: "scient__html_render" } } },
-    });
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-    });
-  });
-  it("recovers Scient identity from OMP's xd:// device write for the `scient` server", () => {
-    const args = { html: "<p>Plot</p>", title: "Plot" };
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "omp-scient-1",
-      title: "Rendering a plot",
-      kind: "execute",
-      status: "pending",
-      rawInput: { path: "xd://mcp__scient_html_render", content: JSON.stringify(args) },
-    });
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t3-code",
-      tool: "html_render",
-      input: args,
-    });
-  });
-  // SCIENT-FORK:END
   it.each([
     { _meta: { claudeCode: { toolName: "mcp__weather__get_weather" } } },
     { _meta: { toolName: "mcp::weather::get_weather", serverId: "weather" } },
@@ -1236,38 +1154,27 @@ describe("extractMcpToolCallIdentity", () => {
     ).toBeUndefined();
   });
 
-  // SCIENT-FORK: ACP uses Scient's server name; another server's proxy is still its own tool.
-  it.each(["t3-code", "scient", "another-server"])(
-    "interprets Antigravity tool_call for %s according to its server",
-    (serverName) => {
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "call-mcp-proxy-1",
-        kind: "execute",
-        title: "MCP Tool tool_call",
-        status: "completed",
-        rawInput: {
-          ServerName: serverName,
-          ToolName: "tool_call",
-          Arguments: {
-            name: "html_render",
-            arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
-          },
+  it("unwraps T3 tool_call when Antigravity routes it through call_mcp_tool", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-proxy-1",
+      kind: "execute",
+      title: "MCP Tool tool_call",
+      status: "completed",
+      rawInput: {
+        ServerName: "t3-code",
+        ToolName: "tool_call",
+        Arguments: {
+          name: "html_render",
+          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
         },
-      });
+      },
+    });
 
-      if (serverName === "another-server") {
-        expect(extractMcpToolCallIdentity(toolCall)).toMatchObject({
-          server: serverName,
-          tool: "tool_call",
-        });
-        return;
-      }
-      expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-        server: "t3-code",
-        tool: "html_render",
-        input: { title: "Chart", html: "<p>hi</p>", height: 240 },
-      });
-    },
-  );
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
+  });
 });

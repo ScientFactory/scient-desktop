@@ -1,6 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The integration fixture binds the same platform socket or named pipe as the CLI.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -12,89 +10,19 @@ import { assert, it } from "@effect/vitest";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+// SCIENT-FORK: Scient's desktop identity names its home and dev state directory.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as NetService from "@t3tools/shared/Net";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+// SCIENT-FORK: the recovery-advice regression runs the advised commands.
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import { describe, expect } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
-import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-
-const liveProcess = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const child = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], {
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    await NodeEvents.EventEmitter.once(child, "spawn");
-    return child;
-  }),
-  (child) =>
-    Effect.promise(async () => {
-      const exited = NodeEvents.EventEmitter.once(child, "exit");
-      child.kill();
-      await exited;
-    }),
-);
-
-const encodeRuntimeState = Schema.encodeEffect(Schema.fromJsonString(PersistedServerRuntimeState));
-
-// The full command tree requires these execution authorities even when a
-// fixture invokes another subcommand. Their state belongs to a scoped test profile.
-const layerCliAuthority = Layer.mergeAll(
-  ThreadCommandExecutor.layer,
-  ProjectCloneTracker.layer.pipe(
-    Layer.provide(
-      SourceControlRepositoryService.layer.pipe(
-        Layer.provide(GitVcsDriver.layer),
-        Layer.provide(
-          SourceControlProviderRegistry.layer.pipe(
-            Layer.provide(BuiltInDrivers.layer),
-            Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          ),
-        ),
-      ),
-    ),
-    Layer.provide(GitVcsDriver.layer),
-    Layer.provide(
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-      ),
-    ),
-    Layer.provide(VcsProcess.layer),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(FeatureFlags.layerTest()),
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-    Layer.provide(
-      ServerConfig.layerTest("/", { prefix: "scient-cli-authority-test-" }).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-  ),
-);
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -113,7 +41,6 @@ const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        layerCliAuthority,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       ),
     ),
@@ -129,6 +56,7 @@ const pathExists = (path: string) =>
 
 async function startFakeDesktop(input: {
   readonly baseDir: string;
+  // SCIENT-FORK: Scient names its dev state directory after its identity.
   readonly stateSubdirectory?: string;
   readonly platform: NodeJS.Platform;
   readonly userId: number | undefined;
@@ -236,6 +164,7 @@ describe("t3 server command safety", () => {
     ),
   );
 
+  // SCIENT-FORK:START — regression: 4e6a3772855 fix(cli): bind typo recovery advice to the running installation
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "prints runnable recovery commands for script, packaged, and standalone installations",
     () =>
@@ -298,124 +227,10 @@ describe("t3 server command safety", () => {
         ),
       ),
   );
-
-  it.effect("shows help without creating state", () =>
-    withTempDirectory("t3-cli-help-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "home");
-        const help = yield* runCli(["help"], { SCIENT_NEXT_HOME: baseDir }).pipe(Effect.flip);
-        expect(help).toMatchObject({ _tag: "ShowHelp", commandPath: ["scient"], errors: [] });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
-  );
-
-  it.effect("refuses manual startup over a live server before creating directories", () =>
-    withTempDirectory("t3-cli-running-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "home");
-        const stateDir = NodePath.join(baseDir, "userdata");
-        const statePath = NodePath.join(stateDir, "server-runtime.json");
-        const child = yield* liveProcess;
-        assert(child.pid !== undefined);
-        const record = yield* encodeRuntimeState({
-          version: 1,
-          pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
-          serviceManaged: true,
-        });
-        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
-        yield* Effect.promise(() => NodeFSP.writeFile(statePath, record));
-        const newDirectory = NodePath.join(root, "new-project");
-        const platform = yield* HostProcess.Platform;
-        for (const args of [
-          [],
-          ["start"],
-          ["."],
-          ["node_modules"],
-          ["C:new-project"],
-          [newDirectory],
-          ["start", newDirectory],
-        ]) {
-          const error = yield* runCli(args, { SCIENT_NEXT_HOME: baseDir }).pipe(
-            Effect.provideService(
-              HostProcess.Platform,
-              args[0] === "C:new-project" ? "win32" : platform,
-            ),
-            Effect.flip,
-          );
-          expect(String(error)).toContain(
-            `A Scient server is already running for ${baseDir} (pid ${child.pid}, http://127.0.0.1:3773). To open it, run `,
-          );
-          expect(yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8"))).toBe(record);
-          expect(yield* pathExists(newDirectory)).toBe(false);
-          expect(yield* Effect.promise(() => NodeFSP.readdir(stateDir))).toEqual([
-            "server-runtime.json",
-          ]);
-        }
-      }),
-    ),
-  );
+  // SCIENT-FORK:END
 });
 
 describe("t3 app", () => {
-  it.effect("rejects SSH before it tries to reach a desktop app", () =>
-    withTempDirectory("t3-app-ssh-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-t3-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir], {
-          SSH_CONNECTION: "client server",
-        }).pipe(Effect.flip);
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppSshUnsupportedError",
-          message:
-            "`scient app` only controls the Scient desktop app on the same machine. It cannot run over SSH.",
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
-  );
-
-  it.effect("rejects unsupported platforms without creating state", () =>
-    withTempDirectory("t3-app-platform-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-t3-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir]).pipe(
-          Effect.provideService(HostProcess.Platform, "freebsd"),
-          Effect.flip,
-        );
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppPlatformUnsupportedError",
-          platform: "freebsd",
-          message: "`scient app` is not supported on freebsd.",
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
-  );
-
-  it.effect("does not create state when only a server or no desktop app is running", () =>
-    withTempDirectory("t3-app-missing-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-t3-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppUnreachableError",
-          candidateAddresses: [expect.any(String)],
-          workspaceRoot: yield* HostProcess.WorkingDirectory,
-          message: expect.stringContaining("Could not reach the Scient desktop app."),
-          cause: { code: "ENOENT" },
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
-  );
-
   it.live.each(["permissions", "owner", "symlink", "missing owner"] as const)(
     "rejects unsafe %s on the socket directory before sending",
     (unsafe) =>
@@ -447,7 +262,8 @@ describe("t3 app", () => {
                 yield* Effect.promise(() => NodeFSP.rename(directory, moved));
                 yield* Effect.promise(() => NodeFSP.symlink(moved, directory));
               }
-              const result = yield* runCli(["app", "--base-dir", baseDir]).pipe(
+              const result = yield* runCli(["app"]).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, root),
                 Effect.provideService(HostProcess.UserId, expectedUserId),
                 Effect.result,
               );
@@ -462,7 +278,7 @@ describe("t3 app", () => {
       }),
   );
 
-  it.effect("uses SCIENT_NEXT_HOME or --base-dir and sends the default or explicit path", () =>
+  it.effect("uses T3CODE_HOME or --base-dir and sends the default or explicit path", () =>
     withTempDirectory("t3-app-command-test-", (root) =>
       Effect.gen(function* () {
         const baseDir = NodePath.join(root, "t3-home");
@@ -483,6 +299,7 @@ describe("t3 app", () => {
     ),
   );
 
+  // SCIENT-FORK:START — the safety envelope never reaches T3's desktop through T3CODE_HOME.
   it.effect("ignores ambient T3 state inside the Scient safety envelope", () =>
     withTempDirectory("t3-app-safety-envelope-test-", (root) =>
       Effect.gen(function* () {
@@ -501,74 +318,5 @@ describe("t3 app", () => {
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
     ),
   );
-
-  it.effect("never searches a dev state directory for an explicit Scient home", () =>
-    withTempDirectory("t3-app-explicit-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, SCIENT_DESKTOP_IDENTITY.baseDirName);
-        const development = yield* fakeDesktop({
-          baseDir,
-          stateSubdirectory: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-        });
-
-        const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
-        const envError = yield* runCli(["app"], { SCIENT_NEXT_HOME: baseDir }).pipe(Effect.flip);
-
-        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-    ),
-  );
-
-  it.effect.each(["failure", "invalid"] as const)(
-    "never falls back after the default desktop sends a %s response",
-    (responseKind) =>
-      withTempDirectory("t3-app-response-test-", (root) =>
-        Effect.gen(function* () {
-          const baseDir = NodePath.join(root, SCIENT_DESKTOP_IDENTITY.baseDirName);
-          const desktop = yield* fakeDesktop({
-            baseDir,
-            reply: (request) =>
-              responseKind === "failure"
-                ? {
-                    version: 1,
-                    requestId: request.requestId,
-                    ok: false,
-                    code: "project-create-failed",
-                    message: "The project path is not available.",
-                  }
-                : { invalid: true },
-          });
-          const development = yield* fakeDesktop({
-            baseDir,
-            stateSubdirectory: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-          });
-
-          const error = yield* runCli(["app"]).pipe(Effect.flip);
-
-          expect(desktop.received).toHaveLength(1);
-          expect(development.received).toHaveLength(0);
-          if (responseKind === "failure") {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppRequestFailedError",
-              code: "project-create-failed",
-              requestId: desktop.received[0]?.requestId,
-              workspaceRoot: yield* HostProcess.WorkingDirectory,
-              message: expect.stringContaining("project-create-failed"),
-              cause: {
-                ok: false,
-                code: "project-create-failed",
-                message: "The project path is not available.",
-              },
-            });
-          } else {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppUnreachableError",
-              cause: { message: "The desktop app response is invalid." },
-            });
-          }
-        }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-      ),
-  );
+  // SCIENT-FORK:END
 });

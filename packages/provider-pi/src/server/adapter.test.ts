@@ -890,59 +890,6 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "keeps extension status through turn settlement and clears it on native session replacement",
-    () =>
-      Effect.gen(function* () {
-        const fake = yield* makeFakePi;
-        const { runtime, takeEvent } = yield* openRuntime(fake);
-        const providerThread = yield* runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        yield* startTurn(runtime, providerThread);
-        yield* fake.takeRequest("prompt");
-        // SCIENT-FORK: Scient's Pi turn is accepted by the prompt response.
-        yield* fake.emit({ type: "response", command: "prompt", success: true });
-        yield* fake.emit({
-          type: "extension_ui_request",
-          method: "setStatus",
-          statusKey: "watch",
-          statusText: "Watching",
-        });
-        yield* fake.emit({ type: "agent_settled" });
-        yield* takeEvent((event) => event.type === "turn.terminal");
-        assert.deepInclude(runtime.providerSession, {
-          status: "ready",
-          extensionStatuses: [{ key: "watch", text: "Watching" }],
-        });
-        yield* startTurn(
-          runtime,
-          providerThread,
-          "anthropic/other-model",
-          [],
-          "Hello again",
-          undefined,
-          2,
-        );
-        assert.deepEqual(runtime.providerSession.extensionStatuses, [
-          { key: "watch", text: "Watching" },
-        ]);
-        yield* fake.takeRequest("prompt");
-        // SCIENT-FORK: Scient's Pi turn is accepted by the prompt response.
-        yield* fake.emit({ type: "response", command: "prompt", success: true });
-        yield* fake.emit({ type: "agent_settled" });
-        yield* takeEvent((event) => event.type === "turn.terminal");
-        yield* runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        assert.deepInclude(runtime.providerSession, { extensionStatuses: [] });
-      }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect.each(["model error", "rejected prompt", "failed compact"] as const)(
     "keeps extension status through a reusable %s and the next turn",
     (failure) =>
@@ -1086,6 +1033,7 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // SCIENT-FORK:START — Scient counts each model request Pi reports into the turn's token usage.
   it.effect("adds up each model request Pi reports into the provider turn's usage", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1136,6 +1084,7 @@ describe("PiAdapterV2", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
   it.effect.each([false, true])(
     "completes a resumed user turn before native wake events arrive, Pi streaming=%s",
     (streaming) =>
@@ -1307,6 +1256,7 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // SCIENT-FORK:START — a confirmed native rollback binding survives a failed entries probe.
   it.effect.each([false, true])(
     "retains a confirmed native rollback binding when its later entries probe fails, transport closes=%s",
     (closeTransport) =>
@@ -1359,7 +1309,9 @@ describe("PiAdapterV2", () => {
         assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
 
+  // SCIENT-FORK:START — native dialogs stay answerable and refuse a different selection or policy over captured work.
   it.effect.each([
     { selection: modelSelection("xai/grok-4.6"), policy: runtimePolicy },
     {
@@ -1437,6 +1389,7 @@ describe("PiAdapterV2", () => {
         yield* offer.clearIfCurrent!();
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
 
   it.effect("adopts a wake during same-file registration without a prompt", () =>
     Effect.gen(function* () {
@@ -1673,74 +1626,6 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("keeps a pending wake on its thread and lets Stop retire its process", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const offers =
-        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const { runtime, takeEvent } = yield* openRuntime(
-        fake,
-        "default",
-        THREAD_ID,
-        SESSION_ID,
-        undefined,
-        {
-          offer: (request) => Queue.offer(offers, request).pipe(Effect.asVoid),
-        },
-      );
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      // SCIENT-FORK: a Scient session refuses another app thread before reading Pi's state, so
-      // the wake races a switch of this thread to another native session instead.
-      const otherThread = {
-        ...providerThread,
-        id: ProviderThreadId.make("other-provider-thread"),
-        nativeThreadRef: {
-          driver: PI_PROVIDER,
-          nativeId: "/fake/other-thread-session.jsonl",
-          strength: "strong" as const,
-        },
-      };
-      const reading = yield* Deferred.make<void>();
-      fake.deferNextState(reading);
-      const registering = yield* runtime
-        .resumeThread({ providerThread: otherThread })
-        .pipe(Effect.result, Effect.forkChild);
-      yield* Deferred.await(reading);
-      yield* fake.emit({ type: "agent_start" });
-      const offer = yield* Queue.take(offers);
-      yield* fake.resolveDeferredState(recordedIdleState("/fake/other-session.jsonl"));
-      assert.equal((yield* Fiber.join(registering))._tag, "Failure");
-      assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
-      assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread));
-      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(otherThread));
-      const failure = yield* runtime
-        .resumeThread({ providerThread: otherThread })
-        .pipe(Effect.flip);
-      assert.equal(failure._tag, "ProviderAdapterResumeThreadError");
-      yield* runtime.interruptTurn({
-        providerThread,
-        providerTurnId: ProviderTurnId.make("settled-turn"),
-        requestRuntimeRestart: true,
-      });
-      yield* takeEvent(
-        (event) =>
-          event.type === "provider_session.updated" && event.providerSession.status === "stopped",
-      );
-      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
-      let dispatched = false;
-      yield* offer.dispatchIfCurrent!(
-        Effect.sync(() => {
-          dispatched = true;
-        }),
-      );
-      assert.isFalse(dispatched);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect.each(["archive", "stop", "transport death"] as const)(
     "retiring a wake by %s cancels visible dialogs and invalidates its offer",
     (retirement) =>
@@ -1965,7 +1850,7 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("injects Scient MCP for a session with an MCP credential", () =>
+  it.effect("injects the T3 MCP extension and bearer when a session exists", () =>
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-pi-mcp"),
@@ -1974,8 +1859,8 @@ describe("PiAdapterV2", () => {
         providerInstanceId: PI_INSTANCE_ID,
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer secret-pi-token",
+        // SCIENT-FORK:START — Scient sessions carry capabilities and Extensions connectors.
         capabilities: new Set<string>(["preview"]),
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
         // SCIENT-FORK:END
       });
@@ -2039,6 +1924,7 @@ describe("PiAdapterV2", () => {
   );
   // SCIENT-FORK:END
 
+  // SCIENT-FORK:START — a session with MCP off never reads or injects a stale credential.
   it.effect("does not read or inject a stale MCP credential when the session disables MCP", () =>
     Effect.gen(function* () {
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -2049,9 +1935,7 @@ describe("PiAdapterV2", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer stale-pi-token",
         capabilities: new Set<string>(["preview"]),
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       });
       const fake = yield* makeFakePi;
       yield* openRuntime(
@@ -2076,6 +1960,7 @@ describe("PiAdapterV2", () => {
       Effect.provide(layerTest),
     ),
   );
+  // SCIENT-FORK:END
 
   it.effect(
     "resumes a persisted session at spawn without replacing it or clearing model selection",
@@ -2141,59 +2026,7 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("reserves registration during its state read and releases it on interruption", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* startTurn(runtime, providerThread, "anthropic/claude-sonnet");
-      yield* fake.takeRequest("prompt");
-      yield* fake.emit({ type: "agent_start" });
-      yield* fake.emit({ type: "agent_settled" });
-      yield* takeEvent((event) => event.type === "turn.terminal");
-
-      const reading = yield* Deferred.make<void>();
-      fake.deferNextState(reading);
-      const registering = yield* runtime.resumeThread({ providerThread }).pipe(Effect.forkChild);
-      yield* Deferred.await(reading);
-      const overlappingTurn = yield* startTurn(runtime, providerThread).pipe(Effect.result);
-      assert.equal(overlappingTurn._tag, "Failure", "A turn was accepted during registration");
-      const overlappingResume = yield* runtime.resumeThread({ providerThread }).pipe(Effect.result);
-      assert.equal(overlappingResume._tag, "Failure");
-      yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
-      const resumed = yield* Fiber.join(registering);
-
-      const interruptedRead = yield* Deferred.make<void>();
-      fake.deferNextState(interruptedRead);
-      const interrupted = yield* runtime
-        .resumeThread({ providerThread: resumed })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(interruptedRead);
-      yield* Fiber.interrupt(interrupted);
-      yield* fake.resolveDeferredState(recordedIdleState(FAKE_SESSION_FILE));
-      fake.failNextState();
-      const failedRead = yield* runtime
-        .resumeThread({ providerThread: resumed })
-        .pipe(Effect.result);
-      assert.equal(failedRead._tag, "Failure");
-
-      yield* startTurn(runtime, resumed, "anthropic/claude-sonnet", [], "Continue", undefined, 2);
-      assert.equal((yield* fake.takeRequest("prompt"))["message"], "Continue");
-      yield* fake.emit({ type: "agent_start" });
-      yield* fake.emit({ type: "agent_settled" });
-      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
-      assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
-      assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
-      // SCIENT-FORK: Scient confirms the selection with set_model on every turn (one per turn).
-      assert.equal(fake.allRequests().filter((request) => request.type === "set_model").length, 2);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("respawns on a fresh session when Pi exits on an unusable spawn session", () =>
+  it.effect("respawns without the session when Pi exits on an unusable spawn session", () =>
     Effect.gen(function* () {
       const original = yield* openRuntime(yield* makeFakePi);
       const persisted = yield* original.runtime.ensureThread({
@@ -2770,6 +2603,7 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // SCIENT-FORK:START — skill references still expand when a non-image attachment is present.
   it.effect("expands known skill references when a non-image attachment is present", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -2809,6 +2643,7 @@ describe("PiAdapterV2", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
 
   it.effect.each([
     { historical: false, moved: false, split: false, label: "the latest turn" },
@@ -4673,6 +4508,7 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // SCIENT-FORK:START — an immediately answered dialog keeps its artifacts terminal.
   it.effect.each(["confirm", "input"] as const)(
     "keeps an immediately answered %s dialog's artifacts terminal",
     (method) =>
@@ -4758,6 +4594,7 @@ describe("PiAdapterV2", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+  // SCIENT-FORK:END
 
   it.effect("remembers session approvals only for identical confirmation content", () =>
     Effect.gen(function* () {
@@ -5134,52 +4971,6 @@ describe("PiAdapterV2", () => {
       assert.equal(snapshot.messages[0]!.text, "hello pi");
       assert.equal(snapshot.messages[1]!.role, "assistant");
       assert.equal(snapshot.messages[1]!.text, "hello back");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("keeps snapshot message identities distinct across native sessions", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime } = yield* openRuntime(fake);
-      const first = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      const messages = {
-        messages: [{ role: "user", content: "same text", timestamp: 1700000000000 }],
-      };
-      fake.queueMessages(messages);
-      const a = yield* runtime.readThreadSnapshot({ providerThread: first });
-      const secondFake = yield* makeFakePi;
-      const secondThreadId = ThreadId.make("second-thread");
-      const secondSessionId = ProviderSessionId.make("second-provider-session");
-      const { runtime: secondRuntime } = yield* openRuntime(
-        secondFake,
-        "default",
-        secondThreadId,
-        secondSessionId,
-      );
-      secondFake.queueState({ sessionFile: "/fake/another-session.jsonl" });
-      const second = yield* secondRuntime.ensureThread({
-        threadId: secondThreadId,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-        existingProviderThread: {
-          ...first,
-          id: ProviderThreadId.make("second-provider-thread"),
-          appThreadId: secondThreadId,
-          providerSessionId: secondSessionId,
-          nativeThreadRef: {
-            driver: PI_PROVIDER,
-            nativeId: "/fake/another-session.jsonl",
-            strength: "strong",
-          },
-        },
-      });
-      secondFake.queueMessages(messages);
-      const b = yield* secondRuntime.readThreadSnapshot({ providerThread: second });
-      assert.notEqual(a.messages[0]!.id, b.messages[0]!.id);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

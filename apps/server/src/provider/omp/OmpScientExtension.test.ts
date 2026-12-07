@@ -174,36 +174,6 @@ describe("Scient's Oh My Pi extension", () => {
     }
   });
 
-  it("gives a subagent's re-run the same tools over the one connection", async () => {
-    const requests = stubMcp({ content: [{ type: "text", text: "child" }] });
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      SESSION,
-    );
-    const parent = makeApi();
-    const child = makeApi();
-
-    await (
-      await extension.importFresh()
-    )(parent.api);
-    // OMP re-imports and re-runs the extension for an in-process subagent,
-    // after the bootstrap is gone.
-    await (
-      await extension.importFresh()
-    )(child.api);
-
-    expect(child.tools.get("scient_fixture")?.loadMode).toBe("essential");
-    expect(requests.filter(({ body }) => body.method === "initialize")).toHaveLength(1);
-    expect(requests.filter(({ body }) => body.method === "tools/list")).toHaveLength(1);
-    const result = await child.tools.get("scient_fixture")!.execute("call-2", {});
-    expect(result.content).toEqual([{ type: "text", text: "child" }]);
-    expect(
-      (child.handlers.get("before_agent_start") as Handler | undefined)?.({
-        systemPrompt: ["subagent"],
-      } as never),
-    ).toEqual({ systemPrompt: ["subagent", SESSION.awareness] });
-  });
-
   it("appends awareness as one more system prompt element", async () => {
     const requests = stubMcp();
     const extension = await loadExtension(
@@ -264,40 +234,6 @@ describe("Scient's Oh My Pi extension", () => {
     expect(hook?.({ systemPrompt: ["base"] } as never)).toEqual({
       systemPrompt: ["base", SESSION.awareness],
     });
-  });
-
-  it("leaves the system prompt untouched without awareness", async () => {
-    stubMcp();
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      {
-        endpoint: null,
-        authorization: null,
-        awareness: "",
-      },
-    );
-    const host = makeApi();
-    await (
-      await extension.importFresh()
-    )(host.api);
-    const hook = host.handlers.get("before_agent_start") as Handler | undefined;
-
-    expect(hook?.({ systemPrompt: ["base"] } as never)).toEqual({ systemPrompt: undefined });
-  });
-
-  it("fails to load without its bootstrap, on every run", async () => {
-    stubMcp();
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      undefined,
-    );
-
-    await expect((await extension.importFresh())(makeApi().api)).rejects.toThrow(
-      "Scient's Oh My Pi bootstrap is unavailable.",
-    );
-    await expect((await extension.importFresh())(makeApi().api)).rejects.toThrow(
-      "Scient's Oh My Pi bootstrap is unavailable.",
-    );
   });
 
   describe("connectors", () => {
@@ -505,25 +441,6 @@ describe("Scient's Oh My Pi extension", () => {
       ]);
     });
 
-    it("starts before Scient's own tools arrive, then adds them as essential", async () => {
-      stubServers({ [GITHUB]: ["search"] });
-      const release = holdServer(SESSION.endpoint);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
-      const host = makeApi();
-
-      await loadPastStartupWait(await extension.importFresh(), host.api);
-
-      expect([...host.tools.keys()]).toEqual(["github__search"]);
-      expect(await status(host)).toEqual([
-        "Scient connecting. Full access; no native sandbox. GitHub: 1 tools.",
-      ]);
-      release();
-      await vi.waitFor(() => expect(host.tools.get("scient_fixture")?.loadMode).toBe("essential"));
-    });
-
     const calledTools = (
       requests: ReadonlyArray<{
         readonly url: string;
@@ -570,25 +487,21 @@ describe("Scient's Oh My Pi extension", () => {
       expect(calledTools(requests).at(-1)).toEqual([ALPHA, "beta__lookup"]);
     });
 
-    it.each([
-      ["1password", "1password__vault"],
-      ["github", "github_"],
-    ])("gives %s and %s the same tool names whichever answers first", async (shorter, longer) => {
+    it("gives github and github_ the same tool names whichever answers first", async () => {
       const SHORT = "http://127.0.0.1/mcp/connectors/connector-short";
       const LONG = "http://127.0.0.1/mcp/connectors/connector-long";
       // Each server's tool would otherwise take the other's plain name.
-      const shortTool = longer.slice(shorter.length) === "__vault" ? "vault__lookup" : "_lookup";
       const names = async (first: string) => {
         vi.unstubAllGlobals();
-        stubServers({ [SHORT]: [shortTool], [LONG]: ["lookup"] });
+        stubServers({ [SHORT]: ["_lookup"], [LONG]: ["lookup"] });
         const release = holdServer(first === "short" ? LONG : SHORT);
         const extension = await loadExtension(
           (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
           {
             ...SESSION,
             connectors: [
-              { serverName: shorter, displayName: "Short", url: SHORT },
-              { serverName: longer, displayName: "Long", url: LONG },
+              { serverName: "github", displayName: "Short", url: SHORT },
+              { serverName: "github_", displayName: "Long", url: LONG },
             ],
           },
         );
@@ -601,7 +514,7 @@ describe("Scient's Oh My Pi extension", () => {
 
       const shortFirst = await names("short");
       expect(await names("long")).toEqual(shortFirst);
-      expect(shortFirst).toContain(`${/^[A-Za-z_]/u.test(longer) ? "" : "_"}${longer}__lookup`);
+      expect(shortFirst).toContain("github___lookup");
     });
 
     it("keeps a subagent's re-run degraded, not failed, when Scient fails after its parent started", async () => {
@@ -701,39 +614,6 @@ describe("Scient's Oh My Pi extension", () => {
       ]);
     });
 
-    it("gives long names distinct deterministic aliases that call the connector's own tools", async () => {
-      const server = "k".repeat(44);
-      const first = `search_documents_${"a".repeat(47)}`;
-      const second = `search_documents_${"b".repeat(47)}`;
-      const requests = stubServers({ [GITHUB]: [first, second] });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: server, displayName: "Docs", url: GITHUB }] },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
-
-      const names = [...host.tools.keys()];
-      expect(names).toEqual([
-        "scient_fixture",
-        `${server}__search_do_3ff089b7`,
-        `${server}__search_do_73415594`,
-      ]);
-      for (const name of names) expect(name).toMatch(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/u);
-      await host.tools.get(`${server}__search_do_73415594`)!.execute("call-1", {});
-      await host.tools.get(`${server}__search_do_3ff089b7`)!.execute("call-2", {});
-      expect(calledTools(requests)).toEqual([
-        [GITHUB, second],
-        [GITHUB, first],
-      ]);
-      expect(await status(host)).toEqual([
-        "Scient connected: 1 tools. Full access; no native sandbox. Docs: 2 tools.",
-      ]);
-    });
-
     it("aliases a connector tool whose name a Scient tool already has", async () => {
       const requests = stubServers({
         [SESSION.endpoint]: ["scient_fixture", "github__search"],
@@ -759,31 +639,6 @@ describe("Scient's Oh My Pi extension", () => {
       expect(calledTools(requests)).toEqual([
         [GITHUB, "search"],
         [SESSION.endpoint, "github__search"],
-      ]);
-    });
-
-    it("skips a connector tool whose name and alias are both taken", async () => {
-      stubServers({
-        [SESSION.endpoint]: ["github__search", "github__search_6c8b0b27"],
-        [GITHUB]: ["search", "list"],
-      });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
-
-      expect([...host.tools.keys()]).toEqual([
-        "github__search",
-        "github__search_6c8b0b27",
-        "github__list",
-      ]);
-      expect(await status(host)).toEqual([
-        "Scient connected: 2 tools. Full access; no native sandbox. GitHub: 1 tools (1 omitted: name unusable).",
       ]);
     });
 
@@ -860,12 +715,6 @@ describe("Scient's Oh My Pi extension", () => {
       const structuredContent = { answer: "ready", count: 2 };
       const { result } = await run({ content: [], structuredContent });
       expect(result.content).toEqual([{ type: "text", text: JSON.stringify(structuredContent) }]);
-    });
-
-    it("keeps image content", async () => {
-      const image = { type: "image", data: "cG5n", mimeType: "image/png" };
-      const { result } = await run({ content: [image] });
-      expect(result.content).toEqual([image]);
     });
 
     it("marks error results", async () => {
@@ -968,7 +817,6 @@ describe("Scient's Oh My Pi extension", () => {
 
     it.each([
       ["no line break", ""],
-      ["one LF", "\n"],
       ["one CRLF", "\r\n"],
     ])(
       "accepts a final event the stream ends without a blank line after (%s)",

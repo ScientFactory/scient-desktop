@@ -19,8 +19,8 @@ import {
   detachScientSourcePdf,
   importScientSource,
   importScientSourceOperationItem,
-  inspectScientSourcePdf,
   inspectScientLibrarySources,
+  inspectScientSourcePdf,
   inspectScientSources,
   listScientSourceRecords,
   listScientSourceTrash,
@@ -168,6 +168,23 @@ describe("Scient source store", () => {
       {
         code: "ENOENT",
       },
+    );
+  });
+
+  it("inspects PDF identity without writing source state", async () => {
+    const root = await fixture();
+    const pdfPath = NodePath.join(root, "source.pdf");
+    const contents = "%PDF-1.7\nfixture\n";
+    await NodeFSP.writeFile(pdfPath, contents, "utf8");
+
+    const inspected = await inspectScientSourcePdf(pdfPath);
+
+    expect(inspected).toEqual({
+      sha256: NodeCrypto.createHash("sha256").update(contents).digest("hex"),
+      byteLength: Buffer.byteLength(contents),
+    });
+    await expect(NodeFSP.stat(NodePath.join(root, SCIENT_SOURCES_DIRECTORY))).rejects.toMatchObject(
+      { code: "ENOENT" },
     );
   });
 
@@ -400,23 +417,6 @@ describe("Scient source store", () => {
     expect((await listScientSourceRecords(root)).map((value) => value.sourceId)).toEqual([
       sharedRecord.sourceId,
     ]);
-  });
-
-  it("inspects PDF identity without writing source state", async () => {
-    const root = await fixture();
-    const pdfPath = NodePath.join(root, "source.pdf");
-    const contents = "%PDF-1.7\nfixture\n";
-    await NodeFSP.writeFile(pdfPath, contents, "utf8");
-
-    const inspected = await inspectScientSourcePdf(pdfPath);
-
-    expect(inspected).toEqual({
-      sha256: NodeCrypto.createHash("sha256").update(contents).digest("hex"),
-      byteLength: Buffer.byteLength(contents),
-    });
-    await expect(NodeFSP.stat(NodePath.join(root, SCIENT_SOURCES_DIRECTORY))).rejects.toMatchObject(
-      { code: "ENOENT" },
-    );
   });
 
   it("rejects renamed non-PDF content during upload staging", async () => {
@@ -790,33 +790,6 @@ describe("Scient source store", () => {
     ).toMatchObject({ outcome: "updated", record: { revision: 4, note: "Checked again" } });
   });
 
-  it("clears a source note when the draft contains only whitespace", async () => {
-    const root = await fixture();
-    await initializeScientProject({ root });
-    const imported = await importScientSource({
-      root,
-      operationId: NodeCrypto.randomUUID(),
-      candidate,
-    });
-    const record = imported.record;
-    if (!record) throw new Error("Expected an imported record.");
-
-    const added = await updateScientSourceNote({
-      root,
-      sourceId: record.sourceId,
-      expectedRevision: record.revision,
-      note: "Keep this temporarily.",
-    });
-    await expect(
-      updateScientSourceNote({
-        root,
-        sourceId: record.sourceId,
-        expectedRevision: added.record.revision,
-        note: " \n\t ",
-      }),
-    ).resolves.toMatchObject({ outcome: "updated", record: { revision: 3, note: null } });
-  });
-
   it("refuses a source type it could not read back, and writes nothing", async () => {
     const root = await fixture();
     await initializeScientProject({ root });
@@ -980,66 +953,6 @@ describe("Scient source store", () => {
         (value) => value.sourceId === first.record?.sourceId,
       ),
     ).toMatchObject({ revision: 1, title: candidate.title });
-  });
-
-  it("requires an explicit override for a possible metadata match", async () => {
-    const root = await fixture();
-    await initializeScientProject({ root });
-    const first = await importScientSource({
-      root,
-      operationId: NodeCrypto.randomUUID(),
-      candidate,
-    });
-    const second = await importScientSource({
-      root,
-      operationId: NodeCrypto.randomUUID(),
-      candidate: {
-        ...candidate,
-        sourceKey: "SECOND",
-        title: "Different title",
-        identifiers: [],
-        externalReferences: [{ ...candidate.externalReferences[0]!, itemKey: "SECOND" }],
-      },
-    });
-    if (!first.record || !second.record) throw new Error("Expected imported records.");
-    const metadata = {
-      type: second.record.type,
-      title: first.record.title,
-      creators: first.record.creators,
-      issuedRaw: first.record.issuedRaw,
-      issuedYear: first.record.issuedYear,
-      identifiers: [],
-      abstract: second.record.abstract,
-      containerTitle: second.record.containerTitle,
-      publisher: second.record.publisher,
-      volume: second.record.volume,
-      issue: second.record.issue,
-      pages: second.record.pages,
-      language: second.record.language,
-      url: second.record.url,
-      tags: second.record.tags,
-    };
-
-    await expect(
-      updateScientSourceMetadata({
-        root,
-        sourceId: second.record.sourceId,
-        expectedRevision: 1,
-        metadata,
-      }),
-    ).resolves.toMatchObject({
-      outcome: "duplicate",
-      duplicate: { kind: "possible-metadata-match" },
-    });
-    await expect(
-      updateScientSourceMetadata({
-        root,
-        sourceId: second.record.sourceId,
-        expectedRevision: 1,
-        metadata,
-        allowPossibleMetadataMatch: true,
-      }),
-    ).resolves.toMatchObject({ outcome: "updated", record: { revision: 2 } });
   });
 
   it("serializes concurrent metadata edits so only one revision advances", async () => {

@@ -1,0 +1,204 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { type ManagedPolicyDocument, type ProjectTrackedFolder } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
+
+import * as ServerConfig from "../config.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "./TaskFolders.ts";
+import * as TaskFolderStore from "./TaskFolderStore.ts";
+import {
+  layerTaskFoldersWithGit,
+  taskFoldersTestProjectId as projectId,
+  type TaskFoldersTestState,
+} from "./TaskFolders.testkit.ts";
+import { withWorkspaceLease } from "./workspaceLease.ts";
+
+const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =>
+  layerTaskFoldersWithGit(state, policy).pipe(
+    Layer.provideMerge(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-task-folders-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+
+const fixture = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const tmp = yield* fileSystem.realPath(
+    yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-task-folders-" }),
+  );
+  const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+    git
+      .execute({ operation: "task-folders-test", cwd, args })
+      .pipe(Effect.map((result) => result.stdout.trim()));
+  const repository = Effect.fnUntraced(function* (relative: string) {
+    const folder = path.join(tmp, relative);
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* run(folder, "init", "-b", "main");
+    yield* run(folder, "config", "user.email", "task-folders@example.test");
+    yield* run(folder, "config", "user.name", "Task folders");
+    yield* fileSystem.writeFileString(path.join(folder, "README.md"), `${relative}\n`);
+    yield* run(folder, "add", ".");
+    yield* run(folder, "commit", "-m", "initial");
+    return folder;
+  });
+  const isLink = (target: string) =>
+    fileSystem.readLink(target).pipe(Effect.option, Effect.map(Option.isSome));
+  const worktreeCount = (folder: string) =>
+    run(folder, "worktree", "list", "--porcelain").pipe(
+      Effect.map((listed) => listed.split("\n").filter((line) => line.startsWith("worktree "))),
+      Effect.map((worktrees) => worktrees.length),
+    );
+  return { fileSystem, path, tmp, run, repository, isLink, worktreeCount };
+});
+
+const tracked = (...folders: ReadonlyArray<string>): ReadonlyArray<ProjectTrackedFolder> =>
+  folders.map((folder) => ({ path: folder, name: folder.split(/[\\/]/).at(-1)! }));
+
+const create = Effect.fnUntraced(function* (
+  branch: string,
+  repositories?: ReadonlyArray<{ readonly path: string }>,
+  baseBranch?: string,
+) {
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  const plan = yield* taskFolders.plan({ projectId, repositories });
+  assert.isNotNull(plan);
+  return yield* taskFolders.create({
+    plan: plan!,
+    branch,
+    projectStart: { refName: "main", baseRefName: "main" },
+    baseBranch,
+    startFromOrigin: false,
+    projectCommands: "permitted",
+  });
+});
+
+const withState = <A, E>(
+  test: (
+    state: TaskFoldersTestState,
+  ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
+  policy?: ManagedPolicyDocument,
+) => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
+};
+
+it.live("keeps a recovery checkout's Git registration in a guarded storage sweep", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      const { taskFolder } = yield* create("feature");
+      const checkout = taskFolder.repositories[0]!;
+      const recovery = path.join(tmp, "recovery");
+      yield* run(api, "worktree", "move", checkout.worktreePath, recovery);
+      const adminDir = yield* run(recovery, "rev-parse", "--absolute-git-dir");
+      yield* fileSystem.remove(path.join(recovery, ".git"));
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* taskFolders.remove({
+        root: taskFolder.root,
+        force: false,
+        forget: false,
+        projectCommands: "request-not-permitted",
+        removeCheckout: () => Effect.die("The original checkout is absent"),
+      });
+
+      assert.isTrue(yield* fileSystem.exists(adminDir));
+      assert.include(yield* run(api, "worktree", "list", "--porcelain"), recovery);
+    }),
+  ),
+);
+
+it.live("removes a task folder only after an add in progress lands, with what it added", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const store = yield* TaskFolderStore.TaskFolderStore;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api, web);
+      const { taskFolder } = yield* create("feature", [{ path: api }]);
+      const root = taskFolder.root;
+
+      // Adding a repository holds this lease while it checks the repository out and records it.
+      const removal = yield* withWorkspaceLease(
+        path.resolve(taskFolder.projectPath),
+        Effect.gen(function* () {
+          const pending = yield* taskFolders
+            .removeIfTaskFolder({ path: root, force: false, projectCommands: "permitted" })
+            .pipe(Effect.forkChild);
+          yield* run(web, "worktree", "add", "-q", "-b", "feature", path.join(root, "web"));
+          yield* store.put({
+            ...taskFolder,
+            repositories: [
+              ...taskFolder.repositories,
+              { repositoryPath: web, worktreePath: path.join(root, "web"), name: "web" },
+            ],
+          });
+          assert.isTrue(yield* fileSystem.exists(path.join(root, "api", "README.md")));
+          return pending;
+        }),
+      );
+
+      assert.isTrue(yield* Fiber.join(removal));
+      assert.isFalse(yield* fileSystem.exists(root));
+      assert.equal(yield* worktreeCount(api), 1);
+      assert.equal(yield* worktreeCount(web), 1);
+      assert.isNull(yield* taskFolders.find(root));
+    }),
+  ),
+);
+
+it.live("reports a restore that rebuilt a checkout, so its setup runs again", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const web = yield* repository("shop/web");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(web);
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+
+      const intact = yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("nothing is missing"),
+      });
+      assert.isFalse(intact);
+
+      const webWorktree = path.join(taskFolder.root, "web");
+      yield* fileSystem.remove(webWorktree, { recursive: true });
+      const rebuilt = yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: ({ repositoryPath, worktreePath }) =>
+          run(repositoryPath, "worktree", "prune").pipe(
+            Effect.andThen(run(repositoryPath, "worktree", "add", "-q", worktreePath, "feature")),
+          ),
+      });
+      assert.isTrue(rebuilt);
+      assert.equal(yield* run(webWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
+    }),
+  ),
+);

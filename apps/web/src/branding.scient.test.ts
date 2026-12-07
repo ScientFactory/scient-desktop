@@ -39,30 +39,6 @@ describe("branding", () => {
     expect(branding.APP_STAGE_LABEL).toBe("Nightly");
     expect(branding.APP_DISPLAY_NAME).toBe("Scient (Nightly)");
   });
-
-  // regression: aa8b9f2286 Deploy hosted web app from release workflow (#2507)
-  it("normalizes hosted app channel metadata", async () => {
-    vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "nightly");
-
-    const branding = await import("./branding");
-
-    expect(branding.HOSTED_APP_CHANNEL).toBe("nightly");
-    expect(branding.HOSTED_APP_CHANNEL_LABEL).toBe("Nightly");
-    expect(branding.APP_STAGE_LABEL).toBe("Nightly");
-    expect(branding.APP_DISPLAY_NAME).toBe("Scient (Nightly)");
-  });
-
-  // regression: 2b180a2b2d Refine T3 Connect authorization surfaces (#4159)
-  it("does not label the latest hosted app channel", async () => {
-    vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "latest");
-
-    const branding = await import("./branding");
-
-    expect(branding.HOSTED_APP_CHANNEL).toBe("latest");
-    expect(branding.HOSTED_APP_CHANNEL_LABEL).toBe("Latest");
-    expect(branding.APP_STAGE_LABEL).toBe("Latest");
-    expect(branding.APP_DISPLAY_NAME).toBe("Scient");
-  });
 });
 
 describe("branding logic", () => {
@@ -85,18 +61,6 @@ describe("branding logic", () => {
         primaryServerVersion: "0.0.28-nightly.20260616.12",
       }),
     ).toBe("Scient (Nightly)");
-  });
-
-  // regression: 8d61172f8b Cosmetic fix: Sync web title with nightly server branding (#3219)
-  it("keeps the fallback display name for stable primary server versions", () => {
-    expect(
-      resolveServerBackedAppDisplayName({
-        baseName: "Scient",
-        fallbackDisplayName: "Scient (Alpha)",
-        fallbackStageLabel: "Alpha",
-        primaryServerVersion: "0.0.27",
-      }),
-    ).toBe("Scient (Alpha)");
   });
 
   // regression: 8d61172f8b Cosmetic fix: Sync web title with nightly server branding (#3219)

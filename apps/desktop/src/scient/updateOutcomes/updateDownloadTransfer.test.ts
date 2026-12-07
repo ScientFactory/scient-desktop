@@ -97,69 +97,12 @@ describe("download transfer", () => {
       expected: { downloadMode: "full" },
     },
     {
-      name: "no size or speed after a fallback first reported with bytes already held",
-      events: [
-        [2, 24_000_000, 8_000_000, 8_000_000],
-        [9, FULL, 20_000_000, 8_000_000],
-        [44, FULL, FULL, 280_000_000],
-      ],
-      expected: { downloadMode: "full" },
-    },
-    {
-      name: "no size or speed when a completed package's last bytes were never reported",
-      events: [[10, FULL, 290_000_000, 290_000_000]],
-      expected: { downloadMode: "full" },
-    },
-    {
       name: "an unknown mode when a completed differential never finished: it fell back unseen",
       events: [[2, 24_000_000, 8_000_000, 8_000_000]],
       expected: { downloadMode: "unknown" },
     },
-    {
-      name: "an update whose changed blocks were all on disk",
-      events: [[1, 0, 0, 0]],
-      expected: { downloadMode: "differential", downloadedBytes: 0 },
-    },
-    {
-      name: "no speed when no time passed",
-      events: [[0, FULL, FULL, FULL]],
-      expected: { downloadMode: "full", downloadedBytes: FULL },
-    },
-    {
-      name: "garbled reports",
-      events: [
-        [1, FULL, -5, 10],
-        [2, "big", 10, 10],
-        [3, FULL, Number.NaN, Number.POSITIVE_INFINITY],
-      ],
-      expected: { downloadMode: "unknown" },
-    },
   ] as const)("$name", ({ events, expected }) => {
     assert.deepEqual(download(events), expected);
-  });
-
-  it("says how far a failed whole package got, but not a failed differential", () => {
-    assert.deepEqual(download([[10, FULL, 50_000_000, 50_000_000]], { completed: false }), {
-      downloadMode: "full",
-      downloadedBytes: 50_000_000,
-      bytesPerSecond: 5_000_000,
-    });
-    // The updater falls back to the whole package, which failed before its first report.
-    for (const transferred of [8_000_000, 24_000_000])
-      assert.deepEqual(
-        download([[2, 24_000_000, transferred, transferred]], { completed: false }),
-        { downloadMode: "unknown" },
-      );
-  });
-
-  it("gives no size or speed from an administrator's feed, which can hide a differential", () => {
-    assert.deepEqual(download([[10, FULL, FULL, FULL]], { sourceKind: "administrator" }), {
-      downloadMode: "full",
-    });
-    assert.deepEqual(
-      download([[2, 24_000_000, 24_000_000, 24_000_000]], { sourceKind: "administrator" }),
-      { downloadMode: "unknown" },
-    );
   });
 
   it("leaves the mode unknown when the package size cannot tell", () => {

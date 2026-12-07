@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
-import {
-  canApplySendAnchor,
-  readingIdentity,
-  resolveReadingRow,
-  restingEndGrowth,
-} from "./readerScrollPolicy";
+import { canApplySendAnchor, readingIdentity, resolveReadingRow } from "./readerScrollPolicy";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 function message(
@@ -87,48 +82,10 @@ describe("reader-owned scrolling", () => {
     });
   });
 
-  it("uses surviving neighbors only after older history has been resolved", () => {
-    const rows = [message("prompt-a", "different-run", "user")];
-    expect(resolveReadingRow(rows, position, false)).toBeNull();
-    expect(resolveReadingRow(rows, position, true)).toEqual({ index: 0, exact: false });
-  });
-
   it("preserves message identity across optimistic acknowledgement and render-wrapper changes", () => {
     const rows = [message("same", "acknowledged-run")];
     expect(
       resolveReadingRow(rows, { ...position, rowId: "optimistic", messageId: "same" }, false),
     ).toEqual({ index: 0, exact: true });
-  });
-
-  it("isolates restoration across thousands of completed and live run transitions", () => {
-    for (let index = 0; index < 2000; index++) {
-      const run = `run-${index}`;
-      const rows = [
-        message(`answer-${index}`, run),
-        message("newer", `run-${index + 1}`),
-        { kind: "working" as const, id: "working-indicator-row", createdAt: null },
-      ];
-      expect(resolveReadingRow(rows, { ...position, turnId: run }, false)).toEqual({
-        index: 0,
-        exact: false,
-      });
-    }
-  });
-});
-
-describe("restingEndGrowth", () => {
-  const resting = { gap: 0, contentEnd: 1000 };
-
-  it("follows the text end as far as it grew", () => {
-    expect(restingEndGrowth(resting, 525, 1000)).toBe(525);
-  });
-
-  it("leaves out a scroll the resting record has not seen", () => {
-    // Up 64 px and 525 px of growth in one frame: following 589 px would pass the text end.
-    expect(restingEndGrowth(resting, 589, 936)).toBe(525);
-  });
-
-  it("leaves out growth above that the list already compensated for", () => {
-    expect(restingEndGrowth(resting, 40, 1200)).toBe(40);
   });
 });

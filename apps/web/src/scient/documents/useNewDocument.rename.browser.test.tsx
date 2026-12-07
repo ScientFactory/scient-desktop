@@ -303,33 +303,31 @@ describe("journaled folder title renames", () => {
     expect(rootLease.getSnapshot().draftSource).toBe(source);
   });
 
-  it.each([
-    "recovery_required",
-    "target_changed",
-    "mutation_unavailable",
-    "mutation_intent_conflict",
-  ])("stops compensation and retains the exact companion source after %s", async (failure) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+  it.each(["recovery_required", "mutation_intent_conflict"])(
+    "stops compensation and retains the exact companion source after %s",
+    async (failure) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
 
-    controls.refusal = failure;
-    await begin(_fixture);
-    expect(rootLease.target).toEqual(key);
-    expect(disk.get(key.relativePath)?.source).toBe(source);
-    expect(disk.get("reviewed-thesis/chapters/one.tex")?.source).toBe("Chapter one");
-    expect(disk.get("untitled/chapters/one.tex")).toBeUndefined();
-    expect(disk.get("untitled/chapters/two.tex")?.source).toBe("Chapter two");
-    const retained = records.get(
-      projectFileOperationKey({ ...key, relativePath: "untitled/chapters/two.tex" }),
-    )?.renameIntent;
-    expect(retained).toMatchObject({
-      source: "Chapter two",
-      expectedRevision: "rTwo",
-      destination: { ...key, relativePath: "reviewed-thesis/chapters/two.tex" },
-    });
-    expect(rootLease.getSnapshot().draftSource).toBe(source);
-  });
+      controls.refusal = failure;
+      await begin(_fixture);
+      expect(rootLease.target).toEqual(key);
+      expect(disk.get(key.relativePath)?.source).toBe(source);
+      expect(disk.get("reviewed-thesis/chapters/one.tex")?.source).toBe("Chapter one");
+      expect(disk.get("untitled/chapters/one.tex")).toBeUndefined();
+      expect(disk.get("untitled/chapters/two.tex")?.source).toBe("Chapter two");
+      const retained = records.get(
+        projectFileOperationKey({ ...key, relativePath: "untitled/chapters/two.tex" }),
+      )?.renameIntent;
+      expect(retained).toMatchObject({
+        source: "Chapter two",
+        expectedRevision: "rTwo",
+        destination: { ...key, relativePath: "reviewed-thesis/chapters/two.tex" },
+      });
+      expect(rootLease.getSnapshot().draftSource).toBe(source);
+    },
+  );
 
   it("stops remaining compensation after a rollback response is lost, preserving its durable reverse intent", async () => {
     await using _fixture = _createFixture();

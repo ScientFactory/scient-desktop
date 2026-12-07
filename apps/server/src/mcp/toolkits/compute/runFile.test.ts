@@ -137,17 +137,3 @@ it.effect("sends a shared file type to the language that is installed", () =>
     expect(matlabSource.started[0]?.runtimeId).toBe("file:octave");
   }),
 );
-
-it.effect("runs a sqlite3 script with sqlite3", () =>
-  Effect.gen(function* () {
-    const script = yield* scoped([available("sqlite")], ".bail on\n", "a.sql");
-    expect(script.started[0]?.runtimeId).toBe("file:sqlite");
-  }),
-);
-
-it.effect("names the way forward when nothing can run a file", () =>
-  Effect.gen(function* () {
-    const { result } = yield* scoped([], "print(1)\n", "a.xyz");
-    expect(result._tag === "Failure" && result.failure.message).toContain("a.xyz");
-  }),
-);

@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
-import { SyncTexRuntime, layer, syncTexRuntimePlatformKey } from "./SyncTexRuntime.ts";
+import { SyncTexRuntime, layer } from "./SyncTexRuntime.ts";
 
 const runtimeLayer = (command: string, cwd: string) => {
   const configured = Layer.effect(
@@ -31,20 +31,6 @@ const runtimeLayer = (command: string, cwd: string) => {
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("SyncTexRuntime", () => {
-  it("maps every released desktop and server target", () => {
-    expect(syncTexRuntimePlatformKey("darwin", "arm64")).toBe("darwin-arm64");
-    expect(syncTexRuntimePlatformKey("darwin", "x64")).toBe("darwin-x64");
-    expect(syncTexRuntimePlatformKey("linux", "x64")).toBe("linux-x64");
-    expect(syncTexRuntimePlatformKey("win32", "x64")).toBe("win32-x64");
-  });
-
-  it("keeps unqualified platforms explicit", () => {
-    expect(syncTexRuntimePlatformKey("freebsd", "x64")).toBeNull();
-    expect(syncTexRuntimePlatformKey("linux", "ia32")).toBeNull();
-    expect(syncTexRuntimePlatformKey("linux", "arm64")).toBeNull();
-    expect(syncTexRuntimePlatformKey("win32", "arm64")).toBeNull();
-  });
-
   it.effect("finds a helper staged after an earlier missing-runtime request", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

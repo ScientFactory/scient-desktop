@@ -195,7 +195,7 @@ const ROUTE_FEATURES: Readonly<Record<string, FeatureUsage>> = {
 };
 
 /** The Scient feature an HTTP request uses, or undefined when it is not one. */
-export function scientRouteFeatureUsage(method: string, url: string): FeatureUsage | undefined {
+function scientRouteFeatureUsage(method: string, url: string): FeatureUsage | undefined {
   if (method !== "POST") return undefined;
   return ROUTE_FEATURES[url.split("?", 1)[0] ?? ""];
 }

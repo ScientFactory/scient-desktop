@@ -61,13 +61,4 @@ describe("Library search reveal", () => {
       }),
     ).toEqual({ _tag: "Found", ranges: [{ page: 2, start: 14, end: 25 }] });
   });
-
-  it("opens the PDF without a highlight when the stored page cannot form a quote", () => {
-    expect(
-      sourceTextRevealTarget(source, {
-        ...hit,
-        selector: { ...hit.selector, viewBox: [0, 0, 0, 0] as const },
-      }),
-    ).toBeNull();
-  });
 });

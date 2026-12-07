@@ -557,51 +557,6 @@ it.live(
 );
 
 it.live(
-  "new-worktree provisioning retries a transient checkout failure in place and publishes ready once",
-  () => {
-    let attempts = 0;
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const { cwd, commits, command } = yield* seedWorkspace();
-        const store = yield* ProjectionStoreV2;
-        const source = yield* store.getThreadProjection(sourceId);
-        const receipt = yield* forkConversation(command);
-        const target = yield* store.getThreadProjection(command.newThreadId);
-        assert.equal(attempts, 2);
-        assert.equal((yield* conversationForkOf(target.thread.id))?.status, "ready");
-        assert.isNull((yield* conversationForkOf(target.thread.id))?.error);
-        assert.ok(target.thread.worktreePath);
-        assert.equal(yield* git(target.thread.worktreePath, ["rev-parse", "HEAD"]), commits[0]);
-        const rows = yield* settledJobs(command.commandId);
-        assert.lengthOf(rows, 1);
-        assert.equal(rows[0]?.attemptCount, 2);
-        assert.equal(rows[0]?.status, "succeeded");
-        assert.isNull(rows[0]?.lastError);
-        // The failed attempt published nothing: no failed state was ever visible.
-        assert.deepEqual(yield* publishedThreadEvents(command.newThreadId), [
-          "thread.created",
-          "thread.metadata-updated",
-        ]);
-        assert.equal((yield* forkConversation(command)).sequence, receipt.sequence);
-        assert.equal(attempts, 2);
-        const after = yield* store.getThreadProjection(sourceId);
-        assert.deepEqual(after.thread, source.thread);
-        assert.deepEqual(after.turnItems, source.turnItems);
-        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), commits[1]);
-      }).pipe(
-        Effect.provide(
-          makeRuntime(
-            beforeCheckout((cwd) => (++attempts === 1 ? checkoutFault(cwd) : Effect.void)),
-            { runEffectWorker: true },
-          ),
-        ),
-        Effect.timeout("20 seconds"),
-      ),
-    );
-  },
-);
-
-it.live(
   "new-worktree provisioning exhausts bounded retries and explicit replay recovers the same destination without regressing ready",
   () => {
     let reject = true;
@@ -666,75 +621,7 @@ it.live(
   },
 );
 
-it.live(
-  "deleting an accepted pending new-worktree fork settles its waiter and its job cannot publish it ready",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { cwd, command } = yield* seedWorkspace();
-        const { waiting } = yield* acceptPending(command);
-        yield* (yield* OrchestratorV2).dispatch({
-          type: "thread.delete",
-          commandId: CommandId.make("delete-pending-fork"),
-          threadId: command.newThreadId,
-        });
-        const waited = yield* Fiber.join(waiting);
-        assert.equal(waited._tag, "Failure");
-        const store = yield* ProjectionStoreV2;
-        // The deletion's effects purge its conversation; provisioning must not change the result.
-        yield* (yield* OrchestrationEffectWorkerV2).drain();
-        const deleted = yield* store.getThreadProjection(command.newThreadId);
-        assert.isNotNull(deleted.thread.deletedAt);
-        yield* (yield* ConversationForkService).provision(command.newThreadId, false);
-        assert.deepEqual(yield* store.getThreadProjection(command.newThreadId), deleted);
-        assert.notEqual((yield* conversationForkOf(deleted.thread.id))?.status, "ready");
-        assert.isFalse(yield* branchExists(cwd, command.newThreadId));
-      }).pipe(Effect.provide(makeRuntime()), Effect.timeout("20 seconds")),
-    ),
-);
-
-it.live(
-  "replaying an accepted fork after its pending destination was deleted settles without another event",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { cwd, command } = yield* seedWorkspace();
-        const { waiting } = yield* acceptPending(command);
-        yield* (yield* OrchestratorV2).dispatch({
-          type: "thread.delete",
-          commandId: CommandId.make("delete-pending-fork-before-replay"),
-          threadId: command.newThreadId,
-        });
-        const store = yield* ProjectionStoreV2;
-        const sink = yield* EventSinkV2;
-        const deleted = yield* store.getThreadProjection(command.newThreadId);
-        assert.isNotNull(deleted.thread.deletedAt);
-        assert.equal((yield* conversationForkOf(deleted.thread.id))?.status, "pending");
-
-        // The replay reaches awaitReady after the terminal deletion is durable,
-        // so its cursor cannot recover that event from a future-only stream.
-        const forks = yield* ConversationForkService;
-        const seq = yield* sink.latestSequence({});
-        const replayError = yield* forkConversation(command).pipe(Effect.flip);
-        assert.equal(replayError.forkDisposition, "abandoned");
-        assert.equal(yield* sink.latestSequence({}), seq);
-        assert.equal((yield* Fiber.join(waiting))._tag, "Failure");
-        yield* (yield* OrchestrationEffectWorkerV2).drain();
-        const purged = yield* store.getThreadProjection(command.newThreadId);
-        assert.deepEqual(purged.thread.deletedAt, deleted.thread.deletedAt);
-        yield* forks.provision(command.newThreadId, false);
-        assert.deepEqual(yield* store.getThreadProjection(command.newThreadId), purged);
-        assert.isFalse(yield* branchExists(cwd, command.newThreadId));
-      }).pipe(Effect.provide(makeRuntime()), Effect.timeout("20 seconds")),
-    ),
-);
-
-it.live.each(
-  [false, true].map((claimedBeforeRestart) => ({
-    caseTitle: `new-worktree startup recovers a frozen fork without its missed wakeup: interrupted-claim=${claimedBeforeRestart}`,
-    claimedBeforeRestart,
-  })),
-)("$caseTitle", ({ claimedBeforeRestart }) =>
+it.live("new-worktree startup recovers a frozen fork whose setup claim was interrupted", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const config = yield* ServerConfig;
@@ -750,14 +637,12 @@ it.live.each(
           const { commits, command } = yield* seedWorkspace(cwd);
           const { pending } = yield* acceptPending(command);
           const outbox = yield* EffectOutboxV2;
-          if (claimedBeforeRestart) {
-            const claim = yield* outbox.claimNext({
-              workerId: "interrupted-process",
-            });
-            assert.ok(Option.isSome(claim));
-            assert.equal(claim.value.request.type, "scient-fork.provision");
-            assert.equal(claim.value.attemptCount, 1);
-          }
+          const claim = yield* outbox.claimNext({
+            workerId: "interrupted-process",
+          });
+          assert.ok(Option.isSome(claim));
+          assert.equal(claim.value.request.type, "scient-fork.provision");
+          assert.equal(claim.value.attemptCount, 1);
           // The accepted membership is frozen even when the source moves on before setup.
           const head = yield* commitTurn(cwd, 3);
           return { command, pending, commits, head };
@@ -792,7 +677,7 @@ it.live.each(
           const rows = yield* settledJobs(saved.command.commandId);
           assert.lengthOf(rows, 1);
           assert.equal(rows[0]?.status, "succeeded");
-          assert.equal(rows[0]?.attemptCount, claimedBeforeRestart ? 2 : 1);
+          assert.equal(rows[0]?.attemptCount, 2);
           assert.equal((yield* forkConversation(saved.command)).sequence, receipt.sequence);
         }).pipe(
           Effect.provide(

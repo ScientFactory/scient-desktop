@@ -72,12 +72,12 @@ describe("desktop Codex callback helper", () => {
     await responseChecked;
     expect(received).toBe(expected);
   });
-  // SCIENT-FORK:START scient-codex-auth-handoff
-  it("returns web to the exact instance and environment without putting the code in its query", async () => {
+  it("returns hosted web to the exact instance and environment without putting the code in its query", async () => {
     const authorizationUrl = request(await freePort());
     const expected = callback(authorizationUrl);
     const input = {
       authorizationUrl,
+      // SCIENT-FORK:START scient-codex-auth-handoff — Scient has no hosted web origin.
       returnUrl:
         "http://localhost:3773/settings/providers?environmentId=remote-one&instanceId=work",
       // SCIENT-FORK:END scient-codex-auth-handoff

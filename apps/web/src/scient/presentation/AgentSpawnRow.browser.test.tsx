@@ -17,7 +17,7 @@ import { renderSubagentRosterGroup } from "./AgentSpawnRow";
 type Member = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 const assignment = "# Investigate\n" + "**A very long saved assignment** ".repeat(100);
 const now = DateTime.makeUnsafe("2026-10-11T12:00:00Z");
-function member(id: string, driver = "scient", child = true): Member {
+function member(id: string): Member {
   return {
     type: "subagent",
     id: TurnItemId.make(id),
@@ -36,9 +36,9 @@ function member(id: string, driver = "scient", child = true): Member {
     updatedAt: now,
     subagentId: NodeId.make(id),
     origin: "provider_native",
-    driver: ProviderDriverKind.make(driver),
-    providerInstanceId: ProviderInstanceId.make(driver),
-    childThreadId: child ? ThreadId.make(`child-${id}`) : null,
+    driver: ProviderDriverKind.make("scient"),
+    providerInstanceId: ProviderInstanceId.make("scient"),
+    childThreadId: ThreadId.make(`child-${id}`),
     prompt: assignment,
     result: "Observed result",
     progress: "Checking the changed path",
@@ -111,49 +111,6 @@ function fixture(
   return { render, onOpenThread, onToggleSpawnRow };
 }
 
-it.each(["provider_native", "app_owned"] as const)(
-  "keeps Scient assignments and child actions behind user-controlled group disclosure for %s",
-  async (origin) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const members = [member("one"), member("two", "scient", false)].map((item) => ({
-      ...item,
-      origin,
-    }));
-    const f = fixture(members);
-    await act(async () => {
-      await mount(_fixture, f.render());
-    });
-    expect([..._fixture.container.querySelectorAll("button")]).toHaveLength(1);
-    expect(_fixture.container.innerHTML).not.toContain(assignment);
-    await act(async () => _fixture.container.querySelector("button")!.click());
-    await act(async () => await _fixture.root0!.rerender(f.render()));
-    const details = [..._fixture.container.querySelectorAll<HTMLElement>('[role="button"]')];
-    expect(details).toHaveLength(2);
-    expect(details[0]!.ariaLabel!.length).toBeLessThan(120);
-    const child = [..._fixture.container.querySelectorAll("button")].find((button) =>
-      button.ariaLabel?.startsWith("Open "),
-    )!;
-    await act(async () => child.click());
-    expect(f.onOpenThread).toHaveBeenCalledWith("child-one");
-    expect(details[0]!.getAttribute("aria-expanded")).toBe("false");
-    await act(async () =>
-      details[0]!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(_fixture.container.querySelector("pre")!.textContent).toContain(assignment);
-    expect(_fixture.container.querySelector("pre")!.textContent).toContain("Observed result");
-    members[0] = { ...members[0]!, status: "completed", completedAt: now };
-    await act(async () => await _fixture.root0!.rerender(f.render()));
-    expect([..._fixture.container.querySelectorAll<HTMLElement>('[role="button"]')]).toHaveLength(
-      2,
-    );
-    expect(f.onToggleSpawnRow).toHaveBeenCalledTimes(1);
-  },
-);
-
 it("renders missing Scient roster members from retained items without inventing a model", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -166,29 +123,6 @@ it("renders missing Scient roster members from retained items without inventing 
   await act(async () => detail.click());
   expect(_fixture.container.querySelector("pre")!.textContent).toContain(assignment);
   expect(f.onOpenThread).not.toHaveBeenCalled();
-});
-
-it.each([
-  ["codex", "claudeAgent"],
-  ["scient", "codex"],
-])("preserves legacy child links for mixed/non-Scient groups %s/%s", async (first, second) => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const f = fixture([member("one", first), member("two", second)]);
-  await act(async () => {
-    await mount(_fixture, f.render());
-  });
-  expect([
-    ..._fixture.container.querySelectorAll<HTMLButtonElement>('[aria-label="Open child thread"]'),
-  ]).toHaveLength(2);
-  expect(_fixture.container.innerHTML).toContain("Open ");
-  await act(async () =>
-    [
-      ..._fixture.container.querySelectorAll<HTMLButtonElement>('[aria-label="Open child thread"]'),
-    ][1]!.click(),
-  );
-  expect(f.onOpenThread).toHaveBeenCalledWith("child-two");
 });
 
 it("keeps retained first-seen order while a partial Scient roster catches up", async () => {

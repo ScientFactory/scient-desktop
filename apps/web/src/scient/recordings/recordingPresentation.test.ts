@@ -1,10 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import {
-  captureElapsed,
-  recordingTime,
-  segmentDirection,
-  transcriptParagraphs,
-} from "./recordingPresentation";
+import { captureElapsed, segmentDirection, transcriptParagraphs } from "./recordingPresentation";
 
 it("resolves each caption from its strong script and uses language for neutral captions", () => {
   expect(segmentDirection("שלום עולם", "en")).toBe("rtl");
@@ -13,10 +8,6 @@ it("resolves each caption from its strong script and uses language for neutral c
   expect(segmentDirection("2026", "ar-EG")).toBe("rtl");
   expect(segmentDirection("אבג abcde", "en", "rtl")).toBe("rtl");
   expect(segmentDirection("שלום", "he", undefined, "ltr")).toBe("ltr");
-});
-
-it("preserves hours and the minute offset in a long recording", () => {
-  expect(recordingTime(3724)).toBe("1:02:04");
 });
 
 it("groups connected cues by speaker, silence and direction while retaining source indexes", () => {

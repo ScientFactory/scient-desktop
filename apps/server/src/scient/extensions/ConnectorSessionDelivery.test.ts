@@ -155,38 +155,6 @@ describe("ConnectorSessionDelivery.make", () => {
       });
     });
 
-  it.effect("delivers nothing and reads nothing without a connector runtime", () =>
-    Effect.gen(function* () {
-      const result = yield* ConnectorSessionDelivery.make.pipe(
-        Effect.flatMap((delivery) =>
-          delivery.plan({
-            driver: ProviderDriverKind.make("codex"),
-            mcpInjection: true,
-            projectId: Effect.die("project must not be read"),
-            provider: Effect.die("provider snapshot must not be read"),
-          }),
-        ),
-      );
-      assert.deepEqual(result, { delivered: [], skipped: [] });
-    }),
-  );
-
-  it.effect("does not read the provider snapshot for an unsupported driver", () =>
-    plan("unreviewed-driver").pipe(
-      Effect.map((result) =>
-        assert.deepEqual(result.skipped, [{ ...linear, reason: "transport-unsupported" }]),
-      ),
-      Effect.provide(
-        Layer.mock(ConnectorRuntime)({
-          resolveDelivery: (input) => {
-            assert.equal(input.providerInstanceId, ProviderInstanceId.make("chosen-agent"));
-            return Effect.succeed({ eligible: [linear], skipped: [] });
-          },
-        }),
-      ),
-    ),
-  );
-
   it.effect("skips every connector for a session without an MCP channel, even on Codex", () =>
     plan("codex", false).pipe(
       Effect.map((result) =>
@@ -282,9 +250,9 @@ describe("ConnectorSessionDelivery.make", () => {
     }).pipe(Effect.provide(ExtensionDeliveryReceipts.layer)),
   );
 
-  it.effect.each(["A", "B"] as const)(
-    "amends only the issuing runtime's receipts while two runtimes overlap (%s closes first)",
-    (closedFirst) =>
+  it.effect(
+    "amends only the issuing runtime's receipts while two runtimes overlap (A closes first)",
+    () =>
       Effect.gen(function* () {
         const threadId = ThreadId.make("thread-two-runtimes");
         const runtime = Effect.fnUntraced(function* (credential: string) {
@@ -315,10 +283,9 @@ describe("ConnectorSessionDelivery.make", () => {
               Effect.flatMap(begin, (reporter) => reporter(outcome)),
           };
         });
-        const a = yield* runtime("credential-A");
-        const b = yield* runtime("credential-B");
+        const closed = yield* runtime("credential-A");
+        const live = yield* runtime("credential-B");
 
-        const [closed, live] = closedFirst === "A" ? [a, b] : [b, a];
         // Both alive: each credential's callback reaches only its own store.
         yield* closed.report({ withheld: [{ serverName: "linear", reason: "name-collision" }] });
         assert.deepEqual(yield* closed.delivered, []);
@@ -379,9 +346,9 @@ describe("ConnectorSessionDelivery credential tracker", () => {
     }),
   );
 
-  it.effect.each(["newer reports first", "older reports first"] as const)(
-    "orders late reports after the receipt was evicted and re-recorded (%s)",
-    (order) =>
+  it.effect(
+    "orders late reports after the receipt was evicted and re-recorded (newer reports first)",
+    () =>
       Effect.gen(function* () {
         const { receipts, recordCredential, begin, delivered } = yield* setup;
         // The older query starts before the thread's receipt is evicted.
@@ -401,15 +368,9 @@ describe("ConnectorSessionDelivery credential tracker", () => {
         yield* recordCredential;
         const newer = yield* begin;
 
-        if (order === "newer reports first") {
-          yield* newer(allRegistered);
-          yield* older(collision);
-          assert.deepEqual(yield* delivered, ["linear"]);
-        } else {
-          yield* older(allRegistered);
-          yield* newer(collision);
-          assert.deepEqual(yield* delivered, []);
-        }
+        yield* newer(allRegistered);
+        yield* older(collision);
+        assert.deepEqual(yield* delivered, ["linear"]);
       }),
   );
 

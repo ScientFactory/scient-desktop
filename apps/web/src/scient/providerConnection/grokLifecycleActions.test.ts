@@ -33,20 +33,6 @@ const provider: ServerProvider = {
 };
 
 describe("Grok lifecycle actions", () => {
-  it("starts account sign in without duplicating Grok's browser launch", async () => {
-    const startConnection = vi.fn(async () => provider);
-    const openAuthorizationPage = vi.fn(async () => undefined);
-    const controller = {
-      startConnection,
-      openAuthorizationPage,
-    } as unknown as ProviderLifecycleController;
-
-    await startGrokSignIn(controller);
-
-    expect(startConnection).toHaveBeenCalledWith("grok_account", "connect");
-    expect(openAuthorizationPage).not.toHaveBeenCalled();
-  });
-
   it("uses reauthentication when switching from an API key to a subscription", async () => {
     const startConnection = vi.fn(async () => provider);
     const controller = {

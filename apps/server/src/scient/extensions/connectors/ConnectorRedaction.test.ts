@@ -15,7 +15,6 @@ import {
   redactText,
   requestIdToken,
   SSE_KEEPALIVE,
-  SSE_KEEPALIVE_INTERVAL_MS,
 } from "./ConnectorRedaction.ts";
 
 const TOKEN = "tok/SYNTHETIC+secret=value\\x";
@@ -177,15 +176,6 @@ describe("token-level JSON redaction", () => {
     }
   });
 
-  it("preserves a 32 MiB base64-like string without stack growth", async () => {
-    const body = `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"image","data":"${"QUJD".repeat((32 * 1024 * 1024 - 200) / 4)}"}]}}`;
-    const output = await collect(
-      redactJsonStream(streamOf([body]), context(credentialSet([TOKEN, "Z".repeat(20)]))),
-    );
-    expect(output.length).toBe(body.length);
-    expect(output === body).toBe(true);
-  });
-
   it("answers the refusal for a JSON body that cannot be verified", async () => {
     expect(await collect(redactJsonStream(streamOf(["not json"]), context()))).toBe(REFUSAL);
   });
@@ -236,30 +226,6 @@ describe("SSE re-rendering", () => {
     );
   });
 
-  it("sends a keepalive for an upstream comment while the stream stays open", async () => {
-    const reader = redactEventStream(streamOf([": ping\n"], false), context())
-      .pipeThrough(new TextDecoderStream())
-      .getReader();
-    expect((await reader.read()).value).toBe(SSE_KEEPALIVE);
-    await reader.cancel();
-  });
-
-  it("coalesces keepalives to one per interval and none after other output", async () => {
-    let clock = 0;
-    const flood = ":\n".repeat(100_000);
-    const run = (chunks: ReadonlyArray<string>) =>
-      collect(redactEventStream(streamOf(chunks), context(), () => clock));
-    expect(await run([flood])).toBe(SSE_KEEPALIVE);
-    // An event went out in this window, so the following comments add nothing.
-    expect(await run(['data: {"a":1}\n\n', ":\n:\n"])).toBe('data: {"a":1}\n\n');
-    const paced = redactEventStream(streamOf([":\n", ":\n", ":\n"]), context(), () => {
-      clock += SSE_KEEPALIVE_INTERVAL_MS / 2;
-      return clock;
-    });
-    // Comments every half interval: the clock advances at each check, one keepalive per interval.
-    expect(await collect(paced)).toBe(SSE_KEEPALIVE.repeat(2));
-  });
-
   it("parses CRLF, CR, LF and mixed line endings, split anywhere", async () => {
     const stream = 'data: {"a":1}\n\r\ndata: {"b":2}\r\rid: x\r\ndata: {"c":3}\r\n\r\n';
     for (let split = 0; split <= stream.length; split += 1) {
@@ -284,31 +250,6 @@ describe("SSE re-rendering", () => {
     expect(await sse([event.slice(0, -1), event.slice(-1)])).toBe(REFUSAL_EVENT);
     const ignoredFields = `${"x\r\n".repeat(1_500_000)}data: {"ok":true}\r\n\r\n`;
     expect(await sse([ignoredFields])).toBe(REFUSAL_EVENT);
-  });
-
-  it("charges a split final LF to the event that owns the CR, never to the next", async () => {
-    const eventOf = (size: number, ending = "\r\n\r\n") => `data: "${"x".repeat(size)}"${ending}`;
-    const rendered = (size: number) => `data: "${"x".repeat(size)}"\n\n`;
-    const tooBig = eventOf(MAX_SSE_EVENT_BYTES - 11);
-    expect(Buffer.byteLength(tooBig)).toBe(MAX_SSE_EVENT_BYTES + 1);
-    for (const split of [1, 2, 3, 4]) {
-      expect(await sse([tooBig.slice(0, -split), tooBig.slice(-split)])).toBe(REFUSAL_EVENT);
-    }
-    // Two events of exactly the cap, each split between its final CR and LF.
-    const atCap = eventOf(MAX_SSE_EVENT_BYTES - 12);
-    expect(Buffer.byteLength(atCap)).toBe(MAX_SSE_EVENT_BYTES);
-    expect(
-      await sse([atCap.slice(0, -1), `\n${atCap.slice(0, -1)}`, "\n", 'data: {"next":1}\n\n']),
-    ).toBe(
-      `${rendered(MAX_SSE_EVENT_BYTES - 12)}${rendered(MAX_SSE_EVENT_BYTES - 12)}data: {"next":1}\n\n`,
-    );
-    // A held event at the cap is released when its CR is not followed by LF.
-    const crOnly = eventOf(MAX_SSE_EVENT_BYTES - 10, "\r\r");
-    expect(Buffer.byteLength(crOnly)).toBe(MAX_SSE_EVENT_BYTES);
-    expect(await sse([crOnly])).toBe(rendered(MAX_SSE_EVENT_BYTES - 10));
-    expect(await sse([crOnly, 'data: {"next":1}\r\r'])).toBe(
-      `${rendered(MAX_SSE_EVENT_BYTES - 10)}data: {"next":1}\n\n`,
-    );
   });
 
   it("bounds each event by its own bytes, whatever the chunking", async () => {

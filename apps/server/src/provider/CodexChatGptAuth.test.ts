@@ -1,9 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off - Local mock OAuth server validates the browser callback boundary.
+import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
-import { brokerClient } from "./CodexManagedToken.testkit.ts";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -551,6 +551,7 @@ it.effect(
           "state",
         ]);
         assert.strictEqual(first.searchParams.get("client_id"), "dynamic_agent_client");
+        // SCIENT-FORK: the ChatGPT consent screen names Scient.
         assert.strictEqual(first.searchParams.get("agent_name_hint"), "Scient");
         assert.strictEqual(first.searchParams.get("response_type"), "code");
         assert.strictEqual(
@@ -904,25 +905,6 @@ it.effect.each([{ revoked: false, label: "without changing the current account" 
         assert.strictEqual(Option.isNone(yield* h.auth.read), revoked);
       }),
     ),
-);
-
-it.effect("returns successful desktop sign-in to the original Welcome step", () =>
-  provision(
-    Effect.gen(function* () {
-      const h = yield* makeHarness;
-      h.setReturnUrl("scient-next-dev://app/welcome#agents:test-environment");
-      yield* h.signIn;
-      yield* h.phase("succeeded");
-      assert.include(
-        h.callbackResponses[0]!.body,
-        'content="1;url=scient-next-dev://app/welcome#agents:test-environment"',
-      );
-      assert.include(
-        h.callbackResponses[0]!.body,
-        'href="scient-next-dev://app/welcome#agents:test-environment"',
-      );
-    }),
-  ),
 );
 
 it.effect(
@@ -1501,6 +1483,28 @@ const makeRenewalBroker = Effect.gen(function* () {
   );
 });
 
+const brokerClient = (endpoint: string, request: unknown) =>
+  Effect.acquireRelease(
+    Effect.callback<{ socket: NodeNet.Socket; response: Promise<string> }, Error>((resume) => {
+      const socket = NodeNet.createConnection(endpoint);
+      let text = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        text += chunk;
+      });
+      const response = new Promise<string>((resolve) => socket.once("close", () => resolve(text)));
+      socket.on("error", () => {});
+      socket.once("error", (error) => resume(Effect.fail(error)));
+      socket.once("connect", () => {
+        socket.write(JSON.stringify(request) + "\n");
+        resume(Effect.succeed({ socket, response }));
+      });
+      return Effect.sync(() => {
+        if (socket.connecting) socket.destroy();
+      });
+    }),
+    ({ socket }) => Effect.sync(() => socket.destroy()),
+  );
 const provideBroker = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.scoped,

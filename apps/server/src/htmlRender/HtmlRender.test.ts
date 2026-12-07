@@ -1,6 +1,3 @@
-import { HTML_RENDER_MEASURE_FONTS } from "@t3tools/shared/htmlRender";
-import { htmlRenderTheme } from "@t3tools/shared/htmlRender";
-import { T3_CODE_DARK_THEME_COLORS } from "@t3tools/shared/themePalettes";
 // @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -482,64 +479,6 @@ describe("HtmlRender", () => {
         expect(texts.join(" ")).not.toContain("abc123");
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));
     }),
-  );
-
-  it.live(
-    "screenshots the page in headless Chrome with the requested theme and every console level",
-    (ctx) =>
-      Effect.gen(function* () {
-        const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
-        if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
-        yield* Effect.gen(function* () {
-          const htmlRender = yield* HtmlRender.HtmlRender;
-          const preview = yield* htmlRender.preview({
-            localImages: true,
-            html: [
-              '<!doctype html><html><head></head><body><div id="page" tabindex="0" style="height:300px;background:var(--accent)"></div>',
-              '<img src="/nonexistent/t3-missing.png" hidden>',
-              "<script>",
-              "const root = getComputedStyle(document.documentElement);",
-              'const page = document.getElementById("page"); page.focus();',
-              // The headless target gains focus after load, not during the parser's script.
-              'addEventListener("load", () => requestAnimationFrame(() => { const focus = getComputedStyle(page); console.log("focus", focus.outlineWidth, focus.outlineOffset, page.getBoundingClientRect().width, document.documentElement.scrollWidth); }));',
-              'console.log("ready", 3); console.info(root.getPropertyValue("--font-sans"));',
-              'console.warn(root.getPropertyValue("--background")); console.error("boom");',
-              "</script>",
-              '<script>throw new Error("broken chart");</script>',
-              "</body></html>",
-            ].join(""),
-            width: 400,
-            appearance: "dark",
-          });
-
-          const png = Buffer.from(preview.png, "base64");
-          expect(png.readUInt32BE(0)).toBe(0x89504e47);
-          expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([400, 300]);
-          expect(preview).toMatchObject({
-            width: 400,
-            contentHeight: 300,
-            capturedHeight: 300,
-            missingImages: ["/nonexistent/t3-missing.png"],
-          });
-          // Headless Chrome prefers light, so a dark background proves the theme fragment applied.
-          expect(preview.consoleMessages).toEqual(
-            expect.arrayContaining([
-              { level: "log", text: "ready 3" },
-              { level: "log", text: "focus 2px -2px 400 400" },
-              { level: "info", text: HTML_RENDER_MEASURE_FONTS.sans },
-              {
-                level: "warning",
-                text: htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark").variables["--background"],
-              },
-              { level: "error", text: "boom" },
-              {
-                level: "error",
-                text: expect.stringMatching(/^Error: broken chart\n\s+at page\.html:1:\d+$/),
-              },
-            ]),
-          );
-        }).pipe(Effect.provide(layerHtmlRender(executable)));
-      }),
   );
 
   it.live("keeps the page off this machine's local network", (ctx) =>

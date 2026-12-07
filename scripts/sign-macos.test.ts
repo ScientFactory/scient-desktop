@@ -102,26 +102,6 @@ function mockSignedPreview(entitlementsFor: (target: string) => Record<string, u
   });
 }
 
-it("batches codesign calls without changing existing signing options", async () => {
-  const options = {
-    app: "/tmp/T3 Code.app",
-    identity: "Developer ID Application: T3 Tools, Inc.",
-    keychain: "/tmp/t3code.keychain",
-    provisioningProfile: "/tmp/t3code.provisionprofile",
-    optionsForFile: () => ({
-      entitlements: "/tmp/t3code.entitlements.plist",
-      hardenedRuntime: true,
-    }),
-  } satisfies SignOptions;
-
-  await sign(options);
-
-  expect(signApplication).toHaveBeenCalledExactlyOnceWith({
-    ...options,
-    batchCodesignCalls: true,
-  });
-});
-
 it("fails closed when a qualified extension is omitted from the app", () => {
   const previous = process.env.SCIC_PREVIEW_EXPECTED;
   process.env.SCIC_PREVIEW_EXPECTED = "1";

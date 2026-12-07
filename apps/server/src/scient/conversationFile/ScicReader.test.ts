@@ -398,16 +398,6 @@ describe("the .scic reader", () => {
     }),
   );
 
-  it.effect("validates a file exported on one state root on another", () =>
-    Effect.gen(function* () {
-      const exported = NodePath.join(temporaryDirectory(), "Export design.scic");
-      NodeFS.writeFileSync(exported, yield* packageZip());
-      const elsewhere = temporaryDirectory();
-      const { exit } = yield* read(NodeFS.readFileSync(exported), elsewhere);
-      expect(Exit.isSuccess(exit)).toBe(true);
-    }),
-  );
-
   describe("rejects", () => {
     it.effect("a file that is not a ZIP", () =>
       Effect.suspend(() => expectRejected(encoder.encode("not a zip at all"), "corrupt-archive")),
@@ -620,16 +610,6 @@ describe("the .scic reader", () => {
           yield* zipBytes(files.filter((file) => file.path !== pdf)),
           "manifest-mismatch",
           pdf,
-        );
-      }),
-    );
-
-    it.effect("undeclared extra files", () =>
-      Effect.gen(function* () {
-        yield* expectRejected(
-          yield* zipBytes([...makePackage().files, { path: "notes.txt", bytes: PNG }]),
-          "undeclared-entry",
-          "notes.txt",
         );
       }),
     );

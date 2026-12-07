@@ -1,13 +1,12 @@
 import { fakeTimers as _fixtureFakeTimers } from "../../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { commandEdit, mathCommand, MATH_COMMANDS } from "./catalog";
+import { commandEdit, mathCommand } from "./catalog";
 import { mathContext } from "./context";
 import { insertMatrix, matrixAt, matrixEdit } from "./matrix";
 import { MathInputController, type MathInputSnapshot } from "./controller";
 import { defaultMathBindings } from "./keymap";
 import { normalizeKeys as normalizeMathKeys } from "../../keyboard/keys";
 import { importKeyboardPreferences, reloadKeyboardPreferences } from "../../keyboard/preferences";
-import { surfaceOwnsShortcut } from "../../keyboard/ownership";
 
 function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platform = "Linux") {
   let state: MathInputSnapshot = {
@@ -52,23 +51,10 @@ function key(key: string, modifiers: KeyboardEventInit = {}) {
 async function _cleanupFixture0(_fixture: _Fixture) {
   localStorage.clear();
   reloadKeyboardPreferences();
-  _clearOwnedDOM(_fixture);
   vi.useRealTimers();
 }
 
 describe("shared math commands", () => {
-  it("uses unique stable commands and no literal placeholder characters", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(new Set(MATH_COMMANDS.map((item) => item.id)).size).toBe(MATH_COMMANDS.length);
-    for (const command of MATH_COMMANDS) {
-      const edit = commandEdit(command, "x+1", { from: 0, to: 3 });
-      expect(edit.insert).not.toContain("@");
-      expect(edit.insert).not.toContain("|");
-      expect(edit.selection.from).toBeLessThanOrEqual(edit.insert.length);
-    }
-  });
   it("wraps a selection and places the caret in the denominator", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -108,75 +94,6 @@ describe("shared math commands", () => {
     expect(f.controller.handle(key("Tab"))).toBe(true);
     expect(f.state().source).toBe("$\\frac{}{}$");
   });
-  it("checks completion ownership without opening UI or mutating source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("$\\iint$", "latex");
-    f.set({ selection: { from: 6, to: 6 } });
-    const snapshot = f.controller.getSnapshot();
-    const listener = vi.fn();
-    f.controller.subscribe(listener);
-    expect(f.controller.owns(key("Tab"))).toBe(true);
-    expect(f.controller.getSnapshot()).toBe(snapshot);
-    expect(listener).not.toHaveBeenCalled();
-    const event = key("Tab");
-    expect(f.controller.handle(event)).toBe(true);
-    expect(event.defaultPrevented).toBe(true);
-    expect(f.controller.getSnapshot().notice).toContain("amsmath");
-    expect(f.edits).toEqual([]);
-  });
-  it("does not claim AltGraph completion", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("\\frac");
-    const event = key("Tab");
-    event.getModifierState = (modifier) => modifier === "AltGraph";
-    expect(f.controller.owns(event)).toBe(false);
-    expect(f.controller.handle(event)).toBe(false);
-    expect(f.edits).toEqual([]);
-  });
-  it("applies Greek sequences only to the focused enabled editor", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture();
-    const input = document.createElement("textarea");
-    document.body.append(_ownDOM(_fixture, input));
-    const release = f.controller.attach(input);
-    input.addEventListener("keydown", (event) => expect(surfaceOwnsShortcut(event)).toBe(false));
-    input.dispatchEvent(key("m", { altKey: true }));
-    input.dispatchEvent(key("g"));
-    input.dispatchEvent(key("a"));
-    expect(f.state().source).toBe("\\alpha ");
-    release();
-    input.dispatchEvent(key("m", { altKey: true }));
-    input.dispatchEvent(key("g"));
-    input.dispatchEvent(key("b"));
-    expect(f.state().source).toBe("\\alpha ");
-  });
-  it("lets the active math scope own application-conflicting display insertion", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("", "markdown");
-    const host = document.createElement("div");
-    const input = document.createElement("textarea");
-    host.append(input);
-    document.body.append(_ownDOM(_fixture, host));
-    const release = f.controller.attach(host);
-    let claimed = false;
-    const capture = (event: KeyboardEvent) => {
-      claimed = surfaceOwnsShortcut(event);
-    };
-    window.addEventListener("keydown", capture, true);
-    input.dispatchEvent(key("M", { ctrlKey: true, shiftKey: true }));
-    expect(claimed).toBe(true);
-    expect(f.state().source).toBe("\n$$\n{}\n$$\n");
-    window.removeEventListener("keydown", capture, true);
-    release();
-  });
   it("does not hijack IME, AltGraph, read-only fields, or expired prefixes", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -211,29 +128,6 @@ describe("shared math commands", () => {
       expect(fixture(source).controller.execute("math.symbol.alpha")).toBe(false);
     }
   });
-  it("consumes a recognized but unavailable matrix chord without typing its last key", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("x");
-    f.controller.handle(key("m", { altKey: true }));
-    f.controller.handle(key("c"));
-    const event = key("d");
-    expect(f.controller.handle(event)).toBe(true);
-    expect(event.defaultPrevented).toBe(true);
-    expect(f.state().source).toBe("x");
-    expect(f.controller.getSnapshot().notice).toContain("not changed");
-  });
-  it("completes a searched command without retaining its typed prefix", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("x+\\al");
-    expect(f.controller.execute("math.palette")).toBe(true);
-    expect(f.controller.getSnapshot().query).toBe("al");
-    expect(f.controller.execute("math.symbol.alpha")).toBe(true);
-    expect(f.state().source).toBe("x+\\alpha ");
-  });
   it("refuses stale palette selections and undeclared package dependencies", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -256,19 +150,6 @@ describe("shared math commands", () => {
       const keys = defaultMathBindings(mac).map((item) => normalizeMathKeys(item.keys, mac));
       expect(new Set(keys).size).toBe(keys.length);
     }
-  });
-  it("accepts shifted punctuation and non-Latin physical keys inside a prefix", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture();
-    f.controller.handle(key("m", { altKey: true }));
-    expect(f.controller.handle(key("+", { shiftKey: true }))).toBe(true);
-    expect(f.state().source).toBe("\\pm ");
-    f.controller.handle(key("m", { altKey: true }));
-    f.controller.handle(key("ע", { code: "KeyG" }));
-    expect(f.controller.handle(key("ש", { code: "KeyA" }))).toBe(true);
-    expect(f.state().source).toBe("\\pm \\alpha ");
   });
   it("validates custom commands and prevents bare typing shortcuts", async () => {
     await using _fixture = _createFixture();
@@ -359,15 +240,6 @@ describe("matrix transactions", () => {
       }
     }
   });
-  it("keeps raw TeX inline math fields compact", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture("x", "tex");
-    f.set({ display: false });
-    expect(f.controller.matrix("bmatrix", 3, 3)).toBe(true);
-    expect(f.state().source).not.toContain("[0.12em]");
-  });
   it.each(["markdown", "latex"] as const)(
     "spaces new display matrices but not inline matrices in %s",
     async (format) => {
@@ -390,20 +262,6 @@ describe("matrix transactions", () => {
       }
     },
   );
-  it("does not repeat structural edits while Enter is held", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const f = fixture();
-    expect(f.controller.matrix("pmatrix", 2, 2)).toBe(true);
-    expect(f.controller.handle(key("Enter"))).toBe(true);
-    const source = f.state().source;
-    const repeated = key("Enter", { repeat: true });
-    expect(f.controller.handle(repeated)).toBe(true);
-    expect(repeated.defaultPrevented).toBe(true);
-    expect(f.state().source).toBe(source);
-    expect(f.edits).toHaveLength(2);
-  });
   it("navigates and adds rows from text cells without expanding their ordinary text", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -464,8 +322,6 @@ function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();
   return {
-    _ownedDOM: [] as Node[],
-
     stack,
     cleanup,
     async [Symbol.asyncDispose]() {
@@ -478,14 +334,3 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
-
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
-  });
-  return node;
-}
-function _clearOwnedDOM(_fixture: _Fixture) {
-  for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
-}

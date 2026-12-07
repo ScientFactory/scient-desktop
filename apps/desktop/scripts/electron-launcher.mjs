@@ -46,7 +46,7 @@ function stableRoot(environment) {
     ? environment.SCIENT_DEV_STABLE_ROOT || environment.SCIENT_NEXT_HOME || null
     : null;
 }
-export function resolveDevelopmentAppDisplayName(environment = process.env, root = repoRoot) {
+function resolveDevelopmentAppDisplayName(environment = process.env, root = repoRoot) {
   return resolveDevAppDisplayName(environment, root);
 }
 const APP_DISPLAY_NAME = isDevelopment ? resolveDevelopmentAppDisplayName() : "Scient";
@@ -170,7 +170,7 @@ export function makeDevelopmentEnvironmentScript(environment) {
 }
 
 // SCIENT-FORK: exported for Scient's launcher tests.
-export function makeDevelopmentLauncherScript({
+function makeDevelopmentLauncherScript({
   electronBinaryPath,
   mainEntryPath,
   desktopRoot,
@@ -222,7 +222,7 @@ export function resolveDevelopmentCodeSigningIdentity({
   return "-";
 }
 
-export function makeDevelopmentCodeSigningCommand({ appBundlePath, identity, signerScriptPath }) {
+function makeDevelopmentCodeSigningCommand({ appBundlePath, identity, signerScriptPath }) {
   return {
     command: process.execPath,
     args: [signerScriptPath, appBundlePath, identity],
@@ -269,7 +269,7 @@ function signDevelopmentAppBundle(appBundlePath, identity) {
   });
 }
 
-export function makeDevelopmentCommandScript({ desktopRoot, environment }) {
+function makeDevelopmentCommandScript({ desktopRoot, environment }) {
   const launcherRepoRoot = NodePath.resolve(desktopRoot, "..", "..");
   const logRoot = stableRoot(environment) ?? NodePath.join(launcherRepoRoot, ".scient-next");
   const logPath = NodePath.join(logRoot, "local-dev-app.log");
@@ -550,7 +550,7 @@ function ensureMacIconIcns(runtimeDir) {
 }
 
 // SCIENT-FORK:START — validate signed bootstrap metadata without launching or mutating a bundle.
-export function resolveMacBundleInfoPlistStrings(executableName) {
+function resolveMacBundleInfoPlistStrings(executableName) {
   return {
     CFBundleDisplayName: APP_DISPLAY_NAME,
     CFBundleName: APP_DISPLAY_NAME,
@@ -635,7 +635,7 @@ function readJson(path) {
 }
 
 // SCIENT-FORK: exported for Scient's launcher tests.
-export function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY_NAME) {
+function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY_NAME) {
   const executableDir = NodePath.posix.join(appBundlePath, "Contents", "MacOS");
   const launcherExecutableName = `${displayName} Launcher`;
   return {
@@ -645,7 +645,7 @@ export function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY
   };
 }
 
-export function resolveMacDevelopmentBundleExecutable(appBundlePath) {
+function resolveMacDevelopmentBundleExecutable(appBundlePath) {
   return resolveMacLauncherPaths(appBundlePath).runtimeElectronBinaryPath;
 }
 

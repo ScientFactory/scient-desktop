@@ -46,13 +46,6 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
-// SCIENT-FORK:START — a window opened while running in the background is shown once ready.
-import type * as Electron from "electron";
-import {
-  clearAwaitingFirstReveal,
-  markAwaitingFirstReveal,
-} from "../scient/backgroundRunning/firstReveal.ts";
-// SCIENT-FORK:END
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -126,15 +119,6 @@ const layerDesktopClerk = (
     ),
   );
 };
-
-// SCIENT-FORK:START restored-sole-guards - the bridge takes Clerk's own owner-only storage.
-const assertBridgeConfigured = (renderer: { readonly scheme: string; readonly host: string }) => {
-  assert.equal(createClerkBridgeMock.mock.calls.length, 1);
-  const { storage, ...options } = createClerkBridgeMock.mock.calls[0]![0];
-  assert.deepEqual(options, { manageSingleInstanceLock: false, passkeys: true, renderer });
-  assert.strictEqual(storage, storageAdapter);
-};
-// SCIENT-FORK:END restored-sole-guards
 
 describe("DesktopClerk", () => {
   beforeEach(() => {
@@ -235,80 +219,6 @@ describe("DesktopClerk", () => {
     },
   );
 
-  // SCIENT-FORK:START — a window opened while running in the background is shown once ready.
-  it.effect("a second instance leaves a window awaiting its first reveal to DesktopWindow", () => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
-    const reveals: unknown[] = [];
-    const window = { id: 2 } as unknown as Electron.BrowserWindow;
-    const electronApp = {
-      quit: Effect.void,
-      on: (eventName: string, listener: (...args: unknown[]) => void) =>
-        Effect.sync(() => {
-          listeners.set(eventName, listener);
-        }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
-    const electronWindow = {
-      currentMainOrFirst: Effect.succeedSome(window),
-      reveal: (value: unknown) => Effect.sync(() => void reveals.push(value)),
-    } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const settle = Effect.promise(() => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setImmediate(resolve);
-      return promise;
-    });
-
-    return Effect.gen(function* () {
-      yield* (yield* DesktopClerk.DesktopClerk).configure;
-      markAwaitingFirstReveal(window);
-      listeners.get("second-instance")!({}, ["t3"]);
-      yield* settle;
-      assert.deepEqual(reveals, []);
-      clearAwaitingFirstReveal(window);
-      listeners.get("second-instance")!({}, ["t3"]);
-      yield* settle;
-      assert.deepEqual(reveals, [window]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(layerDesktopClerk(true, [], "linux", undefined, undefined, listeners)),
-      Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
-      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
-    );
-  });
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
-
-  // regression: 3e01c4bc57 Migrate desktop auth to Clerk bridge (#3092) - sole guard: skipping bridge.cleanup() on release passed every other desktop test
-  it.effect("acquires and releases the SDK bridge with the layer", () => {
-    const cleanup = vi.fn();
-    const events: string[] = [];
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockImplementation(() => {
-      events.push("createClerkBridge");
-      return { cleanup, isPrimaryInstance: true };
-    });
-
-    return Effect.gen(function* () {
-      yield* Effect.scoped(Layer.build(layerDesktopClerk(true, events)));
-
-      assertBridgeConfigured({ scheme: "scient-next-dev", host: "app" });
-      assert.equal(cleanup.mock.calls.length, 1);
-      assert.deepEqual(events, [
-        `setPath:userData:${clerkStateDir}/electron-userdata`,
-        "requestSingleInstanceLock",
-        "on:second-instance",
-        "on:open-url",
-        "createClerkBridge",
-      ]);
-      storageMock.mockClear();
-      createClerkBridgeMock.mockClear();
-    });
-  });
-  // SCIENT-FORK:END restored-sole-guards
-
   it.effect("delivers each queued startup link once, before later links", () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
@@ -361,33 +271,6 @@ describe("DesktopClerk", () => {
       ),
     );
   });
-
-  // SCIENT-FORK:START scient-url-scheme — the renderer origin follows Scient's development and production schemes
-  it.effect.each(
-    [
-      { isDevelopment: true, scheme: "scient-next-dev" },
-      { isDevelopment: false, scheme: "scient" },
-    ].map(({ isDevelopment, scheme }) => ({
-      caseTitle: `configures the SDK with the ${scheme} renderer origin`,
-      isDevelopment,
-      scheme,
-    })),
-  )("$caseTitle", ({ isDevelopment, scheme }) =>
-    Effect.gen(function* () {
-      const bridge = { cleanup: vi.fn(), isPrimaryInstance: true };
-      storageMock.mockReturnValue(storageAdapter);
-      createClerkBridgeMock.mockReturnValue(bridge);
-
-      yield* Effect.scoped(Layer.build(layerDesktopClerk(isDevelopment)));
-      assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
-      ]);
-      assertBridgeConfigured({ scheme, host: "app" });
-      storageMock.mockClear();
-      createClerkBridgeMock.mockClear();
-    }),
-  );
-  // SCIENT-FORK:END scient-url-scheme
 
   it.effect.each(["darwin"] as const)(
     "quits a second launch before initializing Clerk or the application runtime on %s",

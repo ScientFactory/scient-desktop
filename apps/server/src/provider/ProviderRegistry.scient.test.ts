@@ -8,7 +8,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -17,22 +16,16 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as CodexErrors from "effect-codex-app-server/errors";
 import {
   EnvironmentId,
   ClaudeSettings,
-  CodexSettings,
-  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
-  ServerSettings,
   type ServerProvider,
-  type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { checkCodexProviderStatus, type CodexAppServerProviderSnapshot } from "./CodexProvider.ts";
 import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -54,11 +47,8 @@ const layerUnusedMutator = Layer.mock(
 )({});
 
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
-const decodeCodexSettings = Schema.decodeSync(CodexSettings);
-const encodeServerSettings = Schema.encodeSync(ServerSettings);
 
 const defaultClaudeSettings: ClaudeSettings = decodeClaudeSettings({});
-const defaultCodexSettings: CodexSettings = decodeCodexSettings({});
 
 process.env.T3CODE_CURSOR_ENABLED = "1";
 
@@ -146,18 +136,6 @@ function selectDescriptor(
   };
 }
 
-type TestClaudeCapabilities = {
-  readonly email: string | undefined;
-  readonly subscriptionType: string | undefined;
-  readonly tokenSource: string | undefined;
-  readonly apiKeySource: string | undefined;
-  readonly apiProvider: string | undefined;
-  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
-};
-
-const noClaudeCapabilities = () =>
-  Effect.sync(() => undefined as TestClaudeCapabilities | undefined);
-
 function mockHandle(result: { stdout: string; stderr: string; code: number }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -208,133 +186,7 @@ const TestNodeServices = Layer.mergeAll(
 it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), TestHttpClientLive))(
   "ProviderRegistry",
   (it) => {
-    describe("checkCodexProviderStatus", () => {
-      // regression: 2a264adc6f fix(server): explain how to configure a missing Codex executable (#11345)
-      it.effect.each([
-        "codex",
-        "/Applications/Custom App.app/Contents/Resources/codex",
-        "C:\\Tools\\codex.exe",
-      ])("explains how to configure a Codex executable that cannot start: %s", (binaryPath) =>
-        Effect.gen(function* () {
-          const settings = { ...defaultCodexSettings, binaryPath };
-          const status = yield* checkCodexProviderStatus(settings, (input) => {
-            assert.strictEqual(input.binaryPath, binaryPath);
-            return Effect.fail(
-              new CodexErrors.CodexAppServerSpawnError({
-                command: `${binaryPath} app-server`,
-                cause: new Error("spawn ENOENT"),
-              }),
-            );
-          });
-          assert.strictEqual(status.status, "error");
-          assert.strictEqual(status.installed, false);
-          assert.strictEqual(status.auth.status, "unknown");
-          assert.include(status.message, binaryPath);
-          assert.include(
-            status.message,
-            "Settings → Providers → Codex → Binary path on the server",
-          );
-          assert.strictEqual(
-            status.message?.includes("Installing ChatGPT or Codex desktop"),
-            binaryPath === "codex",
-          );
-          assert.strictEqual(settings.binaryPath, binaryPath);
-        }),
-      );
-    });
-
     describe("ProviderRegistryLive", () => {
-      it("replaces cached Claude aliases with its authoritative curated and custom catalog", () => {
-        const previousProvider = {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          driver: ProviderDriverKind.make("claudeAgent"),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          checkedAt: "2026-08-09T00:00:00.000Z",
-          version: "2.1.170",
-          models: [
-            {
-              slug: "default",
-              name: "Default (recommended)",
-              isCustom: false,
-              capabilities: null,
-            },
-          ],
-          slashCommands: [],
-          skills: [],
-        } as const satisfies ServerProvider;
-        const refreshedProvider = {
-          ...previousProvider,
-          checkedAt: "2026-08-09T00:01:00.000Z",
-          models: [
-            {
-              slug: "claude-sonnet-4-6",
-              name: "Sonnet 4.6",
-              isCustom: false,
-              capabilities: null,
-            },
-            {
-              slug: "laboratory-preview",
-              name: "laboratory-preview",
-              isCustom: true,
-              capabilities: null,
-            },
-          ],
-        } satisfies ServerProvider;
-
-        assert.deepStrictEqual(
-          mergeProviderSnapshot(previousProvider, refreshedProvider).models,
-          refreshedProvider.models,
-        );
-      });
-
-      it("drops stale Droid models missing from a successful refresh", () => {
-        const previousProvider = {
-          instanceId: ProviderInstanceId.make("droid"),
-          driver: ProviderDriverKind.make("droid"),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          checkedAt: "2026-08-21T00:00:00.000Z",
-          version: "0.200.0",
-          models: [
-            {
-              slug: "gpt-5.6-sol",
-              name: "GPT-5.6 Sol",
-              isCustom: false,
-              capabilities: null,
-            },
-            {
-              slug: "retired-model",
-              name: "Retired Model",
-              isCustom: false,
-              capabilities: null,
-            },
-          ],
-          slashCommands: [],
-          skills: [],
-        } as const satisfies ServerProvider;
-        const refreshedProvider = {
-          ...previousProvider,
-          checkedAt: "2026-08-21T00:01:00.000Z",
-          models: [
-            {
-              slug: "gpt-5.6-sol",
-              name: "GPT-5.6 Sol",
-              isCustom: false,
-              capabilities: null,
-            },
-          ],
-        } satisfies ServerProvider;
-
-        assert.deepStrictEqual(mergeProviderSnapshot(previousProvider, refreshedProvider).models, [
-          ...refreshedProvider.models,
-        ]);
-      });
-
       it("treats successful Pi discovery as authoritative while retaining failed-probe metadata", () => {
         const previous: ServerProvider = {
           driver: ProviderDriverKind.make("pi"),
@@ -530,6 +382,45 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
             ?.optionDescriptors,
           [],
         );
+      });
+
+      // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+      it("drops stale ACP Registry models missing from a completed discovery probe", () => {
+        const previousProvider = {
+          instanceId: ProviderInstanceId.make("acpRegistry_codex"),
+          driver: ProviderDriverKind.make("acpRegistry"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-08-13T00:00:00.000Z",
+          version: "1.2.0",
+          models: [
+            { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
+            {
+              slug: "gpt-5.6-sol[low]",
+              name: "GPT-5.6-Sol (low)",
+              isCustom: false,
+              capabilities: null,
+            },
+            { slug: "default", name: "Default", isCustom: false, capabilities: null },
+          ],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        const refreshedProvider = {
+          ...previousProvider,
+          checkedAt: "2026-08-13T00:01:00.000Z",
+          nativeSessions: { canList: false, canLoad: false, canResume: false },
+          models: [
+            { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
+          ],
+        } satisfies ServerProvider;
+
+        assert.deepStrictEqual(mergeProviderSnapshot(previousProvider, refreshedProvider).models, [
+          ...refreshedProvider.models,
+        ]);
       });
 
       describe("Codex model inventories", () => {
@@ -1013,30 +904,50 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         ),
       );
 
-      it.effect("keeps a confirmed account distinct when initialization is unavailable", () =>
+      it.effect("retains unknown first-party authentication after malformed CLI status", () =>
         Effect.gen(function* () {
           const status = yield* checkClaudeProviderStatus(
             defaultClaudeSettings,
-            noClaudeCapabilities,
+            () => Effect.die("SDK initialization must not bypass unknown CLI status"),
+            {},
           );
           assert.strictEqual(status.status, "warning");
           assert.strictEqual(status.installed, true);
-          assert.strictEqual(status.auth.status, "authenticated");
-          assert.strictEqual(
-            status.message,
-            "Claude is signed in, but Scient could not complete its readiness check.",
-          );
+          assert.deepStrictEqual(status.auth, { status: "unknown", required: true });
+          assert.deepStrictEqual(status.models, []);
+          assert.strictEqual(status.message, "Could not verify Claude account status.");
         }).pipe(
           Effect.provide(
             mockSpawnerLayer((args) => {
               const joined = args.join(" ");
               if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
               if (joined === "auth status --json")
-                return {
-                  stdout: '{"loggedIn":true}\n',
-                  stderr: "",
-                  code: 0,
-                };
+                return { stdout: '{"authenticated":true}\n', stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
+
+      it.effect("refuses signed-out first-party readiness before SDK initialization", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            () => Effect.die("SDK initialization must not bypass signed-out CLI status"),
+            {},
+          );
+          assert.strictEqual(status.status, "warning");
+          assert.strictEqual(status.installed, true);
+          assert.deepStrictEqual(status.auth, { status: "unauthenticated", required: true });
+          assert.deepStrictEqual(status.models, []);
+          assert.strictEqual(status.message, "Claude is installed but not signed in.");
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              if (joined === "auth status --json")
+                return { stdout: '{"loggedIn":false}\n', stderr: "", code: 1 };
               throw new Error(`Unexpected args: ${joined}`);
             }),
           ),
@@ -1045,231 +956,6 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
     });
   },
 );
-
-describe("Restored ProviderRegistry.test.ts", () => {
-  encodeServerSettings(DEFAULT_SERVER_SETTINGS);
-
-  decodeClaudeSettings({});
-
-  const defaultCodexSettings: CodexSettings = decodeCodexSettings({});
-
-  decodeCodexSettings({
-    enabled: false,
-  });
-
-  process.env.T3CODE_CURSOR_ENABLED = "1";
-
-  // ── Test helpers ────────────────────────────────────────────────────
-
-  const TestHttpClientLive = Layer.merge(
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }))),
-      ),
-    ),
-    Layer.succeed(
-      PtyAdapter.PtyAdapter,
-      PtyAdapter.PtyAdapter.of({
-        spawn: () => Effect.die("PTY must not start in provider registry tests"),
-      }),
-    ),
-  ).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        ModelManifest.layerTest,
-        ProviderLatestVersions.layer,
-        McpProviderSessions.layer,
-      ),
-    ),
-  );
-
-  function selectDescriptor(
-    id: string,
-    label: string,
-    options: ReadonlyArray<{ id: string; label: string; isDefault?: boolean }>,
-  ) {
-    return {
-      id,
-      label,
-      type: "select" as const,
-      options: [...options],
-      ...(options.find((option) => option.isDefault)?.id
-        ? { currentValue: options.find((option) => option.isDefault)?.id }
-        : {}),
-    };
-  }
-
-  function booleanDescriptor(id: string, label: string) {
-    return {
-      id,
-      label,
-      type: "boolean" as const,
-    };
-  }
-
-  function hangingScopedSpawnerLayer(killCalls: Ref.Ref<number>) {
-    return Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          const handle = ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.never,
-            exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
-            isRunning: Effect.succeed(true),
-            kill: () => Ref.update(killCalls, (current) => current + 1),
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.never,
-            stderr: Stream.never,
-            all: Stream.never,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          });
-          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-          return handle;
-        }),
-      ),
-    );
-  }
-
-  const codexModelCapabilities = createModelCapabilities({
-    optionDescriptors: [
-      selectDescriptor("reasoningEffort", "Reasoning", [
-        { id: "high", label: "High", isDefault: true },
-        { id: "low", label: "Low" },
-      ]),
-      booleanDescriptor("fastMode", "Fast Mode"),
-    ],
-  }) satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
-
-  function makeCodexProbeSnapshot(
-    input: Partial<CodexAppServerProviderSnapshot> = {},
-  ): CodexAppServerProviderSnapshot {
-    return {
-      version: "1.0.0",
-      account: {
-        account: {
-          type: "chatgpt",
-          email: "test@example.com",
-          planType: "pro",
-        },
-        requiresOpenaiAuth: false,
-      },
-      models: [
-        {
-          slug: "gpt-live-codex",
-          name: "GPT Live Codex",
-          isCustom: false,
-          capabilities: codexModelCapabilities,
-        },
-      ],
-      skills: [],
-      ...input,
-    };
-  }
-
-  const TestNodeServices = Layer.mergeAll(
-    NodeServices.layer,
-    Layer.mock(CodexInstallation.CodexInstallation)({
-      managedDirectory: "unused-managed-installation",
-    }),
-    Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
-    }),
-  );
-
-  it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), TestHttpClientLive))(
-    "ProviderRegistry",
-    (it) => {
-      describe("checkCodexProviderStatus", () => {
-        // regression: 40c0ab0883 Add Codex launch arguments setting (#2892)
-
-        it.effect("passes configured launch args to the Codex provider probe", () =>
-          Effect.gen(function* () {
-            let observedLaunchArgs: string | undefined;
-            const settings = decodeCodexSettings({ launchArgs: "--strict-config --enable foo" });
-
-            const status = yield* checkCodexProviderStatus(settings, (input) => {
-              observedLaunchArgs = input.launchArgs;
-              return Effect.succeed(makeCodexProbeSnapshot());
-            });
-
-            assert.strictEqual(status.status, "ready");
-            assert.strictEqual(observedLaunchArgs, "--strict-config --enable foo");
-          }),
-        );
-        // regression: 8fc317939f Preserve Codex probe results across scoped teardown (#2638)
-
-        it.effect("closes the app-server probe scope when provider status times out", () =>
-          Effect.gen(function* () {
-            const killCalls = yield* Ref.make(0);
-            const statusFiber = yield* checkCodexProviderStatus(defaultCodexSettings).pipe(
-              Effect.provide(hangingScopedSpawnerLayer(killCalls)),
-              Effect.forkChild,
-            );
-
-            yield* Effect.yieldNow;
-            yield* TestClock.adjust("21 seconds");
-            yield* Effect.yieldNow;
-
-            const status = yield* Fiber.join(statusFiber);
-            assert.strictEqual(status.status, "error");
-            assert.strictEqual(
-              status.message,
-              "Timed out while checking Codex app-server provider status.",
-            );
-            assert.strictEqual(yield* Ref.get(killCalls), 1);
-          }),
-        );
-      });
-
-      describe("ProviderRegistryLive", () => {
-        // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-        it("drops stale ACP Registry models missing from a completed discovery probe", () => {
-          const previousProvider = {
-            instanceId: ProviderInstanceId.make("acpRegistry_codex"),
-            driver: ProviderDriverKind.make("acpRegistry"),
-            status: "ready",
-            enabled: true,
-            installed: true,
-            auth: { status: "authenticated" },
-            checkedAt: "2026-08-13T00:00:00.000Z",
-            version: "1.2.0",
-            models: [
-              { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
-              {
-                slug: "gpt-5.6-sol[low]",
-                name: "GPT-5.6-Sol (low)",
-                isCustom: false,
-                capabilities: null,
-              },
-              { slug: "default", name: "Default", isCustom: false, capabilities: null },
-            ],
-            slashCommands: [],
-            skills: [],
-          } as const satisfies ServerProvider;
-          const refreshedProvider = {
-            ...previousProvider,
-            checkedAt: "2026-08-13T00:01:00.000Z",
-            nativeSessions: { canList: false, canLoad: false, canResume: false },
-            models: [
-              { slug: "gpt-5.6-sol", name: "GPT-5.6-Sol", isCustom: false, capabilities: null },
-            ],
-          } satisfies ServerProvider;
-
-          assert.deepStrictEqual(
-            mergeProviderSnapshot(previousProvider, refreshedProvider).models,
-            [...refreshedProvider.models],
-          );
-        });
-      });
-    },
-  );
-});
 
 // regression: logout clears stale OpenCode models, commands, and skills.
 it("classifies pending, logout, uninstall, and reconnect OpenCode inventories", () => {

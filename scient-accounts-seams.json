@@ -133,11 +133,6 @@
       "purpose": "Fail any server browser or Accounts test during which a promise was rejected with no handler."
     },
     {
-      "path": "apps/mobile/vite.config.ts",
-      "anchor": "src/features/home/HomeAccountWaits.test.tsx",
-      "purpose": "The home screen's sign-in waits are tested in the DOM test project."
-    },
-    {
       "path": "apps/mobile/src/features/home/HomeScreen.tsx",
       "anchor": "placement=\"empty-home\"",
       "purpose": "Home shows sign-ins waiting with no chat in the list, on an empty home and on an empty filtered list."
@@ -675,19 +670,9 @@
       "purpose": "Record the cross-feature mount for Accounts outbound policy reuse."
     },
     {
-      "path": "apps/server/src/scient/operations/AgentCapabilityBudget.test.ts",
-      "anchor": "\"scient_accounts_list\",",
-      "purpose": "Include the account tools in the eager schema inventory."
-    },
-    {
       "path": "apps/server/src/server.testkit.ts",
       "anchor": "Scient Accounts: isolate account storage and key handling",
       "purpose": "Provide a synthetic Accounts owner to the shared server test harness."
-    },
-    {
-      "path": "apps/server/src/mcp/toolkits/worktree/registration.test.ts",
-      "anchor": "Scient Accounts: keep MCP fixtures away",
-      "purpose": "Provide an in-memory Accounts owner to MCP registration tests."
     },
     {
       "path": "apps/server/src/scient/skills/ScientV2SkillTurn.test.ts",

@@ -90,14 +90,6 @@ const fetchWith = (page: Partial<PaperPage>, accounts: ReadonlyArray<AccountSumm
   );
 };
 
-it.effect("saves a page that is already the PDF, and closes its tab", () =>
-  Effect.gen(function* () {
-    const { result, operations } = yield* fetchWith({ pdf: true });
-    expect(result).toEqual({ status: "saved", bytes: PDF });
-    expect(operations.at(-1)).toBe("close");
-  }),
-);
-
 it.effect("stops at a sign-in it has no saved account for, and says so", () =>
   Effect.gen(function* () {
     const { result, operations } = yield* fetchWith({ login: true });

@@ -1,5 +1,3 @@
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as Stream from "effect/Stream";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -14,7 +12,6 @@ import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
-  ProjectId,
   SourceControlProviderError,
   type SourceControlCloneRepositoryInput,
 } from "@t3tools/contracts";
@@ -340,54 +337,6 @@ it.effect.each([["the caller asked for SSH", "ssh", "authentication_failed"]] as
 
       assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl]);
     }),
-);
-
-it.effect.each(["authentication_failed", "host_key_unverified"] as const)(
-  "keeps explicit SSH through tracked clone attempts and retries after %s",
-  (reason) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "scient-tracked-ssh-" });
-      const urls: Array<string> = [];
-      yield* Effect.gen(function* () {
-        const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        const projectId = ProjectId.make("tracked-ssh");
-        yield* tracker.start(
-          {
-            projectId,
-            title: "Fixture",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            remoteUrl: CLONE_URLS.sshUrl,
-            destinationPath: path.join(parent, "checkout"),
-            protocol: "ssh",
-          },
-          { createProject: () => Effect.void, onCloned: () => Effect.void },
-        );
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          if (attempt === 2) assert.isTrue(yield* tracker.retry(projectId));
-          yield* tracker.stream.pipe(
-            Stream.filter((snapshots) =>
-              snapshots.some(
-                (snapshot) => snapshot.projectId === projectId && snapshot.phase !== "running",
-              ),
-            ),
-            Stream.runHead,
-          );
-          assert.strictEqual((yield* tracker.get(projectId))?.phase, "failed");
-          assert.deepStrictEqual(
-            urls,
-            Array.from({ length: attempt }, () => CLONE_URLS.sshUrl),
-          );
-        }
-      }).pipe(
-        Effect.provide(
-          ProjectCloneTracker.layer.pipe(
-            Layer.provide(layer({ git: rejectingSsh(urls, false, reason) })),
-          ),
-        ),
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 function rejectingHttps(

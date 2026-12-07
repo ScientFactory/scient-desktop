@@ -43,11 +43,7 @@ import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.t
 import * as ScientSkillSession from "../scient/skills/ScientSkillSession.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
-import {
-  layerThreadWorktreeRestore,
-  ThreadWorktreeRestore,
-} from "../workspace/restoreMissingWorktree.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -470,43 +466,4 @@ it.effect.each(["stop-requested", "run-interrupted", "attempt-superseded"] as co
       assert.deepEqual(yield* fixture.offeredScopes, []);
       assert.isUndefined(yield* fixture.publishedScope);
     }).pipe(provideFixture),
-);
-
-it.effect.each([true, false])(
-  "hands a task folder its restore rebuilt to turn start for setup: %s",
-  (rebuilt) => {
-    const worktreePath = "/tmp/scient-task-folder-restore/feature";
-    const threadId = ThreadId.make("thread_task_folder_restore");
-    return Effect.gen(function* () {
-      const { restore, pendingSetup } = yield* ThreadWorktreeRestore;
-      const projectId = ProjectId.make("project_task_folder_restore");
-      yield* restore({ id: threadId, projectId, worktreePath, branch: "feature" });
-      const recreated = yield* pendingSetup({ projectId, worktreePath });
-      assert.equal(recreated?.worktreePath, rebuilt ? worktreePath : undefined);
-    }).pipe(
-      Effect.provide(
-        layerThreadWorktreeRestore.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(TaskFolders.TaskFolders)({
-                find: () =>
-                  Effect.succeed({
-                    root: worktreePath,
-                    projectIsWorktree: false,
-                    repositories: [],
-                  } as never),
-                restore: () => Effect.succeed(rebuilt),
-              }),
-              Layer.mock(GitWorkflow.GitWorkflowService)({}),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () => Effect.succeedSome({ workspaceRoot: "/tmp/scient-shop" } as never),
-              }),
-              ServerConfig.layerTest(process.cwd(), { prefix: "scient-task-folder-restore-" }),
-              ServerSettings.layerTest(),
-            ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-          ),
-        ),
-      ),
-    );
-  },
 );

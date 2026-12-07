@@ -42,7 +42,7 @@ export const providerClients = makeProviderClientRegistry([
   ...scientProviderClientDefinitions,
 ]);
 
-export function getProviderClient(driver: string | null | undefined) {
+function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
 }
 

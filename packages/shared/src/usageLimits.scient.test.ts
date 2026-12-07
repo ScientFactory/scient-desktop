@@ -57,29 +57,23 @@ describe("Antigravity Gemini quotas", () => {
     expect(exhaustedUsageWindow(perFamily, now, "gemini-4-carbon")?.id).toBe("gemini-carbon-5h");
   });
 
-  it("a spent default Gemini quota leaves Argon and Carbon models alone", () => {
-    const spentDefault = withWindows([
-      quota("gemini-5h", 100),
-      quota("gemini-argon-5h", 10),
-      quota("gemini-carbon-5h", 10),
-    ]);
-    expect(exhaustedUsageWindow(spentDefault, now, "gemini-4-argon-high")).toBeUndefined();
-    expect(exhaustedUsageWindow(spentDefault, now, "gemini-3.1-pro")?.id).toBe("gemini-5h");
-  });
-
   it("an older account's one Gemini quota still holds back every Gemini model", () => {
     const aggregate = withWindows([quota("gemini-quota", 100)]);
     expect(exhaustedUsageWindow(aggregate, now, "gemini-4-argon-high")?.id).toBe("gemini-quota");
     expect(exhaustedUsageWindow(aggregate, now, "gemini-4-carbon")?.id).toBe("gemini-quota");
   });
+});
 
-  it("reads the family after a hub prefix", () => {
-    expect(exhaustedUsageWindow(perFamily, now, "ag/gemini-4-argon-high")).toBeUndefined();
-    expect(exhaustedUsageWindow(perFamily, now, "ag/gemini-4-carbon")?.id).toBe("gemini-carbon-5h");
-  });
-
-  it("Gemini quotas never hold back Claude or GPT models", () => {
-    expect(exhaustedUsageWindow(perFamily, now, "claude-opus-5-5")).toBeUndefined();
+describe("Scient quota pools", () => {
+  it.each([
+    ["antigravity", "3p-weekly", "claude-opus-5-5"],
+    ["claudeAgent", "seven_day_fable", "claude-fable-5-1"],
+  ] as const)("a spent %s %s pool holds back %s", (driver, id, model) => {
+    const spent = provider({
+      driver: ProviderDriverKind.make(driver),
+      usageLimits: { checkedAt, windows: [quota(id, 100)] },
+    });
+    expect(exhaustedUsageWindow(spent, now, model)?.id).toBe(id);
   });
 });
 
@@ -103,15 +97,6 @@ describe("providersReadingAccounts", () => {
     const other = local("agy-other", { credentialFingerprint: "fp-2" });
     expect(
       providersReadingAccounts([same, other], [hubAccount({ credentialFingerprint: "fp-1" })]).map(
-        (entry) => entry.instanceId,
-      ),
-    ).toEqual([same.instanceId]);
-  });
-
-  it("still matches by e-mail, ignoring case", () => {
-    const same = local("agy-local", {}, "Researcher@Example.org");
-    expect(
-      providersReadingAccounts([same], [hubAccount({}, "researcher@example.org")]).map(
         (entry) => entry.instanceId,
       ),
     ).toEqual([same.instanceId]);

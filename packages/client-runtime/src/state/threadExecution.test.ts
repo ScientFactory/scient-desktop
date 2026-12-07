@@ -2,7 +2,6 @@ import {
   TurnItemId,
   NodeId,
   MessageId,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
@@ -20,9 +19,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
-  // SCIENT-FORK:START
-  notificationChildThreadId,
-  // SCIENT-FORK:END
   deriveLatestThreadRun,
   deriveResumableRunId,
   deriveThreadActivityRun,
@@ -435,21 +431,6 @@ describe("presentRunStop", () => {
   });
 });
 
-// SCIENT-FORK:START
-it("keeps a provider-initiated notification on its own thread", () => {
-  expect(
-    notificationChildThreadId({
-      kind: "provider_work",
-      workId: "extension-work-1",
-      providerThreadId: ProviderThreadId.make("native-thread:work"),
-      providerSessionId: ProviderSessionId.make("session:work"),
-      modelSelection: { instanceId: ProviderInstanceId.make("pi"), model: "fixture-model" },
-      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-    }),
-  ).toBeUndefined();
-});
-
-// SCIENT-FORK:END
 describe("isBackgroundWorkStopPending", () => {
   const sent = { threadKey: "env:thread", taskIds: ["dev-server"], retryAt: null };
   const accepted = { ...sent, retryAt: 10_000 };

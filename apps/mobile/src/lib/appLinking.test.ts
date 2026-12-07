@@ -13,6 +13,7 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
+  // SCIENT-FORK: Scient's app scheme.
   it.each(["scient://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });

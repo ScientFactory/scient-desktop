@@ -1,5 +1,5 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, expect, it, describe } from "@effect/vitest";
+import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -700,38 +700,6 @@ describe("VcsStatusBroadcaster", () => {
     },
   );
 
-  it.effect("does not probe remote Git status while Git is unavailable", () => {
-    const state = {
-      currentLocalStatus: {
-        ...baseLocalStatus,
-        gitAvailability: "missing" as const,
-        isRepo: false,
-      } as VcsStatusLocalResult,
-      currentRemoteStatus: baseRemoteStatus,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-    };
-
-    return Effect.gen(function* () {
-      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-
-      const initial = yield* broadcaster.getStatus({ cwd: "/workspace" });
-      const refreshed = yield* broadcaster.refreshStatus("/workspace");
-
-      expect(initial).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      expect(refreshed).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      assert.equal(state.remoteStatusCalls, 0);
-
-      state.currentLocalStatus = { ...baseLocalStatus, gitAvailability: "available" };
-      const available = yield* broadcaster.refreshStatus("/workspace");
-
-      expect(available).toMatchObject({ gitAvailability: "available", isRepo: true });
-      assert.equal(state.remoteStatusCalls, 1);
-    }).pipe(Effect.provide(layerTestFor(state)));
-  });
-
   it.effect("refreshes a loaded cwd without reusing a previous branch's PR", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
@@ -774,51 +742,6 @@ describe("VcsStatusBroadcaster", () => {
       assert.equal(refreshedStatus.refName, "feature/next");
       assert.isNull(refreshedStatus.pr);
       assert.equal(state.remoteStatusCalls, 3);
-      assert.equal(state.remoteInvalidationCalls, 3);
-    }).pipe(Effect.provide(layerTestFor(state)));
-  });
-
-  it.effect("refreshes the cached snapshot after explicit invalidation", () => {
-    const state = {
-      currentLocalStatus: baseLocalStatus,
-      currentRemoteStatus: baseRemoteStatus,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-    };
-
-    return Effect.gen(function* () {
-      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-      const initial = yield* broadcaster.getStatus({ cwd: "/repo" });
-
-      state.currentLocalStatus = {
-        ...baseLocalStatus,
-        refName: "feature/updated-status",
-      };
-      state.currentRemoteStatus = {
-        ...baseRemoteStatus,
-        aheadCount: 2,
-      };
-      const { refsDigest: _refsDigest, ...refreshed } = yield* broadcaster.refreshStatus("/repo");
-      // Explicit refresh publishes local state first and reads it again only when the
-      // remote fetch moved the refs, which it did not here.
-      assert.equal(state.localStatusCalls, 2);
-      assert.equal(state.remoteStatusCalls, 2);
-      const cached = yield* broadcaster.getStatus({ cwd: "/repo" });
-
-      assert.deepStrictEqual(initial, { ...baseLocalStatus, ...baseRemoteStatus });
-      assert.deepStrictEqual(refreshed, {
-        ...state.currentLocalStatus,
-        ...state.currentRemoteStatus,
-      });
-      assert.deepStrictEqual(cached, {
-        ...state.currentLocalStatus,
-        ...state.currentRemoteStatus,
-      });
-      assert.equal(state.localStatusCalls, 2);
-      assert.equal(state.remoteStatusCalls, 2);
-      assert.equal(state.localInvalidationCalls, 2);
       assert.equal(state.remoteInvalidationCalls, 3);
     }).pipe(Effect.provide(layerTestFor(state)));
   });

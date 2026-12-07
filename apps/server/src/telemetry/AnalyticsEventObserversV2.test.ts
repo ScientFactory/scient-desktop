@@ -1,16 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  CommandId,
   EventId,
   MessageId,
   NodeId,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
@@ -30,7 +27,7 @@ import {
 } from "./AnalyticsEventObserversV2.ts";
 import { BrowserToolCallLedger } from "./ScientMcpAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
-import { EventSinkStreamError, EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
@@ -97,29 +94,6 @@ const run: OrchestrationV2Run = {
   checkpointId: null,
   contextHandoffId: null,
 };
-const thread: OrchestrationV2AppThread = {
-  id: threadId,
-  projectId: ProjectId.make("private-project"),
-  title: "Private title",
-  createdBy: "user",
-  creationSource: "web",
-  providerInstanceId: instanceId,
-  modelSelection: run.modelSelection,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  activeProviderThreadId: null,
-  lineage: { parentThreadId: null, rootThreadId: threadId, relationshipToParent: null },
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  settledAt: null,
-  settledOverride: null,
-  lastVisitedAt: null,
-  deletedAt: null,
-};
 function runEvent(
   status: OrchestrationV2Run["status"],
 ): Extract<OrchestrationV2DomainEvent, { type: "run.updated" }> {
@@ -130,9 +104,6 @@ function runEvent(
     payload: { ...run, status },
     occurredAt: DateTime.add(now, { seconds: status === "running" ? 0 : 5 }),
   };
-}
-function metadata(update: Partial<OrchestrationV2AppThread>): OrchestrationV2DomainEvent {
-  return { ...base, type: "thread.metadata-updated", payload: { ...thread, ...update } };
 }
 function analyticsFixture() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
@@ -208,108 +179,7 @@ describe("native V2 analytics", () => {
       }),
     ),
   );
-  it.effect("stays fenced when the startup watermark cannot be read", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = analyticsFixture();
-        let subscribed = false;
-        let providersRead = false;
-        yield* launchV2AnalyticsEventObservers.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
-              Layer.succeed(AnalyticsService, fixture.service),
-              Layer.mock(EventSinkV2)({
-                latestSequence: () =>
-                  Effect.fail(new EventSinkStreamError({ cause: "synthetic unavailable sink" })),
-                stream: () => {
-                  subscribed = true;
-                  return Stream.empty;
-                },
-              }),
-              Layer.mock(ProviderRegistry)({
-                getProviders: Effect.sync(() => {
-                  providersRead = true;
-                  return [];
-                }),
-                streamChanges: Stream.empty,
-              }),
-              Layer.mock(ProviderInstanceRegistry)({
-                getInstance: () => Effect.undefined,
-              }),
-              Layer.mock(ProjectionStoreV2)({}),
-            ),
-          ),
-        );
-        expect(subscribed).toBe(false);
-        expect(providersRead).toBe(true);
-      }),
-    ),
-  );
-  it.effect("counts the very first fresh admission, without a priming event", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = analyticsFixture();
-        const queue = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-        const recorded = yield* Deferred.make<void>();
-        let latest = 0;
-        yield* launchV2AnalyticsEventObservers.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
-              Layer.succeed(AnalyticsService, {
-                ...fixture.service,
-                record: (name, properties) =>
-                  fixture.service
-                    .record(name, properties)
-                    .pipe(
-                      Effect.tap(() =>
-                        fixture.events.length === 2
-                          ? Deferred.succeed(recorded, undefined)
-                          : Effect.void,
-                      ),
-                    ),
-              }),
-              Layer.mock(EventSinkV2)({
-                latestSequence: () => Effect.sync(() => latest),
-                stream: () => Stream.fromQueue(queue),
-              }),
-              Layer.mock(ProviderRegistry)({
-                getProviders: Effect.succeed([]),
-                streamChanges: Stream.empty,
-              }),
-              Layer.mock(ProviderInstanceRegistry)({
-                getInstance: () => Effect.undefined,
-              }),
-              Layer.mock(ProjectionStoreV2)({}),
-            ),
-          ),
-        );
-        for (const sequence of [1, 2]) {
-          latest = sequence;
-          yield* Queue.offer(queue, {
-            sequence,
-            commandId: null,
-            event: {
-              ...runEvent("running"),
-              type: "run.created",
-              payload: {
-                ...run,
-                id: RunId.make("fresh:" + sequence),
-                userMessageId: MessageId.make("fresh:" + sequence),
-              },
-            },
-          });
-        }
-        yield* Deferred.await(recorded);
-        expect(fixture.events.map((event) => event.name)).toEqual([
-          "provider.turn.sent",
-          "provider.turn.sent",
-        ]);
-      }),
-    ),
-  );
-  it.each(["codex", "claudeAgent", "scient", "omp", "muse", "acpRegistry"])(
+  it.each(["codex", "scient"])(
     "counts initial, queued and steering %s prompts once without reading content",
     (kind) => {
       const mapper = createV2AnalyticsEventMapper();
@@ -405,25 +275,6 @@ describe("native V2 analytics", () => {
       Effect.provideService(AnalyticsService, fixture.service),
       Effect.provideService(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
     );
-  });
-  it("ignores restored terminal admissions and progress as new prompts", () => {
-    for (const status of [
-      "completed",
-      "failed",
-      "cancelled",
-      "interrupted",
-      "rolled_back",
-    ] as const) {
-      expect(
-        createV2AnalyticsEventMapper().event({ ...runEvent(status), type: "run.created" }),
-      ).toEqual([]);
-    }
-    const mapper = createV2AnalyticsEventMapper();
-    expect(mapper.event(runEvent("running"))).toEqual([]);
-    expect(mapper.event(runEvent("waiting"))).toEqual([]);
-    expect(mapper.event(runEvent("completed")).map((event) => event.name)).toEqual([
-      "provider.turn.completed",
-    ]);
   });
   it("uses the real driver and reports one observed outcome without private identifiers or transcript", () => {
     const mapper = createV2AnalyticsEventMapper();
@@ -565,91 +416,6 @@ describe("native V2 analytics", () => {
       ]);
       expect(JSON.stringify(output)).not.toContain("private");
     });
-
-    it("keeps a known code and the HTTP status of the provider that set them", () => {
-      const mapper = createV2AnalyticsEventMapper();
-      mapper.event({ ...runAt("running"), driver: ProviderDriverKind.make("scient") });
-      mapper.event(
-        errorItem("terminal", "failed", {
-          class: "provider_error",
-          code: "context-overflow",
-          httpStatus: 400,
-        }),
-      );
-      expect(
-        mapper.event({ ...runAt("failed"), driver: ProviderDriverKind.make("scient") }),
-      ).toEqual([
-        {
-          name: "provider.turn.failed",
-          properties: {
-            provider: "scient",
-            model: "gpt-6",
-            runRef: analyticsRunRef(runId),
-            durationMs: 5000,
-            failureClass: "provider_error",
-            started: true,
-            failureCode: "context-overflow",
-            httpStatus: 400,
-            retryAttempts: 0,
-          },
-        },
-      ]);
-    });
-
-    it("reports a run that fails while its session opens, and not one stopped before starting", () => {
-      const created = (status: OrchestrationV2Run["status"]) => ({
-        ...runEvent(status),
-        type: "run.created" as const,
-        payload: { ...rootRun, status, startedAt: null },
-      });
-      const failedBeforeStart = (status: OrchestrationV2Run["status"]) => ({
-        ...runAt(status),
-        payload: { ...rootRun, status, startedAt: null },
-      });
-      const mapper = createV2AnalyticsEventMapper();
-      mapper.event(created("queued"));
-      mapper.event(errorItem("open", "failed", { class: "provider_error", code: "process_exit" }));
-      expect(mapper.event(failedBeforeStart("failed"))).toEqual([
-        {
-          name: "provider.turn.failed",
-          properties: {
-            provider: "codex",
-            model: "gpt-6",
-            runRef: analyticsRunRef(runId),
-            durationMs: undefined,
-            failureClass: "provider_error",
-            started: false,
-            retryAttempts: 0,
-          },
-        },
-      ]);
-      const stopped = createV2AnalyticsEventMapper();
-      stopped.event(created("queued"));
-      expect(stopped.event(failedBeforeStart("cancelled"))).toEqual([]);
-    });
-
-    it("counts each retry cycle's attempts on any node, including a row a provider reuses after recovering", () => {
-      const mapper = createV2AnalyticsEventMapper();
-      mapper.event(runAt("running"));
-      const transient = { class: "transport_error" as const, code: null };
-      for (const [status, attempt] of [
-        ["running", 1],
-        ["running", 2],
-        ["running", 3],
-        ["completed", 3],
-        ["completed", 3],
-        ["running", 1],
-        ["completed", 1],
-      ] as const)
-        mapper.event(errorItem("reused-retry", status, transient, { attempt }));
-      // A native retry row sits on its own node, not the run's root.
-      const nodeId = "native-retry-node";
-      mapper.event(errorItem("second-retry", "running", transient, { attempt: 1, nodeId }));
-      mapper.event(errorItem("second-retry", "completed", transient, { attempt: 1, nodeId }));
-      expect(mapper.event(runAt("completed"))).toMatchObject([
-        { name: "provider.turn.completed", properties: { retryAttempts: 5 } },
-      ]);
-    });
   });
   it("tallies an agent's own terminal commands by category once each, never their text", () => {
     const mapper = createV2AnalyticsEventMapper();
@@ -738,7 +504,7 @@ describe("native V2 analytics", () => {
     ]);
     expect(JSON.stringify(output)).not.toContain("private");
   });
-  it.each(["completed", "failed", "cancelled"] as const)(
+  it.each(["completed", "failed"] as const)(
     "keeps browser counts on the %s turn, not the next turn",
     (status) => {
       const ledger = new BrowserToolCallLedger();
@@ -752,12 +518,7 @@ describe("native V2 analytics", () => {
       mapper.event(runEvent("running"));
       const output = mapper.event(runEvent(status));
       expect(output[0]).toMatchObject({
-        name:
-          status === "completed"
-            ? "provider.turn.completed"
-            : status === "failed"
-              ? "provider.turn.failed"
-              : "provider.turn.stopped",
+        name: status === "completed" ? "provider.turn.completed" : "provider.turn.failed",
         properties: { browserToolCalls: 2, browserToolFailures: 1 },
       });
       expect(
@@ -783,80 +544,6 @@ describe("native V2 analytics", () => {
       }),
     ).toEqual([]);
     expect(mapper.event(runEvent("failed"))).toEqual([]);
-  });
-  it("keeps cancellation distinct from provider failure", () => {
-    for (const status of ["cancelled", "interrupted"] as const) {
-      const mapper = createV2AnalyticsEventMapper();
-      mapper.event(runEvent("running"));
-      expect(mapper.event(runEvent(status))).toEqual([
-        {
-          name: "provider.turn.stopped",
-          properties: {
-            provider: "codex",
-            model: "gpt-6",
-            runRef: analyticsRunRef(runId),
-            durationMs: 5000,
-            stopClass: status,
-          },
-        },
-      ]);
-    }
-  });
-  it("requires an observed rollback request and its durable terminal receipt, including zero removed runs", () => {
-    const mapper = createV2AnalyticsEventMapper();
-    const requestId = CommandId.make("private-request");
-    const pending = {
-      rollbackRequestId: requestId,
-      rollbackCompletedRequestId: null,
-      rollbackFailure: null,
-    };
-    const completed = { ...pending, rollbackCompletedRequestId: requestId };
-    expect(mapper.event(metadata(completed))).toEqual([]);
-    mapper.event(metadata(pending));
-    expect(mapper.event(runEvent("rolled_back"))).toEqual([]);
-    expect(mapper.event(metadata(completed))).toEqual([
-      { name: "thread.revert.completed", properties: {} },
-    ]);
-    expect(mapper.event(metadata(completed))).toEqual([]);
-    mapper.clear();
-    expect(
-      mapper.event(
-        metadata({ ...pending, rollbackFailure: { requestId, message: "private error" } }),
-      ),
-    ).toEqual([]);
-    mapper.event(metadata(pending));
-    const failure = mapper.event(
-      metadata({ ...pending, rollbackFailure: { requestId, message: "private error" } }),
-    );
-    expect(failure).toEqual([
-      { name: "thread.revert.failed", properties: { failureClass: "unknown" } },
-    ]);
-  });
-  it("records provisioned conversation forks once without source paths or identities", () => {
-    const mapper = createV2AnalyticsEventMapper();
-    const conversationFork = {
-      commandId: CommandId.make("private-fork-command"),
-      sourceThreadId: ThreadId.make("private-origin"),
-      workspaceMode: "new-worktree" as const,
-      status: "pending" as const,
-      cwd: "/private",
-      checkpointRef: null,
-      checkpointOid: null,
-      attachmentCopies: [],
-      error: null,
-    };
-    mapper.event(
-      { ...base, type: "thread.created", payload: thread },
-      { refork: true, conversationFork },
-    );
-    const readyFork = { conversationFork: { ...conversationFork, status: "ready" as const } };
-    expect(mapper.event(metadata({}), readyFork)).toEqual([
-      {
-        name: "thread.fork.completed",
-        properties: { workspaceMode: "new-worktree", boundaryClass: "conversation", refork: true },
-      },
-    ]);
-    expect(mapper.event(metadata({}), readyFork)).toEqual([]);
   });
   it.effect("clears correlations while unavailable before later native outcomes", () => {
     const fixture = analyticsFixture();

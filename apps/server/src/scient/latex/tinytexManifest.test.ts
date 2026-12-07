@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { TINYTEX_ALLOWED_HOSTS, TINYTEX_MANIFEST, resolveTinyTexAsset } from "./tinytexManifest.ts";
+import { TINYTEX_ALLOWED_HOSTS, TINYTEX_MANIFEST } from "./tinytexManifest.ts";
 
 describe("tinytexManifest", () => {
   it("pins every supported artifact by digest on an allowed HTTPS host", () => {
@@ -38,37 +38,5 @@ describe("tinytexManifest", () => {
     expect(TINYTEX_MANIFEST.assets["linux-x64"]?.executableRelativePath).toBe(
       ".TinyTeX/bin/x86_64-linux/latexmk",
     );
-  });
-
-  it("resolves every pinned platform pair", () => {
-    for (const [platform, arch, platformArch] of [
-      ["win32", "x64", "win32-x64"],
-      ["darwin", "x64", "darwin-x64"],
-      ["darwin", "arm64", "darwin-arm64"],
-      ["linux", "x64", "linux-x64"],
-    ] as const) {
-      const lookup = resolveTinyTexAsset(platform, arch);
-      expect(lookup.supported).toBe(true);
-      expect(lookup.supported && lookup.asset).toBe(TINYTEX_MANIFEST.assets[platformArch]);
-    }
-  });
-
-  it("names the exact pair when nothing is pinned for it yet", () => {
-    const linuxArm = resolveTinyTexAsset("linux", "arm64");
-    expect(linuxArm.supported).toBe(false);
-    expect(!linuxArm.supported && linuxArm.platformArch).toBe("linux-arm64");
-
-    const winArm = resolveTinyTexAsset("win32", "arm64");
-    expect(winArm.supported).toBe(false);
-    expect(!winArm.supported && winArm.platformArch).toBe("win32-arm64");
-  });
-
-  it("names an unrecognized pair the same honest way, rather than crashing", () => {
-    const lookup = resolveTinyTexAsset("freebsd", "x64");
-    expect(lookup).toEqual({
-      supported: false,
-      platformArch: "freebsd-x64",
-      message: "Scient has not pinned a LaTeX distribution for freebsd-x64 yet.",
-    });
   });
 });

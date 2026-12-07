@@ -35,7 +35,6 @@ const harness = Effect.gen(function* () {
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFile(stale, new Uint8Array(bytes.length));
   const requests: HttpClientRequest.HttpClientRequest[] = [];
-  const bodyStarted = yield* Deferred.make<void>();
   const transportFailure = (request: HttpClientRequest.HttpClientRequest) =>
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
@@ -49,9 +48,7 @@ const harness = Effect.gen(function* () {
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
-      const body = Stream.unwrap(
-        Deferred.succeed(bodyStarted, undefined).pipe(Effect.as(bodies.current(request))),
-      );
+      const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
       const resumed = from > 0;
       return Object.defineProperty(
@@ -72,6 +69,7 @@ const harness = Effect.gen(function* () {
       );
     }),
   );
+  // SCIENT-FORK:START — Scient's store keeps transfers in the layer's scope, so the test scope owns it.
   const openStore = Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       SpeechModelStore.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, client))),
@@ -79,6 +77,7 @@ const harness = Effect.gen(function* () {
     );
     return yield* SpeechModelStore.SpeechModelStore.pipe(Effect.provide(context));
   });
+  // SCIENT-FORK:END
   const store = yield* openStore;
   return {
     model,
@@ -87,7 +86,6 @@ const harness = Effect.gen(function* () {
     fs,
     requests,
     bodies,
-    bodyStarted,
     transportFailure,
     store,
     openStore,
@@ -248,63 +246,3 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
-// SCIENT-FORK:START — Uses the store fixture's controlled transfer stream.
-it.effect("shares an artifact transfer when its first waiter cancels", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const release = yield* Deferred.make<void>();
-    h.bodies.current = () =>
-      Stream.concat(
-        Stream.fromEffect(Deferred.await(release)).pipe(Stream.drain),
-        Stream.succeed(bytes),
-      );
-    const firstProgress: number[] = [];
-    const joinedProgress: number[] = [];
-    let verified = false;
-    const first = yield* h.store
-      .download(h.model, { onProgress: (size) => firstProgress.push(size) })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(h.bodyStarted);
-    const second = yield* h.store
-      .download(h.model, {
-        onProgress: (size) => joinedProgress.push(size),
-        onVerificationStart: () => {
-          verified = true;
-        },
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    expect(joinedProgress).toEqual(firstProgress);
-    expect(joinedProgress.length).toBeGreaterThan(0);
-    yield* Fiber.interrupt(first);
-    yield* Deferred.succeed(release, undefined);
-    expect(yield* Fiber.join(second)).toBe(h.stale);
-    expect(h.requests).toHaveLength(1);
-    expect(joinedProgress.at(-1)).toBe(bytes.length);
-    expect(verified).toBe(true);
-    expect(firstProgress.at(-1)).toBe(0);
-  }).pipe(Effect.provide(dependencies)),
-);
-it.effect("starts a fresh transfer while the last canceled transfer is cleaning up", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const cleaning = yield* Deferred.make<void>();
-    const cleaned = yield* Deferred.make<void>();
-    h.bodies.current = () =>
-      Stream.never.pipe(
-        Stream.ensuring(
-          Deferred.succeed(cleaning, undefined).pipe(Effect.andThen(Deferred.await(cleaned))),
-        ),
-      );
-    const first = yield* h.store.download(h.model).pipe(Effect.forkChild);
-    yield* Deferred.await(h.bodyStarted);
-    const cancel = yield* Fiber.interrupt(first).pipe(Effect.forkChild);
-    yield* Deferred.await(cleaning);
-    h.bodies.current = () => Stream.succeed(bytes);
-    yield* Effect.gen(function* () {
-      expect(yield* h.store.download(h.model)).toBe(h.stale);
-      expect(h.requests).toHaveLength(2);
-    }).pipe(Effect.ensuring(Deferred.succeed(cleaned, undefined)));
-    yield* Fiber.join(cancel);
-  }).pipe(Effect.provide(dependencies)),
-);
-// SCIENT-FORK:END

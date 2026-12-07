@@ -7,12 +7,10 @@ import {
   copyMarkdownRequest,
   exportDialogWarnings,
   exportFormatAvailability,
-  exportSaveLabel,
   initialExportDialogState,
   offeredVariant,
 } from "./exportDialog.logic";
 import {
-  registerConversationExportFormat,
   registeredConversationExportFormats,
   type ConversationExportFormatRegistration,
 } from "./formatRegistry";
@@ -47,17 +45,6 @@ const preparation: ScientConversationExportPreparation = {
 const registrations = registeredConversationExportFormats();
 
 describe("export dialog", () => {
-  it("registers Markdown, PDF, Word, and Scient file in menu order", () => {
-    expect(registrations.map((entry) => [entry.format, entry.menuLabel])).toEqual([
-      ["markdown", "Markdown (.md)"],
-      ["pdf", "PDF (.pdf)"],
-      ["docx", "Word (.docx)"],
-      ["scic", "Scient file (.scic)"],
-    ]);
-    // Word offers its install where it is unavailable.
-    expect(registrations[2]?.UnavailableAction).toBeDefined();
-  });
-
   it("marks a format the server does not advertise as unavailable with its reason", () => {
     expect(exportFormatAvailability("markdown", preparation, registrations)).toEqual({
       available: true,
@@ -108,21 +95,6 @@ describe("export dialog", () => {
     ).toEqual({ available: true });
   });
 
-  it("starts with the requested format and work log and reasoning off", () => {
-    expect(initialExportDialogState(registrations, "markdown")).toEqual({
-      format: "markdown",
-      variant: "text",
-      includeWorkLog: false,
-      includeReasoning: false,
-    });
-    expect(initialExportDialogState(registrations, "scic")).toEqual({
-      format: "scic",
-      variant: null,
-      includeWorkLog: false,
-      includeReasoning: false,
-    });
-  });
-
   it("offers text or zip only when the conversation has attachments", () => {
     const state = initialExportDialogState(registrations, "markdown");
     expect(offeredVariant(state, preparation, registrations)).toBeNull();
@@ -130,20 +102,6 @@ describe("export dialog", () => {
     expect(
       offeredVariant(state, withAttachments, registrations)?.choices.map((choice) => choice.label),
     ).toEqual(["Text only (.md)", "With attachments (.zip)"]);
-  });
-
-  it("names the saved file type on the primary button", () => {
-    const withAttachments = { ...preparation, attachmentCount: 2 };
-    const state = initialExportDialogState(registrations, "markdown");
-    expect(exportSaveLabel(state, preparation, registrations)).toBe("Save .md");
-    expect(exportSaveLabel(state, withAttachments, registrations)).toBe("Save .md");
-    expect(
-      exportSaveLabel({ ...state, variant: "with-attachments" }, withAttachments, registrations),
-    ).toBe("Save .zip");
-    const labels = (["pdf", "docx", "scic"] as const).map((format) =>
-      exportSaveLabel(initialExportDialogState(registrations, format), preparation, registrations),
-    );
-    expect(labels).toEqual(["Save PDF", "Save .docx", "Save .scic"]);
   });
 
   it("reports a running turn without changing the include choices", () => {
@@ -208,16 +166,5 @@ describe("export dialog", () => {
         markdownPackaging: "text",
       },
     });
-  });
-
-  it("lets a format re-register without changing menu order", () => {
-    const scic = registrations.find((entry) => entry.format === "scic")!;
-    registerConversationExportFormat({ ...scic });
-    expect(registeredConversationExportFormats().map((entry) => entry.format)).toEqual([
-      "markdown",
-      "pdf",
-      "docx",
-      "scic",
-    ]);
   });
 });

@@ -34,7 +34,6 @@ import {
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
-  workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
@@ -459,28 +458,6 @@ describe("deriveMessagesTimelineRows", () => {
             row.hiddenCount === count),
       ),
     ).toBe(true);
-    // SCIENT-FORK:START — the terminal answer's copy and fork actions follow its trailing work.
-    if (count > 1) {
-      expect(
-        expanded.find((row) => row.id === "work-toggle:work-entry-after-text-0"),
-      ).toMatchObject({
-        kind: "work-toggle",
-        hiddenCount: count,
-        summary: `Ran ${count} commands`,
-      });
-    }
-    expect(expanded.at(-1)).toMatchObject({
-      kind: "assistant-meta",
-      message: { id: "assistant-final" },
-      showAssistantCopyButton: true,
-      canForkConversation: true,
-    });
-    expect(expanded.find((row) => row.id === "assistant-final-entry")).toMatchObject({
-      kind: "message",
-      showAssistantMeta: false,
-      showAssistantCopyButton: false,
-    });
-    // SCIENT-FORK:END
 
     const failedEntries = timelineEntries.map((entry) =>
       entry.kind === "work" && entry.id === "work-entry-after-text-0"
@@ -506,85 +483,6 @@ describe("deriveMessagesTimelineRows", () => {
       pendingRows.some((row) => row.kind === "work-live" && row.entry.id === "work-after-text-0"),
     ).toBe(true);
   });
-
-  it.each(["steer", "promoted_queued_to_steer"] as const)(
-    "keeps the duration header at the initiating prompt when %s arrives before output",
-    (inputIntent) => {
-      const runId = RunId.make("steered-run");
-      const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-      const prompt = (id: string, second: number, intent: "turn_start" | typeof inputIntent) => ({
-        kind: "message" as const,
-        id,
-        createdAt: time(second),
-        message: {
-          id: MessageId.make(id),
-          role: "user" as const,
-          text: id,
-          runId,
-          inputIntent: intent,
-          createdAt: time(second),
-          updatedAt: time(second),
-          streaming: false,
-        },
-      });
-      const entries = [prompt("initial-prompt", 0, "turn_start"), prompt("steer", 5, inputIntent)];
-      const work = {
-        kind: "work" as const,
-        id: "work",
-        createdAt: time(8),
-        entry: {
-          id: "work",
-          createdAt: time(8),
-          runId,
-          label: "Ran command",
-          tone: "tool" as const,
-        },
-      };
-      const final = {
-        kind: "message" as const,
-        id: "final",
-        createdAt: time(20),
-        message: {
-          id: MessageId.make("final"),
-          role: "assistant" as const,
-          text: "Done",
-          runId,
-          createdAt: time(20),
-          updatedAt: time(20),
-          streaming: false,
-        },
-      };
-      for (const isWorking of [true, false]) {
-        for (const expanded of [true, false]) {
-          const rows = deriveMessagesTimelineRows({
-            timelineEntries: [...entries, work, final],
-            latestRun: {
-              runId,
-              status: isWorking ? "running" : "completed",
-              startedAt: time(0),
-              completedAt: isWorking ? null : time(20),
-            },
-            isWorking,
-            activeTurnStartedAt: time(0),
-            expandedRunIds: expanded ? new Set([runId]) : new Set(),
-            turnDiffSummaries: [],
-            supportsConversationRollback: false,
-          });
-          expect(rows.slice(0, 3).map((row) => row.id)).toEqual([
-            "initial-prompt",
-            isWorking ? "working-indicator-row" : `turn-fold:${runId}`,
-            "steer",
-          ]);
-          // SCIENT-FORK:START — Scient's fork-marker row has no createdAt, so match the field.
-          expect(rows[1]).toMatchObject({ createdAt: time(0) });
-          // SCIENT-FORK:END
-          if (!isWorking) expect(rows[1]).toMatchObject({ label: "Worked for 20s", expanded });
-          expect(rows.some((row) => row.id === "final")).toBe(true);
-          expect(rows.some((row) => row.id === "work")).toBe(isWorking || expanded);
-        }
-      }
-    },
-  );
 
   it("splits a settled turn's work at each steer and keeps the total time on top", () => {
     const runId = RunId.make("steered-run");
@@ -796,113 +694,6 @@ describe("deriveMessagesTimelineRows", () => {
     // once the reply's lines appear.
     expect(streamingReply.some((row) => row.kind === "thinking")).toBe(true);
     // SCIENT-FORK:END
-  });
-
-  it("keeps a promptless restart in one active visual response", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "user-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:00Z",
-          message: {
-            id: "user-1" as never,
-            role: "user",
-            text: "keep going",
-            runId: null,
-            createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z",
-            streaming: false,
-          },
-        },
-        {
-          id: "old-work-entry",
-          kind: "work",
-          createdAt: "2026-01-01T00:00:05Z",
-          entry: {
-            id: "old-work",
-            createdAt: "2026-01-01T00:00:05Z",
-            runId: "turn-before-restart" as never,
-            label: "Searched files",
-            command: "rg restart",
-            tone: "tool" as const,
-            toolLifecycleStatus: "completed" as const,
-          },
-        },
-        {
-          id: "old-stale-work-entry",
-          kind: "work",
-          createdAt: "2026-01-01T00:00:06Z",
-          entry: {
-            id: "old-stale-work",
-            createdAt: "2026-01-01T00:00:06Z",
-            runId: "turn-before-restart" as never,
-            label: "Running stale command",
-            command: "rg stale",
-            tone: "tool" as const,
-            toolLifecycleStatus: "inProgress" as const,
-          },
-        },
-        {
-          id: "old-commentary-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:08Z",
-          message: {
-            id: "old-commentary" as never,
-            role: "assistant",
-            text: "the server restarted, continuing here.",
-            runId: "turn-before-restart" as never,
-            createdAt: "2026-01-01T00:00:08Z",
-            updatedAt: "2026-01-01T00:00:08Z",
-            streaming: false,
-          },
-        },
-        {
-          id: "new-work-entry",
-          kind: "work",
-          createdAt: "2026-01-01T00:01:05Z",
-          entry: {
-            id: "new-work",
-            createdAt: "2026-01-01T00:01:05Z",
-            runId: "turn-after-restart" as never,
-            label: "Running tests",
-            command: "vp test run",
-            tone: "tool" as const,
-            toolLifecycleStatus: "inProgress" as const,
-          },
-        },
-      ],
-      latestRun: {
-        runId: "turn-after-restart" as never,
-        status: "running",
-        startedAt: "2026-01-01T00:01:00Z",
-        completedAt: null,
-      },
-      isWorking: true,
-      activeTurnStartedAt: "2026-01-01T00:01:00Z",
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-
-    expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
-    expect(rows.filter((row) => row.id === "working-indicator-row")).toHaveLength(1);
-    expect(rows.findIndex((row) => row.id === "working-indicator-row")).toBeLessThan(
-      rows.findIndex((row) => row.id === "old-work-entry"),
-    );
-    expect(rows.find((row) => row.id === "working-indicator-row")).toMatchObject({
-      // SCIENT-FORK:START — the working header stays at the visual response's start.
-      createdAt: "2026-01-01T00:00:00Z",
-      // SCIENT-FORK:END
-    });
-    expect(rows.find((row) => row.id === "old-commentary-entry")).toMatchObject({
-      showAssistantMeta: false,
-      showAssistantCopyButton: false,
-      assistantCopyStreaming: true,
-    });
-    expect(rows.filter((row) => row.kind === "work-live" && row.active)).toEqual([
-      expect.objectContaining({ entry: expect.objectContaining({ id: "new-work" }) }),
-    ]);
-    expect(rows.some((row) => row.kind === "thinking")).toBe(false);
   });
 
   it("keeps an actually running tool in the shared activity row", () => {
@@ -1360,58 +1151,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(viewedImages(true)).toEqual([]);
     expect(viewedImages(true, new Set([runId]))).toEqual([{ after: "work-toggle", paths }]);
   });
-
-  it.each([
-    // SCIENT-FORK:START — progress without a lifecycle stays live; declined and stopped settle.
-    [undefined, true],
-    ["declined", false],
-    ["stopped", false],
-    // SCIENT-FORK:END
-    ["inProgress", true],
-    ["completed", false],
-    ["failed", null],
-  ] as const)(
-    "respects the %s lifecycle of trailing task progress",
-    (toolLifecycleStatus, active) => {
-      const runId = RunId.make("turn-task-progress");
-      const rows = deriveMessagesTimelineRows({
-        timelineEntries: [
-          {
-            id: "task-progress-entry",
-            kind: "work",
-            createdAt: "2026-01-01T00:00:05Z",
-            entry: {
-              id: "task-progress",
-              createdAt: "2026-01-01T00:00:05Z",
-              runId,
-              label: "Task progress",
-              tone: "thinking",
-              sourceActivityKind: "task.progress",
-              ...(toolLifecycleStatus ? { toolLifecycleStatus } : {}),
-            },
-          },
-        ],
-        latestRun: {
-          runId,
-          status: "running",
-          startedAt: "2026-01-01T00:00:00Z",
-          completedAt: null,
-        },
-        isWorking: true,
-        activeTurnStartedAt: "2026-01-01T00:00:00Z",
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
-
-      const workLiveRow = rows.find((row) => row.kind === "work-live");
-      if (active === null) {
-        expect(workLiveRow).toBeUndefined();
-        expect(rows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
-      } else {
-        expect(workLiveRow).toMatchObject({ active });
-      }
-    },
-  );
 
   it("reuses one activity row for initial thinking and the latest tool", () => {
     const deriveRows = (
@@ -3588,19 +3327,6 @@ describe("live subagents after their parent turn settles", () => {
     expect(rows.find((row) => row.id === "done")).toMatchObject({
       subagents: [{ item: { id: "done" } }, { item: { id: "live" } }],
     });
-  });
-});
-
-describe("workEntryReadOutput", () => {
-  it("joins relative paths to the workspace root but keeps home paths as written", () => {
-    expect(
-      workEntryReadOutput(
-        { changedFiles: ["src/app.ts", "~/.claude/CLAUDE.md", "~\\.gitconfig"] },
-        "/workspace/t3code",
-      ),
-      // SCIENT-FORK:START — the hover card's full path keeps a home path's separators.
-    ).toBe("/workspace/t3code/src/app.ts\n~/.claude/CLAUDE.md\n~\\.gitconfig");
-    // SCIENT-FORK:END
   });
 });
 

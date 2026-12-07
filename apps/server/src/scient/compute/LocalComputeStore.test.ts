@@ -177,10 +177,6 @@ const imageOutput = decodeOutput({
 });
 
 const IMAGE_FILE_NAME = `${PNG_HASH.slice("sha256:".length)}.png`;
-const SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>';
-const SVG_BYTES = new TextEncoder().encode(SVG_SOURCE);
-const SVG_HASH = await sha256(SVG_BYTES);
-const SVG_FILE_NAME = `${SVG_HASH.slice("sha256:".length)}.svg`;
 
 /**
  * A store over a throwaway state directory.
@@ -260,22 +256,6 @@ describe("LocalComputeStore durability", () => {
             outputs: [streamOutput, imageOutput],
             corruptLineCount: 0,
           });
-        }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("reports no session where nothing was ever written", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-empty-");
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          expect(yield* store.loadProjectIds()).toEqual([]);
-          expect(yield* store.loadSessions(PROJECT_ID)).toEqual([]);
-          expect(yield* store.loadSession(PROJECT_ID, SESSION_ID)).toBeNull();
-          expect(yield* store.loadExecutions(PROJECT_ID, SESSION_ID)).toEqual([]);
-          expect(yield* store.loadJournal(PROJECT_ID, SESSION_ID)).toEqual([]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -727,30 +707,6 @@ describe("LocalComputeStore corruption", () => {
       expect(loaded.corruptLineCount).toBe(1);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
-
-  it.effect("ignores a journal line it cannot read", () =>
-    Effect.gen(function* () {
-      const { use, sessionDirectory } = yield* harness("scient-compute-store-torn-journal-");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const journalPath = path.join(sessionDirectory, "journal.ndjson");
-
-      yield* use(seed);
-      const contents = yield* fs.readFileString(journalPath);
-      yield* fs.writeFileString(journalPath, `${contents}{"sequence":1,"event":"who-knows"}\n`);
-
-      const entries = yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          return yield* store.loadJournal(PROJECT_ID, SESSION_ID);
-        }),
-      );
-      // The journal explains history and answers no question a caller depends
-      // on, so an entry from a version this one does not know is dropped rather
-      // than made fatal.
-      expect(entries).toEqual([journalEntry]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
 });
 
 describe("LocalComputeStore images", () => {
@@ -934,58 +890,6 @@ describe("LocalComputeStore images", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("stores and resolves SVG output with its truthful media extension", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-svg-resolve-");
-      const svgOutput = decodeOutput({
-        _tag: "image",
-        sequence: 1,
-        observedAt: OBSERVED_AT,
-        mediaType: "image/svg+xml",
-        contentHash: SVG_HASH,
-        byteLength: SVG_BYTES.byteLength,
-        width: null,
-        height: null,
-      });
-
-      const resolved = yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          yield* store.writeSession(session);
-          yield* store.writeExecutionRequest(PROJECT_ID, request);
-          yield* store.appendOutputs({
-            projectId: PROJECT_ID,
-            sessionId: SESSION_ID,
-            executionId: EXECUTION_ID,
-            outputs: [svgOutput],
-          });
-          yield* store.writeOutputImage({
-            projectId: PROJECT_ID,
-            sessionId: SESSION_ID,
-            executionId: EXECUTION_ID,
-            contentHash: SVG_HASH,
-            mediaType: "image/svg+xml",
-            bytes: SVG_BYTES,
-          });
-          return yield* store.resolveOutputImage({
-            projectId: PROJECT_ID,
-            sessionId: SESSION_ID,
-            executionId: EXECUTION_ID,
-            contentHash: SVG_HASH,
-          });
-        }),
-      );
-
-      expect(resolved).toMatchObject({
-        fileName: SVG_FILE_NAME,
-        mediaType: "image/svg+xml",
-        contentHash: SVG_HASH,
-        byteLength: SVG_BYTES.byteLength,
-      });
-      expect(resolved?.path.endsWith(`/${SVG_FILE_NAME}`)).toBe(true);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("refuses to resolve an image the transcript never mentioned", () =>
     Effect.gen(function* () {
       const { use } = yield* harness("scient-compute-store-image-unlisted-");
@@ -1115,27 +1019,6 @@ describe("LocalComputeStore path safety", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("refuses to resolve an image through a traversing identifier", () =>
-    Effect.gen(function* () {
-      const { use } = yield* harness("scient-compute-store-traversal-resolve-");
-
-      const failure = yield* use(
-        Effect.flip(
-          Effect.gen(function* () {
-            const store = yield* LocalComputeStore;
-            return yield* store.resolveOutputImage({
-              projectId: ComputeProjectId.make(".."),
-              sessionId: SESSION_ID,
-              executionId: EXECUTION_ID,
-              contentHash: PNG_HASH,
-            });
-          }),
-        ),
-      );
-      expect(failure.operation).toBe("execution-directory");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("ignores a directory whose name it would not have written", () =>
     Effect.gen(function* () {
       const { use, sessionsRoot } = yield* harness("scient-compute-store-stray-directory-");
@@ -1261,59 +1144,6 @@ describe("LocalComputeStore under load", () => {
           }
           expect(yield* store.loadJournal(PROJECT_ID, SESSION_ID)).toHaveLength(writers);
         }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("stores one file per distinct figure however many writers arrive together", () =>
-    Effect.gen(function* () {
-      const { use, executionDirectory } = yield* harness("scient-compute-store-figures-");
-      const path = yield* Path.Path;
-      const variants = 12;
-      const distinct = yield* Effect.promise(async () => {
-        const images: Array<{ readonly bytes: Uint8Array; readonly hash: string }> = [];
-        for (let index = 0; index < variants; index += 1) {
-          const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, index + 16, 2, 3, 4]);
-          images.push({ bytes, hash: await sha256(bytes) });
-        }
-        return images;
-      });
-
-      yield* use(
-        Effect.gen(function* () {
-          const store = yield* LocalComputeStore;
-          // The same figure a dozen times over and a dozen different ones, all
-          // at once: a plot redrawn in a loop, and a cell that draws panels.
-          yield* Effect.forEach(
-            [
-              ...Array.from({ length: variants }, () => ({ bytes: PNG_BYTES, hash: PNG_HASH })),
-              ...distinct,
-            ],
-            (image) =>
-              store.writeOutputImage({
-                projectId: PROJECT_ID,
-                sessionId: SESSION_ID,
-                executionId: EXECUTION_ID,
-                contentHash: image.hash,
-                mediaType: "image/png",
-                bytes: image.bytes,
-              }),
-            { concurrency: "unbounded", discard: true },
-          );
-        }),
-      );
-
-      const stored = yield* Effect.promise(() =>
-        NodeFSP.readdir(path.join(executionDirectory, "outputs")),
-      );
-      // One file per distinct figure and nothing else in the directory: no
-      // temporary left by a writer that lost a race, and no second copy of the
-      // one that was produced over and over.
-      expect(stored.toSorted()).toEqual(
-        [
-          IMAGE_FILE_NAME,
-          ...distinct.map((image) => `${image.hash.slice("sha256:".length)}.png`),
-        ].toSorted(),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

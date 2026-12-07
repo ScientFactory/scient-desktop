@@ -16,6 +16,7 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
     {
       readonly clearCache: ReturnType<typeof vi.fn>;
       readonly clearStorageData: ReturnType<typeof vi.fn>;
+      // SCIENT-FORK: Scient Accounts watch cookie changes.
       readonly cookies: { readonly on: ReturnType<typeof vi.fn> };
       readonly closeAllConnections: ReturnType<typeof vi.fn>;
       readonly storagePath: string | null;
@@ -309,6 +310,7 @@ describe("BrowserSession", () => {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeBeta/0.1.9 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
       ],
+      // SCIENT-FORK:START scient-branding — Scient's product tokens are dropped too.
       [
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Scient/0.6.27-beta.20261101.1 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
@@ -317,6 +319,7 @@ describe("BrowserSession", () => {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ScientDev/44.10.0 Chrome/152.0.7977.169 Electron/44.10.0 Safari/537.36",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
       ],
+      // SCIENT-FORK:END scient-branding
     ] as const) {
       assert.strictEqual(BrowserSession.chromeUserAgent(native, "152.0.7977.169"), chrome);
       assert.strictEqual(BrowserSession.chromeUserAgent(chrome, "152.0.7977.169"), chrome);
@@ -608,6 +611,7 @@ describe("BrowserSession", () => {
       // Only the microphone is blocked, so the message does not send the user looking for Camera.
       assert.strictEqual(
         showMessageBox.mock.calls[2]?.[0].message,
+        // SCIENT-FORK: Scient's name.
         "macOS blocked Scient from using your microphone",
       );
       assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));

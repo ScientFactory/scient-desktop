@@ -12,8 +12,8 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { dayLabel } from "./dayLabel";
 
 /**
- * Words of the possible-duplicates screen. `libraryDuplicateLabels.test.ts` keeps the engine's
- * words ("pin", "alias", "survivor", "loser", "record") out of every one of them.
+ * Words of the possible-duplicates screen. None of them uses the engine's words ("pin", "alias",
+ * "survivor", "loser", "record").
  */
 export const DUPLICATE_LABELS = {
   menuItem: msg("Possible duplicates"),
@@ -281,7 +281,7 @@ export function pairReasonLabel(
     : null;
 }
 
-export function otherProjectsLabel(
+function otherProjectsLabel(
   names: ReadonlyArray<string>,
   resolve: MessageResolver = m,
 ): string | null {
@@ -298,7 +298,7 @@ export function differingFields(
   return DUPLICATE_FIELDS.filter((field) => fieldValue(left, field) !== fieldValue(right, field));
 }
 
-export const DUPLICATE_FIELDS = [
+const DUPLICATE_FIELDS = [
   "title",
   "authors",
   "year",

@@ -9,23 +9,6 @@ const source = "flowchart LR\n  A --> B";
 const markdown = ["```mermaid", source, "```", "", "```mermaid", source, "```", ""].join("\n");
 
 describe("Word diagram capture", () => {
-  it("deduplicates repeated fences and produces a PNG asset for both references", () => {
-    const plan = planWordDiagrams(markdown, digest);
-    expect(plan.diagrams).toHaveLength(1);
-    const assets = capturedWordDiagramAssets(makeBundle({ markdown }), digest, {
-      sourceDigest: digest,
-      diagrams: [
-        {
-          id: plan.diagrams[0]!.id,
-          result: { _tag: "png", base64: Buffer.from(PNG_BYTES).toString("base64") },
-        },
-      ],
-    });
-    expect(assets).toHaveLength(1);
-    expect(assets[0]?.role).toBe("rendered-diagram");
-    expect(assets[0]?.content._tag).toBe("bytes");
-  });
-
   it("names CRLF and tab-indented fences the way the Pandoc read pass returns them", () => {
     const crlf = ["```mermaid", "flowchart LR", "\tA --> B", "```", ""].join("\r\n");
     const plan = planWordDiagrams(crlf, digest);

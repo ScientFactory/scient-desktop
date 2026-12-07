@@ -52,15 +52,3 @@ it("keeps the tool failure message and omits a provider staging path", () => {
   expect(received.failureReason).toBe("Choose a matching session. [provider path]");
   expect(readComputeToolActivity({}, '{"_meta": "private"}')).not.toHaveProperty("failureReason");
 });
-
-it("shows proposed setup before a reply and the recorded values afterward", () => {
-  const input = { path: "threshold.R", parameters: { threshold: 0.7, checks: [true, false] } };
-  expect(readComputeToolActivity(input, null).parameters).toEqual({
-    threshold: "0.7",
-    checks: "[true,false]",
-  });
-  expect(
-    readComputeToolActivity(input, { run: { run: "run-a", parameters: { threshold: "0.6" } } })
-      .parameters,
-  ).toEqual({ threshold: "0.6" });
-});

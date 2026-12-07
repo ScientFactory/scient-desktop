@@ -1,20 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  SPEECH_MAX_OPTIONS_BYTES,
-  SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
-import { Schema } from "effect";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t3tools/contracts";
 
 import {
   chooseSetupSpeechModel,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcmRequest,
-  dictationSpelling,
 } from "./speech.ts";
-
-const isSpeechTranscriptionOptions = Schema.is(SpeechTranscriptionOptions);
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {
@@ -31,6 +23,7 @@ describe("speech PCM request framing", () => {
       JSON.stringify({
         speechLanguage: "fr",
         speechTranslateToEnglish: false,
+        // SCIENT-FORK: Scient's default options carry no custom-word list.
         speechRemoveFillerWords: false,
       }),
     );
@@ -43,29 +36,6 @@ describe("speech PCM request framing", () => {
       speechRemoveFillerWords: false,
       speechSilenceFiltering: true,
     });
-  });
-
-  it("round-trips a full JSON-escaped dictionary within the schema limits", () => {
-    const spelling = (n: number) => "\u0000".repeat(47) + String(n).padStart(3, "0");
-    const personal = Array.from({ length: 100 }, (_, i) => ({
-      term: spelling(9 * i),
-      aliases: Array.from({ length: 8 }, (_, a) => spelling(9 * i + a + 1)),
-    }));
-    const options: SpeechTranscriptionOptions = {
-      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      speechLanguage: spelling(0).slice(0, 16),
-      speechCustomWords: personal,
-      speechHints: Array.from({ length: 8 }, (_, i) => spelling(900 + i)),
-      speechCorrectionWord: spelling(908),
-    };
-    expect(isSpeechTranscriptionOptions(options)).toBe(true);
-    const pcm = Uint8Array.of(0, 0);
-    const body = encodeSpeechPcmRequest(pcm, options);
-    expect(decodeSpeechPcmRequest(body)).toEqual({ pcm, options });
-    const startFrame = JSON.stringify({ type: "start", options });
-    expect(new TextEncoder().encode(startFrame).byteLength).toBeLessThanOrEqual(
-      SPEECH_MAX_OPTIONS_BYTES,
-    );
   });
 
   it("rejects truncated frames, oversized option lengths and missing audio", () => {
@@ -81,16 +51,8 @@ describe("speech PCM request framing", () => {
   });
 });
 
-it("replaces exact server spellings independently of any recognition hints", () => {
-  const spell = dictationSpelling([
-    { term: "C#", variants: ["C sharp"], language: "und", source: "user" },
-    { term: "שלום", variants: ["שלם"], language: "he", source: "user" },
-    { term: "東京", variants: ["とうきょう"], language: "ja", source: "user" },
-  ]);
-  expect(spell("C sharp, c# and C. שלם: ושלם. 新とうきょう駅")).toBe(
-    "C#, C# and C. שלום: ושלם. 新東京駅",
-  );
-});
+// SCIENT-FORK: Scient replaced resolveSpeechVocabulary with dictationSpelling
+// (speech.scient.test.ts).
 
 describe("chooseSetupSpeechModel", () => {
   const model = (

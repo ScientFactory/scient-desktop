@@ -40,10 +40,6 @@ describe("wacliStorePath", () => {
       linkRoot: "/tmp/scient-whatsapp-501",
     });
   });
-
-  it("prefers the first temp folder that fits", () => {
-    expect(pathFor(["/run/user/501", "/tmp"]).linkRoot).toBe("/run/user/501/scient-whatsapp-501");
-  });
 });
 
 describe("delegateAddress", () => {

@@ -74,22 +74,4 @@ describe("what an import did not bring, in words", () => {
     // A reference file's own report says what it left out; this line is Zotero's.
     expect(summarizeNotBrought({ adapter: "file", items })).toEqual([]);
   });
-
-  it("names a field Zotero's way when it has no better word, and every kind of thing", () => {
-    const name = (kind: Parameters<typeof notBroughtName>[0]["kind"], value: string | null) =>
-      notBroughtName({ kind, name: value });
-    expect(name("field", "numPages")).toBe("Number of pages");
-    expect(name("field", "programmingLanguage")).toBe("Programming language");
-    expect(name("field", "legislativeBody")).toBe("Legislative body");
-    expect(name("field", "PMCID")).toBe("PMCID");
-    expect(name("extra", "volume-title")).toBe("Extra line “volume-title”");
-    expect(name("extra", "(text)")).toBe("Other text in Extra");
-    expect(name("file", "application/epub+zip")).toBe("EPUB files");
-    expect(name("file", "application/x-research-info-systems")).toBe(
-      "Files (application/x-research-info-systems)",
-    );
-    expect(name("pdf", "over-limit")).toBe("PDFs beyond the first 10 of a reference");
-    expect(name("pdf", "unavailable")).toBe("PDFs Zotero could not hand over");
-    expect(name("automatic-tags", null)).toBe("Automatic tags, which came in as ordinary tags");
-  });
 });

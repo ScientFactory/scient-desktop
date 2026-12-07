@@ -98,37 +98,6 @@ describe("Send feedback to Scient", () => {
     );
   });
 
-  it("does not carry an earlier error into a new report, and sends the logs it showed", async () => {
-    using fixture = installBridge();
-    const { bridge } = fixture;
-    await using _screen = await render(<FeedbackDialogHost />);
-    await act(() => requestFeedback({ source: "turn-error", error: { message: "Old failure" } }));
-    await press("Cancel");
-    await act(() => requestFeedback({ source: "sidebar" }));
-
-    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(true));
-    expect(document.body.textContent).not.toContain("Old failure");
-
-    await userEvent.fill(page.getByRole("textbox", { name: "Your feedback" }), "PDF goes blank");
-    await press("Add recent logs");
-    await vi.waitFor(() => expect(button("Show")).toBeDefined());
-    await press("Show");
-    await vi.waitFor(() => expect(document.body.textContent).toContain("turn failed"));
-    await press("Send");
-
-    await vi.waitFor(() => expect(bridge.submit).toHaveBeenCalledTimes(1));
-    expect(bridge.submit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: "PDF goes blank",
-        source: "sidebar",
-        error: null,
-        logs: "== End of the server log ==\nturn failed",
-        screenshot: null,
-        conversation: null,
-      }),
-    );
-  });
-
   it("keeps the words when the report could not be saved", async () => {
     using fixture = installBridge();
     const { bridge } = fixture;

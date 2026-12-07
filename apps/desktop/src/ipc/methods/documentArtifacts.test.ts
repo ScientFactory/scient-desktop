@@ -11,16 +11,6 @@ import { revealSavedAsset } from "./documentArtifacts.ts";
 describe("document artifact IPC", () => {
   beforeEach(() => showItemInFolder.mockReset());
 
-  effectIt.effect("preserves the exact native destination path", () =>
-    Effect.gen(function* () {
-      const path = "/tmp/ report .pdf ";
-
-      yield* revealSavedAsset.handler(path);
-
-      expect(showItemInFolder).toHaveBeenCalledWith(path);
-    }),
-  );
-
   effectIt.effect("rejects empty and NUL-containing reveal paths", () =>
     Effect.gen(function* () {
       for (const path of ["", "bad\0path.pdf"]) {

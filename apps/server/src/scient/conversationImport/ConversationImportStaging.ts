@@ -89,7 +89,7 @@ const UPLOAD_BASE_DURATION_MS = 10 * 60_000;
 const UPLOAD_MIN_BYTES_PER_SECOND = 256 * 1024;
 
 /** The longest a receive of `sizeBytes` may take, however steadily bytes arrive. */
-export function conversationImportUploadDeadlineMs(sizeBytes: number): number {
+function conversationImportUploadDeadlineMs(sizeBytes: number): number {
   return UPLOAD_BASE_DURATION_MS + Math.ceil(sizeBytes / UPLOAD_MIN_BYTES_PER_SECOND) * 1_000;
 }
 

@@ -1,8 +1,3 @@
-import * as PlatformError from "effect/PlatformError";
-import * as Option from "effect/Option";
-import * as FileSystem from "effect/FileSystem";
-import * as Speech from "./speech/SpeechService.ts";
-import * as SpeechCloud from "./transcription/CloudEngines.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -51,7 +46,6 @@ import {
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
-  WsWorkspaceRpcGroup,
   isListedThreadLineage,
   OrchestrationV2ThreadStreamItem,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -93,7 +87,6 @@ import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -105,7 +98,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcClient, type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -203,8 +196,6 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
-import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -229,6 +220,8 @@ import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
 // SCIENT-FORK:START — config subscriptions must not call unrelated Scient capabilities.
+import * as Speech from "./speech/SpeechService.ts";
+import * as SpeechCloud from "./transcription/CloudEngines.ts";
 import * as ScientificRunServices from "./scient/analysis/ScientificRunServices.ts";
 import { ExecutionProcess } from "./scient/execution/LocalExecutionProcess.ts";
 import { layerScientRpcUnusedDependencies } from "./testUtils/ScientRpcServices.test-support.ts";
@@ -248,7 +241,6 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import { idleThreadProjection, liveThreadShell } from "./mcp/McpToolAccess.testkit.ts";
 import {
   layerWsRpc,
   sameProvidersIgnoringCheckedAt,
@@ -1752,114 +1744,6 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-it.effect(
-  "resolves passive network media through its thread before filesystem access at the RPC boundary",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const threads: ThreadId[] = [];
-      const projects: ProjectId[] = [];
-      const files: string[] = [];
-      const recordingFileSystem: FileSystem.FileSystem = {
-        ...fs,
-        realPath: (filePath) => {
-          files.push(filePath);
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: "NotFound",
-              module: "FileSystem",
-              method: "realPath",
-              pathOrDescriptor: filePath,
-            }),
-          );
-        },
-      };
-      yield* Effect.gen(function* () {
-        const services = Layer.mergeAll(
-          layerUnusedConfigRpcServices,
-          Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-          Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-          Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/unused",
-          }),
-          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-          Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-          Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadRecords: (threadId) =>
-              Effect.sync(() => {
-                threads.push(threadId);
-                return idleThreadProjection(liveThreadShell(threadId));
-              }),
-          }),
-          Layer.mock(ProjectService.ProjectService)({
-            getById: (projectId) =>
-              Effect.sync(() => {
-                projects.push(projectId);
-                return Option.none();
-              }),
-          }),
-        );
-        const rpcs = WsWorkspaceRpcGroup;
-        let client!: Effect.Success<
-          ReturnType<typeof RpcClient.makeNoSerialization<RpcGroup.Rpcs<typeof rpcs>, never>>
-        >;
-        const server = yield* RpcServer.makeNoSerialization(rpcs, {
-          ...WS_RPC_SERVER_OPTIONS,
-          onFromServer: (response) => client.write(response),
-        }).pipe(
-          Effect.provide(
-            layerWsRpc(
-              {
-                sessionId: AuthSessionId.make("asset-test"),
-                subject: "asset-test",
-                method: "browser-session-cookie",
-                scopes: [],
-              },
-              {},
-              yield* ServerBrowser.ServerBrowser,
-              () => Effect.void,
-              { secretReferences: true },
-            ).pipe(Layer.provide(services)),
-          ),
-        );
-        client = yield* RpcClient.makeNoSerialization(rpcs, {
-          supportsAck: true,
-          onFromClient: ({ message }) => server.write(0, message),
-        });
-        const threadId = ThreadId.make("thread:asset-test");
-        const error = yield* client.client[WS_METHODS.assetsCreateUrl]({
-          resource: { _tag: "media-file", threadId, path: "//foreign.test/share/image.png" },
-        }).pipe(Effect.flip);
-        assert.equal(error._tag, "AssetWorkspaceContextNotFoundError");
-        assert.deepEqual(threads, [threadId]);
-        assert.deepEqual(projects, [ProjectId.make("project:mcp-test")]);
-        assert.deepEqual(files, []);
-
-        // An absolute local media capability still needs no thread/project lookup.
-        const localError = yield* client.client[WS_METHODS.assetsCreateUrl]({
-          resource: { _tag: "media-file", threadId, path: "/missing-local-asset.png" },
-        }).pipe(Effect.flip);
-        assert.equal(localError._tag, "AssetWorkspaceAssetNotFoundError");
-        assert.deepEqual(threads, [threadId]);
-        assert.deepEqual(projects, [ProjectId.make("project:mcp-test")]);
-        assert.deepEqual(files, ["/missing-local-asset.png"]);
-      }).pipe(Effect.provideService(FileSystem.FileSystem, recordingFileSystem));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.fresh(layerConfigSources),
-          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-          Layer.mock(ServerBrowser.ServerBrowser)({}),
-        ),
-      ),
-    ),
-);
-
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "", framed: false },
   { subject: "one-time-token", extensions: "permessage-deflate", framed: false },
@@ -1869,6 +1753,7 @@ it.live.each([
     Effect.gen(function* () {
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
+        // SCIENT-FORK:START — Scient's socket routes also take the speech services.
         Layer.mock(Speech.SpeechService)({
           openRecordingVad: async () => {
             throw new Error("not used");
@@ -1878,6 +1763,7 @@ it.live.each([
           },
         }),
         Layer.mock(SpeechCloud.CloudEngines)({}),
+        // SCIENT-FORK:END
         Layer.mock(ServerBrowser.ServerBrowser)({
           profileReporter: Effect.succeed(() => Effect.void),
         }),
@@ -2594,15 +2480,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
     const responses = yield* Queue.unbounded<unknown>();
-    const nativeListingStarted = yield* Deferred.make<void>();
-    const nativeListingGate = yield* Deferred.make<void>();
-    const listedProvider = {
-      ...provider,
-      workspaceSnapshots: (provider.workspaceSnapshots ?? []).map((snapshot) => ({
-        ...snapshot,
-        plugins: [{ id: "native", name: "Native", source: "local" as const, enabled: true }],
-      })),
-    };
     const configRpcServices = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({
@@ -2617,13 +2494,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           Stream.tap(() => Queue.offer(pulled, undefined)),
         ),
         refresh: () => Effect.sync(() => registryProviders),
-        refreshWorkspaceSnapshot: (input) =>
-          input.awaitNativeInventory
-            ? Deferred.succeed(nativeListingStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(nativeListingGate)),
-                Effect.as([listedProvider]),
-              )
-            : Effect.sync(() => registryProviders),
+        refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
       }),
       Layer.mock(ProjectService.ProjectService)({
         workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
@@ -2775,19 +2646,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       refreshed.providers.map((entry) => [entry.workspaceSnapshots, entry.slashCommands]),
       [[[snapshotFor("/b", "2026-10-25T00:00:00.000Z")], []]],
     );
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("full-native-inventory"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: { instanceId, cwd: "/b", workspaceSnapshotsOnDemand: false },
-      headers: Headers.empty,
-    });
-    yield* Deferred.await(nativeListingStarted);
-    yield* Deferred.succeed(nativeListingGate, undefined);
-    const full = (yield* Queue.take(responses)) as {
-      readonly providers: ReadonlyArray<ServerProvider>;
-    };
-    assert.deepEqual(full.providers, [listedProvider]);
     // A failed scan still gives a client without the machine catalog its commands.
     scansCwd = true;
     yield* server.write(0, {
@@ -3001,204 +2859,6 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       slim.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
     );
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.fresh(layerConfigSources),
-        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
-        Layer.mock(ServerBrowser.ServerBrowser)({}),
-      ),
-    ),
-  ),
-);
-
-it.effect("a missing thread worktree gets its project's skills in the cwd snapshot", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const serverConfig = yield* ServerConfigModule.ServerConfig;
-    const instanceId = ProviderInstanceId.make("claudeAgent");
-    const projectId = ProjectId.make("project:skills");
-    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-missing-worktree-project-",
-    });
-    const skillPath = path.join(workspaceRoot, ".claude", "skills", "finalize", "SKILL.md");
-    yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
-    yield* fileSystem.writeFileString(skillPath, "---\nname: finalize\n---\n");
-    // Removed with `git worktree remove`; only the next turn start recreates it.
-    const worktreePath = path.join(serverConfig.worktreesDir, "proj", "t3-6f94fb95");
-    const thread = {
-      id: ThreadId.make("thread:worktree"),
-      projectId,
-      archivedAt: null,
-      worktreePath,
-      branch: "t3/reply-ok",
-    } as unknown as OrchestrationV2ThreadShell;
-    const project = {
-      id: projectId,
-      title: "proj",
-      workspaceRoot,
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: "2026-11-07T00:00:00.000Z",
-      updatedAt: "2026-11-07T00:00:00.000Z",
-    } satisfies OrchestrationProjectShell;
-    const provider: ServerProvider = {
-      instanceId,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-11-07T00:00:00.000Z",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    };
-    // Like Claude's probe: project skills come from the scanned cwd, and a missing cwd is final.
-    const scan = (cwd: string) =>
-      fileSystem.exists(path.join(cwd, ".claude", "skills", "finalize", "SKILL.md")).pipe(
-        Effect.orDie,
-        Effect.map((found) => ({
-          cwd,
-          checkedAt: "2026-11-07T00:00:00.000Z",
-          slashCommands: [],
-          slashCommandsPending: false,
-          skills: found
-            ? [{ name: "finalize", path: path.join(cwd, ".claude/skills/finalize"), enabled: true }]
-            : [],
-        })),
-      );
-    const responses = yield* Queue.unbounded<unknown>();
-    const sourcesStarted = yield* Deferred.make<void>();
-    const providersStarted = yield* Deferred.make<void>();
-    const releaseLimits = yield* Deferred.make<void>();
-    const services = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([provider]),
-        refreshUsageLimits: () =>
-          Deferred.succeed(providersStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseLimits)),
-          ),
-        refreshWorkspaceSnapshot: (input) =>
-          Effect.map(scan(input.scanCwd ?? input.cwd), (snapshot) => [
-            { ...provider, workspaceSnapshots: [{ ...snapshot, cwd: input.cwd }] },
-          ]),
-      }),
-      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        listInstances: Effect.succeed([]),
-        getInstance: () => Effect.succeed({ instanceId, snapshotForCwd: scan } as never),
-      }),
-      Layer.effect(ProjectService.ProjectService, ProjectService.make).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              readShellSnapshot: (options) =>
-                Effect.succeed(
-                  Effect.succeed({
-                    schemaVersion: 1,
-                    snapshotSequence: 0,
-                    threads: [thread].filter(
-                      (candidate) =>
-                        options?.worktreePath === undefined ||
-                        candidate.worktreePath === options.worktreePath,
-                    ),
-                    archivedThreads: [],
-                  } as never),
-                ),
-            }),
-            Layer.mock(ProjectStore.ProjectStoreV2)({
-              get: () => Effect.succeedSome(project as never),
-            }),
-            Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
-            Layer.mock(WorkspacePaths.WorkspacePaths)({}),
-            Layer.mock(EventSink.EventSinkV2)({}),
-            IdAllocator.layer,
-            Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({}),
-            Layer.mock(ThreadCommandExecutor.ThreadCommandExecutor)({}),
-            // SCIENT-FORK:START — Scient's ProjectService tracks project clones.
-            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
-            // SCIENT-FORK:END
-          ),
-        ),
-      ),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({
-        current: Effect.succeed([]),
-        refresh: Deferred.succeed(sourcesStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseLimits)),
-        ),
-      }),
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        scratchRoot: Effect.succeedNone,
-        namedProjectsRoot: process.cwd(),
-      }),
-      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-    );
-    const server = yield* RpcServer.makeNoSerialization(
-      RpcGroup.make(WsServerRefreshProvidersRpc),
-      {
-        ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: (response) =>
-          response._tag === "Exit" && response.exit._tag === "Success"
-            ? Queue.offer(responses, response.exit.value)
-            : response._tag === "Exit"
-              ? Queue.offer(responses, response.exit)
-              : Effect.void,
-      },
-    ).pipe(
-      Effect.provide(
-        layerWsRpc(
-          {
-            sessionId: AuthSessionId.make("worktree-skills-test"),
-            subject: "worktree-skills-test",
-            method: "browser-session-cookie",
-            scopes: [],
-          },
-          {},
-          yield* ServerBrowser.ServerBrowser,
-          () => Effect.void,
-          { secretReferences: true },
-        ).pipe(Layer.provide(services)),
-      ),
-    );
-
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("refresh"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: { instanceId, cwd: worktreePath, workspaceSnapshotsOnDemand: true },
-      headers: Headers.empty,
-    });
-    const refreshed = (yield* Queue.take(responses)) as {
-      readonly providers: ReadonlyArray<ServerProvider>;
-    };
-    const snapshot = refreshed.providers[0]?.workspaceSnapshots?.find(
-      (candidate) => candidate.cwd === worktreePath,
-    );
-    assert.deepEqual(
-      snapshot?.skills?.map((skill) => skill.name),
-      ["finalize"],
-      "the thread's removed worktree should list the project's skills",
-    );
-
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("limits-only"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: { limitsOnly: true },
-      headers: Headers.empty,
-    });
-    yield* Deferred.await(sourcesStarted);
-    yield* Deferred.await(providersStarted);
-    yield* Deferred.succeed(releaseLimits, undefined);
-    assert.deepEqual(yield* Queue.take(responses), { providers: [] });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

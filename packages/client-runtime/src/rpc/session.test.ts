@@ -877,6 +877,7 @@ describe("RpcSessionFactory", () => {
       const error = yield* Fiber.join(readyFiber);
       expect(error).toMatchObject({
         reason: "configuration",
+        // SCIENT-FORK: product name.
         message:
           "This address now runs a different Scient install (environment-2, not environment-1). Remove this connection and add it again.",
       });

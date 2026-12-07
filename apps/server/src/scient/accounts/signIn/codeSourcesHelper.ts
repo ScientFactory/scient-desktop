@@ -85,7 +85,7 @@ const workerPath = () => {
 };
 
 /** A new process for each run, so macOS asks again about Full Disk Access. */
-export const runCodeReader: CodeReaderRun = (args) =>
+const runCodeReader: CodeReaderRun = (args) =>
   new Promise((resolve) => {
     const path = workerPath();
     // A single executable has no reader beside it: nothing reads.

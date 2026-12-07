@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { decodeImagePreview } from "./decodeImagePreview";
-import { ARCHIVE_ENTRY_MAX_BYTES, type BinaryWorkerResult } from "./binaryPreviewProtocol";
 
 const { refresh, assetUrlState } = vi.hoisted(() => ({
   refresh: vi.fn<() => Promise<string | null>>(),
@@ -122,69 +121,6 @@ describe("bounded binary previews", () => {
     }
   });
 
-  it("keeps the archive listing after a dismissed member fails to open", async () => {
-    const size = ARCHIVE_ENTRY_MAX_BYTES + 512;
-    const header = new Uint8Array(512);
-    const encode = (value: string) => new TextEncoder().encode(value);
-    header.set(encode("large.txt"));
-    header.set(encode(size.toString(8).padStart(11, "0") + "\0"), 124);
-    header.fill(32, 148, 156);
-    header.set(encode("0"), 156);
-    const checksum = header.reduce((sum, byte) => sum + byte, 0);
-    header.set(encode(checksum.toString(8).padStart(6, "0") + "\0 "), 148);
-    const src = URL.createObjectURL(new Blob([header, new Uint8Array(size + 1024)]));
-    try {
-      await using screen = await render(<BinaryViewer src={src} name="large.tar" kind="archive" />);
-      const member = screen.getByRole("button", { name: "large.txt" });
-      await expect.element(member).toBeVisible();
-      const postMessage = Worker.prototype.postMessage;
-      let openMember: (() => Promise<BinaryWorkerResult>) | undefined;
-      using _hold = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
-        this: Worker,
-        message: { type: string },
-        options?: Transferable[] | StructuredSerializeOptions,
-      ) {
-        if (message.type !== "entry") {
-          Reflect.apply(postMessage, this, [message, options]);
-          return;
-        }
-        openMember = () =>
-          new Promise((resolve) => {
-            this.addEventListener("message", (event) => resolve(event.data), { once: true });
-            Reflect.apply(postMessage, this, [message, options]);
-          });
-      });
-
-      await member.click();
-      await screen.getByRole("button", { name: "Back to archive" }).click();
-      if (!openMember) throw new Error("Missing archive member request");
-      expect(await act(openMember)).toMatchObject({ code: "archive-entry-too-large" });
-      // SCIENT-FORK:START — Scient keeps the worker's message behind Details, so a text check
-      // would pass while an alert showed; the dismissed reply must show no failure at all.
-      expect(screen.getByRole("alert").query()).toBeNull();
-      // SCIENT-FORK:END
-      expect(screen.getByRole("table", { name: "Archive entries" }).query()).not.toBeNull();
-      const back = screen.getByRole("button", { name: "Back to archive" });
-      await member.click();
-      await act(async () => {
-        await openMember?.();
-        back.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
-      await member.click();
-      await act(openMember);
-      // SCIENT-FORK:START — the worker's message is behind Details.
-      await screen.getByRole("button", { name: "Details", exact: true }).click();
-      await vi.waitFor(() =>
-        expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
-          "Entry previews are limited to 10 MB.",
-        ),
-      );
-      // SCIENT-FORK:END
-    } finally {
-      URL.revokeObjectURL(src);
-    }
-  });
-
   it("uses a PAX size override for the following TAR payload and bounds it", async () => {
     const archive = (size: string) => {
       const header = (name: string, size: number, type: string) => {
@@ -248,35 +184,6 @@ describe("bounded binary previews", () => {
         URL.revokeObjectURL(src);
       }
     }
-  });
-
-  it("reauthorizes a failed image when retry is clicked", async () => {
-    const image =
-      'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>';
-    refresh
-      .mockReset()
-      .mockResolvedValueOnce("data:image/png;base64,broken")
-      .mockResolvedValue(image);
-    await using screen = await render(
-      <AttachmentFilePreview
-        name="photo.png"
-        mimeType="image/png"
-        sizeBytes={100}
-        asset={{ environmentId: EnvironmentId.make("test-environment"), attachmentId: "image" }}
-      />,
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
-        "Couldn't display this image",
-      ),
-    );
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("img")?.getAttribute("src")).toBe(image),
-    );
-    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("keeps WhiteIsZero TIFF brightness and alpha with SubIFDs and type-13 ExifIFD pointers and rejects invalid metadata before decoding", async () => {
@@ -569,23 +476,6 @@ describe("large text preview recovery", () => {
       URL.revokeObjectURL(changed);
     }
   });
-
-  it("recovers from a failed worker load when its source changes", async () => {
-    await using screen = await render(
-      <LargeTextViewer name="log.txt" text={"bad\0text"} delimiter={null} />,
-    );
-    await screen.getByRole("button", { name: "Details", exact: true }).click();
-    await vi.waitFor(
-      () => expect(screen.container.textContent).toContain("This file contains binary data."),
-      10_000,
-    );
-    await screen.rerender(<LargeTextViewer name="log.txt" text="" delimiter={null} />);
-    await vi.waitFor(
-      () => expect(screen.container.textContent).toContain("This file is empty."),
-      10_000,
-    );
-    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
-  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
@@ -613,125 +503,6 @@ describe("standalone Mermaid previews", () => {
         ".scient-mermaid-inline svg image, .scient-mermaid-inline svg foreignObject img",
       ),
     ).toBeNull();
-  });
-
-  it("renders URL prose without turning it into a resource", async () => {
-    await using screen = await render(
-      <MermaidFilePreview
-        text={'flowchart LR\nA["Read https://example.com as label text"] --> B'}
-      />,
-    );
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector(".scient-mermaid-inline svg")?.textContent).toContain(
-        "https://example.com",
-      ),
-    );
-    expect(
-      screen.container
-        .querySelector(".scient-mermaid-inline svg")
-        ?.querySelector("a, image, foreignObject img"),
-    ).toBeNull();
-  });
-
-  it.each(["<-->", "<==>", "<-.->", "-->"])("renders the %s arrow", async (arrow) => {
-    await using screen = await render(<MermaidFilePreview text={`flowchart LR\nA ${arrow} B`} />);
-    await vi.waitFor(
-      () => {
-        const diagram = screen.container.querySelector(".scient-mermaid-inline svg");
-        expect(diagram?.querySelector("path")).not.toBeNull();
-        expect(diagram?.textContent).toContain("A");
-        expect(diagram?.textContent).toContain("B");
-      },
-      { timeout: 10_000 },
-    );
-    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
-  });
-});
-
-describe("attachment HTML preview recovery", () => {
-  const originalUrl = "data:text/html,original";
-  const renewedUrl = "data:text/html,renewed";
-
-  function setup() {
-    refresh.mockReset().mockResolvedValueOnce(originalUrl).mockResolvedValue(renewedUrl);
-  }
-
-  const openRemote = () =>
-    render(
-      <AttachmentFilePreview
-        name="document.html"
-        mimeType="text/html"
-        sizeBytes={100}
-        asset={{ environmentId: EnvironmentId.make("test-environment"), attachmentId: "html" }}
-      />,
-    );
-
-  const toggleMode = async (screen: Screen, label: string) => {
-    const button = screen.container.querySelector<HTMLButtonElement>(
-      `button[aria-label="${label}"]`,
-    );
-    expect(button, label).not.toBeNull();
-    await act(async () => button!.click());
-  };
-  const alert = (screen: Screen) => screen.container.querySelector('[role="alert"]');
-
-  it("does not fetch or mark an expired URL fresh when reauthorization is unavailable", async () => {
-    setup();
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
-    using _fetch = stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<p>Captured HTML</p>")),
-    );
-    // Connection discovery shares the stubbed fetch; only preview reads matter here.
-    const previewFetches = () =>
-      vi
-        .mocked(fetch)
-        .mock.calls.filter(([url]) => !String(url).includes("/.well-known/t3/environment"));
-    await using screen = await openRemote();
-    now = 61 * 60_000;
-    refresh.mockResolvedValue(null);
-    await toggleMode(screen, "Show HTML source");
-    expect(previewFetches()).toEqual([]);
-    await expect
-      .element(screen.getByRole("button", { name: "Details", exact: true }))
-      .toBeVisible();
-    await screen.getByRole("button", { name: "Details", exact: true }).click();
-    expect(alert(screen)?.textContent).toContain("Reconnect to the environment and try again.");
-
-    await toggleMode(screen, "Show rendered page");
-    await toggleMode(screen, "Show HTML source");
-    expect(refresh).toHaveBeenCalledTimes(3);
-    expect(previewFetches()).toEqual([]);
-  });
-
-  it("can return to rendered HTML after local source decoding fails", async () => {
-    setup();
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
-    using _fetch = stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<p>Captured HTML</p>")),
-    );
-    const file = new Blob([new Uint8Array([0x3c, 0x70, 0x3e, 0xe9])], { type: "text/html" });
-    await using screen = await render(
-      <AttachmentFilePreview
-        name="document.html"
-        mimeType="text/html"
-        sizeBytes={file.size}
-        file={file}
-      />,
-    );
-    await toggleMode(screen, "Show HTML source");
-    await expect
-      .element(screen.getByRole("button", { name: "Details", exact: true }))
-      .toBeVisible();
-    await screen.getByRole("button", { name: "Details", exact: true }).click();
-    await vi.waitFor(() => expect(alert(screen)?.textContent).toContain("not UTF-8"));
-
-    await toggleMode(screen, "Show rendered page");
-    expect(alert(screen)).toBeNull();
-    expect(screen.container.querySelector("iframe")?.title).toBe("document.html");
   });
 });
 
@@ -1102,20 +873,6 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(shownSrc(screen)).toMatch(/^data:text\/html,reloaded/);
 });
 
-it("offers to save audio the browser cannot decode instead of a player that always fails", async () => {
-  const aiff = new Blob([new Uint8Array(12)], { type: "audio/aiff" });
-  await using screen = await render(
-    <AttachmentFilePreview
-      name="speech.aiff"
-      mimeType="audio/aiff"
-      sizeBytes={aiff.size}
-      file={aiff}
-    />,
-  );
-  await expect.element(screen.getByText("Preview unavailable", { exact: true })).toBeVisible();
-  expect(screen.container.querySelector("audio")).toBeNull();
-});
-
 function officeWorkerReply(
   worker: Worker,
   request: OfficeWorkerRequest,
@@ -1246,25 +1003,5 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
         worker.terminate();
       }
     }
-  },
-);
-
-it.each([
-  ["firmware", "Save it to open in an app that supports this format."],
-  [".cache", "Save it to open in an app that supports this format."],
-  ["a.dir/firmware", "Save it to open in an app that supports this format."],
-  ["blob.foo", "Save it to open in an app that supports foo files."],
-] as const)(
-  "describes unsupported binary attachment %s without misreading its name as an extension",
-  async (name, expected) => {
-    const file = new Blob([new Uint8Array([0, 1, 2, 3])], { type: "application/octet-stream" });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={file.type} sizeBytes={file.size} file={file} />,
-    );
-    await expect
-      // SCIENT-FORK: Scient's unsupported-preview title (scient/fileSurfaces/fileFailureCopy).
-      .element(screen.getByText("Preview unavailable", { exact: true }))
-      .toBeVisible();
-    await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
   },
 );

@@ -466,7 +466,7 @@ const CLAUDE_SCRIPT_EXTENSIONS = [".js", ".mjs", ".tsx", ".ts", ".jsx"];
 const CLAUDE_MCP_REGISTRATION_TIMEOUT = "90 seconds";
 // SCIENT-FORK:START Scient Extensions: the native-server preflight reads the
 // CLI's already-loaded configuration, so it gets a short deadline of its own.
-export const CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT = "10 seconds";
+const CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT = "10 seconds";
 // SCIENT-FORK:END
 const CLAUDE_BOOT_TIMEOUT = "5 minutes";
 // Claude can consume a subagent result before the launching turn ends, leaving
@@ -5485,7 +5485,7 @@ function toSessionPermissionUpdates(
 }
 
 // SCIENT-FORK: exported for ClaudeAdapterV2.scient.test.ts.
-export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
+const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecision")(function* (
   decision: Deferred.Deferred<ClaudeApprovalResponse>,
   signal: AbortSignal,
 ) {

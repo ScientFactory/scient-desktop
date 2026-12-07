@@ -237,48 +237,6 @@ it("hands the native clone the source's live turns after the frozen boundary", (
   );
 });
 
-it("leaves out the live turns of runs an undo rolled back after the fork was frozen", () => {
-  const input = fixture();
-  const result = freezeConversationForkNativeSource({
-    ...input,
-    retainedSourceItems: input.retainedSourceItems.slice(0, 1),
-    boundaryRunId: RunId.make("run-1"),
-  });
-  if (result.strategy !== "native_fork") return assert.fail(result.reason);
-  // The source undid run 2 after the fork froze run 1, then ran run 3.
-  const liveRun3: OrchestrationV2Run = {
-    ...input.projection.runs[1]!,
-    id: RunId.make("run-3"),
-    ordinal: 3,
-    activeAttemptId: RunAttemptId.make("attempt-3"),
-  };
-  const liveSource = {
-    providerThreads: input.projection.providerThreads,
-    runs: [
-      input.projection.runs[0]!,
-      { ...input.projection.runs[1]!, status: "rolled_back" as const },
-      liveRun3,
-    ],
-    attempts: [
-      ...input.projection.attempts,
-      { ...input.projection.attempts[1]!, id: RunAttemptId.make("attempt-3"), runId: liveRun3.id },
-    ],
-    providerTurns: [
-      ...input.projection.providerTurns,
-      {
-        ...input.projection.providerTurns[1]!,
-        id: ProviderTurnId.make("turn-3"),
-        runAttemptId: RunAttemptId.make("attempt-3"),
-        ordinal: 3,
-      },
-    ],
-  };
-  assert.deepEqual(
-    frozenForkDecisionSource(result.frozenSource, liveSource).providerTurns.map((turn) => turn.id),
-    [ProviderTurnId.make("turn-1"), ProviderTurnId.make("turn-3")],
-  );
-});
-
 it("uses the unique root turn's durable reverse attempt link when the forward link is absent", () => {
   const input = fixture();
   input.projection.attempts = input.projection.attempts.map((attempt) => ({

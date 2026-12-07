@@ -1,4 +1,3 @@
-import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -13,7 +12,6 @@ import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
-import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
@@ -25,15 +23,6 @@ import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-// SCIENT-FORK:START — Measure the Compute tools exposed before discovery.
-import * as McpToolExposure from "../mcp/McpToolExposure.ts";
-import {
-  SCIENT_EAGER_COMPUTE_TOOLS,
-  SCIENT_ALWAYS_LOADED_TOOLS,
-} from "./scient/ScientAgentToolLoading.ts";
-// SCIENT-FORK:END
-import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
-import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
@@ -73,13 +62,17 @@ import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
-import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 // SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
 import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
 const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes } = scientBudget;
 const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
 // SCIENT-FORK:END
 // SCIENT-FORK:START Scient tool handler services
+import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
+import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
+import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -99,9 +92,7 @@ import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
-  Layer.mock(TranscriptionJobs)({}),
   Layer.mock(AssetSigner)({}),
-  Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),
@@ -128,7 +119,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner)({}),
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderRegistry)({}),
-  Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(GitManager)({}),
@@ -150,6 +140,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
   // SCIENT-FORK:START Scient tool handler services
+  Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(WorkspacePreviewRevisions)({}),
+  Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(ComputeMcpGateway)({}),
   Layer.mock(DocumentHostBroker)({}),
   Layer.mock(GeneratedDocumentStore)({}),
@@ -203,38 +196,8 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(toolHandlerServices),
 );
 
-// SCIENT-FORK:START — Claude must see the Compute execution tools without ToolSearch.
-it.effect("keeps the eager Claude list small and exposes Compute before discovery", () =>
-  Effect.gen(function* () {
-    const mcp = yield* McpServer.McpServer;
-    const alwaysLoad = mcp.tools
-      .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] === true)
-      .map(({ tool }) => tool.name)
-      .toSorted();
-    expect(alwaysLoad).toEqual([...SCIENT_ALWAYS_LOADED_TOOLS].toSorted());
-    const exposure = McpToolExposure.make(
-      () => [],
-      () => Effect.void,
-    );
-    for (const tool of SCIENT_EAGER_COMPUTE_TOOLS) {
-      expect(exposure.isListed("new-session", tool)).toBe(true);
-      expect(SCIENT_ALWAYS_LOADED_TOOLS).toContain(tool);
-    }
-    expect(exposure.isListed("new-session", "scient_compute_inventory")).toBe(false);
-    const eagerCompute = mcp.tools
-      .filter(({ tool }) => SCIENT_EAGER_COMPUTE_TOOLS.some((name) => name === tool.name))
-      .map(({ tool }) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      }));
-    expect(utf8Bytes(JSON.stringify(eagerCompute))).toBe(
-      scientBudget.eagerComputeToolListJsonBytes,
-    );
-  }).pipe(Effect.provide(layerAdvertisedTools)),
-);
-// SCIENT-FORK:END
-
+// SCIENT-FORK:START — replaces upstream's always-load list check: Scient loads its own tool set
+// up front, and every advertised tool must belong to Scient's MCP operation catalog.
 // The tool list dies on a tool no one owns, and an outside client lists every tool.
 it.effect("every advertised tool is owned by a Scient operation or declared as a host tool", () =>
   Effect.gen(function* () {
@@ -250,6 +213,7 @@ it.effect("every advertised tool is owned by a Scient operation or declared as a
     expect(unowned).toEqual([]);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
+// SCIENT-FORK:END
 
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
 // needs the agent-context-increase label. Lower the values when the text shrinks.

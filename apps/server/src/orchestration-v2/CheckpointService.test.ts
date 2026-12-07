@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
-  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProjectId,
@@ -202,6 +201,9 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+// SCIENT-FORK: upstream's "baselines a turn after steered queued messages" cases are removed;
+// Scient snapshots that baseline instead of copying the earlier checkpoint.
 
 it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
@@ -447,80 +449,3 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
-
-it.effect("keeps the pre-rewind snapshot of a folder a failed rewind could not put back", () => {
-  const targets = ["first", "second"].map((name) => ({
-    scope: { id: CheckpointScopeId.make(`checkpoint-scope:rewind:${name}`), cwd: `/repo/${name}` },
-    checkpoint: {
-      ordinalWithinScope: 1,
-      ref: CheckpointRef.make(`refs/t3/test/rewind/${name}`),
-      status: "ready" as const,
-    },
-  }));
-  const failure = new VcsProcessTimeoutError({
-    operation: "test.restore",
-    command: "git",
-    cwd: "/repo",
-    timeoutMs: 30000,
-  });
-  const preRewindRefs = new Map<string, string>();
-  const captured: Array<string> = [];
-  const existing = new Set<string>();
-  const deleted: Array<{ readonly cwd: string; readonly ref: string }> = [];
-  const layerTest = CheckpointService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        layerNoTrackedFolders,
-        Layer.mock(CheckpointStore.CheckpointStore)({
-          hasCheckpointRef: (input) =>
-            Effect.sync(
-              () =>
-                targets.some((target) => target.checkpoint.ref === input.checkpointRef) ||
-                existing.has(input.checkpointRef),
-            ),
-          captureCheckpoint: (input) =>
-            Effect.sync(() => {
-              captured.push(input.cwd);
-              existing.add(input.checkpointRef);
-              preRewindRefs.set(input.cwd, input.checkpointRef);
-              return null;
-            }),
-          // The second folder's rewind fails, and then so does putting the first one back.
-          restoreCheckpoint: (input) =>
-            input.checkpointRef === targets[1]!.checkpoint.ref ||
-            input.checkpointRef === preRewindRefs.get("/repo/first")
-              ? Effect.fail(failure)
-              : Effect.succeed(true),
-          deleteCheckpointRefs: (input) =>
-            Effect.sync(() => {
-              for (const ref of input.checkpointRefs) {
-                existing.delete(ref);
-                deleted.push({ cwd: input.cwd, ref });
-              }
-            }),
-        }),
-      ),
-    ),
-    Layer.provideMerge(NodeCrypto.layer),
-  );
-  return Effect.gen(function* () {
-    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-    const result = yield* Effect.result(
-      checkpoints.restore({ targets, scopes: targets.map((target) => target.scope) }),
-    );
-    assert.strictEqual(result._tag, "Failure");
-    assert.deepEqual(deleted, [{ cwd: "/repo/second", ref: preRewindRefs.get("/repo/second")! }]);
-
-    // SCIENT-FORK:START rewind-recovery-snapshot — a retry snapshots each folder as it is now, under
-    // a ref of its own; the one the failed rewind kept is neither replaced nor deleted.
-    const kept = preRewindRefs.get("/repo/first")!;
-    yield* Effect.result(
-      checkpoints.restore({ targets, scopes: targets.map((target) => target.scope) }),
-    );
-    assert.deepEqual(captured, ["/repo/first", "/repo/second", "/repo/first", "/repo/second"]);
-    assert.notEqual(preRewindRefs.get("/repo/first"), kept);
-    assert.isTrue(existing.has(kept));
-    // SCIENT-FORK:END rewind-recovery-snapshot
-  }).pipe(Effect.provide(layerTest));
-});

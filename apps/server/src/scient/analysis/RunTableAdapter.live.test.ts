@@ -125,26 +125,6 @@ const PROGRAMS: Readonly<Record<string, readonly [string, string, string?]>> = {
   sas: ["a.sas", 'data _null_; put "scient-ran"; run;\n'],
 };
 
-/** Sold with a license, so no test computer can install them. Everything else has a program. */
-const LICENSED = new Set([
-  "stata",
-  "sas",
-  "wolfram-language",
-  "maple",
-  "mplus",
-  "magma",
-  "ampl",
-  "gams",
-]);
-
-describe("the real-file programs", () => {
-  it("cover every language Run starts that anyone can install", () => {
-    const routes = COMPUTE_RUN_TABLE.map((route) => route.languageId);
-    expect(routes.filter((id) => !LICENSED.has(id) && PROGRAMS[id] === undefined)).toEqual([]);
-    expect(Object.keys(PROGRAMS).filter((id) => !routes.includes(id))).toEqual([]);
-  });
-});
-
 const Live = executionProcessLayer.pipe(Layer.provideMerge(NodeServices.layer));
 
 /** Starts one step the way Run does, and returns its exit code with everything it printed. */

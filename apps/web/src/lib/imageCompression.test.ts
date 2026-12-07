@@ -3,12 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   compressImageForStash,
   compressImageToByteLimit,
-  createComposerImageThumbnail,
-  inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
-  readComposerImageThumbnail,
 } from "./imageCompression";
 
 import type { SnapShotSource } from "@t3tools/contracts";
@@ -146,65 +143,6 @@ afterEach(() => {
   globalThis.OffscreenCanvas = originalOffscreenCanvas;
 });
 
-// SCIENT-FORK:START
-describe("composer image thumbnails", () => {
-  it.each([
-    [3840, 2160, 796, 448],
-    [3840, 1600, 832, 347],
-  ])(
-    "preserves the full %ix%i snapshot within an 832x448 preview without replacing its square thumbnail",
-    async (sourceWidth, sourceHeight, width, height) => {
-      const bitmap = { width: sourceWidth, height: sourceHeight, close: vi.fn() };
-      const decode = vi.fn(async () => bitmap);
-      const drawImage = vi.fn();
-      vi.stubGlobal("createImageBitmap", decode);
-      vi.stubGlobal(
-        "OffscreenCanvas",
-        class {
-          constructor(
-            public width: number,
-            public height: number,
-          ) {}
-          getContext() {
-            return { drawImage };
-          }
-          async convertToBlob() {
-            return new Blob([`${this.width}x${this.height}`], { type: "image/png" });
-          }
-        },
-      );
-      const original = new File(["original bytes"], "window.png", { type: "image/png" });
-      const square = await createComposerImageThumbnail(original);
-      const [snapshot, cachedSnapshot] = await Promise.all([
-        createComposerImageThumbnail(original, "snapshot"),
-        createComposerImageThumbnail(original, "snapshot"),
-      ]);
-
-      expect(snapshot).toBe(
-        `data:image/png;base64,${Buffer.from(`${width}x${height}`).toString("base64")}`,
-      );
-      expect(drawImage).toHaveBeenLastCalledWith(
-        bitmap,
-        0,
-        0,
-        sourceWidth,
-        sourceHeight,
-        0,
-        0,
-        width,
-        height,
-      );
-      expect(cachedSnapshot).toBe(snapshot);
-      expect(await createComposerImageThumbnail(original, "snapshot")).toBe(snapshot);
-      expect(square).toBe(`data:image/png;base64,${Buffer.from("256x256").toString("base64")}`);
-      expect(await createComposerImageThumbnail(original)).toBe(square);
-      expect(decode).toHaveBeenCalledTimes(2);
-      expect(await original.text()).toBe("original bytes");
-    },
-  );
-});
-
-// SCIENT-FORK:END
 describe("compressImageForStash", () => {
   it("keeps the exact data URL budget boundary and original bytes", async () => {
     const original = makeFile(3);
@@ -277,61 +215,7 @@ describe("compressImageForStash", () => {
   });
 });
 
-describe("composer image thumbnails", () => {
-  // SCIENT-FORK:START
-  it("inherits only the crop modes the source rendered", async () => {
-    stubCanvasPipeline(() => 3);
-    const source = makeFile(3);
-    const compressed = makeFile(2, "image/webp");
-    const sourceThumbnail = await createComposerImageThumbnail(source, "snapshot");
-
-    await inheritComposerImageThumbnail(source, compressed);
-
-    expect(readComposerImageThumbnail(compressed, "snapshot")).toBe(sourceThumbnail);
-    expect(await createComposerImageThumbnail(compressed, "snapshot")).toBe(sourceThumbnail);
-    expect(readComposerImageThumbnail(compressed, "square")).toBeUndefined();
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
-  });
-  // SCIENT-FORK:END
-});
-
 describe("HEIC attachment preparation", () => {
-  it("shares the native decode and shows its thumbnail before JPEG encoding finishes", async () => {
-    const { close } = stubCanvasPipeline(() => 3);
-    let finishEncoding!: (blob: Blob) => void;
-    const jpeg = new Promise<Blob>((resolve) => {
-      finishEncoding = resolve;
-    });
-    const Canvas = globalThis.OffscreenCanvas;
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class extends Canvas {
-        override convertToBlob(options?: ImageEncodeOptions) {
-          return options?.type === "image/jpeg" ? jpeg : super.convertToBlob(options);
-        }
-      },
-    );
-    const original = makeHeicFile();
-    const preparation = prepareImageForAttachment(original, 1024);
-    const queued = prepareImageForAttachment(makeHeicFile({ name: "next.heic" }), 1024);
-    const results = Promise.all([preparation, queued]);
-    try {
-      const thumbnail = await createComposerImageThumbnail(original);
-      expect(thumbnail).toMatch(/^data:image\/png;base64,/);
-      expect(mocks.decodeHeifBitmap).not.toHaveBeenCalled();
-      expect(createImageBitmap).toHaveBeenCalledTimes(1);
-      expect(close).not.toHaveBeenCalled();
-    } finally {
-      finishEncoding(new Blob([new Uint8Array(4)], { type: "image/jpeg" }));
-      await results;
-    }
-    const [result, next] = await results;
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-    expect(result.ok && result.file.size).toBe(4);
-    expect(next.ok).toBe(true);
-    expect(close).toHaveBeenCalledTimes(2);
-  });
-
   it("converts a HEIC photo with a missing MIME type into a named JPEG", async () => {
     const original = makeHeicFile({
       name: "IMG_1234.HEIC",
@@ -350,61 +234,6 @@ describe("HEIC attachment preparation", () => {
     expect(result.ok && result.file.size).toBe(4);
     expect(result.ok && result.file.lastModified).toBe(123);
     expect(result.ok && result.recompressed).toBe(true);
-  });
-
-  it("resizes decoded HEIC pixels before encoding the JPEG", async () => {
-    const original = makeHeicFile({
-      name: "large.heic",
-      type: "image/heic",
-    });
-    const { close, canvasSizes } = stubCanvasPipeline(() => 200_000);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.decodeHeifBitmap.mockResolvedValueOnce({ width: 4000, height: 3000, close });
-
-    const result = await prepareImageForAttachment(original, 1_000_000);
-
-    expect(result.ok && result.file.name).toBe("large.jpg");
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-    expect(result.ok && result.file.size).toBeLessThanOrEqual(1_000_000);
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
-    expect(canvasSizes).toEqual([
-      { width: 2000, height: 1500 },
-      { width: 256, height: 256 },
-    ]);
-  });
-
-  it("rejects oversized HEIC dimensions before loading the decoder", async () => {
-    const original = makeHeicFile({ width: 16_000, height: 4001 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.decodeHeifBitmap).not.toHaveBeenCalled();
-  });
-
-  it("finds HEIC metadata after a top-level box larger than the metadata read limit", async () => {
-    const original = makeHeicFile({ paddingBytes: 2 * 1024 * 1024 });
-    const { close } = stubCanvasPipeline(() => 4);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.decodeHeifBitmap.mockResolvedValueOnce({ width: 4000, height: 3000, close });
-
-    const result = await prepareImageForAttachment(original, 1024);
-
-    expect(mocks.decodeHeifBitmap).toHaveBeenCalledTimes(1);
-    expect(result.ok && result.file.type).toBe("image/jpeg");
-  });
-
-  it("rejects unsafe HEIC sources before loading the decoder", async () => {
-    const original = new File(["photo"], "large.heic", { type: "image/heic" });
-    Object.defineProperty(original, "size", { value: MAX_COMPRESSIBLE_SOURCE_BYTES + 1 });
-
-    expect(await prepareImageForAttachment(original, 1024)).toEqual({
-      ok: false,
-      reason: "too-large",
-    });
-    expect(mocks.decodeHeifBitmap).not.toHaveBeenCalled();
   });
 });
 

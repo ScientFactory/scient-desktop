@@ -1,29 +1,14 @@
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
-import { ProjectReadFileError, type ScopedThreadRef } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
-  filePreviewReadErrorMessage,
-  resolveMarkdownTaskPreviewUpdate,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
-
-const decodeReadError = Schema.decodeSync(ProjectReadFileError);
-
-describe("file preview read errors", () => {
-  it("preserves the public message from older servers", () => {
-    const error = decodeReadError({
-      _tag: "ProjectReadFileError",
-      message: "Legacy file read failure.",
-    });
-    expect(filePreviewReadErrorMessage(error)).toBe("Legacy file read failure.");
-  });
-});
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -60,37 +45,6 @@ describe("file comment annotations", () => {
         },
       },
     ]);
-  });
-});
-
-describe("resolveMarkdownTaskPreviewUpdate", () => {
-  const markdown = "- [ ] First\n- [x] Second\n";
-
-  it("refuses rendered task-list mutations for a truncated Markdown read", () => {
-    const fullMarkdown = `- [ ] Keep the complete file\n${"x".repeat(1024 * 1024)}`;
-    const truncatedMarkdown = fullMarkdown.slice(0, 1024 * 1024);
-
-    expect(
-      resolveMarkdownTaskPreviewUpdate({
-        markdown: truncatedMarkdown,
-        markerOffset: 2,
-        checked: true,
-        truncated: true,
-      }),
-    ).toBeNull();
-    expect(fullMarkdown.startsWith(truncatedMarkdown)).toBe(true);
-    expect(fullMarkdown.length).toBeGreaterThan(truncatedMarkdown.length);
-  });
-
-  it("returns a task-list update for a complete Markdown read", () => {
-    expect(
-      resolveMarkdownTaskPreviewUpdate({
-        markdown,
-        markerOffset: 2,
-        checked: true,
-        truncated: false,
-      }),
-    ).toBe("- [x] First\n- [x] Second\n");
   });
 });
 

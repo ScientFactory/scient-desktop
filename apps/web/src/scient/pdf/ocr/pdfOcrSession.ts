@@ -112,7 +112,7 @@ interface SearchPass {
  * Pages a search looks at, or waits to have read, at once. Each holds its page (and, while
  * queued, a job) until done, so a book is never queued whole.
  */
-export const PDF_OCR_SEARCH_AHEAD = 4;
+const PDF_OCR_SEARCH_AHEAD = 4;
 
 /** Words with this much confidence count towards how readable a reading is. */
 const READABLE_CONFIDENCE = 60;

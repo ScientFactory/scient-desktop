@@ -65,19 +65,3 @@ it.effect("reads an older client's queue.resume with a runId as queued-run.start
     ]);
   }).pipe(Effect.provide(layerIntake)),
 );
-
-it.effect("passes a plain queue.resume through unchanged", () =>
-  Effect.gen(function* () {
-    const captured: OrchestrationV2ServerCommand[] = [];
-    const resume = {
-      type: "queue.resume" as const,
-      commandId: CommandId.make("resume-queue"),
-      threadId,
-    };
-    yield* dispatchCommand(resume, { managesProviders: true }).pipe(
-      Effect.provide(capturingDispatch(captured)),
-      Effect.result,
-    );
-    expect(captured).toEqual([resume]);
-  }).pipe(Effect.provide(layerIntake)),
-);

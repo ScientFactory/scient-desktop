@@ -17,7 +17,7 @@ import { isWindowsPlatform } from "~/lib/utils";
  * How long the "update ready" notice stays up before it steps aside for the
  * footer's Restart button. Hover and window blur pause it (Base UI toast timers).
  */
-export const SCIENT_UPDATE_READY_NOTICE_TIMEOUT_MS = 5_000;
+const SCIENT_UPDATE_READY_NOTICE_TIMEOUT_MS = 5_000;
 
 // A refusal macOS reports after the install was accepted arrives as a later update state.
 type UpdateInstallShell = Pick<DesktopBridge, "installUpdate" | "onUpdateState">;

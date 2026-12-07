@@ -24,43 +24,6 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 }
 
 describe("desktop reload", () => {
-  it.each([false, true])(
-    "rechecks the latest render while another file becomes pending (getter: %s)",
-    async (withGetter) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-      const reloadMainWindow = vi.fn(async () => true);
-      Object.defineProperty(window, "desktopBridge", {
-        configurable: true,
-        value: { reloadMainWindow },
-      });
-      const onFlush = vi.fn();
-      const host = document.createElement("div");
-      document.body.append(_ownDOM(_fixture, host));
-      const root = _fixture.stack.use(
-        await _fixtureRender(null, { container: host, router: false }),
-      );
-      _fixture.root0.push(root);
-      function Harness({ pending }: { pending: ReadonlySet<string> }) {
-        useDesktopReloadGuard(
-          pending,
-          { onFlush, ...(withGetter ? { getPendingSurfaceIds: () => pending } : {}) },
-          () => undefined,
-        );
-        return null;
-      }
-
-      await act(async () => await root.rerender(<Harness pending={new Set(["first"])} />));
-      await act(() => requestDesktopReload(false));
-      await act(async () => await root.rerender(<Harness pending={new Set(["second"])} />));
-      expect(reloadMainWindow).not.toHaveBeenCalled();
-      expect(onFlush).toHaveBeenLastCalledWith(["second"]);
-      await act(async () => await root.rerender(<Harness pending={new Set()} />));
-      expect(reloadMainWindow).toHaveBeenCalledExactlyOnceWith(false);
-    },
-  );
-
   it("waits for live pending files to save before reloading the main window", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

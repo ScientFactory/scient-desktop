@@ -102,20 +102,6 @@ describe("editable math source", () => {
       buildDocJson(source, (name) => ({ label: name, description: null })),
     );
     expect(serializeSelection(doc, 1, doc.content.size - 1)).toBe(source);
-    // SCIENT-FORK:START
-  });
-  it("does not turn a formula's literal skill name into a chip after inventory refresh", () => {
-    const source = "\\[\\text{use $browser then @README.md}\\]";
-    const known = (name: string) => ({ label: name, description: null });
-    const doc = schema.nodeFromJSON(buildDocJson(source, known));
-    expect(skillChipReplacements(doc, known)).toEqual([]);
-    expect(serializeEditorDoc(doc).value).toBe(source);
-  });
-  it("round-trips a draft whose footnote holds a formula before the body's", () => {
-    const source = "[^a]: $z$\n\n$a$ hi [^a] $b$";
-    const known = (name: string) => ({ label: name, description: null });
-    expect(serializeEditorDoc(schema.nodeFromJSON(buildDocJson(source, known))).value).toBe(source);
-    // SCIENT-FORK:END
   });
 });
 

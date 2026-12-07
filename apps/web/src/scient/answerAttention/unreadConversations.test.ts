@@ -95,11 +95,6 @@ it("leaves out threads the sidebar hides or parks", () => {
   expect(count(visible)).toBe(2);
 });
 
-it("ignores parking an environment does not support, as the sidebar does", () => {
-  const settled = thread("settled", { settledOverride: "settled", settledAt: at(answered) });
-  expect(count([settled], {}, new Map())).toBe(1);
-});
-
 it("knows every environment once this machine's is listed, unless it is turned off", () => {
   const entry = (tag: string) => ({ enabled: true, target: { _tag: tag } });
   const catalog = (ready: boolean, ...tags: string[]) =>

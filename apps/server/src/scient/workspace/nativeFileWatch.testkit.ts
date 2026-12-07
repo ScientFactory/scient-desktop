@@ -21,7 +21,7 @@ const onLiveClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Clock.clockWith((clock) => ("withLive" in clock ? TestClock.withLive(effect) : effect));
 
 /** Wait for `effect` up to the deadline on the live clock; then fail with "No `what` within 10 s". */
-export const within =
+const within =
   (what: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
@@ -60,24 +60,6 @@ const reportedInTime = <E, R>(
     () => Effect.sync(() => reports.delete(name)),
   );
 };
-
-/** Run `change`, then wait until the native watch reports `name`. */
-export const awaitNativeReport = <E, R>(
-  reports: NativeWatchReports,
-  name: string,
-  change: Effect.Effect<unknown, E, R>,
-) =>
-  reportedInTime(reports, name, change).pipe(
-    Effect.flatMap((reported) =>
-      reported
-        ? Effect.void
-        : Effect.die(
-            new Error(
-              `The native watch did not report ${name} within ${DEADLINE_SECONDS} s (${SLOW_EVENTS}).`,
-            ),
-          ),
-    ),
-  );
 
 let syncCount = 0;
 

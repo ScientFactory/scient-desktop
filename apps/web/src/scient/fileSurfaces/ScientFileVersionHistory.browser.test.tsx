@@ -211,32 +211,6 @@ describe("retained file history actions", () => {
     expect(commands.read).not.toHaveBeenCalled();
   });
 
-  it("fetches retained evidence on each opening rather than remembering a previous session list", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await click(_fixture, "Open read-only");
-    expect(open).toHaveBeenCalledWith(version.retainedPath);
-    commands.list.mockResolvedValue(
-      AsyncResult.success({ versions: [], retainedBytes: 0, limitBytes: null, attention: null }),
-    );
-    await act(async () =>
-      _fixture.host
-        .querySelector<HTMLButtonElement>("button[aria-label='Retained file versions']")!
-        .click(),
-    );
-    await act(async () =>
-      _fixture.host
-        .querySelector<HTMLButtonElement>("button[aria-label='Retained file versions']")!
-        .click(),
-    );
-    expect(_fixture.host.querySelectorAll("li")).toHaveLength(0);
-    expect(commands.discard).not.toHaveBeenCalled();
-    expect(commands.write).not.toHaveBeenCalled();
-  });
-
   it("requires confirmation before discarding and keeps failed discard available for review", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -374,24 +348,6 @@ describe("retained file history actions", () => {
     expect(_fixture.host.querySelectorAll("li")).toHaveLength(1);
   });
 
-  it("does not accept retained attention while another surface holds pending input", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const attention = {
-      recoveryId: "recovery-history",
-      mutationId: "mutation-test",
-      retainedPaths: [version.retainedPath],
-      message: "Review this operation.",
-    };
-    commands.list.mockResolvedValue(AsyncResult.success({ ...history, attention }));
-    const accept = vi.fn(async () => true);
-    await mount(_fixture, true, accept, false);
-    await click(_fixture, "Continue from this version");
-    expect(accept).not.toHaveBeenCalled();
-    expect(_fixture.host.querySelector("[role=alert]")).not.toBeNull();
-  });
   it("keeps one copy intent and its original bytes over an ambiguous retry", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -414,24 +370,6 @@ describe("retained file history actions", () => {
     expect(replay).toEqual(first);
     expect(replay.contents).toBe("Retained text");
     expect(open).toHaveBeenCalledWith("copy.md");
-  });
-
-  it("compares retained and current text read-only without publishing either version", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    commands.read
-      .mockResolvedValueOnce(AsyncResult.success(readSnapshot("Current disk bytes")))
-      .mockResolvedValueOnce(AsyncResult.success(readSnapshot("Retained late bytes")));
-    await click(_fixture, "Compare with current…");
-    const previews = [
-      ..._fixture.host.querySelectorAll("[aria-label='Reviewed current disk version'] pre"),
-    ].map((node) => node.textContent);
-    expect(previews).toEqual(["Current disk bytes", "Retained late bytes"]);
-    expect(commands.write).not.toHaveBeenCalled();
-    expect(commands.discard).not.toHaveBeenCalled();
   });
 
   it("reviews physical absence without empty source, rejects appearance before and after resolution, then replays nullable acceptance", async () => {

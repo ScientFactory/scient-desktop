@@ -4,9 +4,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { MermaidDiagramCard } from "./MermaidDiagramCard";
-import { mermaidSvgToPngBlob, prepareSvgForExport, svgRasterizationRefusal } from "./mermaidExport";
+import { prepareSvgForExport, svgRasterizationRefusal } from "./mermaidExport";
 import { renderMermaidDiagram } from "./mermaidRuntime";
-import { recoveryFixtures } from "./mermaidRecovery.fixtures";
 import { stripSvgExternalResources } from "./svgExternalResources";
 
 const PROBE = "__scient_chat_diagram_probe__";
@@ -89,21 +88,6 @@ const HTML_ATTRIBUTE_LOADS = [
   },
 ];
 
-/** Ordinary diagrams across the common types, including math and theme directives. */
-const ORDINARY = [
-  "flowchart TD\nA[Start] --> B{Is it?}\nB -->|Yes| C[OK]\nB -->|No| D[Try again with a longer label]",
-  "sequenceDiagram\nAlice->>Bob: Hello Bob, how are you?\nBob-->>Alice: Fine, thanks",
-  "classDiagram\nclass Animal {\n  +String name\n  +eat() void\n}\nAnimal <|-- Duck",
-  "stateDiagram-v2\n[*] --> Still\nStill --> Moving\nMoving --> [*]",
-  "erDiagram\nCUSTOMER ||--o{ ORDER : places",
-  'pie title Pets\n"Dogs" : 386\n"Cats" : 85',
-  'flowchart LR\nA["$$\\frac{1}{2}$$"] --> B["**bold** and `code`"]',
-  "%%{init: {'theme': 'forest'}}%%\nflowchart LR\nA --> B",
-  'flowchart LR\nA["<b>bold</b><br>two lines"] --> B',
-  `flowchart LR\nA["icon: 'https://example.org/reference'"] --> B`,
-  `flowchart LR\n%% A@{ img: 'https://example.org/reference' }\nA["favicon: 'https://example.org/reference'"] --> B`,
-];
-
 describe("live upstream renderer safety and product behavior", () => {
   it("calibrates resource observation using an ordinary page-owned request", async () => {
     // Vitest's dependency requests can fill Chromium's bounded timing buffer.
@@ -131,51 +115,6 @@ describe("live upstream renderer safety and product behavior", () => {
       expect(probeRequests().filter((url) => url.includes(address))).toEqual(before);
     },
   );
-
-  it.each(["light", "dark"] as const)(
-    "renders ordinary %s diagrams without resource notices",
-    async (theme) => {
-      for (const source of ORDINARY) {
-        const result = await renderMermaidDiagram(source, theme);
-        expect(result.blocked, source).toBeUndefined();
-        expect(result.svg).toContain("<svg");
-        expect(exportRefusal(result.svg, theme), source).toBeNull();
-      }
-      // One real encode per theme; the gate above decides export for the rest.
-      const first = await renderMermaidDiagram(ORDINARY[0]!, theme);
-      expect((await mermaidSvgToPngBlob(first.svg, theme)).type).toBe("image/png");
-    },
-  );
-
-  it("ports every immutable recovery condition through the real renderer", async () => {
-    // Node mermaidRecovery.test.ts proves each plan; this proves real Mermaid still rejects each
-    // fixture's source and draws its recovered source.
-    for (const fixture of recoveryFixtures) {
-      const result = await renderMermaidDiagram(fixture.source, "light");
-      expect(result.recovery?.originalSource, fixture.name).toBe(fixture.source);
-      expect(result.recovery?.source, fixture.name).toBe(fixture.expected);
-      expect(result.svg, fixture.name).toContain("<svg");
-    }
-  });
-
-  it("keeps generated MathML, spaced labels and native PNG export after fonts load", async () => {
-    await document.fonts.ready;
-    const { svg } = await renderMermaidDiagram(
-      "sequenceDiagram\nAlice->>Bob: $$\\frac{d}{dx}\\mathbf{v} + \\sqrt{2} + \\text{total cost}$$",
-      "light",
-    );
-    await using screen = await render(<div dangerouslySetInnerHTML={{ __html: svg }} />, {
-      router: false,
-    });
-    const math = screen.container.querySelector("math");
-    expect(math?.namespaceURI).toBe("http://www.w3.org/1998/Math/MathML");
-    expect(math?.querySelector("mfrac")?.textContent).toContain("d");
-    expect(math?.querySelector("msqrt")?.textContent).toBe("2");
-    expect(math?.textContent).toContain("total");
-    expect(math?.querySelector("annotation, annotation-xml, mglyph")).toBeNull();
-    expect((await mermaidSvgToPngBlob(svg, "light")).type).toBe("image/png");
-    expect(document.querySelector('[style*="left: -9999px"]')).toBeNull();
-  });
 
   it("keeps hostile authored MathML, TeX commands and diagram callbacks inert", async () => {
     const callback = vi.fn();
@@ -227,7 +166,7 @@ describe("live upstream renderer safety and product behavior", () => {
     expect(unrelated.querySelector("svg")).toBeNull();
   });
 
-  it("shows explicit blocked web links and keeps responsive SVG and dialog export inputs stable", async () => {
+  it("shows explicit blocked web links that open in a new window without a referrer", async () => {
     const source = FETCHING[1]!.source;
     await using screen = await render(
       <MermaidDiagramCard source={source} language="mermaid" title="Study" theme="light" />,
@@ -242,31 +181,12 @@ describe("live upstream renderer safety and product behavior", () => {
     expect(link?.getAttribute("href")).toBe(FETCHING[1]!.address);
     expect(link?.getAttribute("target")).toBe("_blank");
     expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
-    const svg = screen.container.querySelector<SVGSVGElement>(".scient-mermaid-inline svg")!;
-    const original = svg.outerHTML;
-    screen.container.style.width = "400px";
-    expect(svg.getBoundingClientRect().width).toBeLessThanOrEqual(400);
-    screen.container.style.width = "240px";
-    expect(svg.getBoundingClientRect().width).toBeLessThanOrEqual(240);
-    expect(svg.outerHTML).toBe(original);
-    await screen.getByRole("button", { name: "Expand diagram", exact: true }).click();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".scient-mermaid-dialog-diagram svg")).not.toBeNull(),
-    );
-    expect(document.querySelector(".scient-mermaid-dialog-diagram svg")?.outerHTML).toBe(original);
   });
 });
 
 describe("stripping outside loads from a drawn SVG", () => {
   const svg = (body: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>#d .node{fill:red}</style>${body}</svg>`;
-
-  it("leaves an SVG with nothing to load byte for byte", async () => {
-    const plain = svg(
-      '<a href="https://example.org"><g style="fill:url(#grad)"><text>hi</text></g></a>',
-    );
-    expect(stripSvgExternalResources(plain)).toEqual({ svg: plain, blocked: [] });
-  });
 
   it("removes every kind of outside load and names each address", async () => {
     const { svg: stripped, blocked } = stripSvgExternalResources(

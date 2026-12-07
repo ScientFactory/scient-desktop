@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit of how both viewers request the copy.
-import * as NodeFS from "node:fs";
-
 import { EnvironmentId, type AssetResource } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -63,32 +60,5 @@ describe("saveEnvironmentFileCopy", () => {
       type: "error",
       title: "This file is no longer available",
     });
-  });
-
-  it("claims only what is known about the outcome", () => {
-    expect(fileCopyNotice({ _tag: "saved", path: "/tmp/a" })?.title).toBe("Copy saved");
-    expect(fileCopyNotice({ _tag: "download-started" })?.title).toBe("Download started");
-    expect(fileCopyNotice({ _tag: "cancelled" })).toBeNull();
-  });
-});
-
-describe("save a copy from the file viewers", () => {
-  // Exact capabilities bind a revision; bypass cached queries so a changed file does not receive
-  // the previous capability and fail as changed.
-  // FilePreviewPanel is read together with the Scient module its marked call uses.
-
-  // regression: e646470c25 fix(files): keep workspace locators apart from links, and close second review
-  it.each([
-    ["../../components/files/FilePreviewPanel.tsx", "../fileSurfaces/scientFileReadRecovery.tsx"],
-    ["./EnvironmentFilePreview.tsx"],
-  ])("%s always requests a fresh capability", (...files) => {
-    const source = files
-      .map((file) => NodeFS.readFileSync(new URL(file, import.meta.url), "utf8"))
-      .join("\n");
-    expect(source).toMatch(
-      /const createCopyUrl = useAtomQueryRunner\(assetEnvironment\.createUrl, \{\s+reportFailure: false,\s+refresh: true,\s+\}\);/u,
-    );
-    expect(source).toContain("createAssetUrl: createCopyUrl,");
-    expect(source.match(/saveEnvironmentFileCopy\(\{/gu)).toHaveLength(1);
   });
 });

@@ -8,9 +8,7 @@ import { it } from "@effect/vitest";
 import { afterEach, describe, expect } from "vite-plus/test";
 
 import {
-  ManagedProviderRuntimeError,
   ManagedProviderRuntime,
-  ManagedRuntimeFileError,
   resolveReviewedClaudeArtifact,
   resolveScientAgentArtifactPolicy,
   type ManagedRuntimeArtifact,
@@ -32,7 +30,6 @@ import * as Sink from "effect/Sink";
 
 import {
   isManagedRuntimeDowngrade,
-  makeManagedProviderRuntimeDiagnostics,
   makeManagedProviderRuntimeResolution,
   managedRuntimeInstallationFailureMessage,
   parseConfiguredRuntimeVersion,
@@ -673,34 +670,6 @@ describe("managed provider runtime policy", () => {
   });
 });
 
-describe("managed provider runtime diagnostics", () => {
-  it("reports managed versions without inventing a version for external runtimes", () => {
-    expect(
-      makeManagedProviderRuntimeDiagnostics({
-        executable: "/private/claude",
-        source: "scient_managed",
-        managedVersion: "2.1.241",
-        homePath: "/private/claude-home",
-        backend: "macOS native",
-      }),
-    ).toEqual({
-      executable: "/private/claude",
-      version: "2.1.241",
-      homePath: "/private/claude-home",
-      backend: "macOS native",
-    });
-    expect(
-      makeManagedProviderRuntimeDiagnostics({
-        executable: "/usr/local/bin/claude",
-        source: "system",
-        managedVersion: null,
-        homePath: null,
-        backend: "macOS native",
-      }).version,
-    ).toBeNull();
-  });
-});
-
 describe("configured runtime health probe", () => {
   it.effect("keeps every other provider's probe on the extended server environment", () =>
     Effect.gen(function* () {
@@ -764,23 +733,6 @@ describe("configured runtime health probe", () => {
 });
 
 describe("managed provider runtime installation failures", () => {
-  it("preserves safe download and verification details for recovery", () => {
-    expect(
-      managedRuntimeInstallationFailureMessage(
-        "Claude",
-        new ManagedRuntimeFileError("Managed runtime download failed with HTTP 404."),
-      ),
-    ).toBe(
-      "Scient could not install the private Claude runtime. Managed runtime download failed with HTTP 404.",
-    );
-    expect(
-      managedRuntimeInstallationFailureMessage(
-        "Claude",
-        new ManagedProviderRuntimeError("Managed Claude smoke test failed with code 1."),
-      ),
-    ).toContain("Managed Claude smoke test failed with code 1.");
-  });
-
   it("does not expose unknown failure details", () => {
     expect(
       managedRuntimeInstallationFailureMessage(

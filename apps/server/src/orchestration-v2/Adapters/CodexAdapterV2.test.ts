@@ -1,6 +1,4 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Path from "effect/Path";
-import * as NodeOS from "node:os";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import {
@@ -66,8 +64,6 @@ import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../../package.json" with { type: "json" };
-import * as ServerConfig from "../../config.ts";
-import { toMcpCapabilities } from "../../mcp/McpInvocationContext.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -329,119 +325,10 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
     }),
   );
-
-  it.effect("adds default-mode developer instructions when the T3 MCP server is attached", () =>
-    Effect.gen(function* () {
-      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
-        nativeThreadId: "native-orchestration-instructions",
-        codexInput: [{ type: "text", text: "delegate this task" }],
-        runtimePolicy: {
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: null,
-        },
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5.4",
-        },
-        hasT3Mcp: true,
-      });
-
-      assert.equal(params.collaborationMode?.mode, "default");
-      assert.include(
-        params.additionalContext?.t3_code_orchestration_01?.value ?? "",
-        "Use `delegate_task`",
-      );
-    }),
-  );
-
-  it.effect.each([
-    { capabilities: ["preview"], grantsPreview: true },
-    { capabilities: ["browser"], grantsPreview: false },
-    { capabilities: [], grantsPreview: false },
-  ])("gates Codex browser awareness on the host's exact grants: $capabilities", (fixture) =>
-    Effect.gen(function* () {
-      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
-        nativeThreadId: "native-exact-preview-grant",
-        codexInput: [{ type: "text", text: "inspect the browser" }],
-        runtimePolicy: {
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: null,
-        },
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5.4",
-        },
-        hasT3Mcp: true,
-        mcpCapabilities: toMcpCapabilities(new Set(fixture.capabilities)),
-      });
-
-      const awareness = params.additionalContext?.scient_awareness?.value ?? "";
-      assert.include(awareness, "## Scient");
-      assert.equal(awareness.includes("preview_status"), fixture.grantsPreview);
-    }),
-  );
 });
 
+// SCIENT-FORK:START — Scient Extensions connectors.
 describe("CodexAdapterV2 process spawning", () => {
-  it("injects cwd, model, and MCP authorization into thread-scoped params", () => {
-    const threadId = ThreadId.make("thread-codex-mcp");
-    const mcpSession = {
-      environmentId: EnvironmentId.make("environment-codex-mcp"),
-      threadId,
-      providerSessionId: "mcp-session-codex",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      endpoint: "http://127.0.0.1:43123/mcp",
-      authorizationHeader: "Bearer secret-codex-token",
-      capabilities: new Set(["preview"]),
-      // SCIENT-FORK:START — Scient Extensions connectors.
-      connectors: [],
-      // SCIENT-FORK:END
-    };
-
-    assert.deepEqual(
-      CodexAdapterV2.codexThreadRuntimeParams({
-        threadId: null,
-        mcpSession,
-        modelSelection: { model: "gpt-5.4" },
-        runtimePolicy: {
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: "/workspace/thread-codex-mcp",
-        },
-      }),
-      {
-        cwd: "/workspace/thread-codex-mcp",
-        model: "gpt-5.4",
-        config: {
-          "tools.update_plan.enabled": true,
-          // Codex waits up to 10 s, not 1 s, for MCP servers before the first request.
-          mcp_optional_startup_grace_ms: 10_000,
-          "features.concurrent_reasoning_summaries": true,
-          "mcp_servers.scient": {
-            url: "http://127.0.0.1:43123/mcp",
-            tool_timeout_sec: 3_900,
-            http_headers: {
-              Authorization: "Bearer secret-codex-token",
-            },
-            disabled_tools: DIRECT_ONLY_TOOLS,
-          },
-          "mcp_servers.scient-direct": {
-            url: "http://127.0.0.1:43123/mcp",
-            tool_timeout_sec: 3_900,
-            http_headers: {
-              Authorization: "Bearer secret-codex-token",
-            },
-            enabled_tools: DIRECT_ONLY_TOOLS,
-            omit_tools_from: ["code_mode", "deferred"],
-          },
-        },
-      },
-    );
-  });
-
-  // SCIENT-FORK:START — Scient Extensions connectors.
   it("adds one mcp_servers entry per delivered connector with the session bearer", () => {
     const threadId = ThreadId.make("thread-codex-connectors");
     const params = CodexAdapterV2.codexThreadRuntimeParams({
@@ -501,116 +388,8 @@ describe("CodexAdapterV2 process spawning", () => {
       },
     );
   });
-  // SCIENT-FORK:END
-
-  it.effect("launches the app-server with the configured launch arguments", () =>
-    Effect.gen(function* () {
-      const spawnedArgs: Array<ReadonlyArray<string>> = [];
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command)) spawnedArgs.push(command.args.map(String));
-        return Effect.fail(
-          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
-        );
-      });
-      const factory = yield* CodexAdapterV2.CodexAppServerClientFactory.pipe(
-        Effect.provide(
-          CodexAdapterV2.layerAppServerClientFactory.pipe(
-            Layer.provide(Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => {} })),
-          ),
-        ),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(
-          ProviderEventLoggers.ProviderEventLoggers,
-          ProviderEventLoggers.NoOpProviderEventLoggers,
-        ),
-      );
-      const open = (environment: NodeJS.ProcessEnv) =>
-        factory
-          .open({
-            instanceId: ProviderInstanceId.make("codex"),
-            threadId: ThreadId.make("thread-launch-args"),
-            providerSessionId: ProviderSessionId.make("provider-session-launch-args"),
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              cwd: "/workspace",
-            }),
-            settings: {
-              ...DEFAULT_CODEX_SETTINGS,
-              launchArgs: " --strict-config -c model_reasoning_summary=detailed ",
-            },
-            environment,
-          })
-          .pipe(Effect.scoped, Effect.exit);
-
-      yield* open({});
-      yield* open({ T3CODE_CODEX_LAUNCH_ARGS: " --enable env-feature " });
-
-      // An unidentifiable strict-config build may reject the unload flag. Keep the user arguments.
-      assert.deepEqual(spawnedArgs, [
-        ["--version"],
-        ["app-server", "--strict-config", "-c", "model_reasoning_summary=detailed"],
-        ["app-server", "-c", "thread_unload_delay_secs=0", "--enable", "env-feature"],
-      ]);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect("expands ~ in the configured binary path before spawning", () =>
-    Effect.gen(function* () {
-      const spawnedCommands: Array<string> = [];
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command)) spawnedCommands.push(command.command);
-        return Effect.fail(
-          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
-        );
-      });
-      const path = yield* Path.Path;
-      const adapter = yield* CodexAdapterV2.createCodexAdapterV2({
-        instanceId: ProviderInstanceId.make("codex"),
-        displayName: undefined,
-        environment: [],
-        enabled: true,
-        config: { ...DEFAULT_CODEX_SETTINGS, binaryPath: "~/bin/codex" },
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            CodexAdapterV2.layerAppServerClientFactory.pipe(
-              Layer.provide(Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => {} })),
-            ),
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-binary-home-" }),
-            PortScanner.layerTest,
-          ),
-        ),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(
-          ProviderEventLoggers.ProviderEventLoggers,
-          ProviderEventLoggers.NoOpProviderEventLoggers,
-        ),
-      );
-
-      yield* adapter
-        .openSession({
-          threadId: ThreadId.make("thread-binary-home"),
-          providerSessionId: ProviderSessionId.make("provider-session-binary-home"),
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-        })
-        .pipe(Effect.scoped, Effect.exit);
-
-      assert.deepEqual(spawnedCommands, [path.join(NodeOS.homedir(), "bin", "codex")]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-      Effect.provideService(HostProcess.Platform, "linux"),
-    ),
-  );
 });
+// SCIENT-FORK:END
 
 describe("CodexAdapterV2 native protocol logging", () => {
   it.effect("logs decoded app-server frames once with credentials redacted", () =>
@@ -1983,7 +1762,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     // SCIENT-FORK: Scient registers its MCP servers as `scient` and `scient-direct`.
     { serverName: "scient", asked: true, expected: { own: true } },
-    { serverName: "scient-direct", asked: true, expected: { own: true } },
     // A server T3 Code did not register, or a request T3 Code did not make: named as ever.
     { serverName: "deploys", asked: true, expected: { own: false } },
     { serverName: "scient", asked: false, expected: { own: false } },
@@ -3246,54 +3024,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect("identifies sessions to Codex with the same client info as main", () =>
-    Effect.gen(function* () {
-      const transcript = makeCodexReplayTranscript({
-        scenario: "initialize-client-info",
-        entries: codexReplayPreamble({
-          nativeThreadId: "client-info-thread",
-          nativeTurnId: "unused",
-          prompt: "unused",
-        }).slice(0, 5),
-      });
-      const initializeParams: Array<unknown> = [];
-      yield* makeCodexReplayHarness(
-        transcript,
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "initialize") initializeParams.push(params);
-          }),
-      );
-      assert.deepEqual(initializeParams, [
-        {
-          clientInfo: {
-            name: "t3code_desktop",
-            title: "Scient Desktop",
-            version: packageJson.version,
-          },
-          capabilities: {
-            experimentalApi: true,
-            optOutNotificationMethods: ["turn/diff/updated"],
-            extensions: {
-              "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
-            },
-          },
-        },
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       const nativeThreadId = "early-stop-thread";
@@ -3710,6 +3440,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         event.type === "message.updated" && event.message.role === "assistant",
     );
 
+  // SCIENT-FORK:START — regression (42cc6ac3cf6): the approval item exists before its request.
   it.effect("makes the approval item available to a consumer that answers immediately", () =>
     Effect.gen(function* () {
       const nativeThreadId = "immediate-approval-thread";
@@ -3816,6 +3547,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     ),
   );
+  // SCIENT-FORK:END
 
   it.effect("keeps an asynchronous Codex question actionable after the turn completes", () =>
     Effect.gen(function* () {

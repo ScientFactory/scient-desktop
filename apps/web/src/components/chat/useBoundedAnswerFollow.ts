@@ -49,7 +49,7 @@ export function promptResponseLastIndex(
  * Place an unmounted row from measured list positions so scrolling can mount it. Without its own
  * measurement, use the previous row and the list estimate rather than waiting for a DOM element.
  */
-export function placeUnmountedRow(
+function placeUnmountedRow(
   state: Pick<TimelineListMeasurementState, "scroll" | "positionAtIndex" | "sizeAtIndex">,
   index: number,
   viewportTop: number,
@@ -137,7 +137,7 @@ export function followLimitIndex(
  * when nothing limits it) above the reading margin. Past it, scroll only far enough to expose the
  * first lines of a message pushed below the fold.
  */
-export function boundedAnswerScrollDelta(input: {
+function boundedAnswerScrollDelta(input: {
   limitTop: number | null;
   answerTop: number | null;
   answerBottom: number;

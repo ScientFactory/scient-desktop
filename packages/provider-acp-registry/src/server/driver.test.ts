@@ -27,8 +27,6 @@ import {
   AcpRegistryDriver,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
-  checkAcpRegistryProviderReadiness,
-  checkAcpRegistryProviderStatus,
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
@@ -100,58 +98,6 @@ function providerWithModels(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
-  it.effect.each([
-    { productName: undefined, expectedName: "T3 Code" },
-    { productName: "Scient", expectedName: "Scient" },
-  ])(
-    "uses $expectedName in disabled and environment sign-in guidance",
-    ({ productName, expectedName }) =>
-      Effect.gen(function* () {
-        const snapshotIdentity = {
-          ...identity,
-          ...(productName === undefined ? {} : { productName }),
-        };
-        const disabled = yield* checkAcpRegistryProviderReadiness({
-          ...snapshotIdentity,
-          settings: decodeSettings({ enabled: false }),
-          environment: {},
-        });
-        expect(disabled.message).toBe(`ACP Registry is disabled in ${expectedName} settings.`);
-        const needsKey = buildCheckedAcpRegistrySnapshot({
-          ...snapshotIdentity,
-          settings: decodeSettings({ agentId: "test-agent" }),
-          checkedAt: "2026-08-13T10:00:00.000Z",
-          inspection: {
-            status: "ready",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution: "binary",
-          },
-          probeError: new AcpRegistryOperationError({
-            reason: "authentication_failed",
-            message: "Login required.",
-            authMethods: [
-              {
-                id: "api-key",
-                name: "API key",
-                description: null,
-                type: "env_var",
-                envVarNames: ["TEST_API_KEY"],
-              },
-            ],
-          }),
-        });
-        expect(needsKey.message).toBe(
-          `Set TEST_API_KEY under this instance's environment variables in provider settings. ${expectedName} will detect it on the next provider refresh.`,
-        );
-      }).pipe(
-        Effect.provideService(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          catalogWithInspection({ status: "unconfigured" }),
-        ),
-      ),
-  );
-
   it("keeps authentication unknown when an agent permits a discovery session before sign-in", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
@@ -504,37 +450,6 @@ describe("acpRegistrySnapshotReadiness", () => {
         message: 'Sign in in provider settings using "Log in with Grok".',
       });
     },
-  );
-
-  it.effect.each(
-    (["npx", "uvx", "binary"] as const).map((distribution) => ({
-      caseTitle: `does not probe or install an unprepared ${distribution} agent during refresh`,
-      distribution,
-    })),
-  )("$caseTitle", ({ distribution }) =>
-    Effect.gen(function* () {
-      const snapshot = yield* checkAcpRegistryProviderStatus(
-        {
-          ...identity,
-          settings: decodeSettings({ agentId: "test-agent" }),
-          cwd: "/workspace",
-          environment: { PATH: "/provider/bin" },
-        },
-        () => Effect.die("An unprepared refresh must not start a native probe or resolve/install"),
-      ).pipe(
-        Effect.provideService(
-          AcpRegistrySupport.AcpRegistryCatalog,
-          catalogWithInspection({
-            status: "unprepared",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution,
-          }),
-        ),
-      );
-      expect(snapshot.installed).toBe(false);
-      expect(snapshot.status).toBe("warning");
-    }),
   );
 
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {

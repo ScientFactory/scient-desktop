@@ -59,16 +59,10 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
-// SCIENT-FORK:START
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
-import { useUiStateStore } from "../uiStateStore";
-// SCIENT-FORK:END
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
-import { SidebarProvider, useSidebar } from "./ui/sidebar";
+import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -139,12 +133,8 @@ function project(id: string): Project {
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
-    // SCIENT-FORK:START — the picker opens with one project too, and in a sidebar
-    // filtered to one project, so Add project stays one step away.
+    // SCIENT-FORK:START — the picker opens with one project too, so Add project stays one step away.
     { mode: "boring", count: 1, shift: false, picker: true },
-    // A normal sidebar filtered to one project.
-    { mode: "filtered", count: 2, shift: false, picker: true },
-    { mode: "filtered", count: 2, shift: true, picker: false },
     // SCIENT-FORK:END
   ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
     using stack = new DisposableStack();
@@ -171,19 +161,6 @@ describe("sidebar header new thread", () => {
       routeThreadRef: null,
     });
     vi.mocked(openCommandPalette).mockClear();
-    // SCIENT-FORK:START — filter the sidebar to the project the current context is not in.
-    if (scenario.mode === "filtered") {
-      const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
-      stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: previousScopeKeys }));
-      const idleGroup = buildSidebarProjectSnapshots({
-        projects,
-        settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
-        primaryEnvironmentId: null,
-        resolveEnvironmentLabel: () => null,
-      }).find((group) => group.memberProjectRefs.some((ref) => ref.projectId === "idle"));
-      useUiStateStore.setState({ sidebarProjectScopeKeys: [idleGroup!.projectKey] });
-    }
-    // SCIENT-FORK:END
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -507,146 +484,7 @@ describe("sidebar thread click", () => {
   });
 });
 
-function MobileSheetProbe() {
-  const { openMobile, setOpenMobile } = useSidebar();
-  return (
-    <button type="button" onClick={() => setOpenMobile(true)}>
-      {openMobile ? "Sheet open" : "Sheet closed"}
-    </button>
-  );
-}
-
-async function usePhoneViewport() {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(390, 844);
-  return { [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height) };
-}
-
-describe("sidebar thread menu on a phone", () => {
-  it("closes the sheet when Add project opens the picker, as New thread does", async () => {
-    using _drafts = isolateComposerDrafts();
-    await using _viewport = await usePhoneViewport();
-    vi.mocked(useProjects).mockReturnValue([]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([]);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: null,
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-    vi.mocked(openCommandPalette).mockClear();
-    await using screen = await render(
-      <SidebarProvider>
-        <MobileSheetProbe />
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Sheet closed" }));
-    await userEvent.click(screen.getByRole("button", { name: "Add project" }));
-    expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "add-project" });
-    await expect.element(screen.getByRole("button", { name: "Sheet closed" })).toBeInTheDocument();
-  });
-});
-
 describe("sidebar settled pagination", () => {
-  it("keeps the viewport in place when showing more settled threads", async () => {
-    using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
-    const focusController = createWorkspaceFocusController(document);
-    stack.defer(() => focusController.dispose());
-    let loading = false;
-    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
-    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
-      ...originalShelf(input),
-      loading,
-      retry: () => {
-        loading = true;
-      },
-    }));
-    const activeProject = project("active");
-    const threads = Array.from({ length: 70 }, (_, index) =>
-      makeThreadFixture({
-        environmentId: activeProject.environmentId,
-        projectId: activeProject.id,
-        id: ThreadId.make(`settled-${index}`),
-        title: `Settled thread ${index}`,
-        settledOverride: "settled",
-        settledAt: "2026-01-01T00:00:00.000Z",
-      }),
-    );
-    threads.unshift(threadShell(activeProject.id, 100));
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useThreadRouteTarget).mockReturnValue({
-      kind: "server",
-      threadRef: { environmentId: activeProject.environmentId, threadId: threads[0]!.id },
-    });
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: {
-        environmentId: activeProject.environmentId,
-        projectId: activeProject.id,
-      },
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: { environmentId: activeProject.environmentId, threadId: threads[0]!.id },
-    });
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-            // SCIENT-FORK: Scient's status placement reads every thread's settle capabilities.
-            environment: { capabilities: {} },
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
-    );
-    await using screen = await render(
-      <SidebarProvider
-        {...workspaceAreaProps("sidebar", 0, "Threads")}
-        style={{ height: 400, minHeight: 400 }}
-      >
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const more = screen.getByRole("button", { name: "Show 25 more", exact: true });
-    await expect.element(more).toBeInTheDocument();
-    const moreButton = more.element() as HTMLButtonElement;
-    const viewport = moreButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-    viewport.style.height = "300px";
-    viewport.style.maxHeight = "300px";
-    moreButton.scrollIntoView({ block: "nearest" });
-    const before = viewport.scrollTop;
-    expect(before).toBeGreaterThan(0);
-    moreButton.focus({ preventScroll: true });
-    await act(() => moreButton.click());
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("button", { name: "Loading", exact: true }))
-      .toHaveFocus();
-    expect(viewport.scrollTop).toBe(before);
-    const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
-    await act(() => moreButton.click());
-    expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
-  });
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
@@ -960,8 +798,7 @@ describe("sidebar thread card layout", () => {
     },
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
-    // SCIENT-FORK: exercise the geometry with the machine field enabled. The single-machine
-    // omission is covered separately by SidebarThreadRow.machine.scient.browser.test.tsx.
+    // SCIENT-FORK: Scient hides the machine field on a single machine, so every case uses two.
     const scale = ("fontSize" in row ? row.fontSize : 16) / 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();

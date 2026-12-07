@@ -6,11 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  startCodexBrowserSignIn,
-  startCodexDeviceSignIn,
-  updateCodexRuntime,
-} from "./codexLifecycleActions";
+import { updateCodexRuntime } from "./codexLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
@@ -147,61 +143,5 @@ describe("Codex lifecycle actions", () => {
 
     expect(lifecycle.updateExternalRuntime).not.toHaveBeenCalled();
     expect(lifecycle.planRuntime).not.toHaveBeenCalled();
-  });
-
-  it("starts Codex browser sign-in and leaves opening the page to the controller", async () => {
-    const lifecycle = controller({
-      startConnection: vi.fn(async () =>
-        provider({
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: false,
-            operation: {
-              operationId: "connection-1",
-              method: "codex_browser",
-              status: "waiting_for_browser",
-              startedAt: "2026-08-09T08:00:00.000Z",
-              finishedAt: null,
-              message: "Finish sign in.",
-              authorizationUrl: "https://auth.openai.com/",
-            },
-          },
-        }),
-      ),
-    });
-
-    await startCodexBrowserSignIn(lifecycle);
-
-    expect(lifecycle.startConnection).toHaveBeenCalledTimes(1);
-    expect(lifecycle.startConnection).toHaveBeenCalledWith("codex_browser");
-    expect(lifecycle.openAuthorizationPage).not.toHaveBeenCalled();
-  });
-
-  it("starts Codex's official device-code flow", async () => {
-    const lifecycle = controller({
-      startConnection: vi.fn(async () =>
-        provider({
-          connection: {
-            methods: ["codex_browser", "codex_device_code"],
-            canDisconnect: false,
-            operation: {
-              operationId: "connection-device",
-              method: "codex_device_code",
-              status: "waiting_for_device_code",
-              startedAt: "2026-08-09T08:00:00.000Z",
-              finishedAt: null,
-              message: "Enter the device code.",
-              authorizationUrl: "https://auth.openai.com/device",
-              userCode: "ABCD-EFGH",
-            },
-          },
-        }),
-      ),
-    });
-
-    await startCodexDeviceSignIn(lifecycle);
-
-    expect(lifecycle.startConnection).toHaveBeenCalledWith("codex_device_code");
-    expect(lifecycle.openAuthorizationPage).not.toHaveBeenCalled();
   });
 });

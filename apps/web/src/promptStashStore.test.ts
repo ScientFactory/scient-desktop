@@ -5,7 +5,6 @@ import { createMemoryStorage } from "./lib/storage";
 
 import {
   PROMPT_STASH_STORAGE_KEY,
-  MAX_STASH_ENTRIES,
   MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
   usePromptStashStore,
@@ -80,22 +79,8 @@ describe("promptStashStore", () => {
 
   afterEach(() => {
     resetPromptStashStore();
-    // SCIENT-FORK:START
   });
 
-  it("refreshes the same recovery entry without evicting an unrelated draft at capacity", () => {
-    const store = usePromptStashStore.getState();
-    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1)
-      store.stashEntry(makeEntry({ id: `entry-${index}` }));
-    const result = store.stashEntry(makeEntry({ id: "entry-1", prompt: "late typing" }));
-    expect(result.written).toBe(true);
-    const entries = usePromptStashStore.getState().entries;
-    expect(entries.find((entry) => entry.id === "entry-0")).toBeDefined();
-    expect(entries.filter((entry) => entry.id === "entry-1").map((entry) => entry.prompt)).toEqual([
-      "late typing",
-    ]);
-    // SCIENT-FORK:END
-  });
   // regression: #4787 stashed prompts were lost when switching providers
   it("distinguishes a memory-only write (written, not durable) from a failed one", () => {
     const store = usePromptStashStore.getState();

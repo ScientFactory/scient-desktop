@@ -27,8 +27,7 @@ import type { DroidRequestLimitBreach } from "../droid/DroidKeyBroker.ts";
 
 /**
  * Droid ACP ignores -m/-r: select through config requests, then await post-ack async confirmation.
- * Effort ladders belong only to the selected model; modes also appear as autonomy_level. Keep
- * version-sensitive assumptions pinned by DroidAcpCliProbe.test.ts.
+ * Effort ladders belong only to the selected model; modes also appear as autonomy_level.
  */
 
 const DROID_AUTH_METHOD_API_KEY = "factory-api-key";

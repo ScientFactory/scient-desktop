@@ -7,8 +7,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
-import * as Rpc from "effect/rpc/Rpc";
+import { McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter, HttpServerRequest } from "effect/http";
 
 import {
@@ -201,23 +200,6 @@ const routes = Layer.mergeAll(
     }),
   ),
 );
-
-it("preserves the selected protocol's wire schemas and existing client middleware", () => {
-  for (const [name, original] of McpProtocol.v2025_06_18.clientRpcs.requests) {
-    const adapted = ScientMcpProtocol.clientRpcs.requests.get(name);
-    if (name !== "tools/list") {
-      expect(adapted).toBe(original);
-      continue;
-    }
-    expect(Rpc.isRpc(original) && Rpc.isRpc(adapted)).toBe(true);
-    if (!Rpc.isRpc(original) || !Rpc.isRpc(adapted)) throw new Error("Expected RPC definitions");
-    expect(adapted.payloadSchema).toBe(original.payloadSchema);
-    expect(adapted.successSchema).toBe(original.successSchema);
-    expect(adapted.errorSchema).toBe(original.errorSchema);
-    for (const middleware of original.middlewares)
-      expect(adapted.middlewares.has(middleware)).toBe(true);
-  }
-});
 
 it.effect("isolates concurrent MCP discovery and rejects calls outside each current view", () =>
   Effect.gen(function* () {

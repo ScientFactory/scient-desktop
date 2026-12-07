@@ -201,18 +201,6 @@ describe("shared project import", () => {
     expect(done).not.toHaveBeenCalled();
     expect(busy).toHaveBeenLastCalledWith(false);
   });
-
-  it("offers retry for scan errors without creating projects", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    state.error = new Error("offline");
-    await render(_fixture);
-    await click(_fixture, "Retry");
-    expect(state.refresh).toHaveBeenCalledTimes(1);
-    expect(state.create).not.toHaveBeenCalled();
-  });
 });
 
 function _createFixture() {

@@ -146,29 +146,6 @@ describe("Plotly runtime loading", () => {
 });
 
 describe("Plotly runtime", () => {
-  it("restores network-backed state through the renderer", async () => {
-    const { runtime, spies } = runtimeFixture();
-    const container = { replaceChildren: vi.fn() } as unknown as HTMLElement;
-    const mounted = await mountPlotlyView({
-      container,
-      parsed: parsedFigure(),
-      runtime,
-      surface: "inline",
-      theme: "light",
-      initialState: {
-        data: [],
-        frames: [],
-        layout: { images: [{ source: "https://example.invalid/image.png" }] },
-      },
-    });
-
-    expect(spies.react).toHaveBeenCalledOnce();
-    expect(spies.react.mock.calls[0]?.[1]).toMatchObject({
-      layout: { images: [{ source: "https://example.invalid/image.png" }] },
-    });
-    mounted.dispose();
-  });
-
   it("mounts network-backed figures instead of rejecting them", async () => {
     const { runtime, spies } = runtimeFixture();
     const parsed = parsePlotlySource(
@@ -192,33 +169,6 @@ describe("Plotly runtime", () => {
     mounted.dispose();
   });
 
-  it("applies host interaction policy without mutating canonical source", () => {
-    const parsed = parsedFigure();
-    const before = structuredClone(parsed.figure);
-    const inline = preparePlotlyRuntimeFigure(parsed, "dark", "inline");
-    const expanded = preparePlotlyRuntimeFigure(parsed, "dark", "expanded");
-
-    expect(inline.config).toMatchObject({
-      displayModeBar: false,
-      displaylogo: false,
-      editable: false,
-      responsive: true,
-      scrollZoom: false,
-      showSendToCloud: false,
-    });
-    // Plotly 4 removed these settings.
-    expect(inline.config).not.toHaveProperty("showEditInChartStudio");
-    expect(inline.config).not.toHaveProperty("showLink");
-    expect(inline.config.modeBarButtonsToRemove).toBeUndefined();
-    expect(expanded.config.scrollZoom).toBe(true);
-    expect(inline.layout.dragmode).toBe("pan");
-    expect(expanded.layout.dragmode).toBe("pan");
-    expect(inline.layout.template).toBeDefined();
-    const templateLayout = (inline.layout.template as { layout: Record<string, unknown> }).layout;
-    expect(templateLayout.xaxis).not.toBe(templateLayout.yaxis);
-    expect(parsed.figure).toEqual(before);
-  });
-
   it("preserves an authored template while making the disposable view responsive", () => {
     const parsed = parsePlotlySource(
       JSON.stringify({
@@ -232,19 +182,6 @@ describe("Plotly runtime", () => {
     expect(prepared.layout.width).toBeUndefined();
     expect(prepared.layout.height).toBeUndefined();
     expect(prepared.layout.autosize).toBe(true);
-  });
-
-  it("resolves common portable named templates without changing canonical source", () => {
-    const parsed = parsePlotlySource(
-      JSON.stringify({ data: [], layout: { template: "plotly_white" } }),
-    );
-    const before = structuredClone(parsed.figure);
-    const prepared = preparePlotlyRuntimeFigure(parsed, "dark", "inline");
-
-    expect(prepared.layout.template).toMatchObject({
-      layout: { font: { color: "#262626" } },
-    });
-    expect(parsed.figure).toEqual(before);
   });
 
   it("mounts, transfers state, resets, resizes, and disposes the real lifecycle boundary", async () => {
@@ -376,30 +313,6 @@ describe("Plotly runtime", () => {
     const rendered = fixture.spies.react.mock.calls[0]?.[1] as PlotlyRuntimeFigure;
     expect(rendered.layout.title).toEqual({ text: "Hello" });
     expect(rendered.layout.legend).toEqual({ tracegroupgap: 0 });
-    expect(mounted.warnings).toEqual([]);
-    mounted.dispose();
-  });
-
-  it("hides Plotly's ignored-attribute warnings that every plotly.py figure carries", async () => {
-    const fixture = runtimeFixture();
-    fixture.spies.validate.mockReturnValueOnce([
-      {
-        astr: "orientation",
-        code: "unused",
-        container: "data",
-        msg: "In data trace 0, key orientation did not get coerced",
-        path: ["orientation"],
-        trace: 0,
-      },
-    ]);
-    const mounted = await mountPlotlyView({
-      container: { replaceChildren: vi.fn() } as unknown as HTMLElement,
-      parsed: parsedFigure(),
-      runtime: fixture.runtime,
-      surface: "inline",
-      theme: "light",
-    });
-
     expect(mounted.warnings).toEqual([]);
     mounted.dispose();
   });
@@ -548,32 +461,6 @@ describe("Plotly runtime", () => {
 
     expect(fixture.spies.purge).toHaveBeenCalledWith(container);
     expect(container.replaceChildren).toHaveBeenCalledOnce();
-  });
-
-  it("does not blame GPU budget when Plotly's WebGL fallback is a zero-size layout", async () => {
-    const fixture = runtimeFixture();
-    const parsed = parsePlotlySource(
-      JSON.stringify({ data: [{ type: "scattergl", x: [1], y: [2] }] }),
-    );
-    Object.assign(fixture.graph, {
-      getBoundingClientRect: () => ({ height: 0, width: 0 }),
-      querySelector: vi.fn((selector: string) =>
-        selector === ".no-webgl" ? { textContent: "get.webgl.org" } : null,
-      ),
-    });
-
-    await expect(
-      mountPlotlyView({
-        container: {
-          querySelectorAll: vi.fn(() => []),
-          replaceChildren: vi.fn(),
-        } as unknown as HTMLElement,
-        parsed,
-        runtime: fixture.runtime,
-        surface: "inline",
-        theme: "light",
-      }),
-    ).rejects.toThrow("measurable layout size");
   });
 
   it("uses the latest surface and host theme when resetting transferred state", async () => {

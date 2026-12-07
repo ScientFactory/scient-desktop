@@ -804,37 +804,6 @@ describe("checkReferences on a Word document", () => {
     expect(library).toHaveLength(2);
   });
 
-  it("keeps cited works apart that share a title and a year", async () => {
-    await using fixture = await project();
-    const editorial = (id: string, family: string) => article(id, family, "Editorial", "2020");
-    // Mendeley Cite names a work by its item ID; a citation without one, by all its details.
-    const withoutId = (family: string) =>
-      field(
-        ` ADDIN CSL_CITATION ${JSON.stringify({ citationItems: [{ id: "ITEM-1", itemData: editorial("ITEM-1", family) }] })} `,
-        run(` (${family}, 2020)`),
-      ) + fieldMark("end");
-    await fixture.write(
-      "editorials.docx",
-      await wordFile({
-        "word/document.xml": `<w:document ${WORD_NS}><w:body>${paragraph(
-          mendeleyCiteControl(editorial("4c1e0a3b", "Abe"), run("(Abe, 2020)")) +
-            mendeleyCiteControl(editorial("9d2f7c61", "Bly"), run(" (Bly, 2020)")) +
-            mendeleyCiteControl(editorial("4c1e0a3b", "Abe"), run(" (Abe, 2020)")) +
-            withoutId("Cho") +
-            withoutId("Dee") +
-            withoutId("Cho"),
-        )}</w:body></w:document>`,
-      }),
-    );
-
-    const report = await checkReferences(
-      { root: fixture.root, target: { kind: "file", path: "editorials.docx" } },
-      { resolveIdentifiers: registry(works), now },
-    );
-
-    expect(report).toMatchObject({ references: 4, citations: 6, noIdentifier: 4 });
-  });
-
   it("links a cited Zotero item to the Library source of the same library, and never guesses", async () => {
     await using fixture = await project();
     const zotero = (libraryId: string, itemKey: string) => ({

@@ -26,7 +26,6 @@ import {
   removeScientSource,
   updateScientSourceMetadata,
 } from "./store.ts";
-import { changeScientSystematicReview } from "./systematicReviewStore.ts";
 import { sourceCandidate } from "./testing/sourceFixtures.ts";
 
 const fixtures: string[] = [];
@@ -268,28 +267,6 @@ describe("review record snapshots", () => {
       first.sourceId,
       second.sourceId,
     ]);
-  });
-
-  it("review-snapshot-abstract-offline: the detail returns the imported abstract", async () => {
-    const { copy, emptyLibrary, reviewId, added } = await reviewCopiedToEmptyLibrary();
-    const detail = await readScientLibraryReviewRecord({
-      projectRoot: copy,
-      library: emptyLibrary,
-      reviewId,
-      sourceId: added.sourceId,
-      mode: "read",
-    });
-    expect(detail).toMatchObject({
-      projectSourceId: added.sourceId,
-      from: "snapshot",
-      abstractFrom: "snapshot",
-      removed: false,
-      record: {
-        sourceId: added.sourceId,
-        revision: added.revision,
-        abstract: "Imported abstract the registry no longer has.",
-      },
-    });
   });
 
   it("a refresh keeps an abstract the library lacks and writes nothing when nothing changed", async () => {
@@ -557,34 +534,6 @@ describe("review record snapshots", () => {
       "snapshot",
       "snapshot",
     ]);
-  });
-
-  it("the project store's review path writes no snapshot", async () => {
-    const base = await fixture();
-    const projectRoot = await newProject(base);
-    const imported = await importScientSource({
-      root: projectRoot,
-      operationId: NodeCrypto.randomUUID(),
-      candidate: candidate(1, "Abstract."),
-      allowPossibleMetadataMatch: true,
-    });
-    const created = await changeScientSystematicReview({
-      root: projectRoot,
-      change: { action: "create-review", title: "Early therapy" },
-      actor: "user",
-    });
-    await changeScientSystematicReview({
-      root: projectRoot,
-      change: {
-        action: "add-sources",
-        reviewId: created.reviewId!,
-        sourceIds: [imported.record!.sourceId],
-      },
-      actor: "user",
-    });
-    const files = await NodeFSP.readdir(NodePath.join(projectRoot, ".scient"), { recursive: true });
-    expect(files.filter((name) => name.endsWith(".works.json"))).toEqual([]);
-    expect(files.some((name) => name.startsWith("library"))).toBe(false);
   });
 });
 

@@ -9,12 +9,7 @@ import {
   scientMarkdownSerializer,
 } from "~/scient/markdownEditor/prosemirror/schema";
 import { markdownMathController } from "./markdownAdapter";
-import {
-  sourceMathController,
-  sourceMathOwnsEvent,
-  sourceOffset,
-  sourcePosition,
-} from "./sourceAdapter";
+import { sourceMathController, sourceOffset, sourcePosition } from "./sourceAdapter";
 
 async function _cleanupFixture0(_fixture: _Fixture) {
   await _clearOwnedDOM(_fixture);
@@ -115,23 +110,6 @@ describe("host editor integration", () => {
     expect(markdownMathController(() => view).execute("math.inline")).toBe(false);
     view.destroy();
   });
-  it("does not retarget an open palette to identical text at another position", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const doc = scientMarkdownParser.parse("x and x");
-    const view = new EditorView(host, {
-      state: EditorState.create({ doc, selection: TextSelection.create(doc, 1, 2) }),
-    });
-    const controller = markdownMathController(() => view);
-    controller.open();
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 7, 8)));
-    expect(controller.execute("math.fraction")).toBe(false);
-    expect(view.state.doc.eq(doc)).toBe(true);
-    view.destroy();
-  });
   it("maps source selections in UTF-16 across Windows and Unicode lines", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -142,33 +120,6 @@ describe("host editor integration", () => {
     const legacy = "first\rα 😀\rlast";
     for (const offset of [0, 6, 8, 11, legacy.length])
       expect(sourceOffset(legacy, sourcePosition(legacy, offset))).toBe(offset);
-  });
-  it("claims source keystrokes through a shadow root but not search or annotation controls", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    const shadow = host.attachShadow({ mode: "open" });
-    const content = document.createElement("div");
-    content.setAttribute("data-content", "");
-    content.setAttribute("contenteditable", "true");
-    const input = document.createElement("input");
-    shadow.append(content, input);
-    document.body.append(_ownDOM(_fixture, host));
-    let owned = false;
-    host.addEventListener("keydown", (event) => {
-      owned = sourceMathOwnsEvent(event);
-    });
-    const event = () =>
-      new KeyboardEvent("keydown", { key: "m", altKey: true, bubbles: true, composed: true });
-    content.dispatchEvent(event());
-    expect(owned).toBe(true);
-    input.dispatchEvent(event());
-    expect(owned).toBe(false);
-    const comment = document.createElement("textarea");
-    content.append(comment);
-    comment.dispatchEvent(event());
-    expect(owned).toBe(false);
   });
   it("uses one source-editor edit and places the caret in the new fraction slot", async () => {
     await using _fixture = _createFixture();

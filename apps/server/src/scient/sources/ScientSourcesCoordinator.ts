@@ -1085,7 +1085,7 @@ export async function revertSource(input: Parameters<typeof revertScientSource>[
  * Preflight judges as the final import does: the shared rule with the store's identity and current
  * Library decisions (`assess`), so an undone or held-back pair is never shown as already imported.
  */
-export async function assessSourcePreflightDuplicate(input: {
+async function assessSourcePreflightDuplicate(input: {
   readonly candidate: ScientSourceCandidate;
   readonly assess: (
     candidate: ScientSourceCandidate,

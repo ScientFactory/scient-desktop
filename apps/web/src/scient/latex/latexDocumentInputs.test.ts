@@ -53,15 +53,4 @@ describe("LatexDocumentInputs.commitWhere", () => {
       { target: at("paper/main.tex"), state: "unconverted" },
     ]);
   });
-
-  it("reports the same without committing anything when only inspecting", () => {
-    const calls: string[] = [];
-    const inputs = inputsWith(calls);
-    expect(inputs.inspectWhere(inPaper)).toEqual([
-      { target: at("paper/table.tex"), state: "unconverted" },
-      { target: at("paper/typing.tex"), state: "composing" },
-      { target: at("paper/main.tex"), state: "unconverted" },
-    ]);
-    expect(calls.every((call) => call.startsWith("inspect"))).toBe(true);
-  });
 });

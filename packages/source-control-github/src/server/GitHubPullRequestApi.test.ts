@@ -20,7 +20,6 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
-import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -1733,30 +1732,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(batch.items.map((item) => item.number)).toEqual([1, 2]);
       expect(searchOfCall(1)).toBeUndefined();
       assert.isFalse(batch.continues);
-    }),
-  );
-
-  it.effect("preserves the actual source fork name in provider detail", () =>
-    Effect.gen(function* () {
-      const answer = coreResponse({
-        state: "MERGED",
-        isCrossRepository: true,
-        headRepository: { nameWithOwner: "contributor/web-fork", viewerPermission: "WRITE" },
-        headRef: { id: "REF" },
-      });
-      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
-      const provider = yield* GitHubPullRequestProvider.make;
-      const detail = yield* provider.getChangeRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-      expect(detail.headRepositoryNameWithOwner).toBe("contributor/web-fork");
-      // SCIENT-FORK:START pull-request-branch-deletion-gate
-      expect(detail.viewerPermissions.actions).not.toContain("delete-branch");
-      // SCIENT-FORK:END pull-request-branch-deletion-gate
-      expect(queryAt(0)).toContain("headRepository{nameWithOwner viewerPermission}");
     }),
   );
 

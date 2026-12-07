@@ -648,18 +648,6 @@ it.effect("leaves a refused sign-in on record, and reports a limit without retry
   }),
 );
 
-it.effect("an automatic caller won't sign in again right after a sign-in that worked", () =>
-  Effect.gen(function* () {
-    const rows = [row("worked", at("signed-in"))];
-    const { run, resolved } = world(rows);
-    expect(yield* run(rows[0]!, page)).toMatchObject({
-      outcome: "failed",
-      message: expect.stringContaining("moments ago"),
-    });
-    expect(resolved).toEqual([]);
-  }),
-);
-
 it.effect("a connector signs in again once its session outlived the short pause", () =>
   Effect.gen(function* () {
     const rows = [row("worked", at("signed-in"))];

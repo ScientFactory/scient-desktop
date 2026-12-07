@@ -74,13 +74,16 @@ const layerOrchestrator = Layer.mergeAll(
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
 );
+// SCIENT-FORK:START Scient's thread management asks the clone tracker about each project.
 const layerCloneTracker = Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
   get: () => Effect.succeed(null),
 });
+// SCIENT-FORK:END
 
 const layerOrchestration = ThreadManagement.layer.pipe(
   Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
   Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+  // SCIENT-FORK: Scient's thread management asks the clone tracker about each project.
   Layer.provide(layerCloneTracker),
 );
 
@@ -180,6 +183,7 @@ const layerTools = Layer.mergeAll(
         }),
     }),
   ),
+  // SCIENT-FORK: Scient's thread management asks the clone tracker about each project.
   Layer.provide(layerCloneTracker),
   Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -303,9 +307,7 @@ const usersOwnThread = Effect.gen(function* () {
   return threadId;
 });
 
-it.layer(
-  Layer.provideMerge(layerTools, layerOrchestration).pipe(Layer.provideMerge(layerCloneTracker)),
-)("work a link starts", (it) => {
+it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts", (it) => {
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -318,10 +320,9 @@ it.layer(
       });
 
       // A subagent of it and a fork of it are built from its thread, origin included.
-      const projection = yield* ProjectionStore.ProjectionStoreV2.pipe(
-        Effect.flatMap((store) => store.getThreadProjection(launched)),
-      );
-      const thread = projection.thread;
+      const thread = (yield* ThreadManagement.ThreadManagementService.pipe(
+        Effect.flatMap((threads) => threads.getThreadProjection(launched)),
+      )).thread;
       const child = makeSubagentChildThread({
         parentThread: thread,
         childThreadId: ThreadId.make("thread:child"),

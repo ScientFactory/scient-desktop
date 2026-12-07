@@ -294,8 +294,7 @@ function floatDeviceSurface(
 }
 
 /** Floats a browser panel tab over chat, unless it never navigated. */
-// SCIENT-FORK: exported for Scient's floating browser tests.
-export function floatBrowserSurface(
+function floatBrowserSurface(
   threadRef: ScopedThreadRef,
   tabId: string,
   state: ThreadPreviewState,

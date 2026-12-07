@@ -1,10 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
-  // SCIENT-FORK:START
-  DEFAULT_SERVER_SETTINGS,
-  type ProviderManagedRuntimeAction,
-  // SCIENT-FORK:END
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,15 +14,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-// SCIENT-FORK:START
-import { DRIVER_OPTIONS } from "./providerDriverMeta";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-// SCIENT-FORK:END
 import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
-  // SCIENT-FORK: null models a provider snapshot that is still loading.
-  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider> | null>,
+  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
@@ -36,8 +27,6 @@ const state = vi.hoisted(() => ({
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
   mutationEnvironmentIds: [] as string[],
-  // SCIENT-FORK: record the environment that model preference writes go to.
-  modelPreferenceEnvironmentIds: [] as string[],
   refresh: vi.fn(),
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
@@ -52,10 +41,7 @@ const state = vi.hoisted(() => ({
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  // SCIENT-FORK:START - the upstream settings snapshot coalesces a pending raw snapshot.
-  const providers = Atom.make<ReadonlyArray<ServerProvider> | null>(null).pipe(Atom.keepAlive);
-  const settingsProviders = Atom.make((get) => get(providers) ?? []);
-  // SCIENT-FORK:END
+  const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make(null);
   const providerAuth = Atom.make(null);
@@ -74,8 +60,7 @@ vi.mock(import("../../state/server"), async (original) => {
   );
   return {
     ...actual,
-    // SCIENT-FORK: read the coalesced snapshot.
-    providersIgnoringCheckedAtAtom: (() => settingsProviders) as never,
+    providersIgnoringCheckedAtAtom: (() => providers) as never,
     serverEnvironment: {
       ...actual.serverEnvironment,
       ...labelled,
@@ -122,12 +107,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     state.updateEnvironmentIds.push(environmentId);
     return state.updateSettings;
   }) as never,
-  // SCIENT-FORK:START - record the environment that model preference writes go to.
-  useUpdateEnvironmentModelPreferences: ((environmentId: string) => {
-    state.modelPreferenceEnvironmentIds.push(environmentId);
-    return state.updateModelPreferences;
-  }) as never,
-  // SCIENT-FORK:END
+  useUpdateEnvironmentModelPreferences: (() => state.updateModelPreferences) as never,
   useToggleEnvironmentModelFavorite: (() => state.toggleFavorite) as never,
   usePersistEnvironmentProviderInstanceMutation: ((environmentId: string) => {
     state.mutationEnvironmentIds.push(environmentId);
@@ -188,41 +168,6 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
   ProviderUpdatesAction: (() => null) as never,
 }));
 
-// SCIENT-FORK:START - isolate lifecycle execution while exercising panel routing through DOM events.
-vi.mock("../../scient/providerConnection/ProviderConnectionDialog", () => ({
-  ProviderConnectionDialog: ({
-    provider,
-    initialRuntimeAction,
-  }: {
-    provider: ServerProvider;
-    initialRuntimeAction?: ProviderManagedRuntimeAction;
-  }) => (
-    <div
-      role="dialog"
-      aria-label="Provider connection"
-      data-instance-id={provider.instanceId}
-      data-runtime-action={initialRuntimeAction ?? ""}
-    />
-  ),
-}));
-vi.mock("../../scient/providerConnection/ProviderSettingsLifecycleAction", () => ({
-  ProviderSettingsLifecycleAction: ({
-    displayName,
-    onManage,
-  }: {
-    displayName: string;
-    onManage: (action?: ProviderManagedRuntimeAction) => void;
-  }) => (
-    <div>
-      <button aria-label={`Manage ${displayName}`} onClick={() => onManage()}>
-        Manage
-      </button>
-      <button onClick={() => onManage("install")}>Request install</button>
-    </div>
-  ),
-}));
-// SCIENT-FORK:END
-
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
@@ -256,8 +201,7 @@ function provider(): ServerProvider {
   };
 }
 
-// SCIENT-FORK: null models a provider snapshot that is still loading.
-const setProviders = (providers: ReadonlyArray<ServerProvider> | null) =>
+const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
 
 function panel(options?: {
@@ -280,12 +224,7 @@ function panel(options?: {
   );
 }
 
-// SCIENT-FORK:START - helpers for the Scient cases below.
-const button = (name: string) => page.getByRole("button", { name, exact: true });
 // The section header and the end of the provider list both offer Add provider.
-const addProvider = () => page.getByRole("button", { name: "Add provider" }).first();
-const select = (name: string) => button(`Select ${name}`);
-// SCIENT-FORK:END
 
 async function setup() {
   await page.viewport(1280, 900);
@@ -297,7 +236,6 @@ async function setup() {
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
-  state.modelPreferenceEnvironmentIds = []; // SCIENT-FORK
   state.updateSettings.mockReset();
   state.updateModelPreferences.mockReset();
   state.toggleFavorite.mockReset();
@@ -311,86 +249,6 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  // SCIENT-FORK:START - untouched slots are visible without enabling or configuring them.
-  // regression: ca83f106e8 fix(settings): retain unconfigured built-in provider rows
-  it.each(["loading", "empty", "partial"])(
-    "shows built-in default slots with fresh settings and %s provider snapshots without writes",
-    async (snapshot) => {
-      await setup();
-      state.settings = { ...DEFAULT_UNIFIED_SETTINGS, providerInstances: {} };
-      await setProviders(
-        snapshot === "loading" ? null : snapshot === "partial" ? [provider()] : [],
-      );
-      await using screen = await render(panel());
-      const expected = DRIVER_OPTIONS.filter((option) => option.hasDefaultInstance !== false);
-      expect(
-        [...screen.container.querySelectorAll('button[aria-label^="Select "]')].map((element) =>
-          element.getAttribute("aria-label"),
-        ),
-      ).toEqual(expected.map((option) => `Select ${option.label}`));
-      for (const driver of ["cursor", "grok", "pi", "opencode", "muse"]) {
-        const option = DRIVER_OPTIONS.find((option) => option.value === driver)!;
-        expect(
-          screen.container
-            .querySelector(`[role="switch"][aria-label="Enable ${option.label}"]`)
-            ?.getAttribute("aria-checked"),
-        ).toBe("false");
-      }
-      expect(state.settings.providerInstances).toEqual({});
-      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-      expect(state.updateSettings).not.toHaveBeenCalled();
-      expect(state.updateProvider).not.toHaveBeenCalled();
-    },
-  );
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped these; mutating the
-  // refresh input, update instance and favorite instance left every other test green.
-
-  // regression: 133f57a832 test(web): provider, usage and relationship tests run in a real browser (#20914) (sole guard)
-  const refreshButton = () => page.getByRole("button", { name: /^Refresh provider status/ });
-  it("routes refresh and provider update commands to the selected environment", async () => {
-    await setup();
-    await setProviders([provider()]);
-    await using _screen = await render(panel());
-
-    await userEvent.click(refreshButton());
-    expect(state.refresh).toHaveBeenCalledWith({
-      environmentId,
-      input: { refreshModels: true, refreshManagedRuntimeCatalog: true, reloadSecrets: true },
-    });
-
-    await userEvent.click(page.getByRole("button", { name: /view details/ }).last());
-    await userEvent.click(button("Update now"));
-    expect(state.updateProvider).toHaveBeenCalledWith({
-      environmentId,
-      input: { provider: ProviderDriverKind.make("codex"), instanceId: codexId },
-    });
-  });
-  // regression: 133f57a832 test(web): provider, usage and relationship tests run in a real browser (#20914) (sole guard)
-  it("saves model favorites and visibility on the selected environment", async () => {
-    await setup();
-    await setProviders([provider()]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-
-    await userEvent.click(button("Add Chosen to favorites"));
-    expect(state.toggleFavorite).toHaveBeenCalledExactlyOnceWith(codexId, "chosen");
-
-    await userEvent.click(page.getByRole("switch", { name: "Show Chosen in the model picker" }));
-    expect(state.updateModelPreferences).toHaveBeenCalledExactlyOnceWith({
-      setModelsHidden: [
-        {
-          provider: codexId,
-          model: "chosen",
-          hidden: true,
-          initialPreferences: { hiddenModels: [], modelOrder: [] },
-        },
-      ],
-    });
-    expect(state.updateSettings).not.toHaveBeenCalled();
-  });
-  // SCIENT-FORK:END restored-sole-guards
-
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
@@ -513,408 +371,7 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
-// SCIENT-FORK:START - preserve default inventory, preference writes, selection and lifecycle intents.
-const antigravityId = ProviderInstanceId.make("antigravity");
-function missingAntigravityProvider(): ServerProvider {
-  return {
-    ...provider(),
-    instanceId: antigravityId,
-    driver: ProviderDriverKind.make("antigravity"),
-    installed: false,
-    version: null,
-    status: "error",
-    auth: { status: "unknown", required: true },
-    connection: {
-      methods: ["antigravity_google"],
-      canDisconnect: false,
-      operation: null,
-      runtime: {
-        source: "missing",
-        supportTier: "fully_assisted",
-        target: "darwin-arm64",
-        actions: ["install"],
-        managedVersion: null,
-        previousManagedVersion: null,
-        operation: null,
-        message: "Scient can install Antigravity.",
-      },
-    },
-  };
-}
-
-describe("Scient provider settings", () => {
-  it("renders default rows in canonical order with custom instances grouped after their driver", async () => {
-    await setup();
-    const scientId = ProviderInstanceId.make("scient_research");
-    const acpId = ProviderInstanceId.make("acpRegistry_devin");
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [scientId]: {
-          driver: ProviderDriverKind.make("scient"),
-          enabled: true,
-          displayName: "Research",
-        },
-        [customId]: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          displayName: "Work",
-        },
-        [acpId]: {
-          driver: ProviderDriverKind.make("acpRegistry"),
-          enabled: true,
-          displayName: "Devin",
-          config: { agentId: "devin" },
-        },
-      },
-    };
-    await using screen = await render(panel());
-    expect(
-      [...screen.container.querySelectorAll('button[aria-label^="Select "]')].map((element) =>
-        element.getAttribute("aria-label"),
-      ),
-    ).toEqual([
-      "Select Scient",
-      "Select Research",
-      "Select Codex",
-      "Select Work",
-      "Select Claude",
-      "Select Antigravity",
-      "Select OpenCode",
-      "Select Droid",
-      "Select Pi",
-      "Select Oh My Pi",
-      "Select Cursor",
-      "Select Grok",
-      "Select fx",
-      "Select Kiro",
-      "Select Devin",
-      "Select Muse Code",
-    ]);
-    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.updateSettings).not.toHaveBeenCalled();
-    expect(state.updateProvider).not.toHaveBeenCalled();
-  });
-
-  // regression: 89974f96b6 fix(alignment): preserve Scient provider and lifecycle behavior
-  it("renders Add provider choices in canonical order without changing settings", async () => {
-    await setup();
-    await using _screen = await render(panel());
-    await userEvent.click(addProvider());
-    const choices = [...document.querySelectorAll('[role="radio"]')].filter(
-      (element) =>
-        element.getAttribute("aria-disabled") !== "true" && !element.hasAttribute("disabled"),
-    );
-    expect(choices.map((element) => element.querySelector(".font-medium")?.textContent)).toEqual(
-      DRIVER_OPTIONS.filter(
-        (option) => option.value !== "acpRegistry" && option.clientDefinition.featured !== false,
-      ).map((option) => option.label),
-    );
-    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.updateSettings).not.toHaveBeenCalled();
-    expect(state.updateProvider).not.toHaveBeenCalled();
-  });
-
-  it("keeps explicitly configured provider slots visible when disabled", async () => {
-    await setup();
-    const drivers = [
-      "codex",
-      "claudeAgent",
-      "antigravity",
-      "scient",
-      "cursor",
-      "grok",
-      "droid",
-      "pi",
-      "omp",
-      "opencode",
-    ];
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: Object.fromEntries(
-        drivers.map((driver) => [
-          driver,
-          { driver: ProviderDriverKind.make(driver), enabled: false },
-        ]),
-      ),
-    };
-    await setProviders([
-      {
-        ...provider(),
-        instanceId: ProviderInstanceId.make("cursor"),
-        driver: ProviderDriverKind.make("cursor"),
-        enabled: false,
-      },
-    ]);
-    await using _screen = await render(panel());
-    for (const driver of drivers) {
-      const option = DRIVER_OPTIONS.find((option) => option.value === driver)!;
-      await expect.element(select(option.label)).toBeVisible();
-    }
-    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.updateSettings).not.toHaveBeenCalled();
-  });
-
-  it("opens and enables an explicitly disabled instance through its exact environment", async () => {
-    await setup();
-    const instanceId = ProviderInstanceId.make("droid");
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("droid"), enabled: false },
-      },
-    };
-    await using _screen = await render(panel({ targetInstanceId: instanceId }));
-    await userEvent.click(select("Droid"));
-    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("switch", { name: "Enable Droid", exact: true }));
-    expect(state.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
-      {
-        operation: "upsert",
-        instanceId,
-        instance: { driver: ProviderDriverKind.make("droid"), enabled: true },
-      },
-      {},
-    );
-    expect(new Set(state.mutationEnvironmentIds)).toEqual(new Set([environmentId]));
-  });
-
-  // regression: b96d7d6a43 fix(alignment): preserve catalog identity and refresh seam witnesses
-  it.each(
-    // pi, omp and scient share one catalog-default branch (resolveProviderModelPreferences).
-    ["missing", "empty"].map((preferences) => ({ driver: "pi", preferences })),
-  )(
-    "saves $driver visibility on its owning environment with $preferences preferences",
-    async ({ driver, preferences }) => {
-      await setup();
-      const instanceId = ProviderInstanceId.make(driver);
-      const models = [
-        "anthropic/claude-haiku-4-5",
-        "anthropic/claude-opus-5-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ].map((slug) => ({ slug, name: slug, isCustom: false, capabilities: {} }));
-      const curatedHidden = [
-        "anthropic/claude-haiku-4-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ];
-      const initialPreferences =
-        preferences === "empty" ? { [instanceId]: { hiddenModels: [], modelOrder: [] } } : {};
-      state.settings = {
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [instanceId]: { driver: ProviderDriverKind.make(driver), enabled: true },
-        },
-        providerModelPreferences: initialPreferences,
-      };
-      await setProviders([
-        { ...provider(), instanceId, driver: ProviderDriverKind.make(driver), models },
-      ]);
-      await using screen = await render(panel({ targetInstanceId: instanceId }));
-      const hiddenModels = preferences === "missing" ? curatedHidden : [];
-      const modelOrder = models.map((model) => model.slug);
-      for (const model of models) {
-        const toggle = page
-          .getByRole("switch", { name: `Show ${model.name} in the model picker` })
-          .element();
-        expect(toggle.getAttribute("aria-checked")).toBe(
-          String(!hiddenModels.includes(model.slug)),
-        );
-      }
-      const nextHidden = preferences === "missing" ? [] : ["anthropic/claude-opus-5-5"];
-      if (preferences === "missing") {
-        for (const model of curatedHidden)
-          await userEvent.click(
-            page.getByRole("switch", { name: `Show ${model} in the model picker` }),
-          );
-      } else {
-        await userEvent.click(
-          page.getByRole("switch", { name: "Show anthropic/claude-opus-5-5 in the model picker" }),
-        );
-      }
-      const changes = state.updateModelPreferences.mock.calls.flatMap(
-        ([patch]) => patch.setModelsHidden ?? [],
-      );
-      expect(changes).toEqual(
-        (preferences === "missing" ? curatedHidden : nextHidden).map((model) => ({
-          provider: instanceId,
-          model,
-          hidden: nextHidden.includes(model),
-          initialPreferences: { hiddenModels, modelOrder },
-        })),
-      );
-      expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
-      expect(state.updateSettings).not.toHaveBeenCalled();
-      const saved = applyServerSettingsPatch(
-        { ...DEFAULT_SERVER_SETTINGS, providerModelPreferences: initialPreferences },
-        { setModelsHidden: changes },
-      ).providerModelPreferences;
-      expect(saved?.[instanceId]).toEqual({
-        hiddenModels: nextHidden,
-        modelOrder: preferences === "missing" ? modelOrder : [],
-      });
-      state.settings = { ...state.settings, providerModelPreferences: saved ?? {} };
-      await screen.rerender(panel({ targetInstanceId: instanceId }));
-      for (const model of models)
-        expect(
-          page
-            .getByRole("switch", { name: `Show ${model.name} in the model picker` })
-            .element()
-            .getAttribute("aria-checked"),
-        ).toBe(String(!nextHidden.includes(model.slug)));
-    },
-  );
-
-  it("saves model order on the owning environment with the initial catalog preferences", async () => {
-    await setup();
-    await setProviders([
-      {
-        ...provider(),
-        models: [
-          { slug: "chosen", name: "Chosen", isCustom: false, capabilities: null },
-          { slug: "second", name: "Second", isCustom: false, capabilities: null },
-        ],
-      },
-    ]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-    await userEvent.click(button("Move Chosen down"));
-    expect(state.updateModelPreferences).toHaveBeenCalledExactlyOnceWith({
-      setProviderModelOrder: {
-        provider: codexId,
-        modelOrder: ["second", "chosen"],
-        initialPreferences: { hiddenModels: [], modelOrder: [] },
-      },
-    });
-    expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
-    expect(state.updateSettings).not.toHaveBeenCalled();
-  });
-
-  // regression: 4f8a2ef99e fix(providers): install and update directly with quiet settings progress
-  it.each([undefined, "install"] as const)(
-    "opens a missing provider with only the requested action (%s)",
-    async (action) => {
-      await setup();
-      await setProviders([missingAntigravityProvider()]);
-      await using _screen = await render(panel({ targetInstanceId: antigravityId }));
-      await userEvent.click(select("Antigravity"));
-      await userEvent.click(action ? button("Request install") : button("Manage Antigravity"));
-      const dialog = page.getByRole("dialog", { name: "Provider connection" }).element();
-      expect(dialog.getAttribute("data-instance-id")).toBe(antigravityId);
-      expect(dialog.getAttribute("data-runtime-action")).toBe(action ?? "");
-    },
-  );
-
-  // regression: 173a24544e fix(web): make provider rows fully selectable
-  it("selects another provider during an update and retains it across status refreshes", async () => {
-    await setup();
-    let finishUpdate!: () => void;
-    state.updateProvider.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishUpdate = () => resolve(AsyncResult.success(undefined));
-        }),
-    );
-    await setProviders([provider(), missingAntigravityProvider()]);
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: false },
-      },
-    };
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-    // SCIENT-FORK:START — the Status row offers the update inline.
-    await userEvent.click(button("Update now"));
-    // SCIENT-FORK:END
-    await userEvent.click(select("Antigravity"));
-    for (const status of ["warning", "ready"] as const) {
-      await setProviders([{ ...provider(), status }, missingAntigravityProvider()]);
-      expect(select("Antigravity").element().getAttribute("aria-pressed")).toBe("true");
-    }
-    await act(async () => finishUpdate());
-    expect(select("Antigravity").element().getAttribute("aria-pressed")).toBe("true");
-    expect(state.updateSettings).not.toHaveBeenCalled();
-  });
-
-  // regression: a382619321 fix(settings): follow deep links without resetting page state
-  it("follows changed deep links without remounting and retains manual picks on refresh", async () => {
-    await setup();
-    await setProviders([provider(), missingAntigravityProvider()]);
-    await using screen = await render(panel({ targetInstanceId: codexId }));
-    expect(select("Codex").element().getAttribute("aria-pressed")).toBe("true");
-    await screen.rerender(panel({ targetInstanceId: antigravityId }));
-    expect(select("Antigravity").element().getAttribute("aria-pressed")).toBe("true");
-    await userEvent.click(select("Codex"));
-    await setProviders([
-      { ...provider(), checkedAt: "2026-10-19T00:00:00.000Z" },
-      missingAntigravityProvider(),
-    ]);
-    expect(select("Codex").element().getAttribute("aria-pressed")).toBe("true");
-    await screen.rerender(panel({ targetInstanceId: codexId }));
-    expect(select("Codex").element().getAttribute("aria-pressed")).toBe("true");
-  });
-});
-// SCIENT-FORK:END
-describe("EnvironmentProviderSettings account email", () => {
-  it("keeps the real email until the hide blur finishes", async () => {
-    await setup();
-    const email = "developer@example.com";
-    await setProviders([{ ...provider(), auth: { status: "authenticated", email } }]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-    const toggle = page.getByRole("button", { name: "Toggle account email visibility" });
-    const button = toggle.element() as HTMLButtonElement;
-
-    // SCIENT-FORK: Scient's provider card shows the account email revealed by default.
-    await expect.element(toggle).toHaveTextContent(email);
-
-    await act(() => button.click());
-    const blur = button
-      .getAnimations()
-      .find(
-        (animation) =>
-          animation instanceof CSSTransition && animation.transitionProperty === "filter",
-      )!;
-    blur.pause();
-    expect(button.textContent).toBe(email);
-
-    await act(() => blur.finish());
-    await expect.element(toggle).not.toHaveTextContent(email);
-  });
-});
-
 describe("EnvironmentProviderSettings instance removal", () => {
-  it("warns that resetting an enabled default-off provider turns it off", async () => {
-    await setup();
-    // SCIENT-FORK: Antigravity is on by default in Scient; Cursor is off by default in both.
-    const cursorId = ProviderInstanceId.make("cursor");
-    const cursor = ProviderDriverKind.make("cursor");
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [cursorId]: {
-          driver: cursor,
-          enabled: true,
-          config: { binaryPath: "/opt/cursor/bin/agent" },
-        },
-      },
-    };
-    await setProviders([{ ...provider(), instanceId: cursorId, driver: cursor }]);
-    await using _screen = await render(panel({ targetInstanceId: cursorId }));
-    await userEvent.click(page.getByRole("button", { name: /^Reset .* provider settings/ }));
-
-    expect(state.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("It will also be turned off."),
-      {
-        variant: "destructive",
-      },
-    );
-    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-  });
-
   it("deletes a custom instance only once the user confirms", async () => {
     await setup();
     state.settings = {

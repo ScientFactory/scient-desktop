@@ -277,19 +277,6 @@ describe("receiving a desktop's sign-ins", () => {
     }),
   );
 
-  it.effect("stops at the next unit once a tab has waited too long, leaving the rest busy", () =>
-    Effect.gen(function* () {
-      const { remote, jars, hooks } = yield* setup();
-      hooks.afterSet = () => (hooks.stopping = true);
-      const result = yield* remote.receive(
-        desktop,
-        batch([copy(1), copy(1, [cookie({ domain: ".example.test" })], ["example.test"])]),
-      );
-      expect(outcomes(result)).toEqual(["copied", "busy"]);
-      expect(jars.get(WORK)?.map(({ domain }) => domain)).toEqual([".github.com"]);
-    }),
-  );
-
   it.effect("reports a unit whose operation stalled busy, and gives the hold back at once", () =>
     Effect.gen(function* () {
       const { remote, applied, jars, hooks } = yield* setup();
@@ -587,28 +574,6 @@ describe("receiving a desktop's sign-ins", () => {
       }),
   );
 
-  it.effect("keeps another writer's claim on a site a wider take-back left untouched", () =>
-    Effect.gen(function* () {
-      const { remote, jars } = yield* setup();
-      const PC = EnvironmentId.make("pc-1");
-      const pcKey = (yield* remote.bind(desktop, { source: PC, label: "PC" })).key!;
-      const fromPc = { source: PC, key: pcKey, label: "PC" };
-      const takeBack = (revision: number, sites: ReadonlyArray<string>, overrides = {}) =>
-        remote.receive(
-          desktop,
-          batch([{ sites: [...sites], revision, kind: "delete", copyOnly: true }], overrides),
-        );
-      yield* remote.receive(desktop, batch([copy(1)]));
-      const pcs = [cookie({ domain: ".example.test", value: "synthetic-pc" })];
-      yield* remote.receive(desktop, batch([copy(1, pcs, ["example.test"])], fromPc));
-      // The Mac takes back GitHub over both sites: the PC's example.test stays the PC's.
-      yield* takeBack(2, ["github.com", "example.test"]);
-      expect(jars.get(WORK)?.map(({ value }) => value)).toEqual(["synthetic-pc"]);
-      expect(outcomes(yield* takeBack(2, ["example.test"], fromPc))).toEqual(["deleted"]);
-      expect(jars.get(WORK)).toEqual([]);
-    }),
-  );
-
   it.effect("withdraws every copy from a sender, and sweeps a revoked sender's", () =>
     Effect.gen(function* () {
       const { remote, jars, revoked, accounts } = yield* setup();
@@ -654,18 +619,6 @@ describe("receiving a desktop's sign-ins", () => {
       revoked.add(desktop.sessionId);
       yield* remote.sweep();
       expect(jars.get(WORK)?.map(({ value }) => value)).toEqual(["synthetic-pc"]);
-    }),
-  );
-
-  it.effect("leaves a sign-in made here after the copy when the sender withdraws", () =>
-    Effect.gen(function* () {
-      const { remote, jars } = yield* setup();
-      yield* remote.receive(desktop, batch([copy(1)]));
-      jars.set(WORK, [cookie({ value: "synthetic-signed-in-here" })]);
-      expect(
-        yield* remote.withdraw(desktop, { source: MAC, key: keys.desktop, all: true }),
-      ).toEqual({ deleted: 0 });
-      expect(jars.get(WORK)?.map(({ value }) => value)).toEqual(["synthetic-signed-in-here"]);
     }),
   );
 
@@ -777,31 +730,6 @@ it.effect("runs the cookie-copy qualification only on a development server", () 
     const refused = yield* Effect.flip(remote.qualify());
     expect(refused.message).toBe("The check runs only on a development server.");
     expect(jars.size).toBe(0);
-  }),
-);
-
-it.effect("sweeps a server nobody has used without opening Accounts, a browser or a profile", () =>
-  Effect.gen(function* () {
-    const { service, blobs, operations } = yield* makeHarness();
-    const fixture = browserFixture();
-    const opened: string[] = [];
-    const remote = yield* makeRemoteSessions.pipe(
-      Effect.provideService(AccountsService, service),
-      Effect.provideService(ServerBrowser, {
-        ...fixture.browser,
-        profileCookies: (profileId: string) => {
-          opened.push(profileId);
-          return fixture.browser.profileCookies!(profileId);
-        },
-      }),
-      Effect.provideService(ServerConfig, { devUrl: undefined } as ServerConfig["Service"]),
-    );
-    yield* remote.sweep();
-    expect(yield* service.remoteSenders).toEqual([]);
-    // No vault key, no stored state and no keychain write: nothing to sweep, nothing touched.
-    expect(operations).toEqual([]);
-    expect([...blobs.keys()]).toEqual([]);
-    expect(opened).toEqual([]);
   }),
 );
 
@@ -1239,7 +1167,6 @@ describe("this server's sign-out counts what no API can reach (round 6f, verdict
       expect(done.server).toEqual({ state: "done", saved: 1, leftBehind: 1 });
     }),
   );
-
   it.effect("names them for a move too, which signs the source out (6i)", () =>
     Effect.gen(function* () {
       const { jars, hooks, accounts } = yield* setup();

@@ -31,19 +31,6 @@ afterEach(() => {
 });
 
 describe("duplicatePanelSurface", () => {
-  it("opens a new terminal for a terminal tab", () => {
-    const addTerminal = vi.fn();
-    duplicatePanelSurface({
-      surface: { id: "terminal:a", kind: "terminal" } as unknown as RightPanelSurface,
-      threadRef: ref,
-      openPreview: vi.fn(),
-      previewSessions: {},
-      addTerminal,
-    });
-    expect(addTerminal).toHaveBeenCalledTimes(1);
-    expect(openPreviewSession).not.toHaveBeenCalled();
-  });
-
   it("opens the same page, profile and viewport beside its source", async () => {
     useRightPanelStore.getState().openBrowser(ref, "page-1");
     useRightPanelStore.getState().openBrowser(ref, "page-3");

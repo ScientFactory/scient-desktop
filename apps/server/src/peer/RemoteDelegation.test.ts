@@ -679,12 +679,15 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(layerBoxLaunches),
     Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    // SCIENT-FORK:START — one provide for these four keeps the pipe within Effect's 20 arguments
+    // after Scient's clone-guard layer above.
     Layer.provide([
       Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
       Layer.mock(PeerLinks.PeerLinks)({}),
       Layer.mock(ThreadImportService.ThreadImportService)({}),
       HandoffTestkit.layerUnused,
     ]),
+    // SCIENT-FORK:END
     Layer.provide(
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
     ),

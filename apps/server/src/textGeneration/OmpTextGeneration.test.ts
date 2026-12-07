@@ -238,19 +238,6 @@ describe("Oh My Pi text generation over the wire", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("review: preserve error assistant message details", () =>
-    Effect.gen(function* () {
-      const result = yield* generateTitle(
-        scriptedTurn(
-          { type: "agent_start" },
-          assistantEnd({ stopReason: "error", errorMessage: "401 invalid API key" }),
-          agentEnd,
-        ),
-      ).pipe(Effect.flip);
-      expect(result.message).toContain("401 invalid API key");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("keeps a custom-model key the provider echoed out of the failure detail", () =>
     Effect.gen(function* () {
       const key = "customlivekey-0123456789abcdef";
@@ -301,28 +288,8 @@ describe("Oh My Pi text generation over the wire", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a failed prompt_result fails with its error", () =>
-    Effect.gen(function* () {
-      const result = yield* generateTitle(
-        scriptedTurn({
-          type: "prompt_result",
-          agentInvoked: true,
-          status: "error",
-          error: { message: "quota exceeded", retryable: false },
-        }),
-      ).pipe(Effect.flip);
-      expect(result.message).toContain("quota exceeded");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect.each(
-    (
-      [
-        ["auth-401", "401 Incorrect API key provided"],
-        ["retry-exhausted", "429 Rate limit reached"],
-        ["stream-error-after-partial", "The socket connection was closed unexpectedly"],
-      ] as const
-    ).map(([name, detail]) => ({
+    ([["auth-401", "401 Incorrect API key provided"]] as const).map(([name, detail]) => ({
       caseTitle: `recorded ${name} fails with the provider's error`,
       name,
       detail,

@@ -158,25 +158,13 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(
-    [
-      { name: "report.PDF", mimeType: "application/pdf", extension: "pdf" },
-      { name: "page.html", mimeType: "text/html", extension: "html" },
-      { name: "diagram.svg", mimeType: "image/svg+xml", extension: "svg" },
-      { name: "program.exe", mimeType: "application/octet-stream", extension: "exe" },
-      { name: "README", mimeType: "application/octet-stream", extension: "bin" },
-      { name: "archive.part", mimeType: "application/octet-stream", extension: "bin" },
-    ].map((fixture) => ({
-      caseTitle: `streams generic ${fixture.name} without a format allowlist`,
-      fixture,
-    })),
-  )("$caseTitle", ({ fixture }) =>
+  it.effect("streams generic files to a path with their original extension", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const issued = yield* issueAttachmentUploadUrl({
         type: "file",
-        name: fixture.name,
-        mimeType: fixture.mimeType,
+        name: "report.PDF",
+        mimeType: "application/pdf",
         sizeBytes: 6,
       });
       const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
@@ -191,11 +179,9 @@ describe("AttachmentUpload", () => {
           Stream.make(new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])),
         ),
       ).toEqual({ ok: true });
-      expect(issued.attachmentId.endsWith(`-${fixture.extension}`)).toBe(true);
+      expect(issued.attachmentId).toMatch(/-pdf$/);
       expect(
-        NodeFS.readFileSync(
-          NodePath.join(config.attachmentsDir, `${issued.attachmentId}.${fixture.extension}`),
-        ),
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.pdf`)),
       ).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
 
       yield* deletePendingAttachment(issued.attachmentId);

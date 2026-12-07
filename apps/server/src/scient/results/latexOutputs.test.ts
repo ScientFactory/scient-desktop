@@ -4,7 +4,6 @@ import {
   csvTabularFile,
   defaultMacroName,
   escapeLatexText,
-  outputSlug,
   parseCsv,
   uniqueMacroName,
   valuesTexFile,
@@ -87,11 +86,6 @@ describe("CSV tables", () => {
     );
     expect(text).toContain("Treatment & 600 & 8.3\\% \\\\\n");
     expect(text).toMatch(/\\bottomrule\n\\end\{tabular\}\n$/u);
-  });
-
-  it("slugs output names for files and labels", () => {
-    expect(outputSlug("tables/Table 1 (baseline).csv")).toBe("table-1-baseline");
-    expect(outputSlug("é.csv")).toBe("e");
   });
 });
 

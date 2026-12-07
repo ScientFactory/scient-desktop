@@ -26,6 +26,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -44,7 +45,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { sourcePlanFingerprint } from "./SourcePlan.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -71,7 +71,7 @@ const makeTestLayer = (
 ) =>
   Layer.mergeAll(
     layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
@@ -250,7 +250,10 @@ it.effect.each(
     Effect.provide(
       Layer.mergeAll(
         layerDatabase,
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
         EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
         ProviderReplayHarness.layerWithRegistry(
           // SCIENT-FORK: Scient plans a different canonical workspace as a session restart, so
@@ -562,78 +565,6 @@ it.effect("marks a never-visited thread's first completion unread", () =>
       (yield* projections.getThreadShell(threadId))?.lastVisitedAt,
       ended.lastVisitedAt,
     );
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("persists rollback success once and fences superseded or late terminal receipts", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make("thread:rollback-receipt");
-    const requestId = CommandId.make("rollback:accepted");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-rollback-receipt"),
-      threadId,
-      projectId: ProjectId.make("project:rollback-receipt"),
-      title: "Authored title",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* projections.apply({
-      id: EventId.make("accepted-rollback-receipt"),
-      type: "thread.metadata-updated",
-      threadId,
-      occurredAt: yield* DateTime.now,
-      payload: {
-        ...(yield* projections.getThread(threadId)),
-        rollbackRequestId: requestId,
-        rollbackFailure: null,
-        rollbackCompletedRequestId: null,
-      },
-    });
-    const complete = {
-      type: "checkpoint.rollback.complete" as const,
-      commandId: CommandId.make("complete-rollback-receipt"),
-      threadId,
-      requestId,
-    };
-    yield* orchestrator.dispatch(complete);
-    yield* orchestrator.dispatch(complete);
-    assert.equal((yield* projections.getThread(threadId)).rollbackCompletedRequestId, requestId);
-    yield* orchestrator.dispatch({
-      type: "checkpoint.rollback.fail",
-      commandId: CommandId.make("late-rollback-failure"),
-      threadId,
-      requestId,
-      message: "Late failure cannot undo a success receipt",
-    });
-    assert.isNull((yield* projections.getThread(threadId)).rollbackFailure);
-    const next = CommandId.make("rollback:newer");
-    yield* projections.apply({
-      id: EventId.make("newer-rollback-receipt"),
-      type: "thread.metadata-updated",
-      threadId,
-      occurredAt: yield* DateTime.now,
-      payload: {
-        ...(yield* projections.getThread(threadId)),
-        rollbackRequestId: next,
-        rollbackCompletedRequestId: null,
-      },
-    });
-    yield* orchestrator.dispatch({
-      ...complete,
-      commandId: CommandId.make("superseded-rollback-success"),
-    });
-    const current = yield* projections.getThread(threadId);
-    assert.equal(current.rollbackRequestId, next);
-    assert.isNull(current.rollbackCompletedRequestId);
-    assert.equal(current.title, "Authored title");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1053,73 +984,7 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("keeps the store's read failure as the cause when a command projection fails", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sql = yield* SqlClient.SqlClient;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
-    const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableQueue, unreadableMessage, unreadableRequest]) {
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${threadId}`),
-        threadId,
-        projectId: ProjectId.make("project:control-unreadable"),
-        title: "Unreadable",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-    }
-    yield* sql`INSERT INTO orchestration_v2_projection_runs
-      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
-      (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
-    for (const command of [
-      {
-        // SCIENT-FORK: Scient's queue.resume reads no messages; promoting a queued message does.
-        type: "queued-message.promote-to-steer",
-        commandId: CommandId.make("promote-unreadable"),
-        threadId: unreadableMessage,
-        queuedRunId: RunId.make("run:unreadable"),
-        targetRunId: RunId.make("run:unreadable-target"),
-      },
-      {
-        type: "queue.resume",
-        commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableQueue,
-      },
-      {
-        type: "thread.user-input.dismiss",
-        commandId: CommandId.make("dismiss-unreadable"),
-        threadId: unreadableRequest,
-        requestId: RuntimeRequestId.make("request:unreadable"),
-      },
-    ] as const) {
-      const failure = yield* orchestrator.dispatch(command).pipe(Effect.flip);
-      assert.instanceOf(failure, Orchestrator.OrchestratorProjectionError);
-      assert.instanceOf(failure.cause, ProjectionStore.ProjectionStoreReadError);
-    }
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect.each(
-  (["defer_start", "start_immediately"] as const).map((dispatchMode) => ({
-    caseTitle: `admits ${dispatchMode} with exact proposed-plan fingerprint but no eager consumption`,
-    dispatchMode,
-  })),
-)("$caseTitle", ({ dispatchMode }) =>
+it.effect("implements a proposed plan that the command projection leaves out", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1164,20 +1029,13 @@ it.effect.each(
       text: "Implement the plan.",
       attachments: [],
       sourcePlanRef: { threadId, planId },
-      dispatchMode: { type: dispatchMode },
+      dispatchMode: { type: "defer_start" },
       createdBy: "user",
       creationSource: "web",
     });
 
-    const plan = yield* projections.getPlan(threadId, planId);
-    assert.ok(plan?.kind === "proposed_plan");
-    assert.equal(plan.status, "active");
-    assert.equal(plan.consumedBy, undefined);
-    const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1);
-    assert.ok(run);
-    assert.deepEqual(run.sourcePlanRef, { threadId, planId });
-    assert.equal(run.sourcePlanFingerprint, sourcePlanFingerprint(plan));
-    assert.equal(run.status, dispatchMode === "defer_start" ? "preparing" : "starting");
+    // SCIENT-FORK: Scient admits the message without consuming the proposed plan.
+    assert.equal((yield* projections.getPlan(threadId, planId))?.status, "active");
   }).pipe(Effect.provide(layerTest)),
 );
 

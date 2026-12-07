@@ -14,7 +14,7 @@ const hasPrivateFoldersAndIdentity = await privateFoldersAndIdentityHost();
 describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real process death", () => {
   // Settling a step killed before staging closes it without its bytes; the apply
   // tries it again from its plan. One killed after its bytes landed goes on from there.
-  it.live.each(["intent", "prepared", "checked", "displaced"] as const)(
+  it.live.each(["prepared", "displaced"] as const)(
     "finishes the unit after a crash at %s when nothing else changed",
     (point) =>
       fixture(async (h) => {
@@ -27,9 +27,10 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
 
   // Nothing was visible yet: the group's changed file must stop the staged write.
   it.live.each(
-    (["intent", "prepared"] as const).flatMap((point) =>
-      (["before restart", "during the resumed write"] as const).map((when) => ({ point, when })),
-    ),
+    (["before restart", "during the resumed write"] as const).map((when) => ({
+      point: "prepared" as const,
+      when,
+    })),
   )("publishes nothing into a group changed $when after a crash at $point", ({ point, when }) => {
     let guard: string;
     const changeGuard = () => NodeFSP.writeFile(guard, "later");

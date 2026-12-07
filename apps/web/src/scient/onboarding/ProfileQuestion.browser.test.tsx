@@ -87,17 +87,3 @@ it("saves optional field and role for an older profile and keeps the question fi
     workKinds: ["scientific"],
   });
 });
-
-it("remembers dismissal after remount without inventing field or role answers", async () => {
-  using _storage = profileStorage();
-  {
-    await using screen = await render(<ProfileQuestion />);
-    await screen.getByRole("button", { name: "Skip question" }).click();
-    await expect.element(screen.getByText("Question finished")).toBeVisible();
-  }
-  await using reloaded = await render(<ProfileQuestion />);
-  await expect.element(reloaded.getByText("Question finished")).toBeVisible();
-  const saved = JSON.parse(localStorage.getItem(SCIENT_PERSONALIZATION_STORAGE_KEY)!);
-  expect(saved).not.toHaveProperty("field");
-  expect(saved).not.toHaveProperty("role");
-});

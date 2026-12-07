@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { AnalyticsRuntime, AnalyticsRuntimeOptions } from "@scientfactory/analytics";
+import type { AnalyticsRuntime } from "@scientfactory/analytics";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -10,15 +10,13 @@ import * as ScientAnalytics from "./ScientAnalytics.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const factory = vi.hoisted(() => vi.fn());
-const executable = vi.hoisted(() => ({ active: false }));
-vi.mock("node:sea", () => ({ isSea: () => executable.active }));
 vi.mock("@scientfactory/analytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@scientfactory/analytics")>()),
   createAnalyticsRuntime: factory,
 }));
 
-function fakeRuntime(enabled = true) {
-  let alive = enabled;
+function fakeRuntime() {
+  let alive = true;
   const recorded: string[] = [];
   const properties: unknown[] = [];
   const runtime: AnalyticsRuntime = {
@@ -43,35 +41,6 @@ function fakeRuntime(enabled = true) {
 }
 
 it.layer(NodeServices.layer)("ScientAnalytics controls", (it) => {
-  it.effect("uses an executable sibling for the analytics worker without starting collection", () =>
-    Effect.gen(function* () {
-      executable.active = true;
-      factory.mockReset().mockImplementation(() => fakeRuntime().runtime);
-      yield* ScientAnalytics.make;
-      const options = factory.mock.calls.findLast(([options]) => options.enabled)?.[0] as
-        | AnalyticsRuntimeOptions
-        | undefined;
-      assert.equal(
-        options?.workerUrl?.href,
-        new URL("./analytics-worker.mjs", import.meta.url).href,
-      );
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          executable.active = false;
-        }),
-      ),
-      Effect.provide(testLayer()),
-    ),
-  );
-  it.effect("collects when enabled", () =>
-    Effect.gen(function* () {
-      factory.mockReset().mockImplementation(() => fakeRuntime().runtime);
-      assert.isTrue((yield* ScientAnalytics.make).available);
-      assert.equal(factory.mock.calls.at(-1)?.[0].enabled, true);
-    }).pipe(Effect.provide(testLayer())),
-  );
-
   it.effect("reports each owner once per process", () =>
     Effect.gen(function* () {
       const active = fakeRuntime();

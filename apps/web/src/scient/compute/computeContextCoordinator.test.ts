@@ -237,23 +237,6 @@ describe("compute context close coordinator", () => {
     expect(useComputeContextStore.getState().bindings[contextId]?.lifecycle).toBe("terminal");
   });
 
-  it("requires a terminal record even when stop reports success", async () => {
-    const stopSession = vi.fn().mockResolvedValue({
-      _tag: "Success",
-      value: record(1, "ready"),
-    });
-    const getSession = vi.fn().mockResolvedValue({
-      _tag: "Success",
-      value: record(1, "stopped"),
-    });
-
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
-
-    expect(result.closed).toBe(true);
-    expect(getSession).toHaveBeenCalledOnce();
-    expect(useComputeContextStore.getState().bindings[contextId]?.lifecycle).toBe("terminal");
-  });
-
   it("catches rejected callbacks and leaves the exact owner retryable", async () => {
     const stopSession = vi.fn().mockRejectedValue(new Error("transport closed"));
     const getSession = vi.fn();

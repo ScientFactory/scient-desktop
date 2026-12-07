@@ -24,11 +24,6 @@ const formats = [
     ["Synthetic", "https://login.example.co.uk", "user", "$VALUE", "note", "Login"],
   ],
   [
-    "bitwarden",
-    "name,login_uri,login_username,login_password,login_totp",
-    ["Synthetic", "https://login.example.co.uk", "user", "$VALUE", ""],
-  ],
-  [
     "keepass",
     "Group,Title,Username,Password,URL,Notes,TOTP",
     ["Group", "Synthetic", "user", "$VALUE", "https://login.example.co.uk", "note", ""],

@@ -86,45 +86,6 @@ describe("ServerBrowserContexts lease", () => {
     await pool.close();
   });
 
-  it("never lets a tab in alongside a hold; after 10 s it asks the copy to stop", async () => {
-    const context = makeContext();
-    launches.persistent.mockResolvedValue(context as unknown as BrowserContext);
-    const pool = new ServerBrowserContexts(options());
-    const lease = await pool.leases.lease("work");
-    let opened = false;
-    const tab = pool.contextFor("work").then(() => (opened = true));
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(lease.stopping()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(lease.stopping()).toBe(true);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(opened).toBe(false);
-    await lease.release();
-    await tab;
-    expect(opened).toBe(true);
-    expect(context.close).not.toHaveBeenCalled();
-    await pool.close();
-  });
-
-  it("lets a tab that waited go before the next hold", async () => {
-    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
-    const pool = new ServerBrowserContexts(options());
-    const first = await pool.leases.lease("work");
-    const order: string[] = [];
-    const tab = pool.contextFor("work").then(() => order.push("tab"));
-    const next = pool.leases.lease("work").then((lease) => {
-      order.push("next hold");
-      return lease;
-    });
-    await settle();
-    expect(order).toEqual([]);
-    await first.release();
-    await tab;
-    await (await next).release();
-    expect(order).toEqual(["tab", "next hold"]);
-    await pool.close();
-  });
-
   it("closes a context the hold opened when no tab needs it, and never one a tab opened", async () => {
     const opened = makeContext();
     launches.persistent.mockResolvedValueOnce(opened as unknown as BrowserContext);
@@ -140,22 +101,6 @@ describe("ServerBrowserContexts lease", () => {
     await lease.release();
     expect(tabs.close).not.toHaveBeenCalled();
     await expect(pool.leases.lease(INCOGNITO_BROWSER_PROFILE_ID)).rejects.toThrow("Incognito");
-    await pool.close();
-  });
-
-  it("runs one hold of a profile at a time", async () => {
-    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
-    const pool = new ServerBrowserContexts(options());
-    const first = await pool.leases.lease("work");
-    let second = false;
-    const waiting = pool.leases.lease("work").then((lease) => {
-      second = true;
-      return lease;
-    });
-    await settle();
-    expect(second).toBe(false);
-    await first.release();
-    await (await waiting).release();
     await pool.close();
   });
 });

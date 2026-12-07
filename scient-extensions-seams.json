@@ -96,7 +96,7 @@
     {
       "path": "apps/server/src/auth/RpcAuthorization.ts",
       "anchor": "WS_METHODS.extensionsList",
-      "purpose": "Authorize extensions reads under the read scope and every extensions change under settings write (RpcAuthorization.test.ts)."
+      "purpose": "Authorize extensions reads under the read scope and every extensions change under settings write (RpcAuthorization.scient.test.ts)."
     },
     {
       "path": "apps/server/src/observability/RpcInstrumentation.ts",
@@ -121,7 +121,7 @@
     {
       "path": "apps/server/src/mcp/McpSessionRegistry.ts",
       "anchor": "McpCredentialConnector",
-      "purpose": "Bind the delivered connector set to each issued MCP bearer and derive the per-connector proxy URLs (McpSessionRegistry.test.ts)."
+      "purpose": "Bind the delivered connector set to each issued MCP bearer and derive the per-connector proxy URLs (McpSessionRegistry.scient.test.ts)."
     },
     {
       "path": "apps/server/src/mcp/McpSessionRegistry.testkit.ts",

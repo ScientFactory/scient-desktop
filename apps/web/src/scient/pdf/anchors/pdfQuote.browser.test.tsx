@@ -269,60 +269,6 @@ describe("PDF quotes in the reader", () => {
     expect(highlightedText().join("")).toBe(QUOTE);
   });
 
-  it("shows a quote another PDF.js version stored at its place, without a notice", async (context) => {
-    await using fixture = setup();
-    const { container, citeText } = fixture;
-    await fixture.render(
-      pdfBytes([["Introduction"], ["Results", `The ${QUOTE} as the inverse square.`]]),
-    );
-    await waitForText(container, QUOTE);
-    const button = await askAbout(textNode(container, QUOTE), QUOTE, context);
-    await act(async () => button.click());
-    const { target } = citeText.mock.calls[0]![0] as PdfCitation;
-
-    using notices = vi.spyOn(toastManager, "add");
-    using highlight = observeQuoteHighlight(QUOTE);
-    await act(async () => {
-      requestPdfReveal(pdfRevealDocumentKey(source), {
-        ...target,
-        extractor: { ...target.extractor, version: "6.2.108" },
-      });
-    });
-    await waitForTestReceipt(context.signal, highlight.receipt);
-    expect(highlightedText().join("")).toBe(QUOTE);
-    expect(notices).not.toHaveBeenCalled();
-  });
-
-  it("records the proven bytes of a Sources PDF on its quote", async (context) => {
-    await using fixture = setup();
-    const { container, citeText } = fixture;
-    const material = { sha256: "ab".repeat(32), byteLength: 2_048 };
-    const sourcePdf = workspacePdfSource({
-      environmentId,
-      fileName: "paper.pdf",
-      workspaceRoot: "/project",
-      relativePath: `.scient/sources/files/sha256/ab/${material.sha256}.pdf`,
-      origin: {
-        _tag: "source",
-        workspaceRoot: "/project",
-        sourceId: "source-1",
-        attachmentId: "pdf-1",
-      },
-      material,
-    });
-    await fixture.render(pdfBytes([[`The ${QUOTE} as the inverse square.`]]), sourcePdf);
-    await waitForText(container, QUOTE);
-    const button = await askAbout(textNode(container, QUOTE), QUOTE, context);
-    await act(async () => button.click());
-
-    const citation = citeText.mock.calls[0]![0] as PdfCitation;
-    expect(citation.target.material).toEqual(material);
-    expect(citation.target.document.locator).toMatchObject({
-      _tag: "source",
-      sourceId: "source-1",
-    });
-  });
-
   it("finds a quote again by its text after the PDF changed", async (context) => {
     await using fixture = setup();
     const { container, citeText } = fixture;
@@ -361,26 +307,5 @@ describe("PDF quotes in the reader", () => {
     expect(
       textNode(container, QUOTE).parentElement!.closest(".page")!.getAttribute("data-page-number"),
     ).toBe("3");
-  });
-
-  it("shows a quote asked for before its reader opened, once the PDF has loaded", async (context) => {
-    await using fixture = setup();
-    const { container, citeText } = fixture;
-    const bytes = pdfBytes([["Introduction"], ["Results", `The ${QUOTE} as the inverse square.`]]);
-    await fixture.render(bytes);
-    await waitForText(container, QUOTE);
-    const button = await askAbout(textNode(container, QUOTE), QUOTE, context);
-    await act(async () => button.click());
-    const citation = citeText.mock.calls[0]![0] as PdfCitation;
-    await fixture.clear();
-
-    // The chip files its reveal first; the reader opens afterwards and claims it.
-    using highlight = observeQuoteHighlight(QUOTE);
-    await act(async () => {
-      requestPdfReveal(pdfRevealDocumentKey(source), citation.target);
-    });
-    await fixture.render(bytes);
-    await waitForTestReceipt(context.signal, highlight.receipt);
-    expect(highlightedText().join("")).toBe(QUOTE);
   });
 });

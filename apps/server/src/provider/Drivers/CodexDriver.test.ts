@@ -41,7 +41,7 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
-import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { makeManagedCodexProvider } from "./CodexManagedProvider.ts"; // SCIENT-FORK
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -132,6 +132,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  // SCIENT-FORK:START — managed Codex authentication is not enabled in Scient.
   it.effect.each([true, false])(
     "rejects deferred managed authentication before credentials, installation, or process access (enabled=%s)",
     (enabled) =>
@@ -155,6 +156,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       ),
   );
+  // SCIENT-FORK:END
 
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
@@ -233,6 +235,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 : Effect.void
             ).pipe(Effect.andThen(Effect.interrupt));
           });
+        // SCIENT-FORK: managed accounts are created directly; CodexDriver rejects managed setup.
         const instance = yield* makeManagedCodexProvider({
           instanceId,
           displayName: "Restored account",
@@ -576,7 +579,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
               "install",
               "-g",
               "--prefix",
-              yield* fs.realPath(installPath),
+              installPath,
               "--allow-scripts=@openai/codex",
               "@openai/codex@latest",
             ],

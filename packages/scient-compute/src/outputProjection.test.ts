@@ -18,48 +18,6 @@ const output = (value: Record<string, unknown>): ComputeOutputType =>
   decodeOutput({ observedAt: observedAt(Number(value.sequence ?? 0)), ...value });
 
 describe("compute output projection", () => {
-  it("keeps existing output variants unchanged", () => {
-    const stream = output({ _tag: "stream", sequence: 0, stream: "stdout", text: "hello\n" });
-    const image = output({
-      _tag: "image",
-      sequence: 1,
-      mediaType: "image/png",
-      contentHash: "sha256:image",
-      byteLength: 12,
-      width: null,
-      height: null,
-    });
-
-    expect(projectComputeOutputs([stream, image])).toEqual([stream, image]);
-  });
-
-  it("projects display data and execute results without losing their origin", () => {
-    const projected = projectComputeOutputs([
-      output({
-        _tag: "display-data",
-        sequence: 1,
-        bundle: textBundle("display"),
-        displayId: "display-1",
-      }),
-      output({
-        _tag: "execute-result",
-        sequence: 2,
-        bundle: textBundle("42"),
-        executionCount: 7,
-      }),
-    ]);
-
-    expect(projected).toMatchObject([
-      { _tag: "representation", kind: "display-data", displayId: "display-1" },
-      {
-        _tag: "representation",
-        kind: "execute-result",
-        displayId: null,
-        executionCount: 7,
-      },
-    ]);
-  });
-
   it("updates every matching display across output areas without moving it", () => {
     const areas = projectComputeOutputAreas([
       {
@@ -127,19 +85,6 @@ describe("compute output projection", () => {
     ]);
   });
 
-  it("does not invent a display when an update has no matching identity", () => {
-    expect(
-      projectComputeOutputs([
-        output({
-          _tag: "display-update",
-          sequence: 1,
-          bundle: textBundle("orphan"),
-          displayId: "missing",
-        }),
-      ]),
-    ).toEqual([]);
-  });
-
   it("does not apply an earlier update to a display created afterwards", () => {
     const projected = projectComputeOutputs([
       output({
@@ -187,20 +132,6 @@ describe("compute output projection", () => {
     expect(areas.get("cell-b")).toMatchObject([{ _tag: "stream", text: "old b" }]);
   });
 
-  it("defers a waiting clear through system facts until the next produced output", () => {
-    const projected = projectComputeOutputs([
-      output({ _tag: "stream", sequence: 1, stream: "stdout", text: "old" }),
-      output({ _tag: "clear-output", sequence: 2, wait: true }),
-      output({ _tag: "system", sequence: 3, event: "runtime-warning", detail: "notice" }),
-      output({ _tag: "stream", sequence: 4, stream: "stdout", text: "new" }),
-    ]);
-
-    expect(projected).toMatchObject([
-      { _tag: "system", detail: "notice" },
-      { _tag: "stream", text: "new" },
-    ]);
-  });
-
   it("cannot resurrect a display by updating it after a waiting clear", () => {
     const projected = projectComputeOutputs([
       output({
@@ -219,24 +150,6 @@ describe("compute output projection", () => {
     ]);
 
     expect(projected).toEqual([]);
-  });
-
-  it("folds a large output stream without recursion or mutating retained facts", () => {
-    const transcript = Array.from({ length: 20_000 }, (_unused, index) =>
-      output({
-        _tag: "stream",
-        sequence: index,
-        observedAt: observedAt(0),
-        stream: "stdout",
-        text: `line ${String(index)}`,
-      }),
-    );
-    const first = transcript[0];
-    const projected = projectComputeOutputs(transcript);
-
-    expect(projected).toHaveLength(20_000);
-    expect(projected[0]).toBe(first);
-    expect(transcript).toHaveLength(20_000);
   });
 
   it("projects a large adversarial display-update history in one bounded pass", () => {

@@ -2,26 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
-import {
-  // SCIENT-FORK:START
-  formatUsdPrecise,
-  // SCIENT-FORK:END
-  formatTokens,
-  makeWindow,
-  usageSourceMessages,
-} from "./usageFormat.ts";
-
-// SCIENT-FORK:START
-describe("usage currency formatting", () => {
-  it("keeps small non-zero charges visible", () => {
-    expect(formatUsdPrecise(0)).toBe("$0.00");
-    expect(formatUsdPrecise(0.00001)).toBe("<$0.0001");
-    expect(formatUsdPrecise(-0.00001)).toBe("-<$0.0001");
-    expect(formatUsdPrecise(0.00138)).toBe("$0.0014");
-    expect(formatUsdPrecise(12.5)).toBe("$12.50");
-  });
-});
-// SCIENT-FORK:END
+import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {

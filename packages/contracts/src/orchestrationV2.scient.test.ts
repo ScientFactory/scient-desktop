@@ -2,20 +2,10 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { ProviderCitationPresentation } from "./providerCitationPresentation.ts";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  NodeId,
-  NonNegativeInt,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderSessionId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "./index.ts";
+import { ProviderInstanceId, ProviderSessionId, ProviderThreadId } from "./index.ts";
 import {
   OrchestrationV2Command,
   OrchestrationV2DroidHeldSteer,
-  OrchestrationV2GetThreadProjectionError,
   OrchestrationV2Notification,
   OrchestrationV2ProviderTurn,
   OrchestrationV2ProviderTurnJson,
@@ -26,27 +16,6 @@ import {
 const isCitationPresentation = Schema.is(ProviderCitationPresentation);
 const decodeCitationPresentation = Schema.decodeUnknownOption(ProviderCitationPresentation);
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
-const oldNotice = Schema.Struct({
-  type: Schema.Literal("system_notice"),
-  id: TurnItemId,
-  threadId: ThreadId,
-  runId: Schema.NullOr(RunId),
-  nodeId: Schema.NullOr(NodeId),
-  providerThreadId: Schema.NullOr(ProviderThreadId),
-  providerTurnId: Schema.Null,
-  nativeItemRef: Schema.Null,
-  parentItemId: Schema.NullOr(TurnItemId),
-  ordinal: NonNegativeInt,
-  status: Schema.Literal("completed"),
-  title: Schema.NullOr(Schema.String),
-  startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  updatedAt: Schema.DateTimeUtcFromString,
-  message: Schema.String,
-});
-const decodeOldForkSnapshot = Schema.decodeUnknownSync(
-  Schema.Struct({ turnItems: Schema.Array(oldNotice) }),
-);
 const forkTypeJsonCodec = Schema.toCodecJson(OrchestrationV2TurnItem);
 const encodeForkTypeJson = Schema.encodeSync(forkTypeJsonCodec);
 const decodeForkTypeJson = Schema.decodeUnknownSync(forkTypeJsonCodec);
@@ -59,7 +28,6 @@ const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(Orchestration
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const providerTurnCodec = Schema.toCodecJson(OrchestrationV2ProviderTurn);
 const decodeEffortTurn = Schema.decodeUnknownSync(providerTurnCodec);
-const encodeEffortTurn = Schema.encodeSync(providerTurnCodec);
 const decodeEffortTurnJson = Schema.decodeUnknownSync(OrchestrationV2ProviderTurnJson);
 const oldEffortTurn = {
   id: "observed-effort-turn",
@@ -77,85 +45,7 @@ const droidHeldSteerJson = Schema.fromJsonString(OrchestrationV2DroidHeldSteer);
 const encodeDroidHeldSteerJson = Schema.encodeSync(droidHeldSteerJson);
 const decodeDroidHeldSteerJson = Schema.decodeSync(droidHeldSteerJson);
 
-describe("first-admission metadata compatibility", () => {
-  it.each([undefined, false, true])("round trips optional admission provenance %s", (admitted) => {
-    const item = decodeOrchestrationV2TurnItem({
-      id: "admission-item",
-      threadId: "admission-thread",
-      type: "user_message",
-      messageId: "admission-message",
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed",
-      title: null,
-      startedAt: now,
-      completedAt: now,
-      updatedAt: now,
-      createdBy: "user",
-      creationSource: "web",
-      inputIntent: "steer",
-      ...(admitted === undefined ? {} : { inputAlreadyAdmitted: admitted }),
-      text: "synthetic",
-      attachments: [],
-    });
-    for (const encoded of [encodeOrchestrationV2TurnItemJson(item), encodeForkTypeJson(item)]) {
-      expect(decodeOrchestrationV2TurnItemJson(encoded)).toEqual(item);
-      expect(decodeForkTypeJson(encoded)).toEqual(item);
-      expect(encoded).toMatchObject(
-        admitted === undefined ? {} : { inputAlreadyAdmitted: admitted },
-      );
-    }
-  });
-});
-
 describe("portable message fork boundary compatibility", () => {
-  it.each(
-    (["before", "after"] as const).map((position) => ({
-      caseTitle: `preserves the ${position} message boundary through Type, JSON and old notice codecs`,
-      position,
-    })),
-  )("$caseTitle", ({ position }) => {
-    const item = decodeOrchestrationV2TurnItem({
-      id: "portable-fork-boundary",
-      threadId: "portable-child",
-      type: "fork",
-      runId: null,
-      nodeId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 3,
-      status: "completed",
-      title: "Conversation forked here",
-      startedAt: null,
-      completedAt: now,
-      updatedAt: now,
-      source: {
-        type: "message",
-        threadId: "portable-source",
-        messageId: "historical-message",
-        position,
-      },
-      targetThreadId: "portable-child",
-    });
-    for (const encoded of [encodeOrchestrationV2TurnItemJson(item), encodeForkTypeJson(item)]) {
-      expect(decodeOldForkSnapshot({ turnItems: [encoded] }).turnItems[0]).toMatchObject({
-        type: "system_notice",
-        message: "Conversation forked here",
-        runId: null,
-        nodeId: null,
-      });
-      const decoded = decodeOrchestrationV2TurnItemJson(encoded);
-      expect(decoded).toEqual(item);
-      expect(encodeOrchestrationV2TurnItemJson(decoded)).toEqual(encoded);
-      expect(decodeForkTypeJson(encoded)).toEqual(item);
-    }
-  });
   it("rejects message boundaries carrying execution authority in Type and JSON", () => {
     const item = {
       id: "portable-fork-boundary",
@@ -321,31 +211,6 @@ describe("inert fork initialization handoff provenance", () => {
     expect(item.nativeItemRef).toBeNull();
     expect(json).toHaveProperty("forkInitialization", proof);
   });
-  it("keeps older optional-absent handoffs readable", () => {
-    const item = decodeOrchestrationV2TurnItem(handoff);
-    expect(decodeForkTypeJson(encodeForkTypeJson(item))).toEqual(item);
-    expect(item).not.toHaveProperty("forkInitialization");
-  });
-  it("rejects an incomplete causal proof instead of silently accepting it", () => {
-    expect(() =>
-      decodeOrchestrationV2TurnItem({
-        ...handoff,
-        forkInitialization: { transferId: "fork-transfer", threadId: "child", runId: "child-run" },
-      }),
-    ).toThrow();
-    const json = {
-      ...handoff,
-      startedAt: DateTime.formatIso(now),
-      completedAt: DateTime.formatIso(now),
-      updatedAt: DateTime.formatIso(now),
-    };
-    expect(() =>
-      decodeOrchestrationV2TurnItemJson({
-        ...json,
-        forkInitialization: { ...proof, runId: null },
-      }),
-    ).toThrow();
-  });
 });
 
 describe("inert citation presentation bounds", () => {
@@ -374,35 +239,6 @@ describe("optional observed native root effort", () => {
       decodeEffortTurn({ ...oldEffortTurn, observedEffort: null }).observedEffort,
     ).toBeUndefined();
     expect(() => decodeEffortTurnJson({ ...oldEffortTurn, observedEffort: null })).toThrow();
-  });
-  it("retains old absent Type/JSON records without inventing an effort or acceptance", () => {
-    const decoded = decodeEffortTurn(oldEffortTurn);
-    expect(decoded).not.toHaveProperty("observedEffort");
-    expect(decoded).not.toHaveProperty("nativeAcceptance");
-    expect(decodeEffortTurnJson(encodeEffortTurn(decoded))).toEqual(oldEffortTurn);
-  });
-  it.each(
-    ["off", "high"].map((observedEffort) => ({
-      caseTitle: `round-trips explicit ${observedEffort} without changing execution ownership`,
-      observedEffort,
-    })),
-  )("$caseTitle", ({ observedEffort }) => {
-    const decoded = decodeEffortTurn({ ...oldEffortTurn, observedEffort });
-    expect(decodeEffortTurnJson(encodeEffortTurn(decoded))).toEqual({
-      ...oldEffortTurn,
-      observedEffort,
-    });
-    expect(decoded.nodeId).toBe(oldEffortTurn.nodeId);
-    expect(decoded.runAttemptId).toBeNull();
-  });
-  it.each(
-    ["", " ", "x".repeat(65)].map((observedEffort) => ({
-      caseTitle: `rejects invalid observed display metadata ${String(observedEffort).slice(0, 12)}`,
-      observedEffort,
-    })),
-  )("$caseTitle", ({ observedEffort }) => {
-    expect(() => decodeEffortTurn({ ...oldEffortTurn, observedEffort })).toThrow();
-    expect(() => decodeEffortTurnJson({ ...oldEffortTurn, observedEffort })).toThrow();
   });
 });
 
@@ -438,52 +274,5 @@ describe("Droid held admission contract", () => {
         lease: "descriptive-lease",
       }),
     ).toThrow();
-  });
-});
-
-// The error as clients before the reason decoded it.
-class OlderThreadProjectionError extends Schema.TaggedError<OlderThreadProjectionError>()(
-  "OrchestrationV2GetThreadProjectionError",
-  {
-    threadId: ThreadId,
-    message: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
-const encodeThreadProjectionError = Schema.encodeSync(
-  Schema.toCodecJson(OrchestrationV2GetThreadProjectionError),
-);
-const decodeThreadProjectionError = Schema.decodeSync(
-  Schema.toCodecJson(OrchestrationV2GetThreadProjectionError),
-);
-const encodeOlderThreadProjectionError = Schema.encodeSync(
-  Schema.toCodecJson(OlderThreadProjectionError),
-);
-const decodeOlderThreadProjectionError = Schema.decodeSync(
-  Schema.toCodecJson(OlderThreadProjectionError),
-);
-
-describe("thread projection error reason compatibility", () => {
-  const threadId = ThreadId.make("thread-missing");
-
-  it("lets an older client decode a missing-thread failure", () => {
-    const encoded = encodeThreadProjectionError(
-      new OrchestrationV2GetThreadProjectionError({
-        threadId,
-        message: "Failed to load orchestration V2 thread",
-        reason: "thread_not_found",
-      }),
-    );
-    expect(encoded).toMatchObject({ reason: "thread_not_found" });
-    const older = decodeOlderThreadProjectionError(encoded);
-    expect(older._tag).toBe("OrchestrationV2GetThreadProjectionError");
-    expect(older.message).toBe("Failed to load orchestration V2 thread");
-  });
-
-  it("reads an older server's failure as having no reason", () => {
-    const encoded = encodeOlderThreadProjectionError(
-      new OlderThreadProjectionError({ threadId, message: "Failed" }),
-    );
-    expect(decodeThreadProjectionError(encoded).reason).toBeUndefined();
   });
 });

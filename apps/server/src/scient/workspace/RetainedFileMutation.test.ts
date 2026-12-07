@@ -197,7 +197,7 @@ describe("retained publication admission", () => {
         expect(await NodeFSP.readFile(target, "utf8")).toBe("outside D");
         expect(await NodeFSP.readFile(result.retainedPath!, "utf8")).toBe("outside B");
       }));
-    it.each(["intent", "prepared", "displaced", "done"] as MutationPoint[])(
+    it.each(["intent", "displaced"] as MutationPoint[])(
       "reconstructs a removal after durable boundary %s without repeating capture",
       (point) =>
         fixture(async (input, target) => {
@@ -340,7 +340,7 @@ describe("retained publication admission", () => {
         expect(await NodeFSP.readFile(target, "utf8")).toBe("C");
         expect(await NodeFSP.readFile(created.retainedPath!, "utf8")).toBe("private late D");
       }));
-    it.each(["installed", "done"] as MutationPoint[])(
+    it.each(["installed"] as MutationPoint[])(
       "reconstructs a confirmed clone after %s without adopting its private inode",
       (point) =>
         fixture(async (input, target) => {

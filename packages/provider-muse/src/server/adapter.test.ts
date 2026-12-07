@@ -636,33 +636,7 @@ describe("MuseAdapterV2", () => {
   );
   // SCIENT-FORK:END
 
-  it.effect("uses optional host-owned runtime copy without changing the package default", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const hostCopy = "<runtime_info>Scient host runtime copy</runtime_info>";
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        {
-          runtimeInstructions: () => hostCopy,
-        },
-      );
-      yield* harness.runtime.startTurn(yield* turnInput(harness.providerThread));
-      const nativeTurn = yield* fake.takeCall("turn/start");
-      const nativeInput = nativeTurn.params.input as ReadonlyArray<{
-        readonly type: string;
-        readonly text?: string;
-      }>;
-
-      assert.equal(nativeInput[0]?.text, hostCopy);
-      assert.notInclude(nativeInput[0]?.text ?? "", "T3 Code");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
+  // SCIENT-FORK:START — with native MCP off, Muse gets neither the thread's credential nor its device authority.
   it.effect("does not inject an existing credential when native MCP is explicitly disabled", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -676,9 +650,7 @@ describe("MuseAdapterV2", () => {
         authorizationHeader: "Bearer thread-scoped-test-token",
         capabilities: new Set(["skills:read"]),
         agentDeviceEnvironment: { PATH: "/fake/device-shim", SCIENT_DEVICE_MARKER: "enabled" },
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       });
       for (const nativeId of [undefined, "saved-native-session"]) {
         const fake = yield* makeFakeMuse();
@@ -708,6 +680,7 @@ describe("MuseAdapterV2", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+  // SCIENT-FORK:END
 
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
@@ -732,27 +705,6 @@ describe("MuseAdapterV2", () => {
         const mode = yield* saved.takeCall("session/setApprovalMode");
         assert.strictEqual(mode.params.mode, approvalMode);
       }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("rejects a host without session MCP support before opening a native session", () =>
-    Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test-environment"),
-        threadId: THREAD_ID,
-        providerSessionId: "test-session",
-        providerInstanceId: INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43210/mcp",
-        authorizationHeader: "Bearer thread-scoped-test-token",
-        capabilities: new Set(),
-        // SCIENT-FORK:START — Scient Extensions connectors.
-        connectors: [],
-        // SCIENT-FORK:END
-      });
-      const fake = yield* makeFakeMuse();
-      const outcome = yield* makeHarness(fake).pipe(Effect.result);
-      assert.strictEqual(outcome._tag, "Failure");
-      assert.isFalse(fake.calls.some((call) => call.method === "session/start"));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

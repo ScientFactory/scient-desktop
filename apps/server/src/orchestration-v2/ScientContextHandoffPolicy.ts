@@ -31,7 +31,7 @@ export const genericContextHandoffPolicy = handoffTokenCapConfig.pipe(
 );
 
 /** A Scient preset's allowance policy: estimated tokens, without the generic byte clamp. */
-export const scientContextHandoffPolicy = (
+const scientContextHandoffPolicy = (
   size: ForkContextHandoffSize,
   environmentOverride: number | undefined,
 ) => ({

@@ -36,7 +36,6 @@ const reactTests = [
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
-  "src/features/settings/CloudVoiceSection.test.tsx",
   "src/features/settings/SettingsScheduledTasksRouteScreen.test.tsx",
   "src/features/settings/components/BranchNamingSettings.test.tsx",
   "src/features/threads/ThreadMarkdownImage.test.tsx",
@@ -58,9 +57,6 @@ const reactTests = [
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
-  // SCIENT-FORK:START — Scient Accounts: the home screen's sign-in waits.
-  "src/features/home/HomeAccountWaits.test.tsx",
-  // SCIENT-FORK:END
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
 ];
 

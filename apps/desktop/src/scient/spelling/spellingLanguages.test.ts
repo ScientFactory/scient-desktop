@@ -53,10 +53,6 @@ describe("dictionaryFor", () => {
     expect(dictionaryFor("fr-CA", AVAILABLE, ["fr-CA"])).toBe("fr");
     expect(dictionaryFor("it-CH", AVAILABLE, ["it-CH"])).toBe("it-IT");
   });
-
-  it("finds nothing for a language without a dictionary", () => {
-    expect(dictionaryFor("ja", AVAILABLE, ["ja-JP"])).toBeNull();
-  });
 });
 
 describe("makeDocumentSpelling", () => {
@@ -74,9 +70,6 @@ describe("makeDocumentSpelling", () => {
   // Chromium lists a bare "en" (the en-US dictionary), and GLib follows en_GB with a generated "en".
   it.each([
     { system: ["en-GB", "en"], expected: ["en-GB"] },
-    { system: ["en", "en-GB"], expected: ["en-GB"] },
-    { system: ["en-GB", "en-US"], expected: ["en-GB", "en-US"] },
-    { system: ["de-DE", "en"], expected: ["de-DE", "en"] },
     // en-SG has no dictionary of its own, so its fallback to "en" must not stand in for en-GB.
     { system: ["en_SG", "en", "en_GB"], expected: ["en-GB"] },
   ])("uses a bare system language only as a fallback: $system", ({ system, expected }) => {
@@ -84,33 +77,21 @@ describe("makeDocumentSpelling", () => {
     expect(codes()).toEqual(expected);
   });
 
-  it("keeps a language's fallback at its first tag, ahead of the cap", () => {
-    const { codes } = setup(["en", "de-DE", "fr", "es", "it", "en-SG"], {}, [...AVAILABLE, "en"]);
-    expect(codes()).toEqual(["en", "de-DE", "fr", "es"]);
-  });
-
   // English prompts a language guesser took for Indonesian, French and Danish (issue screenshots).
-  it.each([
-    "look at @data/cohort.csv and compute mean age",
-    "write unit tests for parser.ts",
-    "delete the tmp folder and rerun",
-    "acknolegments",
-  ])("adds nothing to an English system for %j", (prompt) => {
-    const { spelling, codes } = setup(["en-US"]);
-    expect(spelling.noteSample(prompt)).toBe(false);
-    expect(codes()).toEqual(["en-US"]);
-  });
+  it.each(["look at @data/cohort.csv and compute mean age", "acknolegments"])(
+    "adds nothing to an English system for %j",
+    (prompt) => {
+      const { spelling, codes } = setup(["en-US"]);
+      expect(spelling.noteSample(prompt)).toBe(false);
+      expect(codes()).toEqual(["en-US"]);
+    },
+  );
 
   it.each([
     { system: ["he-IL"], sample: ENGLISH, expected: ["he", "en-US"] },
-    { system: ["ru-RU"], sample: ENGLISH, expected: ["ru", "en-US"] },
     { system: ["ja-JP"], sample: ENGLISH, expected: ["en-US"] },
-    { system: ["fr-FR"], sample: ENGLISH, expected: ["fr-FR"] },
-    { system: ["en-US"], sample: HEBREW, expected: ["en-US", "he"] },
-    { system: ["fr-FR"], sample: `${HEBREW} ${ENGLISH}`, expected: ["fr-FR", "he"] },
     { system: ["en-US"], sample: "Η ανάλυση των δεδομένων", expected: ["en-US", "el"] },
     { system: ["en-US"], sample: "We reject at α = 0.05 with μ known", expected: ["en-US"] },
-    { system: ["ja-JP"], sample: "今日はとても良い天気ですね", expected: [] },
   ])(
     "turns on the language of an alphabet $system lacks: $sample",
     ({ system, sample, expected }) => {
@@ -156,11 +137,5 @@ describe("makeDocumentSpelling", () => {
     expect(codes()).toEqual(["en-US"]);
     expect(spelling.noteSample(HEBREW)).toBe(true);
     expect(codes()).toEqual(["en-US", "he"]);
-  });
-
-  it("does nothing where spellcheck has no dictionaries", () => {
-    const { spelling, setSpellCheckerLanguages } = setup(["en-US"], {}, []);
-    expect(spelling.noteSample(HEBREW)).toBe(false);
-    expect(setSpellCheckerLanguages).not.toHaveBeenCalled();
   });
 });

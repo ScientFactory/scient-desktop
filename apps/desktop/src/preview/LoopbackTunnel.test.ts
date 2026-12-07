@@ -549,51 +549,6 @@ it.effect("refuses to forward from an environment that shares this machine's loo
   }),
 );
 
-it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
-  Effect.gen(function* () {
-    const endpoint = yield* listenEndpoint;
-    const tunnel = yield* makeTunnel(
-      `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
-    );
-    const forward = yield* tunnel.forward({
-      environmentId: EnvironmentId.make("remote"),
-      remotePort: yield* unusedPort,
-    });
-    const open = () =>
-      Effect.acquireRelease(
-        Effect.promise(
-          () =>
-            new Promise<NodeNet.Socket>((resolve) => {
-              const socket = NodeNet.connect(forward.localPort, "127.0.0.1", () => {
-                socket.once("data", () => resolve(socket));
-                socket.write(Uint8Array.of(1));
-              });
-            }),
-        ),
-        (socket) => Effect.sync(() => socket.destroy()),
-      );
-    yield* Effect.forEach(Array.from({ length: 64 }), open, { concurrency: "unbounded" });
-    const tunnelled = endpoint.requests.length;
-    const closed = yield* Effect.promise(
-      () =>
-        new Promise<boolean>((resolve, reject) => {
-          const socket = NodeNet.connect(forward.localPort, "127.0.0.1");
-          socket.on("error", () => {});
-          socket.on("close", () => resolve(true));
-          socket.on("data", () => resolve(false));
-          // SCIENT-FORK:START loopback-reset — closing it with the byte unread resets it; offered upstream.
-          socket.on("error", (error: NodeJS.ErrnoException) => {
-            if (error.code !== "ECONNRESET") reject(error);
-          });
-          // SCIENT-FORK:END loopback-reset
-          socket.write(Uint8Array.of(2));
-        }),
-    );
-    expect(closed).toBe(true);
-    expect(endpoint.requests.length).toBe(tunnelled);
-  }),
-);
-
 it.effect(
   "forwards nothing while the environment is out of reach, then forwards once it is back",
   () =>

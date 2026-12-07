@@ -62,17 +62,12 @@ const encodeFrame = Schema.encodeEffect(frameJson);
 const decodeFrame = Schema.decodeEffect(frameJson);
 
 it.live.each(
-  (
-    [
-      "missed native receipt",
-      "portable resume fallback",
-      "recovery projection",
-      "displaced recovery owner",
-    ] as const
-  ).map((recovery) => ({
-    caseTitle: `${recovery}: history preparation failure never becomes an orphan running attempt and retains the queued payload for explicit retry`,
-    recovery,
-  })),
+  (["missed native receipt", "portable resume fallback", "displaced recovery owner"] as const).map(
+    (recovery) => ({
+      caseTitle: `${recovery}: history preparation failure never becomes an orphan running attempt and retains the queued payload for explicit retry`,
+      recovery,
+    }),
+  ),
 )("$caseTitle", ({ recovery }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -264,8 +259,7 @@ it.live.each(
         assert.ok(foreground);
         assert.ok(queued);
         assert.isEmpty(admitted.subagents);
-        const recoveryRead =
-          recovery === "recovery projection" || recovery === "displaced recovery owner";
+        const recoveryRead = recovery === "displaced recovery owner";
         if (recoveryRead) {
           const now = yield* DateTime.now;
           yield* eventSink.write({

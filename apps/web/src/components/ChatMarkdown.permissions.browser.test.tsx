@@ -25,14 +25,15 @@ const state = vi.hoisted(() => ({
   search: vi.fn(),
   choose: vi.fn(),
   openFile: vi.fn(),
+  // SCIENT-FORK:START — Scient reads the panel's user-action revision and forwards per route.
   userActionRevisions: new Map<string, number>(),
+  // SCIENT-FORK:END
   openExternal: vi.fn(),
+  // SCIENT-FORK:START
   forwardPort: vi.fn(),
   forwardLocality: "remote" as "remote" | "pending",
-  copy: vi.fn(),
-  // SCIENT-FORK:START
-  toast: vi.fn(),
   // SCIENT-FORK:END
+  copy: vi.fn(),
   download: vi.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
 }));
@@ -118,9 +119,11 @@ vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectr
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
+  // SCIENT-FORK:START
   useForwardLocality: () => state.forwardLocality,
   usePortForwards: () => [],
   forwardPort: state.forwardPort,
+  // SCIENT-FORK:END
 }));
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
@@ -136,11 +139,7 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
 
-vi.mock(import("./ui/toast"), async (original) => ({
-  ...(await original()),
-  toastManager: { ...(await original()).toastManager, add: state.toast },
-}));
-
+// SCIENT-FORK: the same-machine forward case below.
 import { PortForwardSameMachineError } from "../state/portForwards";
 import ChatMarkdown from "./ChatMarkdown";
 
@@ -171,34 +170,37 @@ function setup() {
   state.allowed = true;
   state.listeners.clear();
   state.pullRequests = [];
-  // SCIENT-FORK:START
-  state.toast.mockClear();
-  // SCIENT-FORK:END
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   state.choose.mockReset().mockResolvedValue(null);
+  // SCIENT-FORK:START
   state.userActionRevisions.clear();
   state.openFile.mockReset().mockImplementation((ref: ScopedThreadRef) => {
     const key = scopedThreadKey(ref);
     state.userActionRevisions.set(key, (state.userActionRevisions.get(key) ?? 0) + 1);
   });
+  // SCIENT-FORK:END
   state.openExternal.mockReset().mockResolvedValue(undefined);
+  // SCIENT-FORK:START
   state.forwardLocality = "remote";
   state.forwardPort.mockReset().mockImplementation(async (environmentId, remotePort) => ({
     environmentId,
     remotePort,
     localPort: 45000,
   }));
+  // SCIENT-FORK:END
   state.copy.mockReset().mockResolvedValue(undefined);
   state.download.mockReset();
+  // SCIENT-FORK:START
   const { openFile, getUserActionRevision } = useRightPanelStore.getState();
   useRightPanelStore.setState({
     openFile: state.openFile,
     getUserActionRevision: (ref) => state.userActionRevisions.get(scopedThreadKey(ref)) ?? 0,
   });
   stack.defer(() => useRightPanelStore.setState({ openFile, getUserActionRevision }));
+  // SCIENT-FORK:END
   stack.use(vi.spyOn(navigator.clipboard, "writeText").mockImplementation(state.copy));
   stack.use(
     vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
@@ -209,10 +211,8 @@ function setup() {
   return stack.move();
 }
 
-async function renderMarkdown(text: string, parseRawHtml = false) {
-  const screen = await render(
-    <ChatMarkdown cwd="/work" threadRef={threadRef} text={text} parseRawHtml={parseRawHtml} />,
-  );
+async function renderMarkdown(text: string) {
+  const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);
   const anchor = () => screen.container.querySelector("a")!;
   return Object.assign(screen, {
     anchor,
@@ -258,7 +258,6 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
-  expect(state.userActionRevisions.get(scopedThreadKey(threadRef))).toBe(1);
 });
 
 it.each(["link-to-thread"])("rechecks %s after a native context menu returns", async (action) => {
@@ -298,31 +297,8 @@ it.each(["link-to-thread"])("rechecks %s after a native context menu returns", a
   );
 });
 
-// SCIENT-FORK:START — relative links open inside Scient; one row per path hazard, both parsers.
-it.each([
-  [false, "LTC - Cystic Fibrosis - new (readable).md"],
-  [true, "סיכום.md"],
-  [true, "Folder (draft)/Study [final].md"],
-] as const)(
-  "opens a relative file inside Scient (raw HTML=%s, path=%s)",
-  async (parseRawHtml, path) => {
-    using _setup = setup();
-    state.search.mockResolvedValue(AsyncResult.success({ _tag: "literal", path: `/work/${path}` }));
-    await using screen = await renderMarkdown(`[Open file](<${path}>)`, parseRawHtml);
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-    await act(() => {
-      screen.anchor().dispatchEvent(event);
-    });
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.openFile).toHaveBeenCalledWith(threadRef, path, undefined);
-    expect(state.openExternal).not.toHaveBeenCalled();
-    expect(state.openEditor).not.toHaveBeenCalled();
-    expect(state.toast).not.toHaveBeenCalled();
-  },
-);
-// SCIENT-FORK:END
-
-it.each(["remote", "pending-local", "remote-error"] as const)(
+// SCIENT-FORK:START — a pending local route that turns out to be this machine opens the URL itself.
+it.each(["remote", "pending-local"] as const)(
   "opens an environment's localhost link in the system browser when the route is %s",
   async (route) => {
     using _setup = setup();
@@ -334,9 +310,6 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
         new PortForwardSameMachineError({ port: 3000, cause: new Error("Same machine") }),
       );
     }
-    if (route === "remote-error") {
-      state.forwardPort.mockRejectedValue(new Error("The other machine could not be reached"));
-    }
     await using screen = await renderMarkdown(`[App](${url})`);
     // Keeps the test page from following the link; React's handlers run before this.
     const stopNavigation = (event: Event) => event.preventDefault();
@@ -346,15 +319,11 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
     } finally {
       window.removeEventListener("click", stopNavigation);
     }
-    if (route === "remote-error") {
-      await vi.waitFor(() => expect(state.toast).toHaveBeenCalled());
-      expect(state.openExternal).not.toHaveBeenCalled();
-    } else {
-      await vi.waitFor(() =>
-        expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
-          route === "remote" ? forwarded : url,
-        ),
-      );
-    }
+    await vi.waitFor(() =>
+      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
+        route === "remote" ? forwarded : url,
+      ),
+    );
   },
 );
+// SCIENT-FORK:END

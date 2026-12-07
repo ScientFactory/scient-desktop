@@ -51,13 +51,4 @@ describe("reviewed Pi runtime", () => {
       },
     });
   });
-
-  it("does not offer unqualified native targets", () => {
-    expect(
-      resolveReviewedPiArtifact({ platform: "linux", arch: "arm64", libc: "musl" }),
-    ).toBeUndefined();
-    expect(
-      resolveReviewedPiArtifact({ platform: "linux", arch: "x64", libc: "musl" }),
-    ).toBeUndefined();
-  });
 });

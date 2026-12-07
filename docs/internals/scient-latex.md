@@ -974,12 +974,8 @@ still finds what it `\input`s and `\include`s.
 Web-side coverage is `latexBuildStore.test.ts` (the watch-loop and coalescing
 contract, including immediate authoritative reconciliation after a binding
 event and the retained external-change poll), `latexToolchainSetupModel.test.ts` (setup-card state derivation),
-`scientLatexSurfaceModel.test.ts` (status-strip and diagnostics-row
-derivation), and `scientLatexSurfaceSeam.test.ts`, a static source audit of
-the `FilePreviewPanel` mount — lazy import, path-kind gating, exact prop
-parity between what the panel passes and what the surface declares, and that
-the surface never imports the chat Markdown pipeline — following the same
-pattern as `pdfFilePreviewSeam.test.ts` and `chatMarkdownMathSeam.test.ts`.
+and `scientLatexSurfaceModel.test.ts` (status-strip and diagnostics-row
+derivation).
 
 `.github/workflows/scient-latex-managed-install.yml` is the opt-in native
 release-asset lane. On relevant pull-request changes it runs

@@ -48,7 +48,7 @@ const CHECKPOINT_CAPTURE_MAX_CHANGED_BYTES = 1024n * 1024n * 1024n;
  * workspace it cannot finish in time is treated as too large, and a too-large workspace is not
  * rescanned for a while. Tests of capture itself raise it; a loaded runner is not a slow user.
  */
-export class CheckpointSizeScanTimeout extends Context.Reference<number>(
+class CheckpointSizeScanTimeout extends Context.Reference<number>(
   "ScientCheckpointCapture/SizeScanTimeout",
   { defaultValue: () => 2_000 },
 ) {}

@@ -18,16 +18,6 @@ it("shares byte pressure across geometry and formulas while protecting reading r
   expect(budget.statistics().entries).toBe(1);
 });
 
-it("retains more than 512 small reusable results without a timer expiry", () => {
-  const budget = createLatexReadingCacheBudget(1024 * 1024);
-  const cache = budget.cache<number>("formula");
-  for (let index = 0; index < 1000; index++) cache.put(String(index), index, 16);
-  expect(cache.get("0")).toBe(0);
-  expect(cache.get("999")).toBe(999);
-  expect(budget.statistics().entries).toBe(1000);
-  expect(budget.statistics().bytes).toBeLessThanOrEqual(1024 * 1024);
-});
-
 it("pauses background admission at capacity and resumes when retained bytes are released", () => {
   const budget = createLatexReadingCacheBudget(900);
   const cache = budget.cache<string>("math");

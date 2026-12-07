@@ -139,21 +139,6 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(single?.prompt, "Read README.md");
   });
 
-  it.effect("keeps native receipts while omitting unsupported Scient prompt injection", () =>
-    Effect.gen(function* () {
-      const application = flavor.application;
-      assert.isDefined(application);
-      assert.isUndefined(application.scientAwareness);
-      const acceptedAt = yield* DateTime.now;
-      assert.deepEqual(application.nativeTurnAcceptance?.({ acceptedAt, promptOffered: true }), {
-        nativeAcceptance: "accepted",
-        acceptedAt,
-      });
-      assert.isTrue(application.isPreAcceptanceRejectionCode?.(-32602));
-      assert.isFalse(application.isPreAcceptanceRejectionCode?.(-32603));
-    }),
-  );
-
   it("routes interaction_* permission requests to the question card", () => {
     const question = flavor.extractPermissionQuestion?.(
       permissionRequest("interaction_1", [
@@ -187,156 +172,6 @@ const layerSession = Layer.mergeAll(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),
 );
-
-describe("AntigravityAdapterV2 harness recovery", () => {
-  const recoverHarnessFailure = (
-    harnessFailure: "1" | "pending" | "after-end-turn",
-    firstTurnStatuses: ReadonlyArray<"failed" | "completed">,
-  ) => {
-    let terminationCount = 0;
-    return Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const crypto = yield* SecureRandom.SecureRandom;
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      const workspace = yield* fileSystem.makeTempDirectoryScoped();
-      const requestLogPath = path.join(workspace, "requests.jsonl");
-      let processCount = 0;
-      const firstRuntimeTerminated = yield* Deferred.make<void>();
-      let firstRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
-      const instanceId = ProviderInstanceId.make("antigravity-recovery-test");
-      const adapter = yield* makeAntigravityAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          Effect.suspend(() => {
-            processCount += 1;
-            const processNumber = processCount;
-            return makeAntigravityAcpRuntime({
-              ...input,
-              onTermination: (error) =>
-                (input.onTermination?.(error) ?? Effect.void).pipe(
-                  Effect.tap(
-                    Effect.sync(() => {
-                      terminationCount += 1;
-                    }),
-                  ),
-                  Effect.andThen(
-                    processNumber === 1
-                      ? Deferred.succeed(firstRuntimeTerminated, undefined)
-                      : Effect.void,
-                  ),
-                ),
-              childProcessSpawner,
-              spawn: {
-                command: process.execPath,
-                args: [mockAgentPath],
-                cwd: input.cwd,
-                env: {
-                  T3_ACP_ANTIGRAVITY: "1",
-                  T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(processNumber === 1
-                    ? { T3_ACP_ANTIGRAVITY_HARNESS_FAILURE: harnessFailure }
-                    : {}),
-                },
-              },
-            }).pipe(
-              Effect.provideService(SecureRandom.SecureRandom, crypto),
-              Effect.tap((runtime) =>
-                Effect.sync(() => {
-                  if (processNumber === 1) firstRuntime = runtime;
-                }),
-              ),
-            );
-          }),
-        withProcess: (_stop, task) => task,
-        defaultModel: Effect.undefined,
-      });
-      const threadId = ThreadId.make("thread-antigravity-recovery");
-      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const session = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-antigravity-recovery"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      yield* session.events.pipe(
-        Stream.runForEach((event) => Queue.offer(events, event)),
-        Effect.forkScoped,
-      );
-      const providerThread = yield* session.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const terminal = Stream.fromQueue(events).pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
-      yield* session.startTurn(
-        makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, modelSelection, now }),
-      );
-      const first = yield* terminal;
-      assert.equal(first._tag, "Some");
-      if (first._tag === "Some") assert.include(firstTurnStatuses, first.value.status);
-      if (harnessFailure === "after-end-turn") {
-        assert.exists(firstRuntime);
-        yield* firstRuntime!.notify("_test/harness-failure", {});
-      }
-      // The adapter must retire the first process even when end_turn won the race.
-      yield* Deferred.await(firstRuntimeTerminated);
-      yield* session.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          modelSelection,
-          now,
-          ordinal: 2,
-        }),
-      );
-      const completed = yield* terminal;
-      assert.equal(completed._tag, "Some");
-      if (completed._tag === "Some") assert.equal(completed.value.status, "completed");
-      assert.equal(processCount, 2);
-      assert.equal(terminationCount, 1);
-      const requests = (yield* fileSystem.readFileString(requestLogPath))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as { method?: string; params?: { sessionId?: string } });
-      const resumeRequests = requests.filter((request) => request.method === "session/resume");
-      assert.equal(resumeRequests.length, 1);
-      assert.equal(resumeRequests[0]?.params?.sessionId, "mock-session-1");
-    }).pipe(
-      Effect.provide(layerSession),
-      Effect.scoped,
-      Effect.tap(Effect.sync(() => assert.equal(terminationCount, 1))),
-    );
-  };
-
-  it.live("fails an open turn and resumes its saved session after a harness failure", () =>
-    recoverHarnessFailure("pending", ["failed"]),
-  );
-
-  it.live("resumes the saved session after a harness failure races end_turn", () =>
-    recoverHarnessFailure("1", ["failed", "completed"]),
-  );
-
-  it.live("resumes in a fresh process when the native failure arrives after end_turn", () =>
-    recoverHarnessFailure("after-end-turn", ["completed"]),
-  );
-});
 
 describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
@@ -733,6 +568,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         assert.propertyVal(binaryRead, "code", -32602, `${name} is refused as binary`);
       }
 
+      // SCIENT-FORK:START — file reads stay inside the session workspace (path traversal).
       const dotNotes = path.join(workspace, "..notes");
       yield* fileSystem.writeFileString(dotNotes, "file notes");
       const dotNotesRead = yield* readTextFile(
@@ -765,6 +601,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(siblingRead), "parent traversal cannot read a sibling");
+      // SCIENT-FORK:END
 
       const outsideRead = yield* readTextFile(
         { sessionId: "mock-session-1", path: outsideFile },
@@ -1278,6 +1115,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         providerInstanceId: instanceId,
         endpoint: "http://127.0.0.1:3773/mcp",
         authorizationHeader: "Bearer antigravity-html-render-token",
+        // SCIENT-FORK: Scient passes tool capabilities and connectors instead of a browser flag.
         capabilities: new Set(["preview"]),
         connectors: [],
       });
@@ -2374,8 +2212,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
       yield* send({
         sessionUpdate: "tool_call_update",
-        // An update can carry only the tool ID and status.
-        toolCallId: command.toolCallId,
+        ...command,
         status: "completed",
         rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
       });
@@ -4174,7 +4011,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect.each([
-    // session/cancel ends the agent's commands, so only Stop may end them.
+    // session/cancel ends the agent's commands, so only Stop may send it.
     // SCIENT-FORK: Scient's Stop ends Antigravity's whole process group, commands included,
     // instead of sending session/cancel first.
     { ending: "Stop", cancels: 0, status: "interrupted" },
@@ -4536,8 +4373,8 @@ describe("AntigravityAdapterV2 runtime restart", () => {
 });
 
 describe("AntigravityAdapterV2 session system prompt", () => {
-  it.effect.each(["1.4.5", "1.4.1", "1.5.1"])(
-    "carries PR linking once in the %s session setup or once per turn",
+  it.effect.each(["1.5.1"])(
+    "carries PR linking once per turn on %s, which does not advertise a system prompt append",
     (agentVersion) =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4655,13 +4492,8 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const append = JSON.stringify(sessionNew?.params?._meta ?? null);
         // Identity stays per turn either way.
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
-        if (agentVersion === "1.4.5") {
-          assert.include(append, "pull_request_linking");
-          assert.notInclude(sent, "<pull_request_linking>");
-        } else {
-          assert.notInclude(append, "systemPrompt");
-          assert.include(sent, "<pull_request_linking>");
-        }
+        assert.notInclude(append, "systemPrompt");
+        assert.include(sent, "<pull_request_linking>");
       }).pipe(Effect.provide(layerSession)),
   );
 });

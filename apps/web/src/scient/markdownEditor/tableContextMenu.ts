@@ -42,14 +42,14 @@ export type ScientMarkdownTableContextMenuHandler = (position: {
   readonly y: number;
 }) => Promise<ScientMarkdownTableContextMenuAction | null>;
 
-export function isScientMarkdownTableContextMenuAction(
+function isScientMarkdownTableContextMenuAction(
   value: string,
 ): value is ScientMarkdownTableContextMenuAction {
   return tableContextMenuActions.has(value);
 }
 
 /** Native table actions reuse the editor command boundary instead of owning mutations. */
-export function scientMarkdownTableContextMenuItems(
+function scientMarkdownTableContextMenuItems(
   resolve: MessageResolver = m,
 ): readonly ContextMenuItem<ScientMarkdownTableContextMenuItemId>[] {
   return [

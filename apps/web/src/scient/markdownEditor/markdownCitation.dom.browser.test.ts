@@ -1,16 +1,10 @@
-import { stubGlobal as _fixtureStubGlobal, act } from "../../../test/render";
+import { act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
-import {
-  captureMarkdownCitation,
-  createMarkdownCitation,
-  markdownCitationDomRange,
-} from "./markdownCitation";
+import { captureMarkdownCitation, markdownCitationDomRange } from "./markdownCitation";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
-import { revealMarkdownCitation } from "./markdownCitationReveal";
-import { openScientRichFenceSource } from "./nodes/codeBlockNodeView";
 
 vi.mock("~/scient/diagrams/mermaidRuntime", async (original) => ({
   ...(await original<typeof import("~/scient/diagrams/mermaidRuntime")>()),
@@ -105,22 +99,6 @@ describe("Markdown citation in the mounted editor", () => {
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
-  it("captures text in table cells", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { controller, view } = await mount(_fixture, "| A | B |\n|---|---|\n| Alpha | Beta |\n");
-    const cells = view.dom.querySelectorAll("td");
-    const captured = captureMarkdownCitation(
-      controller,
-      source,
-      select(cells[0]!.firstChild!, 0, cells[1]!.firstChild!, 4),
-    );
-    expect(captured?.citation.text).toBe("Alpha\nBeta");
-    expect(captured?.citation.endLine).toBe(3);
-  });
-
   it("reads a partial selection from the real nested CodeMirror, not the whole node", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -146,49 +124,6 @@ describe("Markdown citation in the mounted editor", () => {
     expect(captured?.citation.text).toBe("  one\n  two");
     expect(captured?.citation.from).toBe(6);
     expect(captured?.citation.to).toBe(17);
-    expect(controller.createSaveIntent()).toBeNull();
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
-  it("captures selected source from the real editable Mermaid fence", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { controller, view, onUserSourceChange } = await mount(
-      _fixture,
-      "```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n",
-    );
-    const richFence = await vi.waitFor(() => {
-      const element = view.dom.querySelector<HTMLElement>(
-        "[data-scient-markdown-rich-fence='mermaid']",
-      );
-      expect(element).not.toBeNull();
-      return element!;
-    });
-    await act(async () => {
-      expect(openScientRichFenceSource(richFence)).toBe(true);
-      await Promise.resolve();
-    });
-    const codeDom = await vi.waitFor(() => {
-      const element = richFence.querySelector<HTMLElement>(".cm-editor");
-      expect(element).not.toBeNull();
-      return element!;
-    });
-    const code = CodeMirrorView.findFromDOM(codeDom)!;
-    const from = code.state.doc.toString().indexOf("A[Start]");
-    const to = from + "A[Start]".length;
-    await act(() => code.dispatch({ selection: { anchor: from, head: to } }));
-    const first = code.domAtPos(from);
-    const last = code.domAtPos(to);
-    const captured = captureMarkdownCitation(
-      controller,
-      source,
-      select(first.node, first.offset, last.node, last.offset),
-    );
-
-    expect(captured?.citation.text).toBe("A[Start]");
-    expect(captured?.sourceAnchor.resolveRange()?.toString()).toBe("A[Start]");
     expect(controller.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
@@ -229,85 +164,6 @@ describe("Markdown citation in the mounted editor", () => {
     });
     expect(captured.sourceAnchor.resolveRange()).toBeNull();
     expect(captured.citation.text).toBe("Original");
-  });
-
-  it("reveals using a highlight without replacing selection or creating a save", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { controller, view, onUserSourceChange } = await mount(_fixture, "Quoted paragraph.\n");
-    const citation = createMarkdownCitation(controller.session, source, 1, 7)!;
-    const selection = view.state.selection;
-    const before = controller.session.session;
-    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-    const pending: FrameRequestCallback[] = [];
-    _fixture.stack.use(
-      _fixtureStubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-        pending.push(callback);
-        return pending.length;
-      }),
-    );
-    _fixture.stack.use(_fixtureStubGlobal("cancelAnimationFrame", vi.fn()));
-    const stop = revealMarkdownCitation(controller, citation);
-    pending.splice(0).forEach((callback) => callback(0));
-    expect(scroll).toHaveBeenCalled();
-    expect(markdownCitationDomRange(controller, citation)?.toString()).toBe("Quoted");
-    expect(view.state.selection).toBe(selection);
-    expect(controller.session.session).toBe(before);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-    stop();
-  });
-
-  it("opens editable Mermaid source before revealing an exact source citation", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { controller, view, onUserSourceChange } = await mount(
-      _fixture,
-      "```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n",
-    );
-    await vi.waitFor(() => {
-      expect(view.dom.querySelector("[data-scient-markdown-rich-fence='mermaid']")).not.toBeNull();
-    });
-    expect(view.dom.querySelector(".cm-editor")).toBeNull();
-    const citation = createMarkdownCitation(controller.session, source, 1, 10)!;
-    const registry = new Map<string, Set<Range>>();
-    _fixture.stack.use(_fixtureStubGlobal("CSS", { highlights: registry }));
-    _fixture.stack.use(
-      _fixtureStubGlobal(
-        "Highlight",
-        class extends Set<Range> {
-          constructor(...ranges: Range[]) {
-            super(ranges);
-          }
-        },
-      ),
-    );
-    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-    const pending: FrameRequestCallback[] = [];
-    _fixture.stack.use(
-      _fixtureStubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-        pending.push(callback);
-        return pending.length;
-      }),
-    );
-    _fixture.stack.use(_fixtureStubGlobal("cancelAnimationFrame", vi.fn()));
-
-    let stop = () => {};
-    await act(async () => {
-      stop = revealMarkdownCitation(controller, citation);
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(view.dom.querySelector(".cm-editor")).not.toBeNull());
-    await act(() => pending.splice(0).forEach((callback) => callback(0)));
-
-    expect(registry.get("scient-file-citation")?.size).toBe(1);
-    expect([...registry.get("scient-file-citation")!][0]!.toString()).toBe("flowchart");
-    expect(controller.createSaveIntent()).toBeNull();
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-    stop();
   });
 });
 

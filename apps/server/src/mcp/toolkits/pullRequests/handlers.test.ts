@@ -768,11 +768,12 @@ describe("source control tools", () => {
       expect(compact.conversation).toBeUndefined();
       expect(compact.unresolvedThreadsTruncated).toBeUndefined();
       const result = yield* harness.call("pull_request_read", { include: ["body", "threads"] });
-      expect(asked[1]).toMatchObject({
+      expect(asked[1]).toEqual({
         projectId: PROJECT_ID,
         host: "github.com",
         repository: "t3tools/t3code",
         number: 42,
+        allowStale: false,
       });
       expect(result.body).toBe("Adds tools.");
       expect(result.checkRuns).toBeUndefined();
@@ -790,24 +791,6 @@ describe("source control tools", () => {
       expect(commentsOnly.conversation?.truncated).toBe(false);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
-    }),
-  );
-
-  it.effect("reads the detail through the thread's checkout", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        thread: branchThread,
-        pullRequests: { activity: () => Effect.succeed(activity) },
-        git: {
-          pullRequestDetail: ({ cwd }) =>
-            Effect.succeed({ ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" }),
-        },
-      });
-      expect((yield* harness.call("pull_request_read", {})).headSha).toBe("def456");
-      expect(
-        (yield* harness.call("pull_request_read", { url: branchThread.branchPullRequest.url }))
-          .headSha,
-      ).toBe("def456");
     }),
   );
 

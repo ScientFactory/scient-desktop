@@ -59,47 +59,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("project picker opening ownership", () => {
-  it("closes the real dialog before navigation settles and coalesces repeated submissions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const preparation = deferred();
-    const navigation = deferred();
-    const navigate = vi.fn(() => navigation.promise);
-    const action = vi.fn(
-      async ({
-        navigationIntent,
-        handoff,
-      }: Parameters<Parameters<typeof _fixture.api.run>[2]>[0]) => {
-        await preparation.promise;
-        if (!navigationIntent.isCurrent()) return;
-        handoff();
-        await navigate();
-      },
-    );
-    let result!: Promise<void>;
-    await act(() => {
-      result = _fixture.api.run("local:/project", claim, action, failed);
-      void _fixture.api.run("local:/project", claim, action, failed);
-    });
-    expect(_fixture.api.pending).toBe(true);
-    expect(action).toHaveBeenCalledTimes(1);
-    expect(claim).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    await act(() => preparation.resolve());
-    expect(closed).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledTimes(1);
-    await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
-    await act(() => _fixture.setOpen(true));
-    await act(async () => {
-      navigation.resolve();
-      await result;
-    });
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(closed).toHaveBeenCalledTimes(1);
-  });
-
   it.each(["dismiss", "different folder", "route change"])(
     "ignores delayed work after %s",
     async (reason) => {

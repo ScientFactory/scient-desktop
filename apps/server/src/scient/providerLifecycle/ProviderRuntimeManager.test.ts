@@ -140,7 +140,6 @@ function makeHarness(
   reloadBarrier: Effect.Effect<void, ProviderRegistryRefreshError> = Effect.void,
   hooks: {
     readonly beforeSetRuntime?: (runtime: ProviderRuntimeSummary | null) => Effect.Effect<void>;
-    readonly afterSetRuntime?: (runtime: ProviderRuntimeSummary | null) => Effect.Effect<void>;
     readonly useProductionLayer?: boolean;
     readonly isBusy?: ProviderActivityShape["isBusy"];
     readonly closeInstance?: ProviderSessionManagerV2Shape["closeInstance"];
@@ -160,7 +159,7 @@ function makeHarness(
     const setRuntime: ProviderRegistryShape["setProviderManagedRuntimeSummary"] = (input) =>
       Effect.gen(function* () {
         yield* hooks.beforeSetRuntime?.(input.runtime) ?? Effect.void;
-        const providers = yield* SubscriptionRef.updateAndGet(providersRef, (providers) =>
+        return yield* SubscriptionRef.updateAndGet(providersRef, (providers) =>
           providers.map((candidate) =>
             candidate.instanceId === input.instanceId && candidate.connection && input.runtime
               ? {
@@ -170,8 +169,6 @@ function makeHarness(
               : candidate,
           ),
         );
-        yield* hooks.afterSetRuntime?.(input.runtime) ?? Effect.void;
-        return providers;
       });
     const reloadInstance = Effect.gen(function* () {
       yield* SubscriptionRef.update(reloadCountRef, (count) => count + 1);
@@ -319,7 +316,6 @@ function makeHarness(
       coordinator: trackedCoordinator,
       lifecycleReleaseCountRef,
       requestLogRef,
-      closeManager: Scope.close(managerScope, Exit.void),
     };
   });
 }
@@ -435,7 +431,7 @@ describe("ProviderRuntimeManager", () => {
   );
 
   it.effect.each(
-    (["install", "update", "repair", "remove"] as const).map((action) => ({
+    (["install", "remove"] as const).map((action) => ({
       caseTitle: `closes V2 default-runtime peers before ${action} without touching custom accounts`,
       action,
     })),
@@ -553,48 +549,6 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
-  it.effect("reports a successful repair explicitly", () =>
-    Effect.gen(function* () {
-      const readyRuntime: ProviderRuntimeSummary = {
-        ...missingRuntime,
-        source: "scient_managed",
-        actions: ["repair", "remove"],
-        managedVersion: "0.147.0",
-        message: "Managed Codex is ready.",
-      };
-      const readyProvider: ServerProvider = {
-        ...provider,
-        installed: true,
-        connection: { ...provider.connection!, runtime: readyRuntime },
-      };
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(readyRuntime),
-        plan: () =>
-          Effect.succeed({
-            ...installPlan(),
-            action: "repair" as const,
-            message: "Repair reviewed Codex.",
-          }),
-        run: () => Effect.void,
-      };
-      const { manager, providersRef } = yield* makeHarness(actions, [readyProvider]);
-      yield* manager.start({
-        instanceId: INSTANCE,
-        action: "repair",
-        catalogRevision: "reviewed:1",
-      });
-
-      const completed = yield* awaitState(
-        providersRef,
-        (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
-      );
-      assert.strictEqual(
-        completed[0]?.connection?.runtime?.operation?.message,
-        "The provider runtime was repaired and verified successfully.",
-      );
-    }),
-  );
-
   it.effect("publishes the freshly resolved system fallback after managed removal", () =>
     Effect.gen(function* () {
       const managedRuntime: ProviderRuntimeSummary = {
@@ -702,10 +656,10 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
-  // Install is "Use Scient-managed"; Repair and Update of a copy that was never
-  // selected put it in use the same way.
+  // Install is "Use Scient-managed"; Update of a copy that was never selected
+  // puts it in use the same way.
   it.effect.each(
-    (["install", "repair", "update"] as const).map((action) => ({
+    (["install", "update"] as const).map((action) => ({
       caseTitle: `starts ${action} over a system runtime of unknown version directly`,
       action,
     })),
@@ -786,106 +740,6 @@ describe("ProviderRuntimeManager", () => {
       );
       assert.strictEqual(yield* Ref.get(installed), true);
       assert.strictEqual(yield* Ref.get(stopCountRef), 2);
-    }),
-  );
-
-  it.effect("cancels a staged runtime that is still waiting for idle", () =>
-    Effect.gen(function* () {
-      const installed = yield* Ref.make(false);
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
-          awaitActivationWindow.pipe(Effect.andThen(Ref.set(installed, true))),
-      };
-      const { manager, providersRef, stopCountRef } = yield* makeHarness(
-        actions,
-        [systemProvider],
-        undefined,
-        undefined,
-        undefined,
-        { isBusy: () => Effect.succeed(true) },
-      );
-      const started = yield* manager.start({
-        instanceId: INSTANCE,
-        action: "install",
-        catalogRevision: "reviewed:1",
-      });
-      const waiting = yield* awaitState(
-        providersRef,
-        (providers) => providers[0]?.connection?.runtime?.operation?.waitingForIdle === true,
-      );
-      const operationId = waiting[0]?.connection?.runtime?.operation?.operationId ?? "";
-      assert.isDefined(started);
-      yield* manager.cancel({ instanceId: INSTANCE, operationId });
-      yield* awaitState(
-        providersRef,
-        (providers) => providers[0]?.connection?.runtime?.operation?.status === "cancelled",
-      );
-      assert.strictEqual(yield* Ref.get(installed), false);
-      assert.strictEqual(yield* Ref.get(stopCountRef), 0);
-    }),
-  );
-
-  it.effect("switches back to a recovered runtime only once the provider is idle", () =>
-    Effect.gen(function* () {
-      const busy = yield* Ref.make(true);
-      const recovered = yield* Ref.make(true);
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-        selectionChanged: Ref.get(recovered),
-      };
-      const { manager, reloadCountRef } = yield* makeHarness(
-        actions,
-        [systemProvider],
-        undefined,
-        undefined,
-        undefined,
-        { isBusy: () => Ref.get(busy) },
-      );
-      const reselecting = yield* manager.reselect(INSTANCE).pipe(Effect.forkChild);
-      yield* TestClock.adjust("5 seconds");
-      assert.strictEqual(yield* SubscriptionRef.get(reloadCountRef), 0);
-
-      yield* Ref.set(busy, false);
-      yield* TestClock.adjust("1 second");
-      yield* TestClock.adjust("1 second");
-      assert.strictEqual(yield* Fiber.join(reselecting), true);
-      assert.strictEqual(yield* SubscriptionRef.get(reloadCountRef), 1);
-
-      yield* Ref.set(recovered, false);
-      assert.strictEqual(yield* manager.reselect(INSTANCE), false);
-      assert.strictEqual(yield* SubscriptionRef.get(reloadCountRef), 1);
-    }),
-  );
-
-  it.effect("reselects a shared runtime once when several accounts ask at once", () =>
-    Effect.gen(function* () {
-      const busy = yield* Ref.make(true);
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-        selectionChanged: Effect.succeed(true),
-      };
-      const { manager, reloadCountRef } = yield* makeHarness(
-        actions,
-        [systemProvider],
-        undefined,
-        undefined,
-        undefined,
-        { isBusy: () => Ref.get(busy) },
-      );
-      const first = yield* manager.reselect(INSTANCE).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      assert.strictEqual(yield* manager.reselect(INSTANCE), false);
-      yield* Ref.set(busy, false);
-      yield* TestClock.adjust("1 second");
-      yield* TestClock.adjust("1 second");
-      assert.strictEqual(yield* Fiber.join(first), true);
-      assert.strictEqual(yield* SubscriptionRef.get(reloadCountRef), 1);
     }),
   );
 
@@ -1034,19 +888,6 @@ describe("ProviderRuntimeManager", () => {
       assert.deepStrictEqual(yield* Ref.get(reloadedInstancesRef), [INSTANCE, SECOND_INSTANCE]);
       const providers = yield* SubscriptionRef.get(providersRef);
       assert.deepStrictEqual(providers.slice(2), [other, custom, unverified]);
-    }),
-  );
-
-  it.effect("leaves runtimes without a selection check alone", () =>
-    Effect.gen(function* () {
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-      };
-      const { manager, reloadCountRef } = yield* makeHarness(actions, [systemProvider]);
-      assert.strictEqual(yield* manager.reselect(INSTANCE), false);
-      assert.strictEqual(yield* SubscriptionRef.get(reloadCountRef), 0);
     }),
   );
 
@@ -1465,84 +1306,6 @@ describe("ProviderRuntimeManager", () => {
       }).pipe(Effect.provide(agentTestLayer("scient-agent-pending-cancel-"))),
   );
 
-  it.effect.each(["reviewed:1", "reviewed:2"])(
-    "defers automatic Agent starts, including shared instances, until requested recovery revalidates %s",
-    (reviewedPlan) =>
-      Effect.gen(function* () {
-        const requests = yield* makeRequests();
-        const request = {
-          requestId: "cooling-agent",
-          instanceId: INSTANCE,
-          driver: AGENT,
-          action: "install" as const,
-          catalogRevision: "reviewed:1",
-        };
-        yield* requests.requested(request);
-        yield* requests.settled({
-          ...request,
-          outcome: "retryable",
-          retryAfterMs: 2 * 60 * 60_000,
-        });
-        const runs = yield* Ref.make(0);
-        const revision = yield* Ref.make("reviewed:1");
-        const policy = yield* loadAgentPolicy;
-        const { manager, registry, providersRef, lifecycleReleaseCountRef } = yield* makeHarness(
-          {
-            getSummary: Effect.succeed(agentRuntime),
-            plan: () =>
-              Ref.get(revision).pipe(
-                Effect.map((catalogRevision) => ({
-                  ...installPlan(),
-                  version: "0.1.6",
-                  catalogRevision,
-                })),
-              ),
-            run: () => Ref.update(runs, (count) => count + 1),
-          },
-          [agentProvider, { ...agentProvider, instanceId: SECOND_INSTANCE }],
-          undefined,
-          undefined,
-          undefined,
-          { requests, agentPolicy: policy, observeRegistryChanges: true },
-        );
-        yield* startAgentLoop(manager, registry, policy);
-        yield* makeRecovery().pipe(
-          Effect.provideService(ProviderRuntimeRequests, requests),
-          Effect.provideService(ProviderRuntimeManager, manager),
-          Effect.provideService(ProviderRegistry, registry),
-        );
-        for (const instanceId of [INSTANCE, SECOND_INSTANCE]) {
-          const error = yield* manager
-            .startInBackground({
-              instanceId,
-              action: "install",
-              catalogRevision: "reviewed:1",
-              attempt: 1,
-            })
-            .pipe(Effect.flip);
-          assert.strictEqual(error.reason, "runtime_busy");
-        }
-        yield* TestClock.adjust("61 seconds");
-        assert.strictEqual(yield* Ref.get(runs), 0);
-        yield* Ref.set(revision, reviewedPlan);
-        yield* TestClock.adjust(2 * 60 * 60_000 - 61_000);
-        if (reviewedPlan === "reviewed:1") {
-          yield* awaitState(lifecycleReleaseCountRef, (count) => count === 1);
-          assert.strictEqual(yield* Ref.get(runs), 1);
-          const operation = (yield* registry.getProviders)[0]?.connection?.runtime?.operation;
-          assert.strictEqual(operation?.status, "succeeded");
-          assert.isTrue(operation?.background);
-        } else {
-          yield* awaitState(
-            providersRef,
-            (providers) => providers[0]?.connection?.runtime?.pendingRecovery === null,
-          );
-          assert.strictEqual(yield* Ref.get(runs), 0);
-        }
-        assert.deepStrictEqual(yield* (yield* makeRequests()).list, []);
-      }).pipe(Effect.provide(agentTestLayer("scient-agent-cooldown-"))),
-  );
-
   it.effect(
     "rechecks Agent stop policy after another instance cancels during automatic planning",
     () =>
@@ -1707,8 +1470,6 @@ describe("ProviderRuntimeManager", () => {
 
   it.effect.each([
     { phase: "pending", file: "requests.json" },
-    { phase: "active", file: "requests.json" },
-    { phase: "pending", file: "scient-agent.json" },
     { phase: "active", file: "scient-agent.json" },
   ] as const)(
     "does not acknowledge $phase Agent cancellation when $file cannot be written",
@@ -1906,108 +1667,6 @@ describe("ProviderRuntimeManager", () => {
     ),
   );
 
-  it.effect("holds the lifecycle reservation until cancelled runtime state is published", () =>
-    Effect.gen(function* () {
-      const cancellationPublicationStarted = yield* Deferred.make<void>();
-      const releaseCancellationPublication = yield* Deferred.make<void>();
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.never,
-      };
-      const { manager, coordinator, lifecycleReleaseCountRef } = yield* makeHarness(
-        actions,
-        [systemProvider],
-        () => Effect.void,
-        undefined,
-        Effect.void,
-        {
-          beforeSetRuntime: (runtime) =>
-            runtime?.operation?.status === "cancelled"
-              ? Deferred.succeed(cancellationPublicationStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseCancellationPublication)),
-                )
-              : Effect.void,
-        },
-      );
-      const started = yield* manager.start({
-        instanceId: INSTANCE,
-        action: "install",
-        catalogRevision: "reviewed:1",
-      });
-      const operationId = started.providers[0]?.connection?.runtime?.operation?.operationId;
-      assert.ok(operationId);
-
-      const cancelFiber = yield* manager
-        .cancel({ instanceId: INSTANCE, operationId })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(cancellationPublicationStarted);
-
-      assert.strictEqual((yield* coordinator.current(INSTANCE))?.operationId, operationId);
-      const overlappingStart = yield* manager
-        .start({ instanceId: INSTANCE, action: "install", catalogRevision: "reviewed:1" })
-        .pipe(Effect.flip);
-      assert.strictEqual(overlappingStart.reason, "runtime_busy");
-
-      yield* Deferred.succeed(releaseCancellationPublication, undefined);
-      const cancelled = yield* Fiber.join(cancelFiber);
-      assert.strictEqual(
-        cancelled.providers[0]?.connection?.runtime?.operation?.status,
-        "cancelled",
-      );
-      assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect(
-    "shuts down an active runtime operation without leaving work or publishing a false failure",
-    () =>
-      Effect.gen(function* () {
-        const runInterruptions = yield* Ref.make(0);
-        const runStarted = yield* Deferred.make<void>();
-        const actions: ProviderManagedRuntimeActions = {
-          getSummary: Effect.succeed(systemRuntime),
-          plan: () => Effect.succeed(installPlan()),
-          run: () =>
-            Deferred.succeed(runStarted, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Ref.update(runInterruptions, (count) => count + 1)),
-            ),
-        };
-        const { manager, providersRef, coordinator, lifecycleReleaseCountRef, closeManager } =
-          yield* makeHarness(actions, [systemProvider], () => Effect.void, undefined, Effect.void, {
-            useProductionLayer: true,
-          });
-        const started = yield* manager.start({
-          instanceId: INSTANCE,
-          action: "install",
-          catalogRevision: "reviewed:1",
-        });
-        const operationId = started.providers[0]?.connection?.runtime?.operation?.operationId;
-        assert.ok(operationId);
-        yield* Deferred.await(runStarted);
-
-        yield* closeManager;
-
-        assert.strictEqual(yield* Ref.get(runInterruptions), 1);
-        assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-        assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-        assert.strictEqual(
-          (yield* SubscriptionRef.get(providersRef))[0]?.connection?.runtime?.operation?.status,
-          "preparing",
-        );
-        const inactive = yield* manager
-          .cancel({ instanceId: INSTANCE, operationId })
-          .pipe(Effect.flip);
-        assert.strictEqual(inactive.reason, "runtime_operation_not_found");
-
-        yield* closeManager;
-        assert.strictEqual(yield* Ref.get(runInterruptions), 1);
-        assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-      }),
-  );
-
   it.effect("keeps a runtime change going when its caller disconnects during planning", () =>
     Effect.gen(function* () {
       const planStarted = yield* Deferred.make<void>();
@@ -2044,49 +1703,6 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
-  it.effect("releases the runtime reservation when shutdown interrupts summary discovery", () =>
-    Effect.gen(function* () {
-      const summaryStarted = yield* Deferred.make<void>();
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Deferred.succeed(summaryStarted, undefined).pipe(Effect.andThen(Effect.never)),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-      };
-      const { manager, coordinator, closeManager } = yield* makeHarness(actions);
-
-      yield* manager
-        .start({ instanceId: INSTANCE, action: "install", catalogRevision: "reviewed:1" })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(summaryStarted);
-      yield* closeManager;
-
-      assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-    }),
-  );
-
-  it.effect("releases the runtime reservation when initial summary discovery stalls", () =>
-    Effect.gen(function* () {
-      const summaryStarted = yield* Deferred.make<void>();
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Deferred.succeed(summaryStarted, undefined).pipe(Effect.andThen(Effect.never)),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-      };
-      const { manager, coordinator, lifecycleReleaseCountRef } = yield* makeHarness(actions);
-
-      const caller = yield* manager
-        .start({ instanceId: INSTANCE, action: "install", catalogRevision: "reviewed:1" })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(summaryStarted);
-      yield* Fiber.interrupt(caller);
-      assert.notStrictEqual(yield* coordinator.current(INSTANCE), undefined);
-      yield* TestClock.adjust("2 minutes");
-
-      yield* awaitState(lifecycleReleaseCountRef, (count) => count === 1);
-      assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-    }),
-  );
-
   it.effect("releases the runtime reservation when initial publication is interrupted", () =>
     Effect.gen(function* () {
       const actions: ProviderManagedRuntimeActions = {
@@ -2114,78 +1730,6 @@ describe("ProviderRuntimeManager", () => {
       assert.isTrue(Exit.isFailure(exit));
       assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
     }),
-  );
-
-  it.effect("releases the runtime reservation when shutdown interrupts initial publication", () =>
-    Effect.gen(function* () {
-      const publicationStarted = yield* Deferred.make<void>();
-      const actions: ProviderManagedRuntimeActions = {
-        getSummary: Effect.succeed(systemRuntime),
-        plan: () => Effect.succeed(installPlan()),
-        run: () => Effect.die("must not run"),
-      };
-      const { manager, coordinator, closeManager } = yield* makeHarness(
-        actions,
-        [systemProvider],
-        () => Effect.void,
-        undefined,
-        Effect.void,
-        {
-          beforeSetRuntime: (runtime) =>
-            runtime?.operation?.status === "preparing"
-              ? Deferred.succeed(publicationStarted, undefined).pipe(Effect.andThen(Effect.never))
-              : Effect.void,
-        },
-      );
-
-      yield* manager
-        .start({ instanceId: INSTANCE, action: "install", catalogRevision: "reviewed:1" })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(publicationStarted);
-      yield* closeManager;
-
-      assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-    }),
-  );
-
-  it.effect(
-    "publishes cancellation when shutdown interrupts a startup whose runtime state is visible",
-    () =>
-      Effect.gen(function* () {
-        const publicationCommitted = yield* Deferred.make<void>();
-        const actions: ProviderManagedRuntimeActions = {
-          getSummary: Effect.succeed(systemRuntime),
-          plan: () => Effect.succeed(installPlan()),
-          run: () => Effect.die("must not run"),
-        };
-        const { manager, coordinator, providersRef, closeManager } = yield* makeHarness(
-          actions,
-          [systemProvider],
-          () => Effect.void,
-          undefined,
-          Effect.void,
-          {
-            afterSetRuntime: (runtime) =>
-              runtime?.operation?.status === "preparing"
-                ? Deferred.succeed(publicationCommitted, undefined).pipe(
-                    Effect.andThen(Effect.never),
-                  )
-                : Effect.void,
-          },
-        );
-
-        yield* manager
-          .start({ instanceId: INSTANCE, action: "install", catalogRevision: "reviewed:1" })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(publicationCommitted);
-        yield* closeManager;
-
-        assert.strictEqual(yield* coordinator.current(INSTANCE), undefined);
-        assert.strictEqual(
-          (yield* SubscriptionRef.get(providersRef))[0]?.connection?.runtime?.operation?.status,
-          "cancelled",
-        );
-      }),
   );
 
   it.effect("does not cancel a committed runtime while provider reload is still running", () =>

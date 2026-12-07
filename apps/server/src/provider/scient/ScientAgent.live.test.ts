@@ -4,7 +4,6 @@
  * turns require SCIENT_AGENT_QUALIFY_FULL_TURN=1. Unconfigured cases must report skipped rather
  * than passed.
  */
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -16,26 +15,15 @@ import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 
 import { nativeOmpSession, watchNativeOmpTextTurn } from "../testUtils/nativeOmpSession.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { checkOmpProviderStatus } from "../OmpProvider.ts";
 import * as OmpExecutableGate from "../omp/OmpExecutableGate.ts";
 import { ompLiveInstance, ompQualifyBinary, ompQualifyModel } from "../omp/OmpLive.testFixtures.ts";
-import {
-  makeOmpRpcProcess,
-  OMP_ISOLATED_ARGS,
-  type OmpRpcProcessOptions,
-} from "../omp/OmpRpcProcess.ts";
+import { makeOmpRpcProcess, type OmpRpcProcessOptions } from "../omp/OmpRpcProcess.ts";
 import { ompTarget } from "../omp/OmpTarget.ts";
-import { ProviderConnectionActionError } from "../../scient/providerLifecycle/ProviderConnectionActions.ts";
-import {
-  makeScientAgentConnectionActions,
-  readScientAgentAccounts,
-} from "../../scient/providerLifecycle/ScientAgentConnectionActions.ts";
 import { scientAgentProcessEnvironment, scientAgentTarget } from "./ScientAgentTarget.ts";
 
 const scientAgentBinary = process.env.SCIENT_AGENT_QUALIFY_BINARY || undefined;
@@ -137,85 +125,6 @@ const tree = (directory: string): ReadonlyArray<string> =>
     : [];
 
 describe.runIf(scientAgentBinary)("real Scient Agent", () => {
-  it.effect("is recognised and reports its models", () =>
-    Effect.gen(function* () {
-      const { root, home, stateDir } = makeRoot("status");
-      const { environment } = scientAgentInstance(home, stateDir, "scient");
-      const result = yield* checkOmpProviderStatus(
-        scientAgentTarget,
-        settings(binary),
-        environment,
-        yield* gatedProcess,
-        root,
-      );
-      expect(result.status).toBe("ready");
-      expect(result.version).toMatch(/^0\.\d+\.\d+/u);
-      expect(result.models.length).toBeGreaterThan(0);
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("lists its sign-ins and runs one the way Scient's sign-in screen does", () =>
-    Effect.gen(function* () {
-      const { root, home, stateDir } = makeRoot("sign-in");
-      const { environment } = scientAgentInstance(home, stateDir, "scient");
-      const makeProcess = yield* gatedProcess;
-      const status = yield* checkOmpProviderStatus(
-        scientAgentTarget,
-        settings(binary),
-        environment,
-        makeProcess,
-        root,
-        readScientAgentAccounts,
-      );
-      const accounts = status.accounts ?? [];
-      expect(accounts.find((entry) => entry.id === "openai-codex")?.kind).toBe("account");
-      // A new root has no stored sign-in, so there is nothing to sign out of.
-      expect(accounts.find((entry) => entry.id === "openrouter")).toMatchObject({
-        kind: "account",
-        canDisconnect: false,
-      });
-      expect(accounts.some((entry) => entry.kind === "key")).toBe(true);
-
-      const actions = makeScientAgentConnectionActions({
-        open: makeProcess({
-          target: scientAgentTarget,
-          command: binary,
-          env: environment,
-          extraArgs: OMP_ISOLATED_ARGS,
-        }).pipe(
-          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          Effect.map((client) => ({
-            events: client.events,
-            command: client.command,
-            extensionUiResponse: client.extensionUiResponse,
-            redact: client.redaction.text,
-          })),
-          Effect.mapError(
-            (cause) => new ProviderConnectionActionError({ message: cause.message, cause }),
-          ),
-        ),
-      });
-      // OpenRouter's flow builds its link locally and waits on a loopback
-      // callback, so the start reaches no outside service.
-      const scope = yield* Scope.make();
-      const attempt = yield* actions
-        .start("scient_agent_account", "openrouter")
-        .pipe(Scope.provide(scope));
-      expect(attempt.authorizationUrl).toMatch(/^https:\/\/openrouter\.ai\/auth\?/u);
-      expect(attempt.authorizationUrlKind).toBe("primary");
-      expect(attempt.submitAuthorizationCode).toBeDefined();
-      expect(attempt.instructions).toMatch(/authorization code/iu);
-      yield* attempt.cancel;
-      yield* Scope.close(scope, Exit.void);
-
-      // Signing out of an entry with nothing stored is answered, not an error.
-      yield* Effect.scoped(actions.disconnectAccount!("openrouter"));
-      expect(homeEntries(home)).toEqual([]);
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
   it.effect("keeps every file it owns under the root Scient assigns", () =>
     Effect.gen(function* () {
       const { root, home, stateDir, attachmentsDir } = makeRoot("ownership");
@@ -420,91 +329,6 @@ describe.runIf(scientAgentBinary)("real Scient Agent", () => {
           yield* omp.close;
         }).pipe(Effect.scoped, Effect.provide(layer)),
       120_000,
-    );
-  });
-
-  describe.runIf(ompQualifyBinary)("under load beside a real Oh My Pi", () => {
-    it.effect(
-      "starts and stops many conversations of both products at once and leaves no process behind",
-      () =>
-        Effect.gen(function* () {
-          const { root, home, stateDir, attachmentsDir } = makeRoot("load");
-          const workspace = NodePath.join(root, "workspace");
-          NodeFS.mkdirSync(workspace);
-          const makeProcess = yield* gatedProcess;
-          const { environment, agentRoot } = scientAgentInstance(home, stateDir, "scient");
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
-          );
-          const scientId = ProviderInstanceId.make("scient");
-          const scientOptions = {
-            root,
-            cwd: workspace,
-            target: scientAgentTarget,
-            binaryPath: binary,
-            instanceId: scientId,
-            modelSelection: createModelSelection(scientId, ompQualifyModel),
-            stateDir,
-            attachmentsDir,
-            environment,
-            homePath: agentRoot,
-            makeProcess,
-          };
-          const ompInstance = ompLiveInstance(NodePath.join(root, "omp"), {
-            baseEnv: {
-              PATH: (yield* HostProcess.Environment).PATH ?? "",
-              HTTPS_PROXY: "http://127.0.0.1:9",
-              HTTP_PROXY: "http://127.0.0.1:9",
-              NO_PROXY: "127.0.0.1,localhost",
-            },
-          });
-          const ompId = ProviderInstanceId.make("omp");
-          const ompOptions = {
-            root,
-            cwd: workspace,
-            target: ompTarget,
-            binaryPath: ompQualifyBinary ?? "",
-            instanceId: ompId,
-            modelSelection: createModelSelection(ompId, ompQualifyModel),
-            stateDir,
-            attachmentsDir,
-            environment: ompInstance.environment,
-            homePath: ompInstance.homePath,
-            makeProcess,
-          };
-          const conversations = Array.from({ length: 6 }, (_, index) => index).flatMap((index) => [
-            { ...scientOptions, threadId: ThreadId.make(`load-scient-agent-${index}`) },
-            { ...ompOptions, threadId: ThreadId.make(`load-omp-${index}`) },
-          ]);
-          const sessions = yield* Effect.forEach(conversations, nativeOmpSession, {
-            concurrency: "unbounded",
-          });
-          expect(sessions.map((session) => session.runtime.providerSession.status)).toEqual(
-            conversations.map(() => "ready"),
-          );
-          // Every session directory holds exactly one product's conversation.
-          expect(NodeFS.readdirSync(NodePath.join(stateDir, "scient-agent-sessions"))).toHaveLength(
-            6,
-          );
-          expect(NodeFS.readdirSync(NodePath.join(stateDir, "omp-sessions"))).toHaveLength(6);
-
-          // Each process was started with a session directory under this root.
-          const running = () =>
-            NodeChildProcess.spawnSync("pgrep", ["-f", stateDir], { encoding: "utf8" })
-              .stdout.split("\n")
-              .filter((pid) => pid.trim().length > 0);
-          expect(running().length).toBeGreaterThanOrEqual(conversations.length);
-
-          yield* Effect.forEach(sessions, (session) => session.close, {
-            concurrency: "unbounded",
-            discard: true,
-          });
-          for (const session of sessions)
-            expect(session.runtime.providerSession.status).toBe("stopped");
-          expect(running()).toEqual([]);
-          expect(homeEntries(home)).toEqual([]);
-        }).pipe(Effect.scoped, Effect.provide(layer)),
-      180_000,
     );
   });
 

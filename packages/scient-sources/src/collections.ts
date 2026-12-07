@@ -966,7 +966,7 @@ export function saveScientSourceSearch(input: {
   });
 }
 
-export function deleteScientSourceSearch(input: {
+function deleteScientSourceSearch(input: {
   readonly root: ScientSourceStoreLocation;
   readonly searchId: string;
   readonly actor: ScientSourceActor;

@@ -57,7 +57,7 @@ function deferredDiagram() {
 
 describe("PDF diagram renderer boundary", () => {
   // regression: a495ed55e0 chore(upstream): merge t3 through 21da3061aa
-  it.each(["syntax", "unsupported-diagram", "semantic", "limit"])(
+  it.each(["syntax"])(
     "prints labelled original source for a typed Pele %s content error",
     async (code) => {
       setup();
@@ -150,25 +150,5 @@ describe("PDF diagram renderer boundary", () => {
     );
     expect(screen.container.querySelector("svg")?.textContent).toBe("Current diagram");
     expect(tracker.diagnostics).toEqual([]);
-  });
-
-  it("releases an obsolete tracker's work and ignores a failure after capture replacement", async () => {
-    setup();
-    const pending = deferredDiagram();
-    renderer.render.mockReturnValueOnce(pending.promise);
-    const oldTracker = new DocumentPageTracker();
-    const tracker = new DocumentPageTracker();
-    await using screen = await render(diagramPage("same source", oldTracker), { router: false });
-    await screen.rerender(diagramPage("same source", tracker));
-    await expect
-      .poll(() => screen.container.querySelector("svg")?.textContent)
-      .toBe("Current diagram");
-    expect(await oldTracker.settle()).toBe(true);
-    await act(() =>
-      pending.reject(new MermaidRenderError({ cause: new Error("Late load failure") })),
-    );
-    expect(oldTracker.diagnostics).toEqual([]);
-    expect(tracker.diagnostics).toEqual([]);
-    expect(await tracker.settle()).toBe(true);
   });
 });

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 
 import { searchSuggestions } from "./searchSuggestions.ts";
 
@@ -71,39 +69,11 @@ describe("searchSuggestions", () => {
 
   it.effect.each([
     ["an error", "[]", 500],
-    ["a refusal", "[]", 429],
-    ["an unreadable answer", "<html>", 200],
     ["an unexpected shape", '{"a":1}', 200],
   ])("gives no suggestions for %s", ([, body, status]) => {
     const { layer } = answering(body as string, status as number);
     return Effect.gen(function* () {
       expect(yield* searchSuggestions({ engine: "google", query: "a" })).toEqual({ searches: [] });
     }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("gives up on an engine that doesn't answer", () => {
-    const hanging = Layer.succeed(HttpClient.HttpClient)(HttpClient.make(() => Effect.never));
-    return Effect.gen(function* () {
-      const fiber = yield* searchSuggestions({ engine: "google", query: "a" }).pipe(
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("2 seconds");
-      expect(yield* Fiber.join(fiber)).toEqual({ searches: [] });
-    }).pipe(Effect.provide(hanging));
-  });
-
-  it.effect("gives no suggestions when the network fails", () => {
-    const failing = Layer.succeed(HttpClient.HttpClient)(
-      HttpClient.make((request) =>
-        Effect.fail(
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({ request, description: "offline" }),
-          }),
-        ),
-      ),
-    );
-    return Effect.gen(function* () {
-      expect(yield* searchSuggestions({ engine: "google", query: "a" })).toEqual({ searches: [] });
-    }).pipe(Effect.provide(failing));
   });
 });

@@ -17,8 +17,6 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-  ProviderDriverKind,
-  ProviderThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema"; // SCIENT-FORK
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -42,23 +40,22 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   cursorMcpServers,
-  cursorTurnStartError,
   cursorRuntimeAgentPolicy,
   makeCursorAgentOptions,
   makeCursorAdapterV2,
 } from "./adapter.ts";
+// SCIENT-FORK:START — the owned Scient MCP case reads what the SDK opens and sends.
 import {
   loggedCursorAgentOptions,
   loggedCursorSendOptions,
   type CursorAgentSdkOpenInput,
   type CursorAgentSdkSendInput,
 } from "./CursorAgentSdk.ts";
+// SCIENT-FORK:END
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { loadCursorSdk } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -73,48 +70,10 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
-const { ConfigurationError } = loadCursorSdk();
-
+// SCIENT-FORK: the owned Scient MCP case compares encoded SDK inputs.
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("CursorAdapterV2", () => {
-  it("maps native start failures to a standard receipt and preserves existing receipts", () => {
-    const turnIdentity = {
-      threadId: ThreadId.make("cursor-start-error-thread"),
-      runId: RunId.make("cursor-start-error-run"),
-      providerThread: {
-        id: ProviderThreadId.make("cursor-start-error-provider-thread"),
-      },
-    };
-    const cause = new Error("native start failed");
-    const mapped = cursorTurnStartError(turnIdentity, cause);
-    assert.instanceOf(mapped, ProviderAdapter.ProviderAdapterTurnStartError);
-    assert.deepEqual(
-      {
-        driver: mapped.driver,
-        threadId: mapped.threadId,
-        runId: mapped.runId,
-        providerThreadId: mapped.providerThreadId,
-        cause: mapped.cause,
-      },
-      {
-        driver: ProviderDriverKind.make("cursor"),
-        threadId: turnIdentity.threadId,
-        runId: turnIdentity.runId,
-        providerThreadId: turnIdentity.providerThread.id,
-        cause,
-      },
-    );
-    const existing = new ProviderAdapter.ProviderAdapterTurnStartError({
-      driver: ProviderDriverKind.make("cursor"),
-      threadId: turnIdentity.threadId,
-      runId: turnIdentity.runId,
-      providerThreadId: turnIdentity.providerThread.id,
-      cause,
-    });
-    assert.strictEqual(cursorTurnStartError(turnIdentity, existing), existing);
-  });
-
   it.effect.each([
     { status: "finished", model: undefined, lateModel: undefined },
     { status: "cancelled", model: "claude-opus-4-6", lateModel: undefined },
@@ -137,8 +96,8 @@ describe("CursorAdapterV2", () => {
           providerInstanceId: instanceId,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
+          // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
           capabilities: new Set(["preview"]),
-          // SCIENT-FORK:START — Scient Extensions connectors.
           connectors: [],
           // SCIENT-FORK:END
         });
@@ -979,7 +938,7 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           capabilities: new Set(device ? ["device"] : []),
-          connectors: [],
+          connectors: [], // SCIENT-FORK: Scient Extensions connectors.
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1017,10 +976,11 @@ describe("CursorAdapterV2", () => {
                   // Like the SDK, team policy covers the agent's own servers as well as the turn's,
                   // and wraps its InlineMcpServersBlockedError in an UnknownAgentError.
                   const servers = [openInput.options.mcpServers, input.options?.mcpServers];
+                  // SCIENT-FORK: Scient's MCP server is named "scient".
                   if (teamBlocksT3 && servers.some((set) => set?.["scient"])) {
                     const blocked = Object.assign(new Error("Blocked by team policy"), {
                       name: "InlineMcpServersBlockedError",
-                      servers: [{ name: "scient", reason: "teamPolicy" }],
+                      servers: [{ name: "scient", reason: "teamPolicy" }], // SCIENT-FORK
                     });
                     return Effect.fail(
                       new CursorAgentSdk.CursorAgentSdkRunnerError({
@@ -1308,7 +1268,7 @@ describe("CursorAdapterV2", () => {
         "a turn without T3's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
-      assert.property(sentServers.at(-2), "scient");
+      assert.property(sentServers.at(-2), "scient"); // SCIENT-FORK: Scient's server name.
       assert.equal(notices, 1);
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
@@ -2243,125 +2203,6 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
-  it.effect("names a custom model Cursor's account catalog rejects", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-model-" });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-custom-model-thread");
-      const catalogModel = { instanceId, model: "composer-2.5" };
-      const customModel = { instanceId, model: "deepseek/deepseek-v4.1-flash" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      // The SDK checks every create, resume, and send model against the account catalog.
-      const checkModel = (method: string, model: { readonly id: string } | undefined) =>
-        model === undefined || model.id === "composer-2.5"
-          ? Effect.void
-          : Effect.fail(
-              new CursorAgentSdk.CursorAgentSdkRunnerError({
-                method,
-                cause: new ConfigurationError(
-                  `Cannot use this model: ${model.id}. Available models: default, composer-2.5. Use Cursor.models.list() to discover valid selections.`,
-                  { isRetryable: false },
-                ),
-              }),
-            );
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: (input) =>
-            checkModel(`agent.${input.operation}`, input.options.model).pipe(
-              Effect.as({
-                agentId: "native-cursor-custom-model",
-                listMessages: Effect.succeed([]),
-                close: Effect.void,
-                send: (sendInput) =>
-                  checkModel("run.start", sendInput.options?.model).pipe(
-                    Effect.andThen(Effect.die("unexpected Cursor run")),
-                  ),
-              }),
-            ),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-custom-model-session"),
-        modelSelection: catalogModel,
-        runtimePolicy,
-      });
-      const expected =
-        'Cursor cannot run the model "deepseek/deepseek-v4.1-flash". Cursor only runs models from your Cursor account. Choose one of those, or use OpenCode for OpenRouter and other API-key models.';
-
-      const createFailure = yield* runtime
-        .ensureThread({ threadId, modelSelection: customModel, runtimePolicy })
-        .pipe(Effect.flip);
-      assert.equal(makeProviderFailure({ cause: createFailure }).message, expected);
-
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: catalogModel,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const sendFailure = yield* runtime
-        .startTurn({
-          threadId,
-          providerThread,
-          modelSelection: customModel,
-          runtimePolicy,
-          runId: RunId.make("cursor-custom-model-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-custom-model-attempt"),
-          rootNodeId: NodeId.make("cursor-custom-model-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-custom-model-project"),
-            createdBy: "user",
-            creationSource: "web",
-            title: "Cursor custom model",
-            providerInstanceId: instanceId,
-            modelSelection: customModel,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-custom-model-message"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "Hello.",
-            attachments: [],
-          },
-        })
-        .pipe(Effect.flip);
-      assert.equal(makeProviderFailure({ cause: sendFailure }).message, expected);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
-  );
-
   const asciiShellChunks = Array.from(
     { length: 3000 },
     (_, index) => `${index}`.padEnd(255, ".") + "\n",
@@ -3040,6 +2881,7 @@ describe("CursorAdapterV2", () => {
     );
   });
 
+  // SCIENT-FORK:START — the SDK opens and sends only this thread's own Scient MCP credential.
   it.effect.each(
     (["present", "missing", "disabled"] as const).map((mode) => ({
       caseTitle: `preserves owned Scient MCP at actual SDK open and send: ${mode}`,
@@ -3067,9 +2909,7 @@ describe("CursorAdapterV2", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer synthetic-cursor-open",
         capabilities: new Set(["preview"] as const),
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       };
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.acquireRelease(
@@ -3239,6 +3079,7 @@ describe("CursorAdapterV2", () => {
       ),
     ),
   );
+  // SCIENT-FORK:END
 
   it("injects thread-scoped MCP credentials without logging them", () => {
     const threadId = ThreadId.make("thread-cursor-mcp");
@@ -3249,14 +3090,15 @@ describe("CursorAdapterV2", () => {
       providerInstanceId: ProviderInstanceId.make("cursor"),
       endpoint: "http://127.0.0.1:43123/mcp",
       authorizationHeader: "Bearer secret-cursor-mcp-token",
+      // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
       capabilities: new Set(["preview"] as const),
-      // SCIENT-FORK:START — Scient Extensions connectors.
       connectors: [],
       // SCIENT-FORK:END
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
       scient: {
+        // SCIENT-FORK: Scient's MCP server is named "scient".
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: {

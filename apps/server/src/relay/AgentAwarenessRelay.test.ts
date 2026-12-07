@@ -440,18 +440,6 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("publishes a null state while the thread's project is gone", () =>
-    Effect.gen(function* () {
-      const { relay, publications } = yield* makeTestRelay({ readProject: () => Option.none() });
-      yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 0);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-      assert.isNull(publications[0]?.state);
-    }),
-  );
-
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(

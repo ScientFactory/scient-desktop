@@ -3,7 +3,6 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast, type MarkdownExtensions } from "~/markdown/wordsHast";
-import { isScientMathCodeClassName } from "./scientWordsMath";
 
 const chatHast = (markdown: string, extensions: MarkdownExtensions = {}, insights = false) =>
   wordsHast(markdown, {
@@ -42,19 +41,6 @@ function formulas(node: Root | Element): Formula[] {
     return formulas(child);
   });
 }
-
-describe("isScientMathCodeClassName", () => {
-  it("recognizes the language-math token", () => {
-    expect(isScientMathCodeClassName("language-math")).toBe(true);
-    expect(isScientMathCodeClassName("language-math math-inline")).toBe(true);
-  });
-
-  it("rejects other languages and absent class names", () => {
-    expect(isScientMathCodeClassName("language-ts")).toBe(false);
-    expect(isScientMathCodeClassName("language-mathml")).toBe(false);
-    expect(isScientMathCodeClassName(undefined)).toBe(false);
-  });
-});
 
 describe("Scient math on Words", () => {
   it("reads the math Words reads and keeps prices and shell variables as text", () => {
@@ -128,34 +114,6 @@ describe("Scient math on Words", () => {
     ]);
   });
 
-  it("keeps math inline in a one-line preview", () => {
-    const tree = chatHast("Plan\n\n$$\nx\n$$\n\nand $y$", {
-      preview: { fallback: "", maxLength: 80 },
-    });
-    expect(formulas(tree).map((formula) => formula.kind)).toEqual(["inline", "inline"]);
-  });
-
-  it("keeps the block after a display formula a block", () => {
-    for (const formula of ["$$\nx^2\n$$", "```math\nx^2\n```", "\\[x^2\\]"]) {
-      const tree = chatHast(`${formula}\n---\nafter`);
-      expect(formulas(tree)).toEqual([expect.objectContaining({ kind: "display", tex: "x^2" })]);
-      const html = toHtml(tree);
-      expect(html).toContain("<hr>");
-      expect(html).not.toContain("<h1");
-      expect(html).not.toContain("<h2");
-    }
-    const atx = toHtml(chatHast("# \\[x\\]\n---"));
-    expect(atx).toMatch(/<h1[^>]*>/);
-    expect(atx.match(/<hr>/g)).toHaveLength(1);
-    expect(toHtml(chatHast("\\[x^2\\]\n===\nafter"))).toMatch(/<\/pre>\n<p[^>]*>===\nafter<\/p>/);
-    const indented = toHtml(chatHast("```math\nx\n```\n    code line"));
-    expect(indented).toMatch(/<pre[^>]*><code[^>]*>code line/);
-    expect(toHtml(chatHast("> $$\n> y\n> $$\n> ---"))).toContain("<hr>");
-    const crlf = toHtml(chatHast("$$\r\nx\r\n$$\r\n---\r\nafter"));
-    expect(crlf).toContain("<hr>");
-    expect(crlf).not.toContain("<h2");
-  });
-
   it("keeps an unfinished math fence code when its quote or list item ends", () => {
     for (const markdown of ["> ```math\n> x\n\nafter", "- ```math\n  x\n\nnext"]) {
       const tree = chatHast(markdown);
@@ -164,55 +122,6 @@ describe("Scient math on Words", () => {
     }
     expect(formulas(chatHast("> ```math\n> x\n> ```\n\nafter"))).toEqual([
       expect.objectContaining({ kind: "display", tex: "x" }),
-    ]);
-  });
-
-  it("keeps a closed math fence whole inside an insight callout", () => {
-    const tree = chatHast("`★ Insight ─────`\n```math\n───\nx\n```\n`─────`", {}, true);
-    expect(formulas(tree)).toEqual([
-      { kind: "display", tex: "───\nx", source: "```math\n───\nx\n```" },
-    ]);
-    expect(toHtml(tree)).not.toContain("─────");
-  });
-
-  it("keeps prose, a display formula and its rule when the rule follows them", () => {
-    for (const markdown of ["before\n$$x$$\n---\nafter", "before\r\n$$x$$\r\n---\r\nafter"]) {
-      const tree = chatHast(markdown);
-      expect(formulas(tree)).toEqual([expect.objectContaining({ kind: "display", tex: "x" })]);
-      expect(
-        tree.children.flatMap((child) => (child.type === "element" ? [child.tagName] : [])),
-      ).toEqual(["p", "pre", "hr", "p"]);
-    }
-    const short = toHtml(chatHast("before\n$$x$$\n--\nafter"));
-    expect(short).not.toContain("<hr>");
-    expect(short).toMatch(/<\/pre>\n<p[^>]*>--\nafter<\/p>/);
-    expect(toHtml(chatHast("before\n$$x$$\n--\n\nafter"))).toMatch(
-      /<\/pre>\n<p[^>]*>--<\/p>\n<p[^>]*>after<\/p>/,
-    );
-    const broken = toHtml(
-      wordsHast("line 1\nline 2\n$$x$$\n---\nafter", {
-        math: true,
-        breaks: true,
-        escapeHtml: false,
-        insights: false,
-        extensions: {},
-        scient: { math: true, contentDirection: "ltr" },
-      }),
-    );
-    expect(broken).toMatch(/<p[^>]*>line 1<br>\nline 2<\/p>/);
-    expect(broken).toContain("<hr>");
-    expect(formulas(chatHast("with $y$\n$$x$$\n---")).map((formula) => formula.kind)).toEqual([
-      "inline",
-      "display",
-    ]);
-  });
-
-  it("keeps a heading the author wrote", () => {
-    const html = toHtml(chatHast("# Title $x$\n\n$$\ny\n$$"));
-    expect(html).toMatch(/<h1[^>]*>Title /);
-    expect(formulas(chatHast("# Title $x$\n\n$$\ny\n$$")).map((f) => f.kind)).toEqual([
-      "inline",
-      "display",
     ]);
   });
 

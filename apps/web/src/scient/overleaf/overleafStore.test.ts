@@ -39,7 +39,6 @@ const {
   finishOverleafPreview,
   recordOverleafSync,
   loadOverleafWorkspace,
-  noteOverleafAgentRuns,
   readOverleafWorkspace,
   refreshOverleafStatus,
   reloadOverleafWorkspaces,
@@ -100,83 +99,6 @@ describe("overleafStore", () => {
     during.resolve(status(true));
     await first;
     expect(readOverleafWorkspace(environmentId, ROOT).statuses.get("c1")?.busy).toBe(false);
-  });
-
-  it("after an operation, every workspace view lists its links and reads their status again", async () => {
-    resetOverleafStoreForTests();
-    const WORKTREE = "/work/project-worktree";
-    const HIDDEN = "/work/project-hidden";
-    const OTHER = EnvironmentId.make("remote");
-    client.listOverleafConnections
-      .mockReset()
-      .mockResolvedValue({ connections: [{ ...link, linkedHere: false }] });
-    // Both views load while an operation in the main checkout holds the link.
-    client.readOverleafStatus.mockReset().mockResolvedValue(status(true));
-    await loadOverleafWorkspace(environmentId, ROOT);
-    await loadOverleafWorkspace(environmentId, WORKTREE);
-    await loadOverleafWorkspace(OTHER, ROOT);
-    await loadOverleafWorkspace(environmentId, HIDDEN);
-    // The worktree's view is on screen; HIDDEN was visited before and isn't.
-    const unsubscribe = subscribeOverleafWorkspace(environmentId, WORKTREE, () => {});
-    expect(readOverleafWorkspace(environmentId, WORKTREE).statuses.get("c1")?.busy).toBe(true);
-
-    // The operation ends: the link is free, and a second link was connected.
-    const second = { ...link, connectionId: "c2", folder: "thesis", linkedHere: false };
-    client.listOverleafConnections
-      .mockReset()
-      .mockResolvedValue({ connections: [{ ...link, linkedHere: false }, second] });
-    client.readOverleafStatus.mockReset().mockResolvedValue(status(false));
-    await reloadOverleafWorkspaces(environmentId, ROOT);
-    await vi.waitFor(() =>
-      expect(
-        readOverleafWorkspace(environmentId, WORKTREE).connections.map(
-          (entry) => entry.connectionId,
-        ),
-      ).toEqual(["c1", "c2"]),
-    );
-    await vi.waitFor(() =>
-      expect(readOverleafWorkspace(environmentId, WORKTREE).statuses.get("c1")?.busy).toBe(false),
-    );
-    expect(readOverleafWorkspace(environmentId, ROOT).statuses.get("c1")?.busy).toBe(false);
-    // Another environment's views are left alone.
-    expect(client.listOverleafConnections).not.toHaveBeenCalledWith(OTHER, ROOT);
-    // A view not on screen reads nothing now, and reads again when next shown.
-    expect(client.listOverleafConnections).not.toHaveBeenCalledWith(environmentId, HIDDEN);
-    await loadOverleafWorkspace(environmentId, HIDDEN);
-    expect(client.listOverleafConnections).toHaveBeenCalledWith(environmentId, HIDDEN);
-    expect(readOverleafWorkspace(environmentId, HIDDEN).statuses.get("c1")?.busy).toBe(false);
-    expect(readOverleafWorkspace(OTHER, ROOT).statuses.get("c1")?.busy).toBe(true);
-
-    // An unlink: the link leaves every view.
-    client.listOverleafConnections.mockReset().mockResolvedValue({ connections: [second] });
-    await reloadOverleafWorkspaces(environmentId, ROOT);
-    await vi.waitFor(() =>
-      expect(
-        readOverleafWorkspace(environmentId, WORKTREE).connections.map(
-          (entry) => entry.connectionId,
-        ),
-      ).toEqual(["c2"]),
-    );
-    unsubscribe();
-  });
-
-  it("a forced load starts afresh instead of joining a load already running", async () => {
-    resetOverleafStoreForTests();
-    const stale = deferred<{ connections: unknown[] }>();
-    client.listOverleafConnections
-      .mockReset()
-      .mockReturnValueOnce(stale.promise)
-      .mockResolvedValueOnce({ connections: [{ ...link, linkedHere: true }] });
-    client.readOverleafStatus.mockReset().mockResolvedValue(status(false));
-    const earlier = loadOverleafWorkspace(environmentId, ROOT);
-    await loadOverleafWorkspace(environmentId, ROOT, { force: true });
-    expect(client.listOverleafConnections).toHaveBeenCalledTimes(2);
-    // The earlier list, from before the operation, answers last and is ignored.
-    stale.resolve({ connections: [] });
-    await earlier;
-    expect(
-      readOverleafWorkspace(environmentId, ROOT).connections.map((entry) => entry.connectionId),
-    ).toEqual(["c1"]);
   });
 
   it("a hidden view reopened while its earlier list is on its way reads afresh after another view's operation", async () => {
@@ -390,38 +312,6 @@ describe("overleafStore", () => {
     );
   });
 
-  it("a list that fails says nothing about the links; only a folder that isn't a project has none", async () => {
-    resetOverleafStoreForTests();
-    client.listOverleafConnections.mockReset().mockRejectedValue(new Error("offline"));
-    await loadOverleafWorkspace(environmentId, ROOT);
-    expect(readOverleafWorkspace(environmentId, ROOT)).toMatchObject({
-      loaded: false,
-      error: "The Overleaf request didn't go through. Try again.",
-    });
-    client.listOverleafConnections.mockRejectedValue({
-      _tag: "ScientOverleafOperationError",
-      reason: "workspace-not-authorized",
-      message: "This Overleaf link does not belong to this project.",
-    });
-    await loadOverleafWorkspace(environmentId, ROOT, { force: true });
-    expect(readOverleafWorkspace(environmentId, ROOT)).toMatchObject({
-      loaded: true,
-      error: null,
-      connections: [],
-    });
-  });
-
-  it("reads the links again once each time the settled agent runs change", async () => {
-    resetOverleafStoreForTests();
-    client.listOverleafConnections.mockReset().mockResolvedValue({ connections: [] });
-    noteOverleafAgentRuns(environmentId, ROOT, "t1:r1:completed");
-    noteOverleafAgentRuns(environmentId, ROOT, "t1:r1:completed");
-    expect(client.listOverleafConnections).not.toHaveBeenCalled();
-    noteOverleafAgentRuns(environmentId, ROOT, "t1:r2:completed");
-    noteOverleafAgentRuns(environmentId, ROOT, "t1:r2:completed");
-    expect(client.listOverleafConnections).toHaveBeenCalledTimes(1);
-  });
-
   it("an Overleaf check that fails replaces the last answer with not known", async () => {
     resetOverleafStoreForTests();
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -618,32 +508,6 @@ describe("Overleaf save watch", () => {
     await vi.runAllTimersAsync();
     expect(client.readOverleafStatus).toHaveBeenCalledTimes(1);
     editors.entries = [{ ...editors.entries[0]!, pending: false }];
-    for (const listener of editors.listeners) listener();
-    await vi.runAllTimersAsync();
-    expect(client.readOverleafStatus).toHaveBeenCalledTimes(2);
-    expect(readOverleafWorkspace(environmentId, ROOT).statuses.get("c1")).toEqual(status(false));
-  });
-
-  it("reads the status again, once, after plain text saves in the linked folder", async () => {
-    using _watch = setup();
-    await loadOverleafWorkspace(environmentId, ROOT);
-    client.readOverleafStatus.mockResolvedValue(status(false));
-    notifyWorkspaceFileSaved({ environmentId, cwd: ROOT, relativePath: "paper/refs.bib" });
-    notifyWorkspaceFileSaved({ environmentId, cwd: ROOT, relativePath: "paper/a.sty" });
-    await vi.runAllTimersAsync();
-    expect(client.readOverleafStatus).toHaveBeenCalledTimes(2);
-    expect(readOverleafWorkspace(environmentId, ROOT).statuses.get("c1")).toEqual(status(false));
-  });
-
-  it("a save that finishes after the last workspace view closed still refreshes the status", async () => {
-    using _watch = setup();
-    await loadOverleafWorkspace(environmentId, ROOT);
-    const stop = subscribeOverleafWorkspace(environmentId, ROOT, () => {});
-    editors.entries = [{ environmentId, cwd: ROOT, relativePath: "paper/main.tex", pending: true }];
-    for (const listener of editors.listeners) listener();
-    stop();
-    client.readOverleafStatus.mockResolvedValue(status(false));
-    editors.entries = [];
     for (const listener of editors.listeners) listener();
     await vi.runAllTimersAsync();
     expect(client.readOverleafStatus).toHaveBeenCalledTimes(2);

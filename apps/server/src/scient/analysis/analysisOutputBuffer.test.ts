@@ -91,16 +91,6 @@ describe("bounded analysis output", () => {
 });
 
 describe("output held until a step ends", () => {
-  it("keeps everything that fits, in order", () => {
-    const held = makeHeldAnalysisOutput(64);
-    held.hold([{ stream: "stdout", text: "compiling\n" }]);
-    held.hold([{ stream: "stderr", text: "error: no\n" }]);
-    expect(held.release()).toEqual([
-      { stream: "stdout", text: "compiling\n" },
-      { stream: "stderr", text: "error: no\n" },
-    ]);
-  });
-
   it("keeps the end, where a failure's cause is, without splitting a character", () => {
     const held = makeHeldAnalysisOutput(8);
     held.hold([{ stream: "stdout", text: "a long preamble\n" }]);

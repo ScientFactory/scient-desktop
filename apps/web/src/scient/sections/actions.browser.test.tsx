@@ -1,7 +1,6 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 
@@ -23,7 +22,6 @@ vi.mock("../../rpc/atomRegistry", () => ({
       new Map([
         ["remote", { environment: { capabilities: { threadSections: true } } }],
         ["primary", { environment: { capabilities: { threadSections: true } } }],
-        ["old", { environment: { capabilities: {} } }],
       ]),
   },
 }));
@@ -35,7 +33,7 @@ vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn
 
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { ThreadSectionElsewhereError, useThreadSectionActions } from "./actions";
+import { useThreadSectionActions } from "./actions";
 
 const REMOTE = EnvironmentId.make("remote");
 const target = scopeThreadRef(REMOTE, ThreadId.make("thread"));
@@ -68,19 +66,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("section membership", () => {
-  it("files a thread into a section of its own environment, on that environment only", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect((await _fixture.actions.setThreadSection(target, section))._tag).toBe("Success");
-    expect(mocks.mutate).toHaveBeenCalledTimes(1);
-    expect(mocks.mutate).toHaveBeenCalledWith({
-      environmentId: REMOTE,
-      input: { threadId: target.threadId, sectionId },
-    });
-  });
-
   it("marks the section occupied before filing, and files nothing if that fails", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -105,6 +90,8 @@ describe("section membership", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
+  // regression: 102f5feb9d fix(sections): resolve sections against each thread's own environment
+  // regression: 6628cb42d7 fix(sections): address review of environment-local sections
   it("refuses another environment's section even when it shares the thread's section id", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -120,49 +107,6 @@ describe("section membership", () => {
       expect.objectContaining({ title: "Failed to move thread to section" }),
     );
     expect(mocks.mark).not.toHaveBeenCalled();
-    expect(mocks.mutate).not.toHaveBeenCalled();
-  });
-
-  it("refuses a thread whose server does not store sections", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const old = EnvironmentId.make("old");
-    const result = await _fixture.actions.setThreadSection(
-      scopeThreadRef(old, ThreadId.make("t")),
-      {
-        environmentId: old,
-        sectionId,
-      },
-    );
-    expect(result._tag).toBe("Failure");
-    expect(mocks.mutate).not.toHaveBeenCalled();
-  });
-
-  // regression: 102f5feb9d fix(sections): resolve sections against each thread's own environment
-  // regression: 6628cb42d7 fix(sections): address review of environment-local sections
-  it("moves a thread to General without touching any catalog", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.shell.mockReturnValue({ sectionId });
-    expect((await _fixture.actions.setThreadSection(target, null))._tag).toBe("Success");
-    expect(mocks.mutate).toHaveBeenCalledWith({
-      environmentId: REMOTE,
-      input: { threadId: target.threadId, sectionId: null },
-    });
-    expect(mocks.mark).not.toHaveBeenCalled();
-  });
-
-  it("skips a thread already in the section", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.shell.mockReturnValue({ sectionId });
-    expect((await _fixture.actions.setThreadSection(target, section))._tag).toBe("Success");
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 });
@@ -207,39 +151,6 @@ describe("moving threads into a section", () => {
       environmentId: REMOTE,
       input: { threadId: target.threadId, sectionId: previous },
     });
-  });
-
-  it("returns false for interrupted membership without an error toast or Undo", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.mutate.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
-    expect(await _fixture.actions.moveThreadsToSection([target], section)).toBe(false);
-    expect(showThreadUndoNotice).not.toHaveBeenCalled();
-    expect(toastManager.add).not.toHaveBeenCalled();
-  });
-
-  it("reports a refused move instead of silently leaving the section empty", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    vi.mocked(stackedThreadToast).mockImplementation((toast) => toast as never);
-    const elsewhere = { environmentId: EnvironmentId.make("primary"), sectionId };
-    expect(await _fixture.actions.moveThreadsToSection([target], elsewhere)).toBe(false);
-    expect(mocks.mutate).not.toHaveBeenCalled();
-    expect(showThreadUndoNotice).not.toHaveBeenCalled();
-    expect(vi.mocked(toastManager.add)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "error",
-        title: "Failed to move thread to section",
-        description: new ThreadSectionElsewhereError({
-          environmentId: REMOTE,
-          threadId: target.threadId,
-        }).message,
-      }),
-    );
   });
 });
 

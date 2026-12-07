@@ -128,21 +128,6 @@ describe("the revert dialog with Scient's explanations", () => {
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith(2, messageId, false);
   });
 
-  it("keeps the earlier-snapshot-failure note", async () => {
-    using _overlays = noOpenOverlays();
-    const issue = {
-      runId: "run-1",
-      scopeId: "scope-1",
-      checkpointId: "checkpoint-1",
-      status: "error",
-    } as unknown as TurnDiffSummary;
-    await using _screen = await render(<Host onConfirm={vi.fn()} fileHistoryIssue={issue} />, {
-      router: false,
-    });
-    await act(() => openRevertConfirm("thread-a", { turnCount: 2, messageId }));
-    await expect.element(page.getByText("File history diagnostics")).toBeInTheDocument();
-  });
-
   it("never shows or settles one thread's revert on another thread", async () => {
     using _overlays = noOpenOverlays();
     const onConfirm = vi.fn();

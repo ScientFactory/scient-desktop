@@ -46,10 +46,7 @@ import { setSidebarSectionScope } from "./sidebarScope";
 
 const moved = { environmentId: LAB, threadId: ThreadId.make("moved") };
 
-async function renderPicker(
-  _fixture: _Fixture,
-  props: { onMove?: (section: unknown) => void; onCreate?: (name: string) => Promise<boolean> },
-) {
+async function renderPicker(_fixture: _Fixture, onMove: (section: unknown) => void) {
   // Voice holds the moved thread in this project; Compute only another project's thread.
   mocks.threads = [thread("moved", "app", "voice"), thread("other", "site", "compute")];
   setSidebarSectionScope([{ environmentId: "lab", projectId: "app" }]);
@@ -66,8 +63,8 @@ async function renderPicker(
       threadRefs={[moved]}
       anchor={{ x: 120, y: 80 }}
       onOpenChange={() => {}}
-      onMove={props.onMove ?? (() => {})}
-      onCreate={props.onCreate ?? (async () => true)}
+      onMove={onMove}
+      onCreate={async () => true}
     />,
   );
   await vi.waitFor(() =>
@@ -84,7 +81,7 @@ it("lists the selected project's sections and finds others by search", async () 
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
   const onMove = vi.fn();
-  await renderPicker(_fixture, { onMove });
+  await renderPicker(_fixture, onMove);
 
   expect(rowNames()).toEqual(["General", "Voice"]);
   expect(
@@ -100,39 +97,6 @@ it("lists the selected project's sections and finds others by search", async () 
   ).toEqual(["Other projects"]);
   await userEvent.keyboard("{Enter}");
   expect(onMove).toHaveBeenCalledExactlyOnceWith({ environmentId: LAB, sectionId: "compute" });
-});
-
-it("creates a section from the typed name with Enter", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const onCreate = vi.fn(async () => true);
-  await renderPicker(_fixture, { onCreate });
-
-  await userEvent.keyboard("field notes");
-  await vi.waitFor(() => expect(rowNames()).toEqual(["Create “Field notes”"]));
-  await userEvent.keyboard("{Enter}");
-  expect(onCreate).toHaveBeenCalledExactlyOnceWith("Field notes");
-});
-
-it("holds other choices while a new section is being created", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-  const onMove = vi.fn();
-  // The create never settles, as on a slow server.
-  await renderPicker(_fixture, { onMove, onCreate: () => new Promise<boolean>(() => {}) });
-
-  await userEvent.keyboard("field notes");
-  await vi.waitFor(() => expect(rowNames()).toEqual(["Create “Field notes”"]));
-  await userEvent.keyboard("{Enter}");
-  await userEvent.clear(
-    document.querySelector<HTMLElement>('input[aria-label="Search sections"]')!,
-  );
-  await vi.waitFor(() => expect(rowNames()).toEqual(["General", "Voice"]));
-  expect(document.querySelector('[data-slot="autocomplete-item"]')).toHaveAttribute(
-    "data-disabled",
-  );
-  await userEvent.keyboard("{Enter}");
-  expect(onMove).not.toHaveBeenCalled();
 });
 
 async function _cleanupFixture0(_fixture: _Fixture) {

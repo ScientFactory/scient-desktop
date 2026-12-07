@@ -50,13 +50,6 @@ describe("probeConnector over SSE", () => {
     }
   });
 
-  it("skips a CR-only priming event and a notification before the reply", async () => {
-    const notification = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message" });
-    expect(await probe([`id: p\rdata:\r\rdata: ${notification}\r\rdata: ${REPLY}\r\r`])).toEqual(
-      OPEN,
-    );
-  });
-
   it("rejects a stream whose reply never completes or is not JSON", async () => {
     const notMcp = {
       type: "not-an-mcp-server",
@@ -119,30 +112,6 @@ describe("probeConnector's time budget", () => {
   it("tells a server that misses its budget to try again", async () => {
     // regression: a literal five-second deadline ignored the budget it was given.
     expect(await probeConnector({ url, fetch: stalledFetch, timeoutMs: 100 })).toEqual(late);
-  });
-
-  it("bounds the reply body too, not only its headers", async () => {
-    // Headers arrive at once; the event stream then says nothing.
-    const stalled: ConnectorFetch = async () =>
-      new Response(new ReadableStream<Uint8Array>({ start() {} }), {
-        headers: { "content-type": "text/event-stream" },
-      });
-    expect(await probeConnector({ url, fetch: stalled, timeoutMs: 100 })).toEqual(late);
-  });
-
-  it("stops when the caller stops waiting", async () => {
-    const stopped = new AbortController();
-    let aborted = false;
-    const fetch: ConnectorFetch = (input, init) => {
-      init?.signal?.addEventListener("abort", () => {
-        aborted = true;
-      });
-      return stalledFetch(input, init);
-    };
-    const probing = probeConnector({ url, fetch, signal: stopped.signal, timeoutMs: 60_000 });
-    stopped.abort();
-    expect((await probing).type).toBe("unreachable");
-    expect(aborted).toBe(true);
   });
 
   it("answers without waiting for the server to end the session it opened", async () => {

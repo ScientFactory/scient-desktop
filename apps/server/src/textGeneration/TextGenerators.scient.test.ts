@@ -1,5 +1,10 @@
 import { it } from "@effect/vitest";
-import { AccountId, accountKeyReference, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  AccountId,
+  accountKeyReference,
+  ProviderInstanceId,
+  type TextGeneratorConfig,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -190,4 +195,84 @@ it.effect("lists models again when a typed key's Accounts row was replaced", () 
       ),
     );
   }),
+);
+
+// Transcript correction asks each API for its native structured output, and repairs with plain JSON.
+const correctionLayer = (generator: Partial<TextGeneratorConfig>) =>
+  Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+    Layer.provideMerge(
+      ServerSettings.layerTest({
+        textGenerators: {
+          [ID]: { kind: "openaiCompatible", baseUrl: "https://api.test/v1", ...generator },
+        },
+      }),
+    ),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+  );
+
+const correctionRequest = {
+  operation: "generateThreadTitle",
+  cwd: "/unused",
+  prompt: "Name this thread.",
+  outputSchema: Schema.Struct({ title: Schema.String }),
+  modelSelection: { instanceId: ID, model: "some/model" },
+} as const;
+
+it.effect.each(["openaiCompatible", "anthropic"] as const)(
+  "requests native correction output via %s and can repair with plain JSON",
+  (kind) =>
+    Effect.gen(function* () {
+      const expected = { segments: [{ id: "0-2" }], suggestions: [] };
+      const schema = Schema.Struct({
+        segments: Schema.Array(Schema.Struct({ id: Schema.String })),
+        suggestions: Schema.Array(Schema.String),
+      });
+      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const repair = upstream.mock.calls.length > 1;
+        if (kind === "openaiCompatible") {
+          if (repair) expect(body.response_format).toBeUndefined();
+          else
+            expect(body.response_format).toMatchObject({
+              type: "json_schema",
+              json_schema: {
+                name: "transcript_correction",
+                strict: true,
+                schema: { required: ["segments", "suggestions"] },
+              },
+            });
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: JSON.stringify(expected) } }],
+          });
+        }
+        if (repair) {
+          expect(body.tools).toBeUndefined();
+          return Response.json({
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: JSON.stringify(expected) }],
+          });
+        }
+        expect(body.tool_choice).toEqual({ type: "tool", name: "transcript_correction" });
+        expect(body.tools[0].input_schema.required).toEqual(["segments", "suggestions"]);
+        return Response.json({
+          stop_reason: "tool_use",
+          content: [{ type: "tool_use", name: "transcript_correction", input: expected }],
+        });
+      });
+      const generators = yield* TextGenerators.TextGenerators.pipe(
+        Effect.provide(correctionLayer({ kind, apiKey: "secret" })),
+      );
+      const run = yield* generators.runner(ID);
+      for (const attempt of ["initial", "repair"] as const) {
+        expect(
+          yield* run!({
+            ...correctionRequest,
+            operation: "generateTranscriptionPostProcessing",
+            outputSchema: schema,
+            structuredCorrection: attempt,
+          }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+        ).toEqual(expected);
+      }
+    }),
 );

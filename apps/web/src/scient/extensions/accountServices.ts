@@ -95,7 +95,7 @@ const claudeConnectors = new Map(
  * The claude.ai connector for a service, from Anthropic's public directory (refreshed by
  * scripts/generate-claude-connectors.mjs). Only a name in that list gets a claude.ai link.
  */
-export function claudeConnectorFor(
+function claudeConnectorFor(
   name: string,
 ): { readonly name: string; readonly page: string } | undefined {
   const key = comparable(name);

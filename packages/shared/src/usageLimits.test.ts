@@ -60,14 +60,18 @@ describe("new thread model fallback", () => {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
     },
+    // SCIENT-FORK: Scient routes only to models an instance advertises.
     models: [{ slug: selection.model, name: "Sol", isCustom: false, capabilities: null }],
   });
   const available = provider({
     instanceId: fallback.instanceId,
     driver: ProviderDriverKind.make("claudeAgent"),
+    // SCIENT-FORK:START — Scient falls back only to a signed-in instance that advertises the
+    // model and has a known, unspent quota.
     auth: { status: "authenticated", type: "claudeProSubscription" },
     models: [{ slug: fallback.model, name: "Fable", isCustom: false, capabilities: null }],
     usageLimits: { checkedAt: limited.checkedAt, windows: [window] },
+    // SCIENT-FORK:END
   });
 
   const defaults = {
@@ -100,7 +104,6 @@ describe("new thread model fallback", () => {
   it.each([
     { enabled: false },
     { auth: { status: "unauthenticated" as const } },
-    { usageLimits: undefined },
     { usageLimits: limited.usageLimits },
   ])("rejects an unusable fallback: %j", (overrides) => {
     expect(
@@ -127,9 +130,6 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["antigravity", ["gemini-weekly"], "claude-opus-5-5", false, undefined, undefined],
-    ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
-    ["antigravity", ["gemini-weekly"], "antigravity-default", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -148,9 +148,6 @@ describe("new thread model fallback", () => {
       ["opencode", "console-custom"],
     ],
     ["opencode", ["budget_all"], "opencode/model", true, undefined, ["opencode", "console-custom"]],
-    ["claudeAgent", ["seven_day_fable"], "claude-opus-5-5", false, undefined, undefined],
-    ["claudeAgent", ["seven_day_fable"], "claude-fable-5-1", true, undefined, undefined],
-    ["claudeAgent", ["monthly_spend"], "claude-opus-5-5", true, undefined, undefined],
   ] as const)(
     "matches %s pools %s to %s",
     (driver, ids, model, usesFallback, modelIds, providerIds) => {

@@ -19,7 +19,7 @@ import {
 const latestAnnouncement = {
   target: "latest",
   roleId: "222222222222222222",
-  releaseName: "Scient v1.2.3",
+  releaseName: "T3 Code v1.2.3",
   version: "1.2.3",
   tag: "v1.2.3",
   releaseUrl: new URL("https://github.com/pingdotgg/t3code/releases/tag/v1.2.3"),
@@ -27,23 +27,11 @@ const latestAnnouncement = {
 } as const;
 const nightlyAnnouncement = { ...latestAnnouncement, target: "prerelease" } as const;
 const webhookUrl = new URL("https://discord.com/api/webhooks/123456/test-secret-token");
+// SCIENT-FORK: product name in the announcement.
 const intro = "A new Scient prerelease is available for nightly testers.";
 const notes = `## What's Changed\n* Fix remote reconnection by @contributor in https://github.com/pingdotgg/t3code/pull/10\n* Improve thread search in https://github.com/pingdotgg/t3code/pull/11\n\n**Full Changelog**: https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3`;
 const formattedNotes = `## What's Changed\n* [Fix remote reconnection](https://github.com/pingdotgg/t3code/pull/10) by [@contributor](https://github.com/contributor)\n* [Improve thread search](https://github.com/pingdotgg/t3code/pull/11)\n\n[Full Changelog](https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3)`;
 const runCli = Command.runWith(notifyDiscordReleaseCommand, { version: "0.0.0" });
-const cliArgs = (target: "latest" | "prerelease") => [
-  target,
-  "--role-id",
-  latestAnnouncement.roleId,
-  "--release-name",
-  latestAnnouncement.releaseName,
-  "--release-version",
-  latestAnnouncement.version,
-  "--tag",
-  latestAnnouncement.tag,
-  "--release-url",
-  latestAnnouncement.releaseUrl.href,
-];
 const configLayer = ConfigProvider.layer(
   ConfigProvider.fromEnv({ env: { DISCORD_WEBHOOK_URL: webhookUrl.href } }),
 );
@@ -216,6 +204,20 @@ it.effect("retains safe request context without leaking the webhook URL or neste
 // SCIENT-FORK:START — Exercise the real CLI with literal published notes. Scient's
 // protected release workflow does not mount the upstream Discord publisher.
 it.layer(NodeServices.layer)("Discord release CLI", (it) => {
+  const cliArgs = (target: "latest" | "prerelease") => [
+    target,
+    "--role-id",
+    latestAnnouncement.roleId,
+    "--release-name",
+    latestAnnouncement.releaseName,
+    "--release-version",
+    latestAnnouncement.version,
+    "--tag",
+    latestAnnouncement.tag,
+    "--release-url",
+    latestAnnouncement.releaseUrl.href,
+  ];
+
   it.effect("passes literal published notes through the CLI to ordered sends", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
