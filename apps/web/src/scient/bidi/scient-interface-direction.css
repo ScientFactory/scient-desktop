@@ -43,6 +43,12 @@
   unicode-bidi: plaintext;
 }
 
+/* Text that always reads left to right (an agent's command), even when its first letter is Hebrew. */
+[data-own-direction="ltr"] {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 :root[dir="rtl"] [data-own-direction] {
   text-align: right;
 }

@@ -4,6 +4,9 @@ import { activityIssuePolicy } from "@t3tools/client-runtime/work-log/issue-pres
 import { CircleXIcon } from "lucide-react";
 import { TracePathLabel } from "~/scient/presentation/TracePathLabel";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+// SCIENT-FORK:START — work entry labels keep their reading order right to left.
+import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
 import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
@@ -844,7 +847,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
-              {...(labelIsCommand ? { "data-own-direction": "" } : {})}
+              {...workEntryLabelDirectionProps(threadLabel?.text ?? previewText, labelIsCommand)}
               onClick={
                 wrapLabel
                   ? (event) => {

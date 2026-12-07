@@ -37,3 +37,15 @@ export function currentInterfaceDirection(): "ltr" | "rtl" {
 export function ownDirectionProps(text: string | null | undefined): { "data-own-direction"?: "" } {
   return text && !hasRightToLeftLetter(text) ? { "data-own-direction": "" } : {};
 }
+
+/**
+ * Direction of a work entry's one-line label. A command reads left to right like in a terminal,
+ * whatever its first letter; other text follows `ownDirectionProps`, so an English server warning
+ * truncates at its end.
+ */
+export function workEntryLabelDirectionProps(
+  label: string,
+  isCommand: boolean,
+): { "data-own-direction"?: "" | "ltr" } {
+  return isCommand ? { "data-own-direction": "ltr" } : ownDirectionProps(label);
+}

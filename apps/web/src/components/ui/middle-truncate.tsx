@@ -1,4 +1,7 @@
 import { type ComponentProps, useLayoutEffect, useRef } from "react";
+// SCIENT-FORK:START — right-to-left names.
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
+// SCIENT-FORK:END
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -16,7 +19,11 @@ export function MiddleTruncate({
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
 }) {
-  const raw = splitForMiddleTruncate(value, tail);
+  // SCIENT-FORK:START — the head and tail sit left to right, which only a name without a
+  // right-to-left letter reads in; such a name is not split and truncates at its end.
+  const rightToLeft = hasRightToLeftLetter(value);
+  const raw = rightToLeft ? null : splitForMiddleTruncate(value, tail);
+  // SCIENT-FORK:END
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
@@ -31,6 +38,9 @@ export function MiddleTruncate({
   return (
     <span
       {...(showTitle ? { title: value } : {})}
+      // SCIENT-FORK:START — head before tail, and the fit measured from the left, in every interface.
+      dir={rightToLeft ? "auto" : "ltr"}
+      // SCIENT-FORK:END
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
         variant === "cap-aligned" &&
