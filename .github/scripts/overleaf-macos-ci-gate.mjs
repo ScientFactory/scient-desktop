@@ -16,6 +16,7 @@ const EXACT = new Set([
   ".github/scripts/overleaf-macos-ci-gate.test.mjs",
   ".github/scripts/lockfile-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
+  "apps/desktop/scripts/electron-smoke-harness.mjs",
   "apps/desktop/scripts/google-sign-in-smoke.mjs",
   "apps/desktop/scripts/password-reveal-smoke.mjs",
   "apps/desktop/scripts/ensure-electron-runtime.mjs",
