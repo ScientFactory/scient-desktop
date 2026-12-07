@@ -407,14 +407,17 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       );
     }
   }
-  const etag = isMedia ? undefined : weakFileEtag(fileSize, fileMtimeMs ?? 0);
+  // SCIENT-FORK: Scient's stat validators (If-Range for PDF reads) follow T3's rule: only with
+  // file identity, and never on a file-preview URL that stays the same across edits.
+  const statValidated = !isMedia && !isFilePreview && fileMtimeMs !== null;
+  const etag = statValidated ? weakFileEtag(fileSize, fileMtimeMs) : undefined;
   if (etag) headers.ETag = etag;
   headers["Content-Length"] = String(fileSize);
-  if (fileMtimeMs !== null && !isMedia) {
+  if (statValidated) {
     headers["Last-Modified"] = DateTime.toDateUtc(DateTime.makeUnsafe(fileMtimeMs)).toUTCString();
   }
   // Same-second overwrites share HTTP-date precision; only revalidate signed files with ETag.
-  if (!isFilePreview && matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, etag)) {
+  if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, etag)) {
     return HttpServerResponse.empty({
       status: 304,
       headers: { ...headers, Vary: "Accept-Encoding" },
@@ -454,15 +457,11 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
     return HttpServerResponse.stream(body, { status, headers });
   }
-  if (status === 206) {
-    return yield* HttpServerResponse.file(asset.path, {
-      status,
-      offset,
-      bytesToRead,
-      headers,
-    });
-  }
-  const response = yield* HttpServerResponse.file(asset.path, { status: 200, headers });
+  const response = yield* HttpServerResponse.file(
+    asset.path,
+    status === 206 ? { status, offset, bytesToRead, headers } : { status: 200, headers },
+  );
+  // SCIENT-FORK: partial responses drop the platform's stat validators too.
   if (headers.ETag === undefined) {
     return response.pipe(
       HttpServerResponse.removeHeader("etag"),

@@ -249,7 +249,11 @@ import {
   inlineWorkspaceImageResource,
   resolveInlineWorkspaceImage,
 } from "../scient/images/inlineWorkspaceImage";
-import { isScientMathCodeClassName, scientMathNodeSource } from "../scient/math/scientWordsMath";
+import {
+  isScientMathCodeClassName,
+  scientMathNodeSource,
+  scientMathReadAloudRange,
+} from "../scient/math/scientWordsMath";
 import { scientWordsOptionsKey } from "../scient/markdown/scientWordsHast";
 import { ScientDisplayMath, ScientInlineMath } from "../scient/math/ScientMath";
 import { ScientMathFindSurface } from "../scient/math/ScientMathFindSurface";
@@ -1425,7 +1429,12 @@ function MarkdownCode({
     const tex = nodeToPlainText(children);
     return (
       <ScientMathFindSurface sourceText={scientMathNodeSource(node, tex)}>
-        <ScientInlineMath tex={tex} isStreaming={isStreaming} focusable={!inline} />
+        <ScientInlineMath
+          tex={tex}
+          isStreaming={isStreaming}
+          focusable={!inline}
+          readAloudRange={scientMathReadAloudRange(node)}
+        />
       </ScientMathFindSurface>
     );
   }
@@ -2278,7 +2287,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (isScientMathCodeClassName(codeBlock.className)) {
       return (
         <ScientMathFindSurface sourceText={scientMathNodeSource(node, codeBlock.code)}>
-          <ScientDisplayMath tex={codeBlock.code} isStreaming={isStreaming} focusable={!inline} />
+          <ScientDisplayMath
+            tex={codeBlock.code}
+            isStreaming={isStreaming}
+            focusable={!inline}
+            readAloudRange={scientMathReadAloudRange(node)}
+          />
         </ScientMathFindSurface>
       );
     }
@@ -2627,18 +2641,24 @@ const MarkdownSource = memo(function MarkdownSource({
   text,
   markdown,
   cache,
+  // SCIENT-FORK:START — where the block starts in its message, for read aloud's ranges.
+  offset,
 }: {
   text: string;
   markdown: WordsHastOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
+  offset: number;
+  // SCIENT-FORK:END
 }) {
   const render = markdownRenderer(markdown);
-  const entry = render.parse(text);
+  // SCIENT-FORK:START
+  const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
-    if (cache) render.remember(text, entry);
-  }, [render, text, entry, cache]);
+    if (cache) render.remember(text, entry, offset);
+  }, [render, text, entry, cache, offset]);
+  // SCIENT-FORK:END
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
@@ -2707,6 +2727,14 @@ function ChatMarkdown({
     // SCIENT-FORK:END
   });
   const blocks = streamingBlocks ?? [text];
+  // SCIENT-FORK:START — each block's start in the message; blocks are consecutive slices of it.
+  const blockOffsets: number[] = [];
+  let blockStart = 0;
+  for (const block of blocks) {
+    blockOffsets.push(blockStart);
+    blockStart += block.length;
+  }
+  // SCIENT-FORK:END
 
   return (
     <Root
@@ -2736,6 +2764,8 @@ function ChatMarkdown({
             markdown={markdown}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming || index < blocks.length - 1}
+            // SCIENT-FORK: read aloud's ranges are message offsets.
+            offset={blockOffsets[index]!}
           />
         ))}
       </ChatMarkdownRendererContext>

@@ -77,6 +77,9 @@ import {
   composerContentDirectionKey,
   composerTextDirections,
   ComposerTextDirectionExtension,
+  // SCIENT-FORK:START
+  withComposerContentDirection,
+  // SCIENT-FORK:END
 } from "~/composer-text-direction";
 import {
   collapseShownMarkdownSource,
@@ -2021,18 +2024,25 @@ function ComposerPromptEditorTiptapInner(
       const restoresDraft =
         setAside?.key === draftKey && serializeEditorDoc(setAside.state.doc).value === value;
       editor.view.updateState(
-        restoresDraft
-          ? setAside.state.reconfigure({ plugins: editor.state.plugins })
-          : EditorState.create({
-              doc: editor.schema.nodeFromJSON(
-                buildDocJson(value, skillLabelFor, {
-                  styling: richText,
-                  literalText,
-                  isKnownModel,
-                }),
-              ),
-              plugins: editor.state.plugins,
-            }),
+        // SCIENT-FORK:START — a new state keeps the thread's content direction.
+        withComposerContentDirection(
+          // SCIENT-FORK:END
+          restoresDraft
+            ? setAside.state.reconfigure({ plugins: editor.state.plugins })
+            : EditorState.create({
+                doc: editor.schema.nodeFromJSON(
+                  buildDocJson(value, skillLabelFor, {
+                    styling: richText,
+                    literalText,
+                    isKnownModel,
+                  }),
+                ),
+                plugins: editor.state.plugins,
+              }),
+          // SCIENT-FORK:START
+          editor.state,
+        ),
+        // SCIENT-FORK:END
       );
       if (restoresDraft) {
         // Answer edits were the last ones grouped, so the draft's next edit must start its own step.
@@ -2043,16 +2053,23 @@ function ComposerPromptEditorTiptapInner(
     } else if (initialSelection && value.length > 0) {
       // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
       editor.view.updateState(
-        EditorState.create({
-          doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, {
-              styling: richText,
-              literalText,
-              isKnownModel,
-            }),
-          ),
-          plugins: editor.state.plugins,
-        }),
+        // SCIENT-FORK:START — a new state keeps the thread's content direction.
+        withComposerContentDirection(
+          // SCIENT-FORK:END
+          EditorState.create({
+            doc: editor.schema.nodeFromJSON(
+              buildDocJson(value, skillLabelFor, {
+                styling: richText,
+                literalText,
+                isKnownModel,
+              }),
+            ),
+            plugins: editor.state.plugins,
+          }),
+          // SCIENT-FORK:START
+          editor.state,
+        ),
+        // SCIENT-FORK:END
       );
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);

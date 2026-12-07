@@ -348,11 +348,13 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
   // A formula's words tint it whole; no text highlight runs through math, whose glyphs it covers.
   const hat = spoken.lastIndexOf("y hat sub i");
   await act(() => readAloudWords.emit({ start: hat, end: hat + 1 }));
+  // SCIENT-FORK:START — Scient typesets formulas with KaTeX; each keeps its source to copy.
   const tinted = (level: string) =>
     [...document.querySelectorAll(`[data-read-aloud="${level}"]`)].map((element) =>
-      element.querySelector("svg")?.getAttribute("aria-label"),
+      element.getAttribute("data-markdown-copy"),
     );
-  expect(tinted("word")).toEqual(["\\hat{y}_i"]);
+  expect(tinted("word")).toEqual(["$$\\hat{y}_i$$"]);
+  // SCIENT-FORK:END
   expect(tinted("block")).toHaveLength(3);
   expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])]).toEqual([]);
   const svgs = [...document.querySelectorAll("svg")];

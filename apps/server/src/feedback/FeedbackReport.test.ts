@@ -19,7 +19,8 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 describe("resolveFeedbackSubject", () => {
   it("keeps every listed t3 command as the subject", () => {
     const paths = listedPaths(makeCli({ cloudEnabled: true }), "");
-    expect(paths).toContain("t3 thread send");
+    // SCIENT-FORK: Scient's CLI is `scient`.
+    expect(paths).toContain("scient thread send");
     expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
   });
 });

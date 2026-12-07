@@ -850,6 +850,12 @@ export const layer: Layer.Layer<
       // SCIENT-FORK:START — rolling back a run removes only the delivery that run made: one into a
       // session it used or, when it recorded none, one recorded before the rollback.
       const deliveryRolledBack = (handoff: OrchestrationV2ContextHandoff) => {
+        // A delivery that names its run was made by that run, not by the handoff's target.
+        const deliveryRunId = handoff.delivery?.runId;
+        if (deliveryRunId !== undefined)
+          return projection.runs.some(
+            (source) => source.id === deliveryRunId && source.status === "rolled_back",
+          );
         const target = projection.runs.find(
           (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
         );

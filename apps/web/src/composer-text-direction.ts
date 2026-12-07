@@ -8,6 +8,15 @@ export { composerTextDirections };
 export const composerContentDirectionKey = new PluginKey<ContentDirection>(
   "composer-text-direction",
 );
+
+/** A fresh or restored state starts from its own preference; keep the one the editor follows. */
+export function withComposerContentDirection(next: EditorState, from: EditorState): EditorState {
+  const direction = composerContentDirectionKey.getState(from) ?? "auto";
+  if (composerContentDirectionKey.getState(next) === direction) return next;
+  return next.apply(
+    next.tr.setMeta(composerContentDirectionKey, direction).setMeta("addToHistory", false),
+  );
+}
 // SCIENT-FORK:END
 
 export function caretLineDirection(state: EditorState): FixedContentDirection | null {

@@ -1,5 +1,8 @@
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
+// SCIENT-FORK:START — Scient's collapsed icon rail moves the toggle.
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+// SCIENT-FORK:END
 
 import "~/index.css";
 
@@ -49,6 +52,8 @@ describe("sidebar toggle shortcut", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     document.documentElement.classList.add("wco");
     const previousFontSize = document.documentElement.style.fontSize;
+    // SCIENT-FORK: this measures T3's icon column; the collapsed rail's own column is checked below.
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarNavRailEnabled: false });
     try {
       await using screen = await render(
         <AppSidebarLayout>
@@ -96,6 +101,38 @@ describe("sidebar toggle shortcut", () => {
     } finally {
       document.documentElement.classList.remove("wco");
       document.documentElement.style.fontSize = previousFontSize;
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     }
   });
+
+  // SCIENT-FORK:START — over the collapsed rail the toggle lines up with the rail's icons.
+  it("centres the toggle over the collapsed icon rail", async () => {
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    localStorage.setItem("chat_thread_sidebar_open", "false");
+    const previousFontSize = document.documentElement.style.fontSize;
+    try {
+      await using screen = await render(<AppSidebarLayout>{null}</AppSidebarLayout>);
+      for (const fontSize of [16, 18]) {
+        document.documentElement.style.fontSize = `${fontSize}px`;
+        await vi.waitFor(() => {
+          const center = (element: Element | null) => {
+            const rect = element!.getBoundingClientRect();
+            return rect.left + rect.width / 2;
+          };
+          const toggle = center(screen.container.querySelector('[data-sidebar="trigger"] svg'));
+          const rail = center(
+            screen.container.querySelector(
+              '[data-sidebar-nav-rail-collapsed] [data-sidebar="menu-button"] > svg',
+            ),
+          );
+          expect(Math.abs(rail - toggle)).toBeLessThanOrEqual(0.5);
+        });
+      }
+    } finally {
+      document.documentElement.style.fontSize = previousFontSize;
+      localStorage.removeItem("chat_thread_sidebar_open");
+    }
+  });
+  // SCIENT-FORK:END
 });
