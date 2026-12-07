@@ -3,7 +3,6 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import { ArtifactProducerId, ProducingOperationId } from "@scientfactory/document-artifacts";
 import {
   BROWSER_PDF_EXPORT_MAX_BYTES,
-  SCIENT_DOCUMENT_MAX_WARNINGS,
   ScientDocumentPdfExportError,
   scientDocumentBlockedRequestsNote,
   scientDocumentReadinessRejection,
@@ -24,7 +23,7 @@ import {
   removeDocumentCapture,
   type DocumentCaptureRecord,
 } from "./DocumentCapture.ts";
-import { boundWarnings } from "./documentPageInput.ts";
+import { boundCaptureWarnings } from "./documentPageInput.ts";
 import { readProjectMarkdownFile } from "./MarkdownFileBundle.ts";
 
 /**
@@ -98,15 +97,7 @@ function documentPdfWarnings(
   render: ScientDocumentPageRenderResult,
 ): ReadonlyArray<DocumentWarning> {
   const { ordinary, mandatory } = collectDocumentPdfWarnings(record, render);
-  return boundWarnings({
-    ordinary,
-    mandatory,
-    limit: SCIENT_DOCUMENT_MAX_WARNINGS,
-    omitted: (count) => ({
-      code: ordinary[0]?.code ?? "resource-unresolved",
-      message: `…and ${count} more notes, not listed here.`,
-    }),
-  });
+  return boundCaptureWarnings(ordinary, mandatory);
 }
 
 /** Decodes and checks a render against its capture without touching any store. */
