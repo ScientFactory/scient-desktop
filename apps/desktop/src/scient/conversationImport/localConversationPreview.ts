@@ -400,6 +400,45 @@ function descriptorStat(fd: number): Promise<NodeFS.BigIntStats> {
   });
 }
 
+/** The lossless string form of a file's identity. */
+function identityOf(stat: NodeFS.BigIntStats): LocalConversationFileIdentity {
+  return {
+    dev: stat.dev.toString(),
+    ino: stat.ino.toString(),
+    size: stat.size.toString(),
+    mtimeNs: stat.mtimeNs.toString(),
+  };
+}
+
+/** Whether `stat` is the file `identity` recorded, unchanged. */
+export function matchesIdentity(
+  stat: NodeFS.BigIntStats,
+  identity: LocalConversationFileIdentity,
+): boolean {
+  return (
+    stat.dev.toString() === identity.dev &&
+    stat.ino.toString() === identity.ino &&
+    stat.size.toString() === identity.size &&
+    stat.mtimeNs.toString() === identity.mtimeNs
+  );
+}
+
+/** Throws `file-changed` when the held descriptor no longer matches `identity`. */
+async function assertUnchanged(
+  fd: number,
+  identity: LocalConversationFileIdentity,
+  signal?: AbortSignal,
+): Promise<void> {
+  const after = await descriptorStat(fd);
+  checkAbort(signal);
+  if (!matchesIdentity(after, identity)) {
+    throw new LocalConversationPreviewError({
+      reason: "file-changed",
+      message: "The selected file changed during preview.",
+    });
+  }
+}
+
 function closeDescriptor(fd: number): Promise<void> {
   return new Promise((resolve) => {
     NodeFS.close(fd, () => resolve());
@@ -531,13 +570,8 @@ export async function readLocalConversationPreview(
     fd = await openDescriptor(path, flags);
     const stat = await descriptorStat(fd);
     checkAbort(signal);
-    if (
-      !stat.isFile() ||
-      stat.dev !== before.dev ||
-      stat.ino !== before.ino ||
-      stat.size !== before.size ||
-      stat.mtimeNs !== before.mtimeNs
-    ) {
+    const identity = identityOf(stat);
+    if (!stat.isFile() || !matchesIdentity(before, identity)) {
       throw new LocalConversationPreviewError({
         reason: "file-changed",
         message: "The selected file changed before preview opened it.",
@@ -545,12 +579,6 @@ export async function readLocalConversationPreview(
     }
     if (stat.size > BigInt(SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES))
       invalid("The selected archive is too large.");
-    const identity = {
-      dev: stat.dev.toString(),
-      ino: stat.ino.toString(),
-      size: stat.size.toString(),
-      mtimeNs: stat.mtimeNs.toString(),
-    };
     zip = await openZip(fd, signal);
     checkAbort(signal);
     if (zip.entryCount > MAX_ENTRIES) invalid("The archive has too many entries.");
@@ -574,19 +602,7 @@ export async function readLocalConversationPreview(
     const declared = checkManifest(manifest, archive);
     const snapshotEntry = archive.get(SNAPSHOT)!;
     if (snapshotEntry.uncompressedSize > MAX_PREVIEW_SNAPSHOT_BYTES) {
-      const after = await descriptorStat(fd);
-      checkAbort(signal);
-      if (
-        after.dev !== stat.dev ||
-        after.ino !== stat.ino ||
-        after.size !== stat.size ||
-        after.mtimeNs !== stat.mtimeNs
-      ) {
-        throw new LocalConversationPreviewError({
-          reason: "file-changed",
-          message: "The selected file changed during preview.",
-        });
-      }
+      await assertUnchanged(fd, identity, signal);
       throw new LocalConversationPreviewError({
         reason: "unsupported-too-large",
         message: "This conversation is too large for a local preview. Import it to read it.",
@@ -611,19 +627,7 @@ export async function readLocalConversationPreview(
       invalid("The snapshot content digest does not match.");
     const attachmentCount = checkResources(snapshot, manifest);
     const preview = previewMessages(snapshot);
-    const after = await descriptorStat(fd);
-    checkAbort(signal);
-    if (
-      after.dev !== stat.dev ||
-      after.ino !== stat.ino ||
-      after.size !== stat.size ||
-      after.mtimeNs !== stat.mtimeNs
-    ) {
-      throw new LocalConversationPreviewError({
-        reason: "file-changed",
-        message: "The selected file changed during preview.",
-      });
-    }
+    await assertUnchanged(fd, identity, signal);
     return {
       title: snapshot.thread.title,
       ...preview,
