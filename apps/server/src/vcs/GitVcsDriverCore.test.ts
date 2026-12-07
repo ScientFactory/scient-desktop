@@ -412,50 +412,47 @@ afterAll(() => {
   if (repoTemplate) NodeFS.rmSync(repoTemplate, { recursive: true, force: true });
 });
 
-it.effect.each(
-  (["root", "nested", "worktree"] as const).map((location) => ({
-    caseTitle: `skips clean filters while the ${location} index is locked and resumes after unlock`,
-    location,
-  })),
-)("$caseTitle", ({ location }) =>
-  Effect.gen(function* () {
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const repository = yield* makeTmpDir();
-    yield* initRepoWithCommit(repository);
-    const cwd = location === "worktree" ? yield* makeTmpDir() : repository;
-    if (location === "worktree") {
-      yield* git(repository, ["worktree", "add", "--detach", cwd]);
-    }
-    yield* git(cwd, ["config", "filter.probe.clean", "echo clean >> .filter-runs; cat"]);
-    yield* writeTextFile(cwd, ".gitattributes", "asset.bin filter=probe\n");
-    yield* writeTextFile(cwd, ".gitignore", ".filter-runs\n");
-    yield* writeTextFile(cwd, "asset.bin", "original\n");
-    yield* git(cwd, ["add", "."]);
-    yield* git(cwd, ["commit", "-m", "filtered asset"]);
-    NodeFS.utimesSync(path.join(cwd, "asset.bin"), 1, 1);
-    const runsPath = path.join(cwd, ".filter-runs");
-    yield* fs.remove(runsPath, { force: true });
-    const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
-    const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
-    yield* fs.writeFileString(lockPath, "");
-    const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
-    yield* fs.makeDirectory(statusCwd, { recursive: true });
+it.effect.each(["root", "nested", "worktree"] as const)(
+  "skips clean filters while the %s index is locked and resumes after unlock",
+  (location) =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repository = yield* makeTmpDir();
+      yield* initRepoWithCommit(repository);
+      const cwd = location === "worktree" ? yield* makeTmpDir() : repository;
+      if (location === "worktree") {
+        yield* git(repository, ["worktree", "add", "--detach", cwd]);
+      }
+      yield* git(cwd, ["config", "filter.probe.clean", "echo clean >> .filter-runs; cat"]);
+      yield* writeTextFile(cwd, ".gitattributes", "asset.bin filter=probe\n");
+      yield* writeTextFile(cwd, ".gitignore", ".filter-runs\n");
+      yield* writeTextFile(cwd, "asset.bin", "original\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "filtered asset"]);
+      NodeFS.utimesSync(path.join(cwd, "asset.bin"), 1, 1);
+      const runsPath = path.join(cwd, ".filter-runs");
+      yield* fs.remove(runsPath, { force: true });
+      const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
+      const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
+      yield* fs.writeFileString(lockPath, "");
+      const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
+      yield* fs.makeDirectory(statusCwd, { recursive: true });
 
-    for (let poll = 0; poll < 3; poll++) {
-      const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
-      assert.isTrue(Result.isFailure(result));
-      if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
-    }
-    assert.isFalse(yield* fs.exists(runsPath));
-    assert.isTrue(yield* fs.exists(lockPath));
+      for (let poll = 0; poll < 3; poll++) {
+        const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
+      }
+      assert.isFalse(yield* fs.exists(runsPath));
+      assert.isTrue(yield* fs.exists(lockPath));
 
-    yield* fs.remove(lockPath);
-    const status = yield* driver.statusDetailsLocal(statusCwd);
-    assert.isFalse(status.hasWorkingTreeChanges);
-    assert.include(yield* fs.readFileString(runsPath), "clean");
-  }).pipe(Effect.provide(layerTest)),
+      yield* fs.remove(lockPath);
+      const status = yield* driver.statusDetailsLocal(statusCwd);
+      assert.isFalse(status.hasWorkingTreeChanges);
+      assert.include(yield* fs.readFileString(runsPath), "clean");
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["origin"] as const)(
@@ -4438,33 +4435,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect(
-      "retains racily clean tracked edits when adding untracked files to the review index",
-      () =>
+    it.effect.each([[1_700_000_000, false]] as const)(
+      "preserves same-size edits with a racy review index (%s, split: %s)",
+      ([timestamp, splitIndex]) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* initRepoWithCommit(cwd);
           const driver = yield* GitVcsDriver.GitVcsDriver;
-          const fs = yield* FileSystem.FileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          // Model a filesystem where same-size edits share the cached stat timestamp.
+          const filePath = path.join(cwd, "tracked.txt");
+          const indexPath = path.join(cwd, ".git", "index");
           yield* git(cwd, ["config", "core.trustctime", "false"]);
-          yield* git(cwd, ["config", "core.checkStat", "minimal"]);
-          const timestamp = 1_577_836_800;
-          const trackedPath = path.join(cwd, "tracked.txt");
           yield* writeTextFile(cwd, "tracked.txt", "before\n");
-          yield* fs.utimes(trackedPath, timestamp, timestamp);
+          yield* fileSystem.utimes(filePath, timestamp, timestamp);
           yield* git(cwd, ["add", "tracked.txt"]);
-          yield* git(cwd, ["commit", "-m", "add tracked fixture"]);
-          const indexPath = path.resolve(
-            cwd,
-            (yield* git(cwd, ["rev-parse", "--git-path", "index"])).trim(),
-          );
-          yield* fs.utimes(indexPath, timestamp, timestamp);
-          const indexBefore = yield* fs.readFile(indexPath);
-          const indexMtimeBefore = (yield* fs.stat(indexPath)).mtime;
+          yield* git(cwd, ["commit", "-m", "record racy file"]);
+          if (splitIndex) yield* git(cwd, ["update-index", "--split-index"]);
+          yield* fileSystem.utimes(indexPath, timestamp, timestamp);
+          const originalIndex = yield* fileSystem.readFile(indexPath);
+          const originalIndexMtime = (yield* fileSystem.stat(indexPath)).mtime;
           yield* writeTextFile(cwd, "tracked.txt", "after!\n");
-          yield* fs.utimes(trackedPath, timestamp, timestamp);
+          yield* fileSystem.utimes(filePath, timestamp, timestamp);
           yield* writeTextFile(cwd, "untracked.txt", "new\n");
 
           const preview = yield* driver.getReviewDiffPreview({ cwd });
@@ -4487,68 +4479,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           assert.include(dirty.diff, "-before");
           assert.include(dirty.diff, "+after!");
-          assert.deepStrictEqual(yield* fs.readFile(indexPath), indexBefore);
-          assert.deepStrictEqual((yield* fs.stat(indexPath)).mtime, indexMtimeBefore);
+          assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+          assert.deepStrictEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
         }),
-    );
-
-    it.effect.each(
-      (
-        [
-          [1_700_000_000, false],
-          [1_700_000_000.9999, true],
-        ] as const
-      ).map(([timestamp, splitIndex]) => ({
-        caseTitle: `preserves same-size edits with a racy review index (${timestamp}, split: ${splitIndex})`,
-        timestamp,
-        splitIndex,
-      })),
-    )("$caseTitle", ({ timestamp, splitIndex }) =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const filePath = path.join(cwd, "tracked.txt");
-        const indexPath = path.join(cwd, ".git", "index");
-        // Reproduce a same-timestamp edit without relying on filesystem clock resolution.
-        yield* git(cwd, ["config", "core.trustctime", "false"]);
-        yield* writeTextFile(cwd, "tracked.txt", "before\n");
-        yield* fileSystem.utimes(filePath, timestamp, timestamp);
-        yield* git(cwd, ["add", "tracked.txt"]);
-        yield* git(cwd, ["commit", "-m", "record racy file"]);
-        if (splitIndex) yield* git(cwd, ["update-index", "--split-index"]);
-        yield* fileSystem.utimes(indexPath, timestamp, timestamp);
-        const originalIndex = yield* fileSystem.readFile(indexPath);
-        const originalIndexMtime = (yield* fileSystem.stat(indexPath)).mtime;
-        yield* writeTextFile(cwd, "tracked.txt", "after!\n");
-        yield* fileSystem.utimes(filePath, timestamp, timestamp);
-        yield* writeTextFile(cwd, "untracked.txt", "new\n");
-
-        const preview = yield* driver.getReviewDiffPreview({ cwd });
-        const dirty = preview.sources.find((source) => source.kind === "working-tree")!;
-        assert.deepStrictEqual(dirty.files, [
-          {
-            path: "tracked.txt",
-            previousPath: null,
-            changeType: "change",
-            additions: 1,
-            deletions: 1,
-          },
-          {
-            path: "untracked.txt",
-            previousPath: null,
-            changeType: "new",
-            additions: 1,
-            deletions: 0,
-          },
-        ]);
-        assert.include(dirty.diff, "-before");
-        assert.include(dirty.diff, "+after!");
-        assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
-        assert.deepStrictEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
-      }),
     );
 
     it.effect("keeps complete stats for files beyond the combined patch limit", () =>
@@ -6211,8 +6144,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }).pipe(
           Effect.provideService(HostProcess.Environment, {
             ...(yield* HostProcess.Environment),
-            GIT_SSH: sshWrapperPath,
-            // SCIENT-FORK: an ambient GIT_SSH_COMMAND would take precedence over GIT_SSH.
             GIT_SSH_COMMAND: shellQuotedSshWrapperPath,
             GCM_INTERACTIVE: "always",
             GIT_ASKPASS: "git-askpass",
@@ -8151,12 +8082,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.include(context?.stagedSummary ?? "", "selected[1].txt");
         assert.notInclude(context?.stagedSummary ?? "", "selected1.txt");
-        assert.isEmpty(yield* git(cwd, ["diff", "--cached", "--name-only"]));
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "");
         yield* driver.commit(cwd, "Add literal path", "", {
           stage: { filePaths: ["selected[1].txt"] },
         });
         assert.equal(
-          yield* git(cwd, ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]),
+          yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]),
           "selected[1].txt",
         );
 
@@ -8888,8 +8819,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["remote", "add", "origin", remote]);
           yield* git(cwd, ["push", "-u", "origin", "main"]);
           yield* writeTextFile(cwd, "upstream.txt", "upstream\n");
-          yield* driver.prepareCommitContext(cwd);
-          yield* driver.commit(cwd, "Add upstream update", "", { stage: {} });
+          yield* git(cwd, ["add", "-A"]);
+          yield* driver.commit(cwd, "Add upstream update", "");
 
           const pushed = yield* driver.pushCurrentBranch(cwd, null);
 

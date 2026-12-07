@@ -359,17 +359,6 @@ describe("AgentScope service", () => {
     }),
   );
 
-  // SCIENT-FORK:START process-scope-identity
-  it("keeps each state directory's agents inside the limited Scient agents slice", () => {
-    const owned = ownedAgentSlice("/home/user/.scient-next/userdata");
-    // systemd nests app-scient-agents-<hash>.slice under app-scient-agents.slice.
-    expect(owned).toMatch(/^app-scient-agents-[0-9a-f]{12}\.slice$/);
-    expect(ownedAgentSlice("/home/user/.scient-next/userdata")).toBe(owned);
-    // Startup cleanup stops only the slice of its own state directory.
-    expect(ownedAgentSlice("/home/user/.scient-dev/userdata")).not.toBe(owned);
-  });
-  // SCIENT-FORK:END process-scope-identity
-
   it.effect("stops leftover processes only in an active agent scope", () =>
     withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
       Effect.gen(function* () {

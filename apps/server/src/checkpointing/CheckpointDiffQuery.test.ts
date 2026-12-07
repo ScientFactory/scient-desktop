@@ -11,6 +11,7 @@ import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointServ
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+// SCIENT-FORK: the diff cap the workspace-baseline cases expect.
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -39,8 +40,8 @@ function makeProjection(): ProjectionCheckpointContext {
       {
         scopeId: secondScopeId,
         runId: secondRunId,
+        ordinalWithinScope: 1,
         appRunOrdinal: 2,
-        ordinalWithinScope: 2,
         status: "ready",
         ref: secondRef,
       },
@@ -51,6 +52,7 @@ function makeProjection(): ProjectionCheckpointContext {
 function layerFor(input: {
   readonly projection: Effect.Effect<ProjectionCheckpointContext, OrchestratorProjectionError>;
   readonly diffCheckpoints?: CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"];
+  // SCIENT-FORK: Scient reads a turn's baseline only once its ref exists.
   readonly hasCheckpointRef?: CheckpointStore.CheckpointStore["Service"]["hasCheckpointRef"];
   readonly authoredPaths?: ReadonlySet<string>;
 }) {
@@ -62,6 +64,7 @@ function layerFor(input: {
         }),
         Layer.mock(CheckpointStore.CheckpointStore)({
           diffCheckpoints: input.diffCheckpoints ?? (() => Effect.succeed("diff")),
+          // SCIENT-FORK: Scient reads a turn's baseline only once its ref exists.
           hasCheckpointRef: input.hasCheckpointRef ?? (() => Effect.succeed(true)),
           listAuthoredPaths: () => Effect.succeed(input.authoredPaths ?? null),
         }),
@@ -173,6 +176,7 @@ it.effect.each([false, true])(
           { from: "refs/t3/test/ordinal/2", to: "refs/t3/test/ordinal/3" },
           { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/3" },
           {
+            // SCIENT-FORK: Scient diffs from the projected zero checkpoint's own ref.
             from: "refs/t3/test/ordinal/0",
             to: "refs/t3/test/ordinal/3",
           },
@@ -199,6 +203,7 @@ it.effect.each([false, true])(
   },
 );
 
+// SCIENT-FORK:START — Scient's workspace-bound baselines and legacy zero refs.
 const workspaceScopeId = CheckpointScopeId.make(
   "checkpoint-scope:thread:test:name:root-workspace-v1-test",
 );
@@ -443,6 +448,8 @@ it.effect.each(["historical", "workspace-bound"] as const)(
       );
     }).pipe(Effect.provide(NodeCrypto.layer)),
 );
+// SCIENT-FORK:END
+
 const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
 const layerStore = CheckpointStore.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),

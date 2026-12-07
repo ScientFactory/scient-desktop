@@ -1653,19 +1653,6 @@ export const makeCloudEnvironmentHealthRequest = (input: {
   };
 };
 
-// Cloud configuration is read through Config and straight from process.env, so a test
-// that opts into the cloud route sets the real process environment. Returns the restore.
-export const setProcessEnvironment = (values: Readonly<Record<string, string>>) => {
-  const previous = Object.keys(values).map((name) => [name, process.env[name]] as const);
-  Object.assign(process.env, values);
-  return () => {
-    for (const [name, value] of previous) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-};
-
 class AuthenticationGetterError extends Schema.TaggedError<AuthenticationGetterError>()(
   "AuthenticationGetterError",
   { message: Schema.String },

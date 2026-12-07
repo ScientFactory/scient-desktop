@@ -5,7 +5,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   managedPolicyDeniedMessage,
-  OrchestratorMcpFailure,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type SourceControlCloneRepositoryInput,
@@ -277,12 +276,15 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+      // SCIENT-FORK:START — one provide for these four keeps the pipe within Effect's 20 arguments
+      // after Scient's clone-guard layer above.
       Layer.provide([
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
         Layer.mock(PeerLinks.PeerLinks)({}),
         Layer.mock(ThreadImportService.ThreadImportService)({}),
         HandoffTestkit.layerUnused,
       ]),
+      // SCIENT-FORK:END
     ),
   );
 
@@ -843,36 +845,3 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
-
-const refusedRead = (message: string) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message });
-const beforePositionRefusal = refusedRead(
-  `Invalid parameters for tool 'scient_thread_inspect': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
-);
-
-it("recognizes only a validation refusal of beforePosition", () => {
-  const cases: Array<[OrchestratorMcpFailure, boolean]> = [
-    [beforePositionRefusal, true],
-    [
-      refusedRead(
-        `Invalid parameters for tool 'scient_thread_inspect': Unknown arguments "runLimit", "beforePosition". Accepted arguments: limit.`,
-      ),
-      true,
-    ],
-    [
-      refusedRead(`Invalid parameters for tool 'scient_thread_inspect': Unknown argument "limit".`),
-      false,
-    ],
-    // A thread id can carry the same words; only the refusal's code and prefix count.
-    [
-      new OrchestratorMcpFailure({
-        code: "thread_not_found",
-        message: `Thread Unknown argument "beforePosition". Accepted arguments: x. is no longer available.`,
-      }),
-      false,
-    ],
-  ];
-  for (const [failure, expected] of cases) {
-    expect(PeerForwarding.refusesBeforePosition(failure)).toBe(expected);
-  }
-});

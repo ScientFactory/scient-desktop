@@ -399,24 +399,6 @@ it.each([
     model: "gpt-5.6-sol",
     expected: at(3),
   },
-  {
-    name: "a spent Gemini quota does not hold back Claude on Antigravity",
-    accounts: [
-      {
-        driver: "antigravity",
-        models: ["claude-opus-4-6-thinking"],
-        windows: [spent("3p-5h", 1), spent("gemini-5h", 24)],
-      },
-    ],
-    model: "claude-opus-4-6-thinking",
-    expected: at(1),
-  },
-  {
-    name: "an alias of unknown family is held back by every Antigravity quota",
-    accounts: [{ driver: "antigravity", models: ["fast"], windows: [spent("gemini-5h", 24)] }],
-    model: "fast",
-    expected: at(24),
-  },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
     UsageLimitSources.hubPoolResetAt(

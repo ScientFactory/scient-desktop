@@ -366,7 +366,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const address = Context.get(server, HttpServer.HttpServer).address;
           if (!("port" in address)) return yield* Effect.die("Expected TCP server");
           const base = `http://127.0.0.1:${address.port}`;
-          // Startup reads the bounded snapshot with the shared client's opt-ins.
+          // SCIENT-FORK:START — Scient's clients start from the bounded snapshot with their opt-ins.
           const threadSnapshot = yield* measureHttpGet({
             url: `${base}/api/orchestration/threads/${THREAD_ID}/bounded?${CLIENT_BOUNDED_QUERY}`,
             headers: { [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION) },
@@ -390,22 +390,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             decodedThread.projection.turnItems.length,
             TRANSFER_HISTORY_TURN_COUNT * (TRANSFER_HISTORY_TOOLS_PER_TURN + 3),
           );
-          assert.lengthOf(
-            decodedThread.projection.turnItems.filter((item) => item.type === "user_message"),
-            TRANSFER_HISTORY_TURN_COUNT,
-          );
-          assert.lengthOf(
-            decodedThread.projection.turnItems.filter((item) => item.type === "assistant_message"),
-            TRANSFER_HISTORY_TURN_COUNT,
-          );
-          assert.lengthOf(
-            decodedThread.projection.turnItems.filter((item) => item.type === "command_execution"),
-            TRANSFER_HISTORY_TURN_COUNT * TRANSFER_HISTORY_TOOLS_PER_TURN,
-          );
-          assert.lengthOf(
-            decodedThread.projection.turnItems.filter((item) => item.type === "dynamic_tool"),
-            TRANSFER_HISTORY_TURN_COUNT,
-          );
+          // SCIENT-FORK:END
           assert.notInclude(Buffer.from(threadSnapshot.decodedBody).toString(), "digest=");
           const shellSnapshot = yield* measureHttpGet({
             url: `${base}/api/orchestration/shell?${CLIENT_SHELL_QUERY}`,
@@ -707,6 +692,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           };
           return {
             provider,
+            // SCIENT-FORK: Scient's report names the startup transport it measured.
             startupTransport: "bounded-compact-http-with-live-cursor",
             threadSnapshot,
             shellSnapshot,

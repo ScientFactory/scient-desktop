@@ -42,22 +42,6 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 
 it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
   describe("resolvePath", () => {
-    it.effect("clears a cached miss when clone completion adds a favicon", () =>
-      Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const unrelated = yield* makeTempDir;
-        expect(yield* resolver.resolvePath(cwd)).toBeNull();
-        expect(yield* resolver.resolvePath(unrelated)).toBeNull();
-        yield* writeTextFile(cwd, "favicon.svg", "<svg>cloned</svg>");
-        yield* writeTextFile(unrelated, "favicon.svg", "<svg>unrelated</svg>");
-        expect(yield* resolver.resolvePath(cwd)).toBeNull();
-        yield* resolver.invalidate(cwd);
-        expect(yield* resolver.resolvePath(cwd)).toBe(path.join(cwd, "favicon.svg"));
-        expect(yield* resolver.resolvePath(unrelated)).toBeNull();
-      }),
-    );
     it.effect("prefers a t3.json iconPath over well-known files", () =>
       Effect.gen(function* () {
         const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;

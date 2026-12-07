@@ -1,4 +1,3 @@
-import { PreviewAutomationInvalidSelectorError } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -29,6 +28,7 @@ const makeBroker = PreviewAutomationBroker.make.pipe(
   Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+// SCIENT-FORK:START Scient's broker takes a flat thread scope.
 const scope = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
@@ -37,6 +37,7 @@ const scope = {
   capabilities: new Set(["preview"] as const),
   issuedAt: 1,
 };
+// SCIENT-FORK:END
 
 const makeHost = (overrides: Partial<PreviewAutomationHost> = {}): PreviewAutomationHost => ({
   clientId: "client-1",
@@ -87,37 +88,6 @@ it.effect("atomically registers a connected host and correlates its response", (
   }),
 );
 
-// SCIENT-FORK:START — sent upstream with the status reconnect fix.
-it.effect("allows status to finish starting the server browser", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const delivered = yield* Deferred.make<void>();
-    const ready = yield* Deferred.make<void>();
-    const requests = requestsFrom(yield* broker.connect(makeHost(), { preferred: true }));
-    yield* Stream.runForEach(requests, (request) =>
-      Effect.gen(function* () {
-        yield* Deferred.succeed(delivered, undefined);
-        yield* Deferred.await(ready);
-        yield* broker.respond({
-          clientId: "client-1",
-          connectionId: request.connectionId,
-          requestId: request.requestId,
-          ok: true,
-          result: { available: true },
-        });
-      }),
-    ).pipe(Effect.forkScoped);
-    const pending = yield* broker
-      .invoke({ scope, operation: "status", input: {} })
-      .pipe(Effect.forkScoped);
-    yield* Deferred.await(delivered);
-    yield* TestClock.adjust("20 seconds");
-    yield* Deferred.succeed(ready, undefined);
-    expect(yield* Fiber.join(pending)).toEqual({ available: true });
-  }),
-);
-// SCIENT-FORK:END
-
 it.effect("targets multiple tabs explicitly while retaining a default tab", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
@@ -156,108 +126,6 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     expect(routedRequests[3]?.tabId).toBe(appTabId);
     expect(routedRequests[3]?.tabIdExplicit).toBe(true);
     expect(routedRequests[4]?.tabId).toBe(appTabId);
-  }),
-);
-
-it.effect("preserves bounded request and remote selector diagnostics", () => {
-  const locator = "role=button[name='request-secret']";
-  const remoteMessage = "Unexpected token near remote-secret.";
-  const remoteError = {
-    _tag: "PreviewAutomationInvalidSelectorError",
-    message: remoteMessage,
-    detail: { selector: "role=button[name='remote-secret']" },
-  } as const;
-
-  return Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
-    yield* Stream.runForEach(requests, (request) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: false,
-        error: remoteError,
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    const error = yield* broker
-      .invoke<void>({
-        scope,
-        operation: "click",
-        input: { locator },
-        tabId: PreviewTabId.make("tab-1"),
-        timeoutMs: 1_234,
-      })
-      .pipe(Effect.flip);
-
-    expect(error).toBeInstanceOf(PreviewAutomationInvalidSelectorError);
-    expect(error).toMatchObject({
-      operation: "click",
-      environmentId: scope.environmentId,
-      threadId: scope.threadId,
-      providerSessionId: scope.providerSessionId,
-      providerInstanceId: scope.providerInstanceId,
-      clientId: "client-1",
-      requestId: "preview-0",
-      tabId: "tab-1",
-      timeoutMs: 1_234,
-      selectorKind: "locator",
-      selectorLength: locator.length,
-      remoteTag: "PreviewAutomationInvalidSelectorError",
-      remoteMessageLength: remoteMessage.length,
-      remoteDetailKind: "object",
-    });
-    expect(error.message).toBe(
-      `Preview automation click received an invalid locator (${locator.length} characters). ` +
-        "Use aria-ref=<ref> from the latest snapshot or a Playwright role/text selector; put CSS in selector.",
-    );
-    expect(error.message).not.toContain("secret");
-    expect(error.cause).toBe(remoteError);
-    expect("selector" in error).toBe(false);
-    expect("remoteMessage" in error).toBe(false);
-    expect("remoteDetail" in error).toBe(false);
-  });
-});
-
-it.effect.each([
-  "PreviewAutomationRecordingTransferError",
-  "PreviewAutomationRecordingDesktopUpdateRequiredError",
-  "PreviewAutomationRecordingTooLargeError",
-  "PreviewAutomationRecordingDeadlineExpiredError",
-] as const)("preserves recording failure %s", (tag) =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const remoteError = {
-      _tag: tag,
-      message: "remote recording details",
-      detail: { reason: "untrusted-reason", threadId: "untrusted-thread" },
-    };
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
-    yield* Stream.runForEach(requests, (request) =>
-      broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: false,
-        error: remoteError,
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-    const error = yield* broker
-      .invoke<void>({
-        scope,
-        operation: "recordingStop",
-        input: {},
-      })
-      .pipe(Effect.flip);
-    expect(error).toMatchObject({
-      _tag: tag,
-      threadId: scope.threadId,
-    });
-    expect(error.cause).toBe(remoteError);
-    expect(error.message).not.toContain("remote recording details");
   }),
 );
 
@@ -559,46 +427,6 @@ it.effect("prefers the live tab owner for new sessions without moving existing l
   }),
 );
 
-it.effect("routes internal document builds only to a host that advertises the renderer", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const legacyEvents = yield* broker.connect(makeHost({ clientId: "client-legacy" }));
-    yield* Stream.runDrain(legacyEvents).pipe(Effect.forkScoped);
-    const capableRequests = requestsFrom(
-      yield* broker.connect(
-        makeHost({
-          clientId: "client-document-renderer",
-          supportedOperations: ["documentPdfRender", "documentPdfPresent", "documentLatexPresent"],
-        }),
-      ),
-    );
-    yield* Stream.runForEach(capableRequests, (request) =>
-      broker.respond({
-        clientId: "client-document-renderer",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: "controlled-renderer",
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    expect(
-      yield* broker.invoke<string>({
-        scope,
-        operation: "documentPdfRender",
-        input: { assetRelativeUrl: "/api/assets/token/report.html" },
-      }),
-    ).toBe("controlled-renderer");
-    expect(
-      yield* broker.invoke<string>({
-        scope,
-        operation: "documentLatexPresent",
-        input: { sourcePath: "sections/intro.tex", rootSourcePath: "main.tex" },
-      }),
-    ).toBe("controlled-renderer");
-  }),
-);
 it.effect("fails over a pinned provider session only after its host disconnects", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;

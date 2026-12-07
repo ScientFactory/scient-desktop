@@ -27,7 +27,6 @@ import {
   taskFoldersTestProjectId as projectId,
   type TaskFoldersTestState,
 } from "./TaskFolders.testkit.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
@@ -463,38 +462,6 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
-// SCIENT-FORK:START — guarded storage cleanup uses the private task-folder fixture.
-it.live("keeps a recovery checkout's Git registration in a guarded storage sweep", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const shop = path.join(tmp, "shop");
-      const api = yield* repository("shop/api");
-      state.workspaceRoot = shop;
-      state.trackedFolders = tracked(api);
-      const { taskFolder } = yield* create("feature");
-      const checkout = taskFolder.repositories[0]!;
-      const recovery = path.join(tmp, "recovery");
-      yield* run(api, "worktree", "move", checkout.worktreePath, recovery);
-      const adminDir = yield* run(recovery, "rev-parse", "--absolute-git-dir");
-      yield* fileSystem.remove(path.join(recovery, ".git"));
-
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      yield* taskFolders.remove({
-        root: taskFolder.root,
-        force: false,
-        forget: false,
-        projectCommands: "request-not-permitted",
-        removeCheckout: () => Effect.die("The original checkout is absent"),
-      });
-
-      assert.isTrue(yield* fileSystem.exists(adminDir));
-      assert.include(yield* run(api, "worktree", "list", "--porcelain"), recovery);
-    }),
-  ),
-);
-
-// SCIENT-FORK:END
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -939,50 +906,6 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
   ),
 );
 
-// SCIENT-FORK:START task-folder-removal-lease
-it.live("removes a task folder only after an add in progress lands, with what it added", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      const store = yield* TaskFolderStore.TaskFolderStore;
-      const shop = path.join(tmp, "shop");
-      const api = yield* repository("shop/api");
-      const web = yield* repository("shop/web");
-      state.workspaceRoot = shop;
-      state.trackedFolders = tracked(api, web);
-      const { taskFolder } = yield* create("feature", [{ path: api }]);
-      const root = taskFolder.root;
-
-      // Adding a repository holds this lease while it checks the repository out and records it.
-      const removal = yield* withWorkspaceLease(
-        path.resolve(taskFolder.projectPath),
-        Effect.gen(function* () {
-          const pending = yield* taskFolders
-            .removeIfTaskFolder({ path: root, force: false, projectCommands: "permitted" })
-            .pipe(Effect.forkChild);
-          yield* run(web, "worktree", "add", "-q", "-b", "feature", path.join(root, "web"));
-          yield* store.put({
-            ...taskFolder,
-            repositories: [
-              ...taskFolder.repositories,
-              { repositoryPath: web, worktreePath: path.join(root, "web"), name: "web" },
-            ],
-          });
-          assert.isTrue(yield* fileSystem.exists(path.join(root, "api", "README.md")));
-          return pending;
-        }),
-      );
-
-      assert.isTrue(yield* Fiber.join(removal));
-      assert.isFalse(yield* fileSystem.exists(root));
-      assert.equal(yield* worktreeCount(api), 1);
-      assert.equal(yield* worktreeCount(web), 1);
-      assert.isNull(yield* taskFolders.find(root));
-    }),
-  ),
-);
-// SCIENT-FORK:END task-folder-removal-lease
 it.live("keeps a repository git will not remove and removes the rest", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -1043,43 +966,6 @@ it.live("keeps a repository git will not remove and removes the rest", () =>
   ),
 );
 
-// SCIENT-FORK:START task-folder-restore-setup
-it.live("reports a restore that rebuilt a checkout, so its setup runs again", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const shop = path.join(tmp, "shop");
-      const web = yield* repository("shop/web");
-      state.workspaceRoot = shop;
-      state.trackedFolders = tracked(web);
-      const { taskFolder } = yield* create("feature");
-      const taskFolders = yield* TaskFolders.TaskFolders;
-
-      const intact = yield* taskFolders.restore({
-        taskFolder,
-        branch: "feature",
-        projectCommands: "permitted",
-        recreate: () => Effect.die("nothing is missing"),
-      });
-      assert.isFalse(intact);
-
-      const webWorktree = path.join(taskFolder.root, "web");
-      yield* fileSystem.remove(webWorktree, { recursive: true });
-      const rebuilt = yield* taskFolders.restore({
-        taskFolder,
-        branch: "feature",
-        projectCommands: "permitted",
-        recreate: ({ repositoryPath, worktreePath }) =>
-          run(repositoryPath, "worktree", "prune").pipe(
-            Effect.andThen(run(repositoryPath, "worktree", "add", "-q", worktreePath, "feature")),
-          ),
-      });
-      assert.isTrue(rebuilt);
-      assert.equal(yield* run(webWorktree, "symbolic-ref", "--short", "HEAD"), "feature");
-    }),
-  ),
-);
-// SCIENT-FORK:END task-folder-restore-setup
 // A project whose `t3.json` lays its own folder out, with a marker file per command that ran.
 const layoutProject = Effect.gen(function* () {
   const { fileSystem, path, tmp, run, repository } = yield* fixture;

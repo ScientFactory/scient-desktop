@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 
 import { OrchestratorToolkit } from "./tools.ts";
 
-it("refuses a scient_thread_update whose fields do not fit its action", () => {
+it("refuses a t3_thread_update whose fields do not fit its action", () => {
   const decode = Schema.decodeUnknownExit(
     OrchestratorToolkit.tools.scient_thread_update.parametersSchema,
   );

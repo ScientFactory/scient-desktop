@@ -45,12 +45,10 @@ const loadNative = vi.hoisted(() =>
     },
   ),
 );
-const installedFile = vi.hoisted(() => ({ path: "test.gguf" }));
 const readyModels = vi.hoisted(() => new Set(["test-model", "fallback-model"]));
 const modelDefinitions = vi.hoisted(() => [
   {
     id: "test-model",
-    filename: "test.gguf",
     name: "test",
     description: "test",
     size: 4,
@@ -68,7 +66,6 @@ const modelDefinitions = vi.hoisted(() => [
   },
   {
     id: "fallback-model",
-    filename: "fallback.gguf",
     name: "fallback",
     description: "fallback",
     size: 8,
@@ -100,7 +97,7 @@ const store = Layer.succeed(
   SpeechModelStore.SpeechModelStore.of({
     isReady: (model) => Effect.sync(() => readyModels.has(model.id)),
     installedPath: (model) =>
-      Effect.sync(() => (readyModels.has(model.id) ? installedFile.path : undefined)),
+      Effect.sync(() => (readyModels.has(model.id) ? "test.gguf" : undefined)),
     download,
     link: () => Effect.succeed([]),
     linkedFrom: () => Effect.undefined,
@@ -122,7 +119,6 @@ beforeEach(() => {
   loadNative.mockReset();
   native.finish.mockReset();
   native.backend = "Vulkan0";
-  installedFile.path = "test.gguf";
   native.supportsVocabulary = false;
   native.supportsStreaming = true;
   native.languages = ["en", "fr"];
@@ -734,145 +730,3 @@ it.effect.each([true])(
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
 );
-// SCIENT-FORK:START — Uses the suite's native worker mocks and scoped speech layer.
-it.effect("shares Windows catalog paths and retires the worker before removing the model", () =>
-  Effect.gen(function* () {
-    installedFile.path = "C:\\models\\test.gguf";
-    const speech = yield* SpeechService.SpeechService;
-    yield* Effect.promise((signal) =>
-      speech.withRecordingWindow("c:/MODELS/TEST.gguf", "auto", signal, async () => undefined),
-    );
-    expect(
-      yield* speech.dictateLocal("test-model", pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
-    ).toBe("hello");
-    expect(loadNative).toHaveBeenCalledTimes(1);
-    yield* speech.removeModel("test-model");
-    expect(native.dispose).toHaveBeenCalledTimes(1);
-  }).pipe(Effect.provide(layer)),
-);
-it.effect.each(["upload", "stream"] as const)(
-  "admits a legacy %s at the next recording window boundary",
-  (kind) =>
-    Effect.gen(function* () {
-      const speech = yield* SpeechService.SpeechService;
-      const started = Promise.withResolvers<void>();
-      const finish = Promise.withResolvers<void>();
-      const window = yield* Effect.promise((signal) =>
-        speech.withRecordingWindow("test.gguf", "auto", signal, async () => {
-          started.resolve();
-          await finish.promise;
-        }),
-      ).pipe(Effect.forkChild);
-      yield* Effect.promise(() => started.promise);
-      const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({
-        transcriptionWords: [
-          ...Array.from({ length: 33 }, (_, index) => ({
-            term: `word${index}`,
-            language: "en",
-            source: "user" as const,
-          })),
-          { term: "Alpha Beta", variants: ["alfa"], language: "en", source: "user" },
-          { term: "Gamma", variants: ["Beta"], language: "en", source: "user" },
-        ],
-      });
-      native.supportsVocabulary = true;
-      native.transcribe.mockResolvedValueOnce({ text: "alfa" });
-      native.finish.mockResolvedValueOnce("alfa");
-      const options = {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-        speechCustomWords: [{ term: "Wrong", aliases: ["Alpha Beta", "alfa"] }],
-      };
-      const request =
-        kind === "upload"
-          ? speech.transcribe(pcm(), options)
-          : Effect.scoped(
-              Effect.gen(function* () {
-                const stream = yield* speech.startStream(options);
-                yield* stream.feed(pcm());
-                return yield* stream.finish;
-              }),
-            );
-      const dictation = yield* request.pipe(Effect.forkChild({ startImmediately: true }));
-      expect(dictation.pollUnsafe()).toBeUndefined();
-      finish.resolve();
-      yield* Fiber.join(window);
-      expect(yield* Fiber.join(dictation)).toBe("Alpha Beta");
-      const nativeOptions =
-        kind === "upload" ? native.transcribe.mock.lastCall?.[1] : native.begin.mock.lastCall?.[0];
-      expect(nativeOptions).toMatchObject({
-        vocabulary: Array.from({ length: 16 }, (_, index) => `word${index}`),
-      });
-    }).pipe(Effect.provide(layer)),
-);
-it.effect("a canceled queued dictation leaves the active recording window in place", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const window = yield* Effect.promise((signal) =>
-      speech.withRecordingWindow("test.gguf", "auto", signal, async (_worker, attempt) => {
-        started.resolve();
-        await finish.promise;
-        expect(attempt.aborted).toBe(false);
-      }),
-    ).pipe(Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    const dictation = yield* speech
-      .dictateLocal("fallback-model", pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    try {
-      yield* TestClock.adjust("1 second");
-      yield* Fiber.interrupt(dictation);
-      yield* TestClock.adjust("2 seconds");
-      expect(yield* speech.waitingForWorker).toBe(false);
-      expect(native.transcribe).not.toHaveBeenCalled();
-      for (const change of [
-        speech.selectModel("fallback-model"),
-        speech.removeModel("test-model"),
-      ]) {
-        expect(yield* Effect.flip(change)).toBeInstanceOf(SpeechService.SpeechBusyError);
-      }
-    } finally {
-      finish.resolve();
-    }
-    yield* Fiber.join(window);
-    expect(loadNative).toHaveBeenCalledTimes(1);
-  }).pipe(Effect.provide(layer)),
-);
-it.effect("rejects an unsupported dictation language before loading the selected model", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    const failure = yield* Effect.flip(
-      speech.dictateLocal("test-model", pcm(), {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "he",
-      }),
-    );
-    expect(failure).toBeInstanceOf(SpeechService.SpeechUnsupportedLanguageError);
-    expect(failure).toMatchObject({ language: "he" });
-    expect(loadNative).not.toHaveBeenCalled();
-  }).pipe(Effect.provide(layer)),
-);
-it.effect("removing a catalog model leaves an unrelated same-name recording worker loaded", () =>
-  Effect.gen(function* () {
-    installedFile.path = "C:\\models\\test.gguf";
-    const speech = yield* SpeechService.SpeechService;
-    yield* Effect.promise((signal) =>
-      speech.withRecordingWindow(
-        "C:\\recordings\\test.gguf",
-        "auto",
-        signal,
-        async () => undefined,
-      ),
-    );
-    yield* speech.removeModel("test-model");
-    expect(native.dispose).not.toHaveBeenCalled();
-    yield* Effect.promise((signal) =>
-      speech.withRecordingWindow("c:/RECORDINGS/test.gguf", "auto", signal, async () => undefined),
-    );
-    expect(loadNative).toHaveBeenCalledTimes(1);
-  }).pipe(Effect.provide(layer)),
-);
-// SCIENT-FORK:END

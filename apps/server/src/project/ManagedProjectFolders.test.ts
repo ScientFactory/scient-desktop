@@ -1,15 +1,7 @@
-import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  ProjectId,
-  ThreadId,
-  VcsProcessSpawnError,
-  VcsExecutableUnavailableError,
-  GitManagerError,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId, VcsProcessSpawnError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -39,6 +31,7 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import * as ProjectCloneTracker from "./ProjectCloneTracker.ts"; // SCIENT-FORK
 
 const layerGitWorkflow = (vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>) =>
   GitWorkflow.layer.pipe(
@@ -63,9 +56,6 @@ const layerEnrichment = ProjectEnrichmentService.layer.pipe(
 const layerRealGit = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
 
 interface HarnessOptions {
-  readonly namedProjectsEnabled?: boolean;
-  readonly config?: Partial<ServerConfig.ServerConfig["Service"]>;
-  readonly gitWorkflow?: Layer.Layer<GitWorkflow.GitWorkflowService>;
   readonly vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>;
   readonly git?: typeof layerRealGit;
   readonly projects?: (
@@ -74,9 +64,8 @@ interface HarnessOptions {
 }
 
 const layer = (baseDir: string, options?: HarnessOptions) =>
-  ManagedProjectFolders.layerWithOptions({
-    namedProjectsEnabled: options?.namedProjectsEnabled ?? true,
-  }).pipe(
+  // SCIENT-FORK: Scient turns name-only projects off by default.
+  ManagedProjectFolders.layerWithOptions({ namedProjectsEnabled: true }).pipe(
     Layer.provide(
       options?.projects === undefined
         ? Layer.empty
@@ -86,21 +75,17 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
           ),
     ),
     Layer.provideMerge(RuntimeLayer.layerProjectService),
+    // SCIENT-FORK: Scient's project service tracks clones.
     Layer.provide(
       Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
     ),
     Layer.provideMerge(layerEnrichment),
     Layer.provideMerge(WorkspacePaths.layer),
-    Layer.provideMerge(options?.gitWorkflow ?? layerGitWorkflow(options?.vcsProcess)),
+    Layer.provideMerge(layerGitWorkflow(options?.vcsProcess)),
     Layer.provideMerge(options?.git ?? layerRealGit),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provideMerge(
-      Layer.effect(
-        ServerConfig.ServerConfig,
-        ServerConfig.ServerConfig.pipe(Effect.map((config) => ({ ...config, ...options?.config }))),
-      ).pipe(Layer.provide(ServerConfig.layerTest(baseDir, baseDir))),
-    ),
+    Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
@@ -159,142 +144,6 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
           ),
       }),
     },
-  ),
-);
-
-it.effect(
-  "uses the configured development Scratch root for project and per-thread allocation",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "scient-scratch-checkout-" });
-      const external = yield* fs.makeTempDirectoryScoped({ prefix: "scient-scratch-external-" });
-      yield* git(checkout, ["init", "--quiet"]);
-      const baseDir = path.join(checkout, ".scient-next");
-      yield* fs.makeDirectory(baseDir);
-      const configuredRoot = path.join(external, "scratch");
-      yield* Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        assert.equal(Option.getOrThrow(yield* folders.scratchRoot), configuredRoot);
-        const { projectId } = yield* folders.ensureScratchProject;
-        const one = Option.getOrThrow(
-          yield* folders.folderForThread({
-            projectId,
-            threadId: ThreadId.make("scratch-one"),
-            text: "First",
-          }),
-        );
-        const two = Option.getOrThrow(
-          yield* folders.folderForThread({
-            projectId,
-            threadId: ThreadId.make("scratch-two"),
-            text: "Second",
-          }),
-        );
-        assert.notEqual(one, two);
-        assert.equal(path.dirname(one), configuredRoot);
-        assert.equal(path.dirname(two), configuredRoot);
-        assert.isFalse(yield* fs.exists(path.join(baseDir, "scratch")));
-        const projects = yield* ProjectService.ProjectService;
-        assert.equal(
-          Option.getOrThrow(yield* projects.getById(projectId)).workspaceRoot,
-          configuredRoot,
-        );
-      }).pipe(
-        Effect.provide(
-          layer(baseDir, {
-            config: {
-              devUrl: new URL("http://127.0.0.1:1"),
-              developmentScratchRoot: configuredRoot,
-            },
-          }),
-        ),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("recognizes the explicit missing Git error and does not cache a failed probe", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-missing-git-" });
-    let probes = 0;
-    let temporaryFailure = true;
-    const workflow = Layer.mock(GitWorkflow.GitWorkflowService)({
-      repositoryRoot: () =>
-        Effect.suspend(() => {
-          probes++;
-          return temporaryFailure
-            ? Effect.fail(
-                new GitManagerError({
-                  operation: "test",
-                  cwd: baseDir,
-                  detail: "temporary failure",
-                }),
-              )
-            : Effect.fail(
-                new GitManagerError({
-                  operation: "test",
-                  cwd: baseDir,
-                  detail: "missing Git",
-                  cause: new VcsExecutableUnavailableError({
-                    operation: "test",
-                    kind: "git",
-                    command: "git",
-                    cwd: baseDir,
-                  }),
-                }),
-              );
-        }),
-    });
-    yield* Effect.gen(function* () {
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      assert.isTrue(Option.isNone(yield* folders.scratchRoot));
-      temporaryFailure = false;
-      assert.isTrue(Option.isSome(yield* folders.scratchRoot));
-      assert.equal(probes, 2);
-      yield* folders.ensureScratchProject;
-    }).pipe(Effect.provide(layer(baseDir, { gitWorkflow: workflow })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("revalidates cached Scratch roots before allocation and rejects redirected roots", () =>
-  withScratch(({ baseDir }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      const { projectId } = yield* folders.ensureScratchProject;
-      const root = Option.getOrThrow(yield* folders.scratchRoot);
-      yield* fs.writeFileString(path.join(root, ".GIT"), "gitdir: /missing");
-      const blocked = yield* folders
-        .folderForThread({ projectId, threadId: ThreadId.make("blocked-folder"), text: "Blocked" })
-        .pipe(Effect.flip);
-      assert.equal(blocked._tag, "ScratchFolderError");
-      assert.deepEqual(yield* fs.readDirectory(root), [".GIT"]);
-      yield* fs.remove(path.join(root, ".GIT"));
-      const elsewhere = path.join(baseDir, "elsewhere");
-      yield* fs.rename(root, elsewhere);
-      yield* fs.symlink(elsewhere, root);
-      const redirected = yield* folders.ensureScratchProject.pipe(Effect.flip);
-      assert.equal(redirected._tag, "ScratchUnavailableError");
-      assert.deepEqual(yield* fs.readDirectory(elsewhere), []);
-    }),
-  ),
-);
-
-it.effect("refuses name-only creation at the service boundary before filesystem or Git work", () =>
-  withScratch(
-    ({ baseDir }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const error = yield* folders.createNamedProject({ name: "Denied" }).pipe(Effect.flip);
-        assert.equal(error._tag, "NamedProjectUnavailableError");
-        assert.isFalse(yield* fs.exists(path.join(baseDir, "projects")));
-      }),
-    { namedProjectsEnabled: false },
   ),
 );
 

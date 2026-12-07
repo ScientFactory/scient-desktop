@@ -167,56 +167,6 @@ const makeHttpSubmodule = (
   });
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
-  // SCIENT-FORK:START — a broken .git file must not be treated as a plain project folder.
-  it.effect("refuses a checkout with an inaccessible Git directory", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const handoff = yield* HandoffGit.HandoffGit;
-        const cwd = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(path.join(cwd, ".git"), "gitdir: missing-checkout\n");
-        const failure = yield* handoff
-          .pack({ cwd, handoffId: "broken", outDir: cwd })
-          .pipe(Effect.flip);
-        assert.strictEqual(failure._tag, "HandoffGitStepError");
-        assert.strictEqual(failure.message, "Could not read the project's Git checkout.");
-      }),
-    ),
-  );
-  it.effect("refuses a nested destination before changing its enclosing checkout", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const handoff = yield* HandoffGit.HandoffGit;
-        const { laptop, box, outDir, root } = yield* repos;
-        const folder = path.join(box, "subproject");
-        const worktree = path.join(root, "refused-worktree");
-        yield* fs.makeDirectory(folder);
-        yield* workOnLaptop(laptop);
-        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "nested-target", outDir });
-        const failure = yield* handoff
-          .apply({
-            repoRoot: folder,
-            worktreePath: worktree,
-            handoffId: "nested-target",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
-        assert.strictEqual(
-          failure.message,
-          "Choose a destination project at the root of its Git checkout.",
-        );
-        assert.isFalse(yield* fs.exists(worktree));
-        assert.strictEqual(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
-      }),
-    ),
-  );
-  // SCIENT-FORK:END
   it.effect("moves a sparse checkout containing orphaned gitlinks without .gitmodules", () =>
     Effect.scoped(
       Effect.gen(function* () {

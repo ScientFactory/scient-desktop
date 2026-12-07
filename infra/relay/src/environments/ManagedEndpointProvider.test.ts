@@ -380,7 +380,7 @@ function makeTunnelLimits(
   result: ManagedTunnelLimits.ManagedTunnelLimitExceeded | null = null,
 ) {
   return ManagedTunnelLimits.ManagedTunnelLimits.of({
-    defaultMaxTunnels: 3,
+    defaultMaxTunnels: 3, // SCIENT-FORK: Scient's limits service also names its default.
     withCapacity: (input, reserve) =>
       Effect.gen(function* () {
         calls.push(input);

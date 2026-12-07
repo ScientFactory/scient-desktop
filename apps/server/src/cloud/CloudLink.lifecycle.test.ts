@@ -80,14 +80,10 @@ const idleAwarenessRelay = AgentAwarenessRelay.AgentAwarenessRelay.of({
   // SCIENT-FORK:END
   start: () => Effect.void,
 });
-// The connect routes register recovery against the listening port; these tests
-// call the service directly.
-const idleReachability = ConnectReachability.ConnectReachability.of({
-  check: Effect.die("unused"),
-  latest: Effect.succeedNone,
-});
-const idleHttpServer = Layer.mock(HttpServer.HttpServer)({
+
+const idleHttpServer = HttpServer.HttpServer.of({
   address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
+  serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
 });
 
 const decodeManagedTunnelRecoveryRegistration = Schema.decodeUnknownEffect(
@@ -117,81 +113,6 @@ describe("consumeCloudReplayGuards", () => {
 
       expect(consumed).toBe(false);
     }),
-  );
-});
-
-describe("reconcileDesiredCloudLink", () => {
-  it.effect("requires stored CLI authorization without exposing an HTTP endpoint", () =>
-    Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const error = yield* Effect.flip(
-        link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3774"),
-      );
-
-      expect(error._tag).toBe("CloudLinkAuthorizationMissingError");
-    }).pipe(
-      Effect.provide(
-        CloudLink.layer.pipe(
-          Layer.provideMerge(idleHttpServer),
-          Layer.provide(Layer.succeed(ConnectReachability.ConnectReachability, idleReachability)),
-          // Authorization is checked before anything is signed.
-          Layer.provide(Layer.mock(EnvironmentKeys.EnvironmentSigningKey)({ publicKey: "unused" })),
-          Layer.provide(ManagedPolicy.layerTest()),
-          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provideMerge(
-            ServerConfigModule.layerTest("/", { prefix: "t3-cloud-reconcile-test-" }).pipe(
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          ),
-        ),
-      ),
-      Effect.provideService(ServerSecretStore.ServerSecretStore, {
-        ...makeSecretStore(unusedSecretStoreOperation),
-        get: (name) =>
-          Effect.succeed(
-            name === CLOUD_CLI_DESIRED_LINK_SECRET
-              ? Option.some(new TextEncoder().encode("managed"))
-              : Option.none(),
-          ),
-      }),
-      Effect.provideService(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: unusedSecretStoreOperation(),
-          getDescriptor: unusedSecretStoreOperation(),
-        }),
-      ),
-      Effect.provideService(
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-          applyConfig: unusedSecretStoreOperation,
-          recoveryRequests: Stream.empty,
-          requestRecovery: () => Effect.void,
-          restartConnector: () => Effect.succeed(false),
-          tunnelConnected: Stream.empty,
-          inspectConnector: Effect.succeed(null),
-          readinessChanged: Stream.empty,
-          withLinkStateLock: (effect) => effect,
-        } satisfies ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]),
-      ),
-      Effect.provide(Layer.mock(EnvironmentAuth.EnvironmentAuth)({})),
-      Effect.provideService(
-        CliTokenManager.CloudCliTokenManager,
-        CliTokenManager.CloudCliTokenManager.of({
-          get: unusedSecretStoreOperation(),
-          getExisting: Effect.succeedNone,
-          hasCredential: unusedSecretStoreOperation(),
-          store: () => unusedSecretStoreOperation(),
-          clear: unusedSecretStoreOperation(),
-        }),
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make(() => unusedSecretStoreOperation()),
-      ),
-      Effect.provideService(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay),
-      Effect.scoped,
-    ),
   );
 });
 
@@ -258,26 +179,22 @@ describe("releaseManagedTunnelOnShutdown", () => {
       effect.pipe(
         Effect.provide(
           CloudLink.layer.pipe(
-            Layer.provideMerge(
-              Layer.mock(HttpServer.HttpServer)({
-                address:
-                  harness.address ?? NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
-              }),
-            ),
-            Layer.provide(
-              Layer.succeed(
-                ConnectReachability.ConnectReachability,
-                ConnectReachability.ConnectReachability.of({
-                  ...idleReachability,
-                  latest: harness.latestReachability ?? idleReachability.latest,
-                }),
-              ),
-            ),
             Layer.provide(EnvironmentKeys.layer),
             Layer.provide(ManagedPolicy.layerTest()),
             Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           ),
         ),
+        Effect.provideService(
+          ConnectReachability.ConnectReachability,
+          ConnectReachability.ConnectReachability.of({
+            check: Effect.die("unused"),
+            latest: harness.latestReachability ?? Effect.succeedNone,
+          }),
+        ),
+        Effect.provideService(HttpServer.HttpServer, {
+          ...idleHttpServer,
+          address: harness.address ?? idleHttpServer.address,
+        }),
         Effect.provideService(ServerSecretStore.ServerSecretStore, harness.store),
         Effect.provideService(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay),
         Effect.provideService(
@@ -318,7 +235,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
             withLinkStateLock: (effect) => effect,
           }),
         ),
-        Effect.provide(Layer.mock(EnvironmentAuth.EnvironmentAuth)({})),
+        Effect.provideService(
+          EnvironmentAuth.EnvironmentAuth,
+          EnvironmentAuth.EnvironmentAuth.of({} as EnvironmentAuth.EnvironmentAuth["Service"]),
+        ),
         Effect.provideService(
           CliTokenManager.CloudCliTokenManager,
           CliTokenManager.CloudCliTokenManager.of({

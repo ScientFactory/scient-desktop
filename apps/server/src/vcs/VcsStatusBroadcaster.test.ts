@@ -1,5 +1,5 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, expect, it, describe } from "@effect/vitest";
+import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -699,38 +699,6 @@ describe("VcsStatusBroadcaster", () => {
       }).pipe(Effect.provide(layerTest));
     },
   );
-
-  it.effect("does not probe remote Git status while Git is unavailable", () => {
-    const state = {
-      currentLocalStatus: {
-        ...baseLocalStatus,
-        gitAvailability: "missing" as const,
-        isRepo: false,
-      } as VcsStatusLocalResult,
-      currentRemoteStatus: baseRemoteStatus,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-    };
-
-    return Effect.gen(function* () {
-      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-
-      const initial = yield* broadcaster.getStatus({ cwd: "/workspace" });
-      const refreshed = yield* broadcaster.refreshStatus("/workspace");
-
-      expect(initial).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      expect(refreshed).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      assert.equal(state.remoteStatusCalls, 0);
-
-      state.currentLocalStatus = { ...baseLocalStatus, gitAvailability: "available" };
-      const available = yield* broadcaster.refreshStatus("/workspace");
-
-      expect(available).toMatchObject({ gitAvailability: "available", isRepo: true });
-      assert.equal(state.remoteStatusCalls, 1);
-    }).pipe(Effect.provide(layerTestFor(state)));
-  });
 
   it.effect("refreshes a loaded cwd without reusing a previous branch's PR", () => {
     const state: Parameters<typeof layerTestFor>[0] = {

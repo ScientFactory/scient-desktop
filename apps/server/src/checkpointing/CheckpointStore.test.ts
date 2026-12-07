@@ -467,7 +467,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         expect(yield* checkpointStore.listAuthoredPaths(refs)).toEqual(
           new Set(["README.md", "shared.txt"]),
         );
-        // Attribution changes the display only; restore includes imported files.
+        // SCIENT-FORK:START — attribution changes the display only; restore includes imported files.
         const fileSystem = yield* FileSystem.FileSystem;
         yield* writeTextFile(NodePath.join(tmp, "upstream.txt"), "after checkpoint\n");
         yield* checkpointStore.restoreCheckpoint({
@@ -480,6 +480,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         expect(yield* fileSystem.readFileString(NodePath.join(tmp, "README.md"))).toBe(
           "# edited\n",
         );
+        // SCIENT-FORK:END
       }),
     );
 

@@ -45,8 +45,7 @@ const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => (
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-/** Only `listShells` is exercised; the rest of the store must not be called. */
-const makeProjectStoreLayer = (importedWorkspaceRoots: ReadonlyArray<string>) =>
+const layerProjectStore = (importedWorkspaceRoots: ReadonlyArray<string>) =>
   Layer.mock(ProjectStore.ProjectStoreV2)({
     listShells: () =>
       Effect.succeed(
@@ -128,7 +127,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
           input.claudeHomePath,
           input.configBaseDir ?? { prefix: "t3code-scanner-config-" },
         ),
-        makeProjectStoreLayer(input.importedWorkspaceRoots ?? []),
+        layerProjectStore(input.importedWorkspaceRoots ?? []),
         layerRuntimeRepository(input.importedTranscripts),
       ),
     ),
@@ -592,7 +591,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("excludes the home directory, temporary root, and T3 data directory", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const fs = yield* FileSystem.FileSystem;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const configBaseDir = yield* makeTempDir("t3code-scanner-base-");
@@ -601,7 +599,6 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         for (const [index, cwd] of [
           NodeOS.homedir(),
           NodeOS.tmpdir(),
-          yield* fs.realPath(NodeOS.tmpdir()),
           configBaseDir,
           workspace,
         ].entries()) {

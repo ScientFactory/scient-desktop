@@ -14,10 +14,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+// SCIENT-FORK:START — Scient Accounts: the unlink held behind the relay's turn.
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+// SCIENT-FORK:END
 
 import { makeCli } from "../binCli.ts";
-import * as BootService from "../cloud/bootService.ts";
-import * as ServerConfig from "../config.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -29,15 +31,6 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
-import { offerServiceDuringOnboarding } from "./service.ts";
-
-const unreachableBootService = BootService.BootService.of({
-  install: () => Effect.die("D4 service guard was bypassed"),
-  uninstall: Effect.die("D4 service guard was bypassed"),
-  restart: Effect.die("D4 service guard was bypassed"),
-  withStopped: () => Effect.die("D4 service guard was bypassed"),
-  status: Effect.die("D4 service guard was bypassed"),
-});
 
 const managedExecutable = {
   status: "available",
@@ -45,26 +38,6 @@ const managedExecutable = {
   source: "managed",
   version: RelayClient.CLOUDFLARED_VERSION,
 } as const;
-
-it.effect("does not offer the inherited global service during Scient onboarding", () =>
-  Effect.gen(function* () {
-    const result = yield* offerServiceDuringOnboarding;
-    const output = (yield* TestConsole.logLines).join("\n");
-    assert.equal(result, "skipped");
-    assert.include(output, "safety envelope is enabled");
-    assert.notInclude(output, "distinct Scient service identity");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ServerConfig.layerTest("/tmp", { prefix: "t3-connect-test-" }).pipe(
-          Layer.provideMerge(NodeServices.layer),
-        ),
-        TestConsole.layer,
-        Layer.succeed(BootService.BootService, unreachableBootService),
-      ),
-    ),
-  ),
-);
 
 it.effect("does not install the relay client when the user declines the managed download", () =>
   Effect.gen(function* () {
@@ -109,6 +82,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
         /** A stored link, and whether the running server fails to unlink it. */
         readonly failUnlink?: boolean;
+        /** The running server answers its unlink only once released, as behind the relay's turn. */
+        readonly slowUnlink?: { readonly arrived: () => void; readonly released: Promise<void> };
         // SCIENT-FORK:END
       },
     ) =>
@@ -123,6 +98,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               if (options?.failUnlink && request.url === "/api/connect/unlink") {
                 response.writeHead(500, { "content-type": "application/json" });
                 response.end("{}");
+                return;
+              }
+              if (options?.slowUnlink && request.url === "/api/connect/unlink") {
+                options.slowUnlink.arrived();
+                void options.slowUnlink.released.then(() => {
+                  response.writeHead(200, { "content-type": "application/json" });
+                  response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
+                });
                 return;
               }
               // SCIENT-FORK:END
@@ -233,6 +216,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         // regression: the CLI cleared the link again itself, outside the server's turn, where it
         // could erase a relink that came in between.
         assert.isTrue(linkKept);
+      }),
+    );
+
+    it.effect("waits for a live unlink the server holds behind its relay's turn", () =>
+      Effect.gen(function* () {
+        let arrived: () => void = () => {};
+        const arrival = new Promise<void>((resolve) => (arrived = resolve));
+        let release: () => void = () => {};
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const running = yield* runConnect(process.pid, {
+          failUnlink: false,
+          slowUnlink: { arrived, released },
+        }).pipe(Effect.forkChild);
+        yield* Effect.promise(() => arrival);
+        // The server waits out its relay's 15 s turn before it unlinks.
+        yield* TestClock.adjust("16 seconds");
+        release();
+        const { warnings } = yield* Fiber.join(running);
+        // regression: the CLI gave up after 5 s and reported the unlink as failed.
+        assert.notInclude(warnings.join("\n"), "could not stop its tunnel");
       }),
     );
 

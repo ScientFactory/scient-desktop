@@ -824,8 +824,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           origin: "https://box.tail1234.ts.net",
           "x-forwarded-host": "box.tail1234.ts.net",
         });
+        // SCIENT-FORK:START — Scient's desktop schemes, the dev build's included.
         yield* upgrade({ origin: "scient://app" });
         yield* upgrade({ origin: "scient-next-dev://app" });
+        // SCIENT-FORK:END
         yield* upgrade({ origin: "http://localhost:5733" });
         yield* upgrade({});
 
@@ -833,8 +835,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
         const opaque = yield* Effect.flip(upgrade({ origin: "null" }));
         expect(opaque._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:START — T3 Code's desktop scheme is another app.
         const otherApp = yield* Effect.flip(upgrade({ origin: "t3code://app" }));
         expect(otherApp._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:END
       }).pipe(
         Effect.provide(
           layerEnvironmentAuth({
@@ -869,11 +873,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           headers: { host: "localhost:13773", origin: "http://localhost:13773" },
         } as never);
         expect(own.sessionId).toBe(session.sessionId);
+        // SCIENT-FORK:START — Scient's desktop schemes are its own; T3 Code's is another app.
         yield* post({ origin: "scient://app" });
         yield* post({ origin: "scient-next-dev://app" });
-
         const otherApp = yield* Effect.flip(post({ origin: "t3code://app" }));
         expect(otherApp._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:END
 
         const otherPort = yield* Effect.flip(
           post({ origin: "http://localhost:3000", "sec-fetch-site": "same-site" }),

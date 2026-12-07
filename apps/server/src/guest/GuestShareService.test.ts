@@ -55,6 +55,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+// SCIENT-FORK: Scient's analytics service has more methods than record.
 import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
 import * as GuestShareService from "./GuestShareService.ts";
 
@@ -143,6 +144,7 @@ const layerAnalytics = Layer.effectContext(
       Context.add(
         AnalyticsService.AnalyticsService,
         AnalyticsService.AnalyticsService.of({
+          // SCIENT-FORK: Scient's analytics service has more methods than record.
           ...disabledAnalyticsService,
           record: (event, properties) =>
             Ref.update(recorded, (events) => [...events, { event, ...properties }]).pipe(
@@ -162,6 +164,7 @@ const layerTest = GuestShareService.layer.pipe(
     ),
   ),
   Layer.provide(layerProviders),
+  // SCIENT-FORK: the settings instance the replay harness shares.
   Layer.provideMerge(layerSettings),
   Layer.provide(layerConnect),
   Layer.provideMerge(layerAnalytics),

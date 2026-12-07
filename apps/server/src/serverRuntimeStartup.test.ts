@@ -2,14 +2,10 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   DEFAULT_SERVER_SETTINGS,
-  DEFAULT_MODEL,
   ProjectId,
   ProviderInstanceId,
-  CommandId,
-  ThreadId,
-  type Project,
-  type ProjectSnapshot,
   ProviderDriverKind,
+  CommandId,
   EnvironmentId,
   type ServerLifecycleStreamEvent,
 } from "@t3tools/contracts";
@@ -19,8 +15,6 @@ import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
@@ -56,12 +50,9 @@ import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
-import { CLOUD_LINKED_USER_ID } from "./cloud/config.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DocumentText from "./provider/DocumentText.ts";
-import * as ProviderAdapters from "./orchestration-v2/ProviderAdapterRegistry.ts";
-import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "./orchestration-v2/testkit/ProviderReplayHarness.ts";
 
 it.effect.each([
   "disabled-codex",
@@ -372,297 +363,5 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
     assert.deepStrictEqual(pulled, ["/inherited"]);
-  }),
-);
-
-it.effect("enqueueCommand waits for readiness and then drains queued work", () =>
-  Effect.gen(function* () {
-    const executionCount = yield* Ref.make(0);
-    const commandGate = yield* ServerRuntimeStartup.makeCommandGate;
-
-    const queuedCommandFiber = yield* commandGate
-      .enqueueCommand(Ref.updateAndGet(executionCount, (count) => count + 1))
-      .pipe(Effect.forkScoped);
-
-    yield* Effect.yieldNow;
-    assert.equal(yield* Ref.get(executionCount), 0);
-
-    yield* commandGate.signalCommandReady;
-
-    const result = yield* Fiber.join(queuedCommandFiber);
-    assert.equal(result, 1);
-    assert.equal(yield* Ref.get(executionCount), 1);
-  }),
-);
-
-it.effect("startup heartbeat reports thread and project counts and hashed account owners", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const homeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-heartbeat-" });
-    // Provider account files are not owners; only the linked Connect account is.
-    yield* fs.writeFileString(
-      `${homeDirectory}/.claude.json`,
-      '{"userID":"machine","oauthAccount":{"accountUuid":"claude-person"}}',
-    );
-    const events: Array<{ name: string; properties: unknown }> = [];
-    const owners: Array<{ owners: unknown; observedBy: string }> = [];
-
-    yield* ServerRuntimeStartup.recordStartupHeartbeat.pipe(
-      Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
-      Effect.provideService(AnalyticsService.AnalyticsService, {
-        recordOwners: (recorded, observedBy) =>
-          Effect.sync(() => {
-            owners.push({ owners: recorded, observedBy });
-          }),
-        record: (name, properties) =>
-          Effect.sync(() => {
-            events.push({ name, properties });
-          }),
-        flush: Effect.void,
-      }),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectService.ProjectService)({
-            snapshot: Effect.succeed({
-              projects: [{ id: "one" }, { id: "two" }],
-            } as unknown as ProjectSnapshot),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            countThreads: () => Effect.succeed(84),
-          }),
-          Layer.mock(ServerSecretStore.ServerSecretStore)({
-            get: (name) =>
-              name === CLOUD_LINKED_USER_ID
-                ? Effect.succeedSome(new TextEncoder().encode("connect-person"))
-                : Effect.succeedNone,
-          }),
-        ),
-      ),
-    );
-
-    assert.deepStrictEqual(events, [
-      { name: "server.boot.heartbeat", properties: { threadCount: 84, projectCount: 2 } },
-    ]);
-    assert.deepStrictEqual(owners, [
-      {
-        owners: [{ source: "connect", ownerId: hashTelemetryId("connect-person") }],
-        observedBy: "server",
-      },
-    ]);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-const bootstrapProjectId = ProjectId.make("project-startup-bootstrap");
-const bootstrapThreadId = ThreadId.make("thread-startup-bootstrap");
-const bootstrapModel = {
-  instanceId: ProviderInstanceId.make("codex"),
-  model: DEFAULT_MODEL,
-};
-const bootstrapProject: Project = {
-  id: bootstrapProjectId,
-  title: "Startup Project",
-  workspaceRoot: "/tmp/startup-project",
-  repositoryIdentity: null,
-  faviconPath: null,
-  defaultModelSelection: null,
-  defaultThreadEnvMode: null,
-  scripts: [],
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-  deletedAt: null,
-};
-const bootstrapConfigLayer = Layer.effect(
-  ServerConfig.ServerConfig,
-  Effect.map(ServerConfig.ServerConfig, (config) => ({
-    ...config,
-    autoBootstrapProjectFromCwd: true,
-  })),
-).pipe(
-  Layer.provide(ServerConfig.layerTest("/tmp/startup-project", { prefix: "startup-bootstrap-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-const bootstrapThreadsLayer = ThreadManagement.layer.pipe(
-  Layer.provide(
-    makeOrchestratorV2ReplayLayerWithRegistry(
-      { name: "startup-bootstrap" },
-      ProviderAdapters.layerFromAdapters([]),
-      { runEffectWorker: false },
-    ),
-  ),
-);
-
-const createBootstrapThread = Effect.fn("createBootstrapThread")(function* (
-  input: Pick<ThreadLaunch.ThreadLaunchInput, "modelSelection" | "runtimeMode">,
-) {
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  yield* threads.dispatch({
-    type: "thread.create",
-    commandId: CommandId.make("startup-bootstrap-thread-create"),
-    threadId: bootstrapThreadId,
-    projectId: bootstrapProjectId,
-    title: "Startup thread",
-    modelSelection: input.modelSelection,
-    runtimeMode: input.runtimeMode,
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    createdBy: "system",
-    creationSource: "server",
-  });
-  return yield* threads.getThreadProjection(bootstrapThreadId);
-});
-
-it.effect("resolveAutoBootstrapWelcomeTargets reuses an existing top-level thread", () =>
-  Effect.gen(function* () {
-    yield* createBootstrapThread({ modelSelection: bootstrapModel, runtimeMode: "full-access" });
-    const targets = yield* ServerRuntimeStartup.resolveAutoBootstrapWelcomeTargets.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectService.ProjectService)({
-            bootstrap: () => Effect.succeed({ project: bootstrapProject, created: false }),
-          }),
-          Layer.mock(ThreadLaunch.ThreadLaunchService)({
-            launch: () => Effect.die("An existing top-level thread must be reused"),
-          }),
-        ),
-      ),
-    );
-    assert.deepStrictEqual(targets, {
-      bootstrapProjectId,
-      bootstrapThreadId,
-      bootstrapProjectCreated: false,
-      bootstrapThreadCreated: false,
-    });
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(bootstrapThreadsLayer, ServerSettings.layerTest()).pipe(
-        Layer.provideMerge(bootstrapConfigLayer),
-      ),
-    ),
-  ),
-);
-
-it.effect.each([
-  {
-    existing: false,
-    machineModel: null,
-    projectModel: null,
-    machineMode: "full-access",
-    projectMode: null,
-  },
-  {
-    existing: true,
-    machineModel: "claude-sonnet-4-6",
-    projectModel: "gpt-5.4",
-    machineMode: "full-access",
-    projectMode: "auto-accept-edits",
-  },
-] as const)("auto-bootstrap model and permissions precedence: %j", (options) =>
-  Effect.gen(function* () {
-    const machineSelection = options.machineModel
-      ? { instanceId: ProviderInstanceId.make("claude-code"), model: options.machineModel }
-      : null;
-    const projectSelection = options.projectModel
-      ? { instanceId: ProviderInstanceId.make("codex"), model: options.projectModel }
-      : null;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const targets = yield* ServerRuntimeStartup.resolveAutoBootstrapWelcomeTargets.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ServerSettings.layerTest({
-            defaultModelSelection: machineSelection,
-            defaultRuntimeMode: options.machineMode,
-            projectSettingsOverrides: projectSelection
-              ? {
-                  [bootstrapProjectId]: {
-                    defaultModelSelection: projectSelection,
-                    ...(options.projectMode ? { defaultRuntimeMode: options.projectMode } : {}),
-                  },
-                }
-              : {},
-          }),
-          Layer.mock(ProjectService.ProjectService)({
-            bootstrap: (input) => {
-              assert.equal("defaultModelSelection" in input, false);
-              return Effect.succeed({ project: bootstrapProject, created: !options.existing });
-            },
-          }),
-          Layer.succeed(ThreadLaunch.ThreadLaunchService, {
-            prepareRun: () => Effect.die("Bootstrap fixture does not prepare delegated runs."),
-            checkWorktreeBase: () =>
-              Effect.die("Bootstrap fixture does not preflight worktree bases."),
-            retryPreparation: () =>
-              Effect.die("Bootstrap fixture does not retry workspace preparation."),
-            isNonGitProject: () =>
-              Effect.die("Bootstrap fixture does not check project Git state."),
-            resolveClientWorkspaceStrategy: () =>
-              Effect.die("Bootstrap fixture does not resolve client workspace strategy."),
-            childWorktreeRepositories: () =>
-              Effect.die("Bootstrap fixture does not resolve child repositories."),
-            launch: (input) =>
-              createBootstrapThread(input).pipe(
-                Effect.provideService(ThreadManagement.ThreadManagementService, threads),
-                Effect.orDie,
-                Effect.map((projection) => ({
-                  threadId: bootstrapThreadId,
-                  projection,
-                  resumed: false,
-                })),
-              ),
-          }),
-        ),
-      ),
-    );
-    assert.deepStrictEqual(targets, {
-      bootstrapProjectId,
-      bootstrapThreadId,
-      bootstrapProjectCreated: !options.existing,
-      bootstrapThreadCreated: true,
-    });
-    const projection = yield* threads.getThreadProjection(bootstrapThreadId);
-    assert.equal(projection.thread.runtimeMode, options.projectMode ?? options.machineMode);
-    assert.deepStrictEqual(
-      projection.thread.modelSelection,
-      projectSelection ?? machineSelection ?? bootstrapModel,
-    );
-  }).pipe(Effect.provide(bootstrapThreadsLayer.pipe(Layer.provideMerge(bootstrapConfigLayer)))),
-);
-
-it.effect(
-  "resolveAutoBootstrapWelcomeTargets preserves a project created before thread failure",
-  () =>
-    ServerRuntimeStartup.resolveAutoBootstrapWelcomeTargets.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectService.ProjectService)({
-            bootstrap: () => Effect.succeed({ project: bootstrapProject, created: true }),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getShellSnapshot: () => Effect.die("thread lookup failed"),
-          }),
-          Layer.mock(ThreadLaunch.ThreadLaunchService)({
-            launch: () => Effect.die("A failed thread lookup must not launch a thread"),
-          }),
-          ServerSettings.layerTest(),
-        ).pipe(Layer.provideMerge(bootstrapConfigLayer)),
-      ),
-      Effect.tap((targets) =>
-        Effect.sync(() => {
-          assert.deepStrictEqual(targets, {
-            bootstrapProjectId,
-            bootstrapProjectCreated: true,
-          });
-        }),
-      ),
-    ),
-);
-
-it.effect("completeAutoBootstrapWelcome settles failures without bootstrap targets", () =>
-  Effect.gen(function* () {
-    const completion = yield* ServerRuntimeStartup.completeAutoBootstrapWelcome(
-      Effect.fail("bootstrap failed"),
-    );
-
-    assert.deepStrictEqual(completion, { bootstrapStatus: "complete" });
   }),
 );

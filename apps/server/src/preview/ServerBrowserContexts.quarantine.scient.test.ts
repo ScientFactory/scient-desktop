@@ -111,6 +111,25 @@ it("refuses a Clear and a purge queued behind a hold once the profile is held (6
     NodeFS.rmSync(profilesDir, { recursive: true, force: true });
   }
 });
+it("refuses a close that waited behind a hold while the profile was fenced (6r)", async () => {
+  const profilesDir = tempDir("profiles-queued-close-");
+  try {
+    const contexts = pool(profilesDir);
+    await contexts.contextFor("work");
+    const lease = await contexts.leases.lease("work");
+    // The Clear's close passes the check at its start, and waits for the copy's hold.
+    const closing = contexts.closeProfile("work").then(
+      () => "closed",
+      (cause: Error) => cause.message,
+    );
+    contexts.quarantineProfile("work");
+    await lease.release();
+    // regression: the fence dropped the context, and the close returned early as a success.
+    expect(await closing).toContain("unavailable");
+  } finally {
+    NodeFS.rmSync(profilesDir, { recursive: true, force: true });
+  }
+});
 
 it("keeps no session cookie in a quarantined profile's context (6m)", async () => {
   const profilesDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "profiles-upkeep-"));

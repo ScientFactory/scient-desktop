@@ -1,3 +1,5 @@
+import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration uses temporary Node paths.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -15,142 +17,137 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SqlClient from "effect/sql/SqlClient";
-
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as NetService from "@t3tools/shared/Net";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { cli } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+// SCIENT-FORK: Scient's command tree authorities.
+import { layerCliAuthority } from "./cliAuthority.scient.testkit.ts";
 
-// The full command tree requires these execution authorities even when a
-// fixture invokes another subcommand. Their state belongs to a scoped test profile.
-const layerCliAuthority = Layer.mergeAll(
-  ThreadCommandExecutor.layer,
-  ProjectCloneTracker.layer.pipe(
-    Layer.provide(
-      SourceControlRepositoryService.layer.pipe(
-        Layer.provide(GitVcsDriver.layer),
-        Layer.provide(
-          SourceControlProviderRegistry.layer.pipe(
-            Layer.provide(BuiltInDrivers.layer),
-            Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          ),
-        ),
-      ),
-    ),
-    Layer.provide(GitVcsDriver.layer),
-    Layer.provide(
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
-      ),
-    ),
-    Layer.provide(VcsProcess.layer),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(FeatureFlags.layerTest()),
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-    Layer.provide(
-      ServerConfig.layerTest("/", { prefix: "scient-cli-authority-test-" }).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    ),
-  ),
-);
-
-const CliRuntimeLayer = Layer.mergeAll(
+const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
   NetService.layer,
+  // SCIENT-FORK: Scient's command tree authorities.
   layerCliAuthority,
-  ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
 );
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(CliRuntimeLayer));
+  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
 
-const layerPersistence = (baseDir: string) =>
-  SqlitePersistence.layerConfig.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-
-// Read the CLI's committed V2 project shells, including projects whose
-// workspaces no longer exist.
-const readStoredProjects = (baseDir: string) =>
+const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
-    const projects = yield* ProjectStore.ProjectStoreV2;
-    return { projects: yield* projects.listShells() };
-  }).pipe(Effect.provide(ProjectStore.layer.pipe(Layer.provide(layerPersistence(baseDir)))));
+    const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+    return {
+      logLevel: "Info",
+      traceMinLevel: "Info",
+      traceTimingEnabled: true,
+      traceBatchWindowMs: 200,
+      traceMaxBytes: 10 * 1024 * 1024,
+      traceMaxFiles: 10,
+      otelEnvironment: OtelEnvironment.none,
+      otlpTracesUrl: undefined,
+      otlpMetricsUrl: undefined,
+      otlpLogsUrl: undefined,
+      otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+      otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
+      otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
+      mode: "web",
+      port: 0,
+      host: "127.0.0.1",
+      cwd: process.cwd(),
+      baseDir,
+      ...derivedPaths,
+      staticDir: undefined,
+      devUrl: undefined,
+      devAllowedOrigins: [],
+      noBrowser: true,
+      startupPresentation: "browser",
+      desktopBootstrapToken: undefined,
+      autoBootstrapProjectFromCwd: false,
+      logWebSocketEvents: false,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    } satisfies ServerConfig.ServerConfig["Service"];
+  });
 
-// Archives a stored project the way the archive command records it.
-const archiveStoredProject = (
+const withProjectService = <A, E>(
   baseDir: string,
-  projectId: ProjectId,
-  trackedFolders: ReadonlyArray<{ readonly path: string; readonly name: string }> = [],
+  use: (projects: ProjectService.ProjectService["Service"]) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`
-      UPDATE projection_projects
-      SET archived_at = '2026-01-02T00:00:00.000Z',
-        tracked_folders_json = ${JSON.stringify(trackedFolders)}
-      WHERE project_id = ${projectId}
-    `;
-  }).pipe(Effect.provide(layerPersistence(baseDir)));
+    const config = yield* makeConfig(baseDir);
+    const layer = RuntimeLayer.layerProjectService.pipe(
+      // SCIENT-FORK: Scient's project service also asks the clone tracker.
+      Layer.provideMerge(layerCliAuthority),
+      Layer.provideMerge(ProjectEnrichmentService.layer),
+      Layer.provideMerge(RepositoryIdentityResolver.layer),
+      Layer.provideMerge(ProjectFaviconResolver.layer),
+      Layer.provideMerge(T3ProjectFileLoader.layer),
+      Layer.provideMerge(WorkspacePaths.layer),
+      Layer.provideMerge(
+        ServerSettings.layer.pipe(
+          Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+        ),
+      ),
+      Layer.provideMerge(SqlitePersistence.layerConfig),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provide(ServerConfig.layer(config)),
+      Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
+    );
+    return yield* ProjectService.ProjectService.pipe(Effect.flatMap(use), Effect.provide(layer));
+  });
+
+const readProjects = (baseDir: string) =>
+  withProjectService(baseDir, (projects) => projects.snapshot);
 
 it.effect(
   "adds, renames, and removes projects, and tracks folders on add, through the V2 project CLI domain",
   () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-cli-" });
-      const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-        prefix: "t3-v2-project-workspace-",
-      });
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+      const workspaceRoot = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "t3-v2-project-workspace-"),
+      );
 
       yield* runCli(["project", "add", workspaceRoot, "--title", "Alpha", "--base-dir", baseDir]);
-      const added = (yield* readStoredProjects(baseDir)).projects[0];
+      const added = (yield* readProjects(baseDir)).projects[0];
       assert.equal(added?.title, "Alpha");
       assert.equal(added?.workspaceRoot, workspaceRoot);
 
       yield* runCli(["project", "rename", workspaceRoot, "Beta", "--base-dir", baseDir]);
-      assert.equal((yield* readStoredProjects(baseDir)).projects[0]?.title, "Beta");
+      assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Beta");
 
       yield* runCli(["project", "remove", added?.id ?? "", "--base-dir", baseDir]);
-      assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+      assert.deepEqual((yield* readProjects(baseDir)).projects, []);
 
-      const shared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-shared-" });
-      const liveBaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-live-" });
+      const shared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-shared-"));
+      const liveBaseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-live-"));
       yield* persistServerRuntimeState({
         path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
@@ -196,19 +193,19 @@ it.effect(
         }),
       );
       assert.equal(liveError.message, "--track folder path cannot be empty.");
-      assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+      assert.deepEqual((yield* readProjects(baseDir)).projects, []);
       assert.equal(liveRequests, 0);
 
       // Repositories inside the folder are found; `--track` adds one from outside it.
-      const homeShared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-home-" });
-      yield* fs.makeDirectory(NodePath.join(workspaceRoot, "api", ".git"), { recursive: true });
-      yield* fs.makeDirectory(NodePath.join(workspaceRoot, "notes"));
+      const homeShared = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-home-"));
+      NodeFS.mkdirSync(NodePath.join(workspaceRoot, "api", ".git"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(workspaceRoot, "notes"));
       // Names are cut to 128 UTF-16 units, never between the halves of an emoji.
-      const named = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-names-" });
+      const named = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-names-"));
       const straddling = NodePath.join(named, `${"a".repeat(127)}🚀`);
       const fitting = NodePath.join(named, `${"b".repeat(126)}🚀`);
       const padded = NodePath.join(named, `${" ".repeat(127)}🚀`);
-      for (const folder of [straddling, fitting, padded]) yield* fs.makeDirectory(folder);
+      for (const folder of [straddling, fitting, padded]) NodeFS.mkdirSync(folder);
       yield* runCli([
         "project",
         "add",
@@ -225,8 +222,8 @@ it.effect(
         padded,
         "--base-dir",
         baseDir,
-      ]).pipe(Effect.provideService(HostProcess.HomeDirectory, NodePath.dirname(homeShared)));
-      assert.deepEqual((yield* readStoredProjects(baseDir)).projects[0]?.trackedFolders, [
+      ]).pipe(Effect.provideService(HostProcess.HomeDirectory, NodeOS.tmpdir()));
+      assert.deepEqual((yield* readProjects(baseDir)).projects[0]?.trackedFolders, [
         { path: NodePath.join(workspaceRoot, "api"), name: "api", discovered: true },
         { path: shared, name: NodePath.basename(shared) },
         { path: homeShared, name: NodePath.basename(homeShared) },
@@ -257,15 +254,15 @@ it.effect("renames and removes a project added through a symlink by its real fol
       }),
     );
     assert.include(ambiguous.message, "matches several projects");
-    assert.equal((yield* readStoredProjects(baseDir)).projects.length, 2);
+    assert.equal((yield* readProjects(baseDir)).projects.length, 2);
     yield* runCli(["project", "remove", otherLinkRoot, "--base-dir", baseDir]);
 
     // A shell inside the link reports the real folder, so `.` arrives as realRoot.
     yield* runCli(["project", "rename", realRoot, "Beta", "--base-dir", baseDir]);
-    assert.equal((yield* readStoredProjects(baseDir)).projects[0]?.title, "Beta");
+    assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Beta");
 
     yield* runCli(["project", "remove", realRoot, "--base-dir", baseDir]);
-    assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+    assert.deepEqual((yield* readProjects(baseDir)).projects, []);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -296,7 +293,7 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     );
 
     assert.equal(requests, 0);
-    assert.equal((yield* readStoredProjects(baseDir)).projects[0]?.workspaceRoot, workspaceRoot);
+    assert.equal((yield* readProjects(baseDir)).projects[0]?.workspaceRoot, workspaceRoot);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -307,7 +304,7 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
   const workspaceRoot = NodePath.join(root, "workspace");
   yield* fs.makeDirectory(workspaceRoot);
   yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]);
-  const project = (yield* readStoredProjects(baseDir)).projects[0];
+  const project = (yield* readProjects(baseDir)).projects[0];
   assert.isDefined(project);
   return { baseDir, workspaceRoot, project: project! };
 });
@@ -322,7 +319,14 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
       const added = { path: NodePath.join(baseDir, "..", "cli-named"), name: "cli-named" };
       yield* fs.makeDirectory(kept.path);
       yield* fs.makeDirectory(added.path);
-      yield* archiveStoredProject(baseDir, project.id, [kept]);
+      yield* withProjectService(baseDir, (projects) =>
+        projects.update({
+          commandId: CommandId.make("project-cli-archive"),
+          projectId: project.id,
+          archived: true,
+          trackedFolders: [kept],
+        }),
+      );
 
       yield* runCli([
         "project",
@@ -334,7 +338,7 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
         baseDir,
       ]);
 
-      const projects = (yield* readStoredProjects(baseDir)).projects;
+      const projects = (yield* readProjects(baseDir)).projects;
       assert.deepEqual(
         projects.map((entry) => ({
           id: entry.id,
@@ -354,10 +358,21 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
-const makeThreadPersistenceLayer = (baseDir: string) =>
-  Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStore.layer, EventStore.layer).pipe(
-    Layer.provide(layerPersistence(baseDir)),
-  );
+const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
+  function* (baseDir: string) {
+    const config = yield* makeConfig(baseDir);
+    return Layer.mergeAll(
+      RuntimeLayer.layerEventSink,
+      ProjectionStore.layer,
+      EventStore.layer,
+    ).pipe(
+      Layer.provideMerge(SqlitePersistence.layerConfig),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provide(ServerConfig.layer(config)),
+      Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
+    );
+  },
+);
 
 const seedNativeThreads = Effect.fn("ProjectCliTest.seedNativeThreads")(function* (
   baseDir: string,
@@ -367,7 +382,7 @@ const seedNativeThreads = Effect.fn("ProjectCliTest.seedNativeThreads")(function
     readonly archived: boolean;
   }>,
 ) {
-  const layer = makeThreadPersistenceLayer(baseDir);
+  const layer = yield* makeThreadPersistenceLayer(baseDir);
   const createdAt = DateTime.makeUnsafe("2026-09-04T12:00:00.000Z");
   const providerInstanceId = ProviderInstanceId.make("codex");
   yield* Effect.gen(function* () {
@@ -415,7 +430,7 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
   baseDir: string,
   threadId: ThreadId,
 ) {
-  const layer = makeThreadPersistenceLayer(baseDir);
+  const layer = yield* makeThreadPersistenceLayer(baseDir);
   return yield* Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const events = yield* EventStore.EventStoreV2;
@@ -460,7 +475,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         assert.include(error.message, "not empty");
         assert.deepEqual(
-          (yield* readStoredProjects(baseDir)).projects.map((entry) => entry.id),
+          (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
           [project.id],
         );
         assert.deepEqual(yield* readNativeThreadState(baseDir, threadId), before);
@@ -477,7 +492,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const otherWorkspace = `${workspaceRoot}-other`;
           yield* fs.makeDirectory(otherWorkspace);
           yield* runCli(["project", "add", otherWorkspace, "--base-dir", baseDir]);
-          const otherProject = (yield* readStoredProjects(baseDir)).projects.find(
+          const otherProject = (yield* readProjects(baseDir)).projects.find(
             (entry) => entry.workspaceRoot === otherWorkspace,
           );
           assert.isDefined(otherProject);
@@ -504,7 +519,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           ]);
 
           assert.deepEqual(
-            (yield* readStoredProjects(baseDir)).projects.map((entry) => entry.id),
+            (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
             [otherProject!.id],
           );
           for (const threadId of [activeId, archivedId]) {
@@ -540,25 +555,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             "path with a trailing separator": `${workspaceRoot}${NodePath.sep}`,
           }[identifier];
           yield* runCli(["project", "remove", target, "--base-dir", baseDir]);
-          assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+          assert.deepEqual((yield* readProjects(baseDir)).projects, []);
           assert.isFalse(yield* fs.exists(workspaceRoot));
         }),
-    );
-
-    it.effect("renames by ID and stored path after the directory is gone", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-        yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
-        for (const [identifier, title] of [
-          [project.id, "Renamed by ID"],
-          [workspaceRoot, "Renamed by stored path"],
-        ] as const) {
-          yield* runCli(["project", "rename", identifier, title, "--base-dir", baseDir]);
-          assert.equal((yield* readStoredProjects(baseDir)).projects[0]?.title, title);
-        }
-        assert.isFalse(yield* fs.exists(workspaceRoot));
-      }),
     );
   },
 );

@@ -55,10 +55,12 @@ import {
   fromRunner,
   decodeJsonReply,
 } from "@t3tools/provider-core/server/textGenerationOperations";
+// SCIENT-FORK:START Pi and OMP native commit generation.
 import {
   makeNativeTextGeneration,
   nativeOnlySettings,
 } from "../textGeneration/__tests__/nativeGeneration.ts";
+// SCIENT-FORK:END
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -760,6 +762,7 @@ function makeManager(input?: {
           },
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
+          // SCIENT-FORK: Scient's provider registry also has discoverProvider.
           discoverProvider: () => Effect.succeedNone,
         }),
       ),
@@ -1189,6 +1192,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         pullRequests: {
           detail: ({ allowStale }) =>
             Effect.map(Clock.currentTimeMillis, (observedAt) => {
+              // SCIENT-FORK: regression: 7587269fa0b a stacked action reads fresh PR detail.
               expect(allowStale).toBe(false);
               if (held === undefined) {
                 hostReads += 1;
@@ -2268,6 +2272,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  // SCIENT-FORK:START regression: 234475659b7 resolve automatic Pi and OMP metadata models.
   it.effect.each(
     (["pi", "omp"] as const).map((driver) => ({
       caseTitle: `generates an actual SCM commit with ${driver}'s automatic native model`,
@@ -2300,6 +2305,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ).toBe("fix: native background routing");
     }),
   );
+  // SCIENT-FORK:END
 
   it.effect("uses an explicit project's provider settings for generated commit text", () =>
     Effect.gen(function* () {
