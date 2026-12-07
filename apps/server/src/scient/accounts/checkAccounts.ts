@@ -244,6 +244,16 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     (item) => item.accountId === account.accountId,
   );
   if (!forSignIn && signedOutOnPurpose(now?.signIn)) return "signed-out" as const;
+  const notReached = Effect.gen(function* () {
+    visit.unreachable = true;
+    if (!keepsLastSeen(account, "unknown"))
+      yield* accounts.recordCheck(account.accountId, {
+        state: "unknown",
+        unreachable: true,
+        detail: "Couldn't reach the site from this computer.",
+      });
+    return "unknown" as const;
+  });
   // A page the network couldn't reach fails the open itself: that row is unreachable, not signed out.
   const opened = yield* previewInvoker(broker, scope, {
     updateCurrentTab: false,
@@ -267,16 +277,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         : Effect.fail(browserFailure("The browser could not open this site.")(error)),
     ),
   );
-  if (opened === undefined) {
-    visit.unreachable = true;
-    if (!keepsLastSeen(account, "unknown"))
-      yield* accounts.recordCheck(account.accountId, {
-        state: "unknown",
-        unreachable: true,
-        detail: "Couldn't reach the site from this computer.",
-      });
-    return "unknown" as const;
-  }
+  if (opened === undefined) return yield* notReached;
   const tabId = opened.tabId;
   if (!tabId)
     return yield* new AccountsError({
@@ -290,16 +291,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
-    if (!loaded) {
-      visit.unreachable = true;
-      if (!keepsLastSeen(account, "unknown"))
-        yield* accounts.recordCheck(account.accountId, {
-          state: "unknown",
-          unreachable: true,
-          detail: "Couldn't reach the site from this computer.",
-        });
-      return "unknown" as const;
-    }
+    if (!loaded) return yield* notReached;
     const look = invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId).pipe(
       Effect.flatMap(decodePage),
     );
