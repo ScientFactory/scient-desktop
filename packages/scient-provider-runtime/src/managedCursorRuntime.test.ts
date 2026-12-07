@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
-import { ManagedCursorRuntime } from "./managedCursorRuntime.ts";
+import { ManagedCursorRuntime } from "./managedRuntimes.ts";
 
 const temporaryRoots: string[] = [];
 

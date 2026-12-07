@@ -10,7 +10,7 @@ import {
   managedRuntimeSmokeEnvironment,
   managedRuntimeTargetKey,
   resolveReviewedCodexArtifact,
-  type ManagedCodexRuntimeProgress,
+  type ManagedProviderRuntimeProgress,
   type ManagedRuntimeArtifact,
 } from "@scientfactory/provider-runtime";
 import type {
@@ -87,7 +87,7 @@ const runtimeError = (message: string, cause?: unknown) =>
     ...(cause === undefined ? {} : { cause }),
   });
 
-function mapProgress(progress: ManagedCodexRuntimeProgress): ProviderManagedRuntimeProgress {
+function mapProgress(progress: ManagedProviderRuntimeProgress): ProviderManagedRuntimeProgress {
   const messages = {
     preparing: "Preparing the private Codex runtime.",
     downloading: "Downloading Codex from the qualified OpenAI release.",

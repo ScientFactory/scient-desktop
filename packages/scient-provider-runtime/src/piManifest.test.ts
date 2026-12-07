@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveReviewedPiArtifact } from "./piManifest.ts";
-import { ManagedPiRuntime } from "./managedPiRuntime.ts";
+import { ManagedPiRuntime } from "./managedRuntimes.ts";
 
 describe("reviewed Pi runtime", () => {
   it.each([
