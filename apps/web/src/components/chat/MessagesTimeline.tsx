@@ -186,6 +186,8 @@ import { attachTimelineViewport, type TimelineViewport } from "./timelineViewpor
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -310,7 +312,6 @@ interface MessagesTimelineProps {
   contextTransfers?: ReadonlyArray<OrchestrationV2ContextTransfer> | undefined;
   // SCIENT-FORK:END
   latestRun: TimelineLatestRun | null;
-  usageLimitRunId?: RunId | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
@@ -478,7 +479,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   latestRun,
-  usageLimitRunId = null,
   announcedRun = null,
   detailBehindShell = false,
   runningRunId = null,
@@ -548,6 +548,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   loadEarlier = null,
   // SCIENT-FORK:END
 }: MessagesTimelineProps) {
+  const windowsHost =
+    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
+      .os === "windows";
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
@@ -907,7 +910,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
-    usageLimitRunId,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
@@ -1784,6 +1786,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
+    windowsHost,
     skills,
     runs,
     activeThreadEnvironmentId,
@@ -1877,6 +1880,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}
       workspaceRoot={workspaceRoot}
+      windowsHost={windowsHost}
     />
   );
   const listHeaderLeadingContent =

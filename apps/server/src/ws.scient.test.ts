@@ -140,7 +140,7 @@ import { layerWsRpc, WS_RPC_SERVER_OPTIONS } from "./ws.ts";
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcDependencies = Layer.mergeAll(
   layerScientRpcUnusedDependencies,
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),

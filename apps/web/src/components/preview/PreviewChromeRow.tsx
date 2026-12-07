@@ -30,6 +30,7 @@ import { BrowserSuggestionInput, BrowserSuggestions } from "~/scient/browser/Bro
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
   // SCIENT-FORK:START — Scient Accounts: the preview owner supplies the native tab identity.
@@ -348,6 +349,10 @@ export function PreviewChromeRow({
               <Button
                 variant="ghost"
                 size="icon-xs"
+                onPointerEnter={
+                  pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer
+                }
+                onFocus={pictureInPictureDisabled ? undefined : preloadThreadPreviewMiniPlayer}
                 onClick={onPictureInPicture}
                 aria-label={gt`Float preview over chat`}
                 type="button"

@@ -89,6 +89,7 @@ export function startThreadNotifications(
     }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  let notificationSequence = 0;
   // SCIENT-FORK:START — one desktop window plays sounds and shows system notifications.
   const presenter = acquireNotificationPresenter();
   // SCIENT-FORK:END
@@ -99,9 +100,11 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
     notification: Notification,
+    // SCIENT-FORK: an account wait's notice is tracked under its own tag, not its thread's.
+    tag: string,
   ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, {
+    pending.get(tag)?.notification.close();
+    pending.set(tag, {
       environmentId,
       threadId: thread.id,
       notification,
@@ -297,18 +300,21 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const windows = isWindowsPlatform(navigator.platform);
     try {
       const notification = new Notification(title, {
         // SCIENT-FORK:START — Account attention includes its safe instruction.
         body: accountNotice?.body ?? thread.title,
         // SCIENT-FORK:END
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // trackNotification closes the previous one instead.
         // SCIENT-FORK: an account wait's notice has its own tag.
-        tag: noticeTag,
+        tag: windows ? `${noticeTag}-${(notificationSequence += 1)}` : noticeTag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+        requireInteraction: kind === "completion" && windows,
       });
-      trackNotification(environmentId, thread, notification);
+      trackNotification(environmentId, thread, notification, noticeTag);
       notification.addEventListener("click", () => {
         // SCIENT-FORK: an account notice may act before opening its chat.
         accountNotice?.action?.run?.();
@@ -379,7 +385,13 @@ export function startThreadNotifications(
     )
       return;
     try {
-      const notification = new Notification(notice.title, { body: notice.body, tag, silent: true });
+      // Windows closes a toast that reuses a tag as soon as it shows; withdrawAccountNotice closes
+      // the previous one instead.
+      const notification = new Notification(notice.title, {
+        body: notice.body,
+        tag: isWindowsPlatform(navigator.platform) ? `${tag}-${(notificationSequence += 1)}` : tag,
+        silent: true,
+      });
       accountSystem.set(tag, notification);
       notification.addEventListener("click", () => {
         notification.close();

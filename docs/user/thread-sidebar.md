@@ -701,6 +701,11 @@ chat opens as a tab there, with its own composer. Side chats do not show in the
 sidebar. Find one again under **Side chats** in thread details, where it opens
 [like a subagent does](#open-a-thread-beside-the-one-you-are-in).
 
+To ask about a passage, select text in an assistant message and choose **Ask in side chat**.
+The quote joins the open side chat's composer, or a new side chat's when none is open; see
+[Quote an assistant response](./composer.md#quote-an-assistant-response). Nothing is sent
+until you send it, and the thread's own draft stays as it is.
+
 A side chat works in the same folder as the thread and starts with the permissions,
 model, and reasoning level shown in the thread's composer, including for its first
 reply. Change them for an individual side chat in its composer. Later changes to the

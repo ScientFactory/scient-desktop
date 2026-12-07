@@ -268,7 +268,7 @@ export const makeHarness = Effect.fn("AccountsTestkit.make")(function* (
           ? Layer.empty
           : Layer.mergeAll(
               Layer.mock(SourceControlProviderRegistry)({
-                resolveLink: () => undefined,
+                resolveLink: () => Effect.undefined,
                 discover: options.sourceControl.discover,
                 discoverProvider: (kind) =>
                   options.sourceControl!.discover.pipe(

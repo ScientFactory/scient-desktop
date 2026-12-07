@@ -43,7 +43,7 @@ const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
 
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(Orchestrator.OrchestratorV2)({ getTurnItem: () => Effect.succeed(null) }),
   layerConfig,
   WorkspacePaths.layer,

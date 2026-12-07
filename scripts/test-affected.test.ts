@@ -159,7 +159,12 @@ function cliFixture(realCache = false) {
         NodePath.join(temp.path, "node_modules"),
         "junction",
       );
-      for (const file of ["test-cached.ts", "lib/cached-tests.ts", "lib/sharded-tests.ts"]) {
+      for (const file of [
+        "test-cached.ts",
+        "lib/cached-tests.ts",
+        "lib/cli-test-files.ts",
+        "lib/sharded-tests.ts",
+      ]) {
         const target = NodePath.join(temp.path, "scripts", file);
         NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
         NodeFS.copyFileSync(NodePath.join(root, "scripts", file), target);
