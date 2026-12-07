@@ -351,10 +351,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
-  // SCIENT-FORK:START — a call finishes on the engine it began on before a reload closes that
-  // engine's database; closing takes every permit, each call holds one.
+  // SCIENT-FORK:START — a call finishes on the engine it began on before that engine's database
+  // closes: each call holds one permit, and closing an engine waits until it can take them all.
+  // The wait is capped, since a cancel can wait out running turns for minutes while every new
+  // call queues behind the reload; a call still running then meets the closed engine.
   const ENGINE_CALLS = 1 << 20;
+  const ENGINE_DRAIN = "10 seconds";
   const engineCalls = yield* Semaphore.make(ENGINE_CALLS);
+  const drainEngineCalls = Effect.interruptible(
+    engineCalls.withPermits(ENGINE_CALLS)(Effect.void),
+  ).pipe(Effect.timeoutOption(ENGINE_DRAIN), Effect.asVoid);
   // SCIENT-FORK:END
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
   let engineScope: Scope.Closeable | undefined;
@@ -426,7 +432,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Layer.buildWithScope(layerEngine(definitions), scope),
     ).pipe(Effect.provideContext(services), Effect.exit);
     if (Exit.isFailure(built)) yield* Scope.close(scope, Exit.void);
-    else engineScope = scope;
+    else {
+      // SCIENT-FORK:START — added last, so it runs first: a reload and turning workflows off both
+      // close this scope, and either way calls on this engine finish before its database closes.
+      yield* Scope.addFinalizer(scope, drainEngineCalls);
+      // SCIENT-FORK:END
+      engineScope = scope;
+    }
     return built;
   });
 
@@ -435,12 +447,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const next = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
       ready = next;
       const previous = running;
-      // SCIENT-FORK:START — calls already on the old engine finish first; new ones wait on `next`.
-      const closing = engineScope;
-      if (closing !== undefined) {
-        yield* engineCalls.withPermits(ENGINE_CALLS)(Scope.close(closing, Exit.void));
-      }
-      // SCIENT-FORK:END
+      if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
       engineScope = undefined;
       running = [];
       if (definitions.length === 0 && !imported && !(yield* kept)) {
