@@ -11,6 +11,9 @@ import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Digest from "effect/crypto/Digest";
+import * as CodexClient from "effect-codex-app-server/client";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
@@ -48,7 +51,12 @@ import {
   interruptCommandItem,
 } from "./CodexAdapterV2.replay.testkit.ts";
 import { assistantMessages } from "./CodexAdapterV2.replay.testkit.ts";
-import { type OrchestrationV2ProviderTurn, NodeId, EnvironmentId } from "@t3tools/contracts";
+import {
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  NodeId,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { ProviderAdapterForkThreadError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -80,6 +88,7 @@ import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import { layerGitVcsDriverWithoutBranches } from "../testkit/ProviderRuntimeTestServices.ts";
+import { makeReplayServerConfig } from "../testkit/ProviderReplayHarness.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 
 // Fresh per case: Effect.provide builds the layer again on every call.
@@ -5960,3 +5969,173 @@ it.effect.each(
     }).pipe(Effect.provide(adapterServices)),
   ),
 );
+
+describe("Codex turn-end runtime request settlement", () => {
+  // Codex can end a turn before, or without, serverRequest/resolved for its open requests.
+  it.effect("cancels open user-input and elicitation cards and releases their handlers", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-turn-end-sweep-thread";
+      const nativeTurnId = "codex-turn-end-sweep-turn";
+      const ask = (id: number, method: string, params: Record<string, unknown>) =>
+        ({
+          type: "emit_inbound",
+          label: method,
+          frame: {
+            id,
+            method,
+            params: { threadId: nativeThreadId, turnId: nativeTurnId, ...params },
+          },
+        }) as const;
+      const asks = [
+        ask(12, "item/tool/requestUserInput", {
+          itemId: "user-input",
+          questions: [
+            {
+              id: "q1",
+              header: "Choice",
+              question: "Pick one",
+              options: [{ label: "Yes", description: "Proceed" }],
+            },
+          ],
+        }),
+        ask(13, "mcpServer/elicitation/request", {
+          mode: "url",
+          message: "Open the portal.",
+          serverName: "portal",
+          elicitationId: "elicit-turn-end",
+          url: "https://example.com/portal",
+        }),
+      ];
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-turn-end-request-sweep",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Ask, then end." }),
+          ...asks,
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const allOpen = yield* Deferred.make<void>();
+      const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript), {
+        beforeEmitInbound: (entry) =>
+          entry.label === "turn/completed" ? Deferred.await(allOpen) : Effect.void,
+      });
+      const handlerExits = new Map<string, Exit.Exit<unknown, unknown>>();
+      const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
+        open: () =>
+          Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
+            Effect.flatMap((context) =>
+              Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context)),
+            ),
+            Effect.map(
+              (client) =>
+                ({
+                  ...client,
+                  handleServerRequest: (method, handler) =>
+                    client.handleServerRequest(method, (payload) =>
+                      handler(payload).pipe(
+                        Effect.onExit((exit) => Effect.sync(() => handlerExits.set(method, exit))),
+                      ),
+                    ),
+                }) satisfies CodexClient.CodexAppServerClient["Service"],
+            ),
+            Effect.orDie,
+          ),
+      };
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        digest: yield* Digest.Digest,
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory,
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
+        continuationRequests: { offer: () => Effect.void },
+      });
+      const threadId = ThreadId.make(`thread-${transcript.scenario}`);
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`provider-session-${transcript.scenario}`),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const events: Array<ProviderAdapterV2Event> = [];
+      const pending: Array<OrchestrationV2RuntimeRequest["id"]> = [];
+      const terminal = yield* Deferred.make<{ readonly releasedHandlers: number }>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            events.push(event);
+            if (
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "pending"
+            ) {
+              pending.push(event.runtimeRequest.id);
+              if (pending.length === asks.length) yield* Deferred.succeed(allOpen, undefined);
+            }
+            if (event.type === "turn.terminal") {
+              yield* Deferred.succeed(terminal, { releasedHandlers: handlerExits.size });
+            }
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId,
+          providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("codex-turn-end-sweep-attempt"),
+          text: "Ask, then end.",
+        }),
+      );
+      const { releasedHandlers } = yield* Deferred.await(terminal);
+
+      const terminalIndex = events.findIndex((event) => event.type === "turn.terminal");
+      assert.equal(pending.length, asks.length);
+      for (const requestId of pending) {
+        const cancelled = events.flatMap((event, index) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === requestId &&
+          event.runtimeRequest.status === "cancelled"
+            ? [index]
+            : [],
+        );
+        assert.equal(cancelled.length, 1, `request ${requestId} cancelled once`);
+        assert.isBelow(cancelled[0]!, terminalIndex);
+      }
+      assert.equal(releasedHandlers, asks.length);
+      for (const { label } of asks) {
+        const exit = handlerExits.get(label);
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit), `${label} handler released`);
+      }
+
+      const [userInput, elicitation] = pending;
+      for (const late of [
+        { requestId: userInput!, answers: { q1: "Yes" } },
+        { requestId: elicitation!, decision: "accept" as const },
+      ]) {
+        const error = yield* Effect.flip(runtime.respondToRuntimeRequest(late));
+        assert.include(String(error.cause), "No pending Codex runtime request");
+      }
+      // A late answer that reached Codex would be an unexpected outbound frame.
+      assert.isNull((yield* Ref.get(driver.state)).failure);
+    }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+});

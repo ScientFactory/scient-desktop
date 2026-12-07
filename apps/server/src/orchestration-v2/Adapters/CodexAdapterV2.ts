@@ -2877,12 +2877,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, PendingCodexRuntimeRequest>(),
         );
         // SCIENT-FORK:START — settle open runtime requests on interrupt, MCP tool completion, or turn end.
-        interface OpenCodexRuntimeRequest {
+        interface LiveCodexRuntimeRequest {
           readonly cancel: (at: DateTime.Utc) => Effect.Effect<void>;
-          readonly cancelOnTurnEnd: boolean;
+          readonly retire: (at: DateTime.Utc) => Effect.Effect<void>;
           readonly boundMcpToolCallIds?: Set<string>;
         }
-        const openRuntimeRequestsByTurn = new Map<string, Map<string, OpenCodexRuntimeRequest>>();
+        const liveRuntimeRequestsByTurn = new Map<string, Map<string, LiveCodexRuntimeRequest>>();
         const closedRequestTurnContexts = new WeakSet<ActiveCodexTurnContext>();
         const registerOpenRuntimeRequest = (input: {
           readonly context: ActiveCodexTurnContext;
@@ -2891,30 +2891,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly turnItem: OrchestrationV2TurnItem;
             readonly request: OrchestrationV2RuntimeRequest;
           };
-          readonly cancelOnTurnEnd?: boolean;
+          // T3 keeps approvals answerable after their turn ends; its ingestor drops user input then.
+          readonly retireOnTurnEnd?: boolean;
           readonly boundMcpToolCallIds?: ReadonlyArray<string>;
         }) => {
           const nativeTurnId = input.context.nativeTurnId;
           const requestKey = String(input.artifacts.request.id);
-          const cancelOnTurnEnd = input.cancelOnTurnEnd === true;
           let settlement: "open" | "responded" | "cancelled" = "open";
-          const clearOpen = () => {
-            const turnEntries = openRuntimeRequestsByTurn.get(nativeTurnId);
+          let handler: Fiber.Fiber<unknown, unknown> | undefined;
+          const unregister = () => {
+            const turnEntries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (turnEntries === undefined) return;
             turnEntries.delete(requestKey);
-            if (turnEntries.size === 0) openRuntimeRequestsByTurn.delete(nativeTurnId);
+            if (turnEntries.size === 0) liveRuntimeRequestsByTurn.delete(nativeTurnId);
           };
           const claimResponse = () => {
             if (settlement !== "open") return false;
             settlement = "responded";
-            clearOpen();
             return true;
           };
           const cancel = Effect.fnUntraced(
             function* (at: DateTime.Utc) {
               if (settlement !== "open") return;
               settlement = "cancelled";
-              clearOpen();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
                 if (!current.has(requestKey)) return current;
                 const updated = new Map(current);
@@ -2949,11 +2948,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect) => Effect.ignore(effect),
           );
+          // Codex settles a request itself when its turn ends, so the handler stops without replying.
+          const retire = Effect.fnUntraced(function* (at: DateTime.Utc) {
+            if (settlement === "responded") return;
+            yield* cancel(at);
+            if (handler !== undefined) yield* Fiber.interrupt(handler);
+          });
           const activate = Effect.gen(function* () {
-            if (settlement !== "open") return;
-            if (cancelOnTurnEnd && closedRequestTurnContexts.has(input.context)) {
+            if (settlement !== "open" || input.retireOnTurnEnd !== true) return true;
+            if (closedRequestTurnContexts.has(input.context)) {
               yield* cancel(yield* DateTime.now);
-              return;
+              return false;
             }
             let remainingMcpToolCallIds: Set<string> | undefined;
             if (input.boundMcpToolCallIds !== undefined && input.boundMcpToolCallIds.length > 0) {
@@ -2961,22 +2966,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               remainingMcpToolCallIds = new Set(
                 input.boundMcpToolCallIds.filter((id) => running?.has(id) === true),
               );
-              if (remainingMcpToolCallIds.size === 0) {
-                yield* cancel(yield* DateTime.now);
-                return;
-              }
+              if (remainingMcpToolCallIds.size === 0) yield* cancel(yield* DateTime.now);
             }
-            if (cancelOnTurnEnd || remainingMcpToolCallIds !== undefined) {
-              const turnEntries = openRuntimeRequestsByTurn.get(nativeTurnId) ?? new Map();
-              turnEntries.set(requestKey, {
-                cancel,
-                cancelOnTurnEnd,
-                ...(remainingMcpToolCallIds === undefined
-                  ? {}
-                  : { boundMcpToolCallIds: remainingMcpToolCallIds }),
-              });
-              openRuntimeRequestsByTurn.set(nativeTurnId, turnEntries);
-            }
+            const turnEntries = liveRuntimeRequestsByTurn.get(nativeTurnId) ?? new Map();
+            turnEntries.set(requestKey, {
+              cancel,
+              retire,
+              ...(remainingMcpToolCallIds === undefined || remainingMcpToolCallIds.size === 0
+                ? {}
+                : { boundMcpToolCallIds: remainingMcpToolCallIds }),
+            });
+            liveRuntimeRequestsByTurn.set(nativeTurnId, turnEntries);
+            return true;
           });
           const awaitSettled = <A>(
             emitOpen: Effect.Effect<void>,
@@ -2984,46 +2985,43 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ) =>
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
+                handler = yield* Effect.fiber;
                 yield* emitOpen;
-                yield* activate;
+                if (!(yield* activate)) return yield* Effect.interrupt;
                 return yield* restore(Deferred.await(deferred)).pipe(
                   Effect.onInterrupt(() => DateTime.now.pipe(Effect.flatMap((now) => cancel(now)))),
-                  Effect.ensuring(
-                    Effect.sync(() => {
-                      if (settlement === "open") settlement = "responded";
-                      clearOpen();
-                    }),
-                  ),
                 );
-              }),
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (settlement === "open") settlement = "responded";
+                    unregister();
+                  }),
+                ),
+              ),
             );
           return { claimResponse, awaitSettled };
         };
-        const cancelOpenRuntimeRequestsForTurn = (
+        const retireRuntimeRequestsForTurn = (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
           at: DateTime.Utc,
         ) =>
           Effect.suspend(() => {
             closedRequestTurnContexts.add(context);
-            const entries = openRuntimeRequestsByTurn.get(nativeTurnId);
+            const entries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (entries === undefined || entries.size === 0) return Effect.void;
-            const toCancel: Array<(at: DateTime.Utc) => Effect.Effect<void>> = [];
-            for (const [key, entry] of entries) {
-              if (!entry.cancelOnTurnEnd) continue;
-              entries.delete(key);
-              toCancel.push(entry.cancel);
-            }
-            if (entries.size === 0) openRuntimeRequestsByTurn.delete(nativeTurnId);
-            if (toCancel.length === 0) return Effect.void;
-            return Effect.forEach(toCancel, (cancel) => cancel(at), { discard: true });
+            liveRuntimeRequestsByTurn.delete(nativeTurnId);
+            return Effect.forEach([...entries.values()], (entry) => entry.retire(at), {
+              discard: true,
+            });
           });
         const cancelElicitationsForCompletedMcpToolCall = (
           nativeTurnId: string,
           nativeItemId: string,
         ) =>
           Effect.suspend(() => {
-            const entries = openRuntimeRequestsByTurn.get(nativeTurnId);
+            const entries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (entries === undefined || entries.size === 0) return Effect.void;
             const toCancel: Array<(at: DateTime.Utc) => Effect.Effect<void>> = [];
             for (const entry of entries.values()) {
@@ -7232,7 +7230,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open command approval on interrupt or turn end.
+            // SCIENT-FORK:START — settle open command approval on interrupt.
             const openRequest = registerOpenRuntimeRequest({ context, artifacts });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7318,7 +7316,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open file-change approval on interrupt or turn end.
+            // SCIENT-FORK:START — settle open file-change approval on interrupt.
             const openRequest = registerOpenRuntimeRequest({ context, artifacts });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7395,7 +7393,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open permissions approval on interrupt or turn end.
+            // SCIENT-FORK:START — settle open permissions approval on interrupt.
             const openRequest = registerOpenRuntimeRequest({ context, artifacts });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7542,7 +7540,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const openRequest = registerOpenRuntimeRequest({
               context,
               artifacts,
-              cancelOnTurnEnd: true,
+              retireOnTurnEnd: true,
               ...(boundMcpToolCallIds !== undefined && boundMcpToolCallIds.length > 0
                 ? { boundMcpToolCallIds }
                 : {}),
@@ -7637,7 +7635,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open command approval on interrupt or turn end.
+            // SCIENT-FORK:START — settle open command approval on interrupt.
             const openRequest = registerOpenRuntimeRequest({ context, artifacts });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7719,7 +7717,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open file-change approval on interrupt or turn end.
+            // SCIENT-FORK:START — settle open file-change approval on interrupt.
             const openRequest = registerOpenRuntimeRequest({ context, artifacts });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7794,7 +7792,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
             // SCIENT-FORK:START — settle open user input request on interrupt or turn end.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: true,
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -8401,8 +8403,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
-              // SCIENT-FORK:START — cancel still-open runtime requests before turn.terminal closes ingestion.
-              yield* cancelOpenRuntimeRequestsForTurn(
+              // SCIENT-FORK:START — settle open runtime requests and release their handlers before turn.terminal.
+              yield* retireRuntimeRequestsForTurn(
                 input.context,
                 input.nativeTurnId,
                 input.completedAt,
