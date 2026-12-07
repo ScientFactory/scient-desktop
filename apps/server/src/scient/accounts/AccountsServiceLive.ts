@@ -1230,10 +1230,11 @@ export const layer = Layer.effect(
       initialized = true;
       // Values the stored records name that didn't read (a record, or part of one, dropped by
       // the fold): kept for good, never deleted, and nothing is swept this run.
+      const savedRaw = Option.isSome(saved) ? rawRecord(saved.value) : undefined;
       const lost = [
-        ...(Option.isSome(saved) ? rawLists(rawRecord(saved.value)) : []),
+        ...rawLists(savedRaw),
         ...(Option.isSome(waiting) && Option.isNone(removedRead)
-          ? [["removed", rawRecord(waiting.value)] as const]
+          ? [["removed", removedRaw] as const]
           : []),
       ];
       const decodedLists = new Map<string, unknown>([
@@ -1243,9 +1244,7 @@ export const layer = Layer.effect(
       // Every dropped record (or entry within one) holds every value it names, whatever else
       // names it; every record that reads, what its stored form names that its reading doesn't
       // (a field this build doesn't know); then whatever else the read let go, list by list.
-      const records = Option.isSome(saved)
-        ? storedRecords(rawRecord(saved.value))
-        : { dropped: [], read: [] };
+      const records = storedRecords(savedRaw);
       const droppedRaw = [
         ...records.dropped,
         ...(removedParts?.dropped ?? []).map((record) => ({
