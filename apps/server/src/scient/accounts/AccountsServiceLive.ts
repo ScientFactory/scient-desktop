@@ -3803,6 +3803,35 @@ export const layer = Layer.effect(
         inFlight.add(key);
         return run.pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key))));
       });
+    /** Clear and its Undo: the new generation first, so the tabs it reopens open there. */
+    const switchGeneration = (store: ProfileStore, profileId: BrowserProfileId) =>
+      store
+        .generations(generations())
+        .pipe(Effect.andThen(store.closeProfile(profileId)), Effect.result);
+    /** Records how an Undo's part in this server's browser ended, with the saves it leaves. */
+    const undoneOnServer = (
+      operation: ProfileOperation,
+      server: ProfileStoreOutcome,
+      keepSave?: (operationId: string) => boolean,
+    ) =>
+      locked(
+        Effect.gen(function* () {
+          if (keepSave)
+            yield* commit(
+              {
+                ...state,
+                signOutSaves: (state.signOutSaves ?? []).filter((entry) =>
+                  keepSave(entry.operationId),
+                ),
+              },
+              true,
+            );
+          return yield* recordStore(operation.operationId, (current) => ({
+            ...current,
+            undone: { ...current.undone!, server },
+          }));
+        }),
+      ).pipe(Effect.map((recorded) => recorded ?? operation));
     /** An operation's part in this server's browser, once the permit is free; resumed by a retry. */
     const serverDo = (
       operation: ProfileOperation,
@@ -3816,12 +3845,7 @@ export const layer = Layer.effect(
           const store = profileStore;
           if (!store || operation.server?.state !== "pending") return operation;
           if (operation.kind === "clear") {
-            const closed = yield* (
-              store
-                .generations(generations())
-                // The new generation first: the tabs it reopens open there.
-                .pipe(Effect.andThen(store.closeProfile(operation.profileId)), Effect.result)
-            );
+            const closed = yield* switchGeneration(store, operation.profileId);
             const done = yield* locked(
               recordStore(operation.operationId, (current) => ({
                 ...current,
@@ -3875,15 +3899,7 @@ export const layer = Layer.effect(
           if (operation.undone?.server?.state !== "pending" || !profileStore) return operation;
           // Cleared since it was asked for: nothing goes back into data it wasn't done in.
           const stale = yield* locked(standsNow(operationId, "undo"));
-          if (stale)
-            return (
-              (yield* locked(
-                recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: { ...current.undone!, server: { state: "failed" } },
-                })),
-              )) ?? operation
-            );
+          if (stale) return yield* undoneOnServer(operation, { state: "failed" });
           const store = profileStore;
           if (operation.into) {
             const into = operation.into;
@@ -3921,50 +3937,17 @@ export const layer = Layer.effect(
                 ),
                 Effect.result,
               );
-            return (
-              (yield* locked(
-                Effect.gen(function* () {
-                  yield* commit(
-                    {
-                      ...state,
-                      signOutSaves: (state.signOutSaves ?? []).filter(
-                        (entry) => !entry.operationId.startsWith(`${operationId}#`),
-                      ),
-                    },
-                    true,
-                  );
-                  return yield* recordStore(operationId, (current) => ({
-                    ...current,
-                    undone: {
-                      ...current.undone!,
-                      server:
-                        back._tag === "Success"
-                          ? { state: "done", ...back.success }
-                          : { state: "failed" },
-                    },
-                  }));
-                }),
-              )) ?? operation
+            return yield* undoneOnServer(
+              operation,
+              back._tag === "Success" ? { state: "done", ...back.success } : { state: "failed" },
+              (id) => !id.startsWith(`${operationId}#`),
             );
           }
           if (operation.kind === "clear") {
-            const switched = yield* (
-              store
-                .generations(generations())
-                // The new generation first: the tabs it reopens open there.
-                .pipe(Effect.andThen(store.closeProfile(operation.profileId)), Effect.result)
-            );
-            return (
-              (yield* locked(
-                recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: {
-                    ...current.undone!,
-                    server: { state: switched._tag === "Success" ? "done" : "failed" },
-                  },
-                })),
-              )) ?? operation
-            );
+            const switched = yield* switchGeneration(store, operation.profileId);
+            return yield* undoneOnServer(operation, {
+              state: switched._tag === "Success" ? "done" : "failed",
+            });
           }
           // Sign-out: the cookies it removed, back where the site still takes them.
           const saved = savedCookiesOf(operationId);
@@ -3988,30 +3971,12 @@ export const layer = Layer.effect(
               commit: commitFor(operationId, "undo"),
             });
           }).pipe(Effect.result);
-          return (
-            (yield* locked(
-              Effect.gen(function* () {
-                yield* commit(
-                  {
-                    ...state,
-                    signOutSaves: (state.signOutSaves ?? []).filter(
-                      (entry) => entry.operationId !== operationId,
-                    ),
-                  },
-                  true,
-                );
-                return yield* recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: {
-                    ...current.undone!,
-                    server:
-                      restored._tag === "Success"
-                        ? { state: "done", ...restored.success }
-                        : { state: "failed" },
-                  },
-                }));
-              }),
-            )) ?? operation
+          return yield* undoneOnServer(
+            operation,
+            restored._tag === "Success"
+              ? { state: "done", ...restored.success }
+              : { state: "failed" },
+            (id) => id !== operationId,
           );
         }),
       );
