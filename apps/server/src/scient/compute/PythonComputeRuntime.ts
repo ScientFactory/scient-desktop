@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import {
   ComputeRuntimeError,
   ComputeTransportError,
+  computeRuntimeError,
   REQUIRED_COMPUTE_CAPABILITIES,
   type ComputeLanguageAdapter,
   type ComputeTransport,
@@ -106,13 +107,8 @@ export const MAXIMUM_PROBE_STDOUT_BYTES = 256 * 1024;
 
 const PROBE_ARGS: ReadonlyArray<string> = ["-I", "-c", PROBE_SCRIPT];
 
-function runtimeError(message: string, cause?: unknown): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation: "discover",
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-}
+const runtimeError = (message: string, cause?: unknown) =>
+  computeRuntimeError("discover", message, cause);
 
 /**
  * The directory this module was loaded from.

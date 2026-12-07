@@ -3,8 +3,8 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   ComputeLanguageId,
-  ComputeRuntimeError,
   computeLanguageIdFromName,
+  computeRuntimeError,
   REQUIRED_COMPUTE_CAPABILITIES,
   type ComputeLanguageAdapter,
   type ComputeRuntimeInstallation,
@@ -170,14 +170,6 @@ export const kernelLanguages = Effect.fn("InstalledKernelRuntime.languages")(fun
   );
   return languagesOf(specs);
 });
-
-function runtimeError(
-  operation: ComputeRuntimeError["operation"],
-  message: string,
-  cause?: unknown,
-): ComputeRuntimeError {
-  return new ComputeRuntimeError({ operation, message, ...(cause === undefined ? {} : { cause }) });
-}
 
 /**
  * A bare `python` in a kernelspec means the Python the kernel was installed for, but Jupyter would
@@ -378,7 +370,7 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
       const context = yield* discoveryContext;
       const spec = installed(context, request.profile.executable);
       if (spec === undefined)
-        return yield* runtimeError("prepare", "This kernel is no longer installed.");
+        return yield* computeRuntimeError("prepare", "This kernel is no longer installed.");
       const host = yield* input.host.executable(yield* input.configuredExecutable("python"));
       const launch = kernelLaunch(context, spec);
       const plan = yield* Effect.try({
@@ -391,7 +383,8 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
             },
             input.host.bridgePath,
           ),
-        catch: (cause) => runtimeError("prepare", "The launch request was not usable.", cause),
+        catch: (cause) =>
+          computeRuntimeError("prepare", "The launch request was not usable.", cause),
       });
       return {
         ...plan,
@@ -409,7 +402,9 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
     const fingerprintEnvironment: ComputeLanguageAdapter["fingerprintEnvironment"] = (profile) => {
       const spec = known.get(profile.executable);
       if (spec === undefined)
-        return Effect.fail(runtimeError("fingerprint", "This kernel is no longer installed."));
+        return Effect.fail(
+          computeRuntimeError("fingerprint", "This kernel is no longer installed."),
+        );
       const data = JSON.stringify([spec.resourceDir, spec.argv, spec.env, spec.interruptMode]);
       return Effect.succeed({
         hash: `sha256:${NodeCrypto.createHash("sha256").update(data).digest("hex")}`,

@@ -5,8 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
-  ComputeRuntimeError,
+  computeRuntimeError,
   REQUIRED_COMPUTE_CAPABILITIES,
+  type ComputeRuntimeError,
   type ComputeLanguageAdapter,
 } from "@scientfactory/compute";
 import { ExecutionRunId } from "@scientfactory/execution";
@@ -77,13 +78,8 @@ const HostProbeResult = Schema.Struct({
 type HostProbeResult = typeof HostProbeResult.Type;
 const decodeHostProbe = Schema.decodeUnknownSync(HostProbeResult);
 
-function runtimeError(message: string, cause?: unknown): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation: "discover",
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-}
+const runtimeError = (message: string, cause?: unknown) =>
+  computeRuntimeError("discover", message, cause);
 
 export function pathIsInside(directory: string, candidate: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(directory), NodePath.resolve(candidate));

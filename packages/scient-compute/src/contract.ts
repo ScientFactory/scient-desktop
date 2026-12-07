@@ -793,6 +793,15 @@ export class ComputeRuntimeError extends Schema.TaggedError<ComputeRuntimeError>
   },
 ) {}
 
+/** A {@link ComputeRuntimeError}, leaving `cause` off when there is none. */
+export function computeRuntimeError(
+  operation: ComputeRuntimeError["operation"],
+  message: string,
+  cause?: unknown,
+): ComputeRuntimeError {
+  return new ComputeRuntimeError({ operation, message, ...(cause === undefined ? {} : { cause }) });
+}
+
 /**
  * Language adapters own discovery, readiness, launch, and diagnostics. Keep lifecycle, queueing,
  * persistence, and retention shared so each new language does not reimplement their guarantees.
