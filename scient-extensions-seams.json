@@ -226,8 +226,8 @@
     },
     {
       "path": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
-      "anchor": "reportMcpNameCollisions",
-      "purpose": "Resolve settings and connector name collisions after ACP selects its supported MCP transports."
+      "anchor": "reportMcpWithheld",
+      "purpose": "Withhold connectors whose name or service a settings server takes after ACP selects its supported MCP transports."
     },
     {
       "path": "packages/provider-core/src/server/McpProviderSessions.ts",

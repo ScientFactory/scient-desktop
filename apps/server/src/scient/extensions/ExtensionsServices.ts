@@ -71,6 +71,8 @@ export interface EligibleConnector {
   readonly displayName: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */
+  readonly serviceIdentity?: string;
 }
 
 export interface ConnectorDeliveryResolution {

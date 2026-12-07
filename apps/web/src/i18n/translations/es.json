@@ -23471,6 +23471,7 @@
   "ca800c30b5dabd62": "No elegido para este agente",
   "025b60924bd58bc2": "No compatible con este agente",
   "3ead8662855ced70": "Nombre ocupado por un servidor propio del agente",
+  "b6b5b54bcf895169": "El mismo servicio ya es proporcionado por otro servidor",
   "a3adfb8724ffe85b": "No se pudieron comprobar los servidores propios del agente",
   "7d21323b08de7b5e": "El agente no pudo conectarlo",
   "d38b27d96220b078": "Error",

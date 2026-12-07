@@ -66,6 +66,7 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
   "agent-deselected": msg("Not chosen for this agent"),
   "transport-unsupported": msg("Not supported by this agent"),
   "name-collision": msg("Name taken by the agent's own server"),
+  "same-service": msg("Same service already provided by another server"),
   "native-servers-unknown": msg("Agent's own servers couldn't be checked"),
   "registration-failed": msg("The agent couldn't connect it"),
 };

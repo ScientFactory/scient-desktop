@@ -1037,6 +1037,7 @@ export const layerWithOptions = (
             const planConnectors = (
               mcpInjection: boolean,
               settingsTools?: McpProviderSessionTools,
+              pluginKeyHttp?: ConnectorSessionDelivery.PluginKeyHttpConnectors,
             ) =>
               connectorDelivery.plan({
                 driver: adapter.driver,
@@ -1059,6 +1060,7 @@ export const layerWithOptions = (
                 ),
                 providerInstanceId,
                 settingsServers: settingsTools?.servers ?? [],
+                ...(pluginKeyHttp === undefined ? {} : { pluginKeyHttp }),
               });
             // SCIENT-FORK:END
             if (options.configureMcp === false || adapter.mcpSessionInjection !== true) {
@@ -1120,8 +1122,6 @@ export const layerWithOptions = (
             capabilities.add("accounts");
             // SCIENT-FORK:END
             // SCIENT-FORK:START Scient Extensions connector delivery
-            // Other Scient grants are appended above, before connector delivery is planned.
-            let connectorPlan = yield* planConnectors(true, tools);
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
@@ -1166,10 +1166,8 @@ export const layerWithOptions = (
                     }),
                   )
                 : { connectors: [], serverNames: {} };
-            connectorPlan = {
-              ...connectorPlan,
-              delivered: [...connectorPlan.delivered, ...pluginHttp.connectors],
-            };
+            // Other Scient grants are appended above, before connector delivery is planned.
+            const connectorPlan = yield* planConnectors(true, tools, pluginHttp);
             // SCIENT-FORK:END
             const subagent = yield* projectionStore.getThread(threadId).pipe(
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
@@ -1256,6 +1254,10 @@ export const layerWithOptions = (
                     ...existing,
                     ...gatewaySignInRequiredFor(threadId),
                     capabilities: manifest,
+                    // SCIENT-FORK:START Scient Extensions: follows the settings servers sent now.
+                    httpSettingsSameServiceConnectors:
+                      connectorPlan.httpSettingsSameServiceConnectors ?? [],
+                    // SCIENT-FORK:END
                     tools: yield* routeThroughGateway(
                       threadId,
                       providerInstanceId,
@@ -1347,6 +1349,12 @@ export const layerWithOptions = (
                 ...(pluginKeyStdioServers.length ? { pluginKeyStdioServers } : {}),
                 ...(pluginHttp.connectors.length
                   ? { pluginKeyServerNames: pluginHttp.serverNames }
+                  : {}),
+                ...(connectorPlan.httpSettingsSameServiceConnectors?.length
+                  ? {
+                      httpSettingsSameServiceConnectors:
+                        connectorPlan.httpSettingsSameServiceConnectors,
+                    }
                   : {}),
                 ...(credential.config.connectors.length === 0
                   ? {}

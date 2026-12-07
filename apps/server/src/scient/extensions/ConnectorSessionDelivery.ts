@@ -1,6 +1,7 @@
 /**
  * Deliver only eligible connectors to drivers supporting remote HTTP MCP, excluding provider-native
- * name collisions. Missing runtime means no delivery; missing receipt store means no recording.
+ * name collisions and services another server already provides. Missing runtime means no
+ * delivery; missing receipt store means no recording.
  */
 import type {
   ExtensionDeliveryEntry,
@@ -21,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
+import { settingsServerIdentity } from "./ConnectorIdentity.ts";
 import {
   connectorTransportSupport,
   type ConnectorTransportSupport,
@@ -40,19 +42,29 @@ export interface ConnectorDeliveryPlan {
   /** Connectors the session receives, in the runtime's stable order. */
   readonly delivered: ReadonlyArray<EligibleConnector>;
   readonly skipped: ReadonlyArray<SkippedConnector>;
+  /** Delivered connectors an ACP agent withholds as `same-service` once it accepts HTTP MCP. */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+}
+
+/** Plugin-key HTTP servers; each replaces the native server its `serverNames` entry names. */
+export interface PluginKeyHttpConnectors {
+  readonly connectors: ReadonlyArray<EligibleConnector>;
+  readonly serverNames: Readonly<Record<string, string>>;
 }
 
 const NO_CONNECTORS: ConnectorDeliveryPlan = { delivered: [], skipped: [] };
 
 /**
- * Applies the session-specific filters to the runtime's eligibility answer.
- * `nativeServerNames` is undefined when the provider has not reported its
- * native servers, which means no collision can be detected.
+ * Applies the session-specific filters to the runtime's eligibility answer, in order: a
+ * connector is skipped when its name is taken, or when an earlier server already reaches the
+ * same service. `nativeServerNames` is undefined when the provider has not reported its native
+ * servers, which means no collision can be detected.
  */
 export const planConnectorDelivery = (input: {
   readonly resolution: ConnectorDeliveryResolution;
   readonly support: ConnectorTransportSupport;
   readonly nativeServerNames: ReadonlySet<string> | undefined;
+  readonly occupiedIdentities?: ReadonlySet<string>;
 }): ConnectorDeliveryPlan => {
   if (input.support.status === "unsupported") {
     return {
@@ -68,14 +80,42 @@ export const planConnectorDelivery = (input: {
   }
   const delivered: Array<EligibleConnector> = [];
   const collided: Array<SkippedConnector> = [];
+  const names = new Set(input.nativeServerNames);
+  const identities = new Set(input.occupiedIdentities);
   for (const connector of input.resolution.eligible) {
-    if (input.nativeServerNames?.has(connector.serverName) === true) {
+    if (names.has(connector.serverName)) {
       collided.push({ ...connector, reason: "name-collision" });
+    } else if (
+      connector.serviceIdentity !== undefined &&
+      identities.has(connector.serviceIdentity)
+    ) {
+      collided.push({ ...connector, reason: "same-service" });
     } else {
       delivered.push(connector);
+      names.add(connector.serverName);
+      if (connector.serviceIdentity !== undefined) identities.add(connector.serviceIdentity);
     }
   }
   return { delivered, skipped: [...input.resolution.skipped, ...collided] };
+};
+
+/**
+ * How each driver receives settings MCP servers. `literal`: under their own names, beside the
+ * connectors. `prefixed`: OpenCode registers them under its own prefix, so only their service can
+ * overlap. `negotiated`: ACP agents get HTTP servers only once they accept HTTP MCP, so the runtime
+ * settles overlaps. Other agents (Scient Agent, Pi, Muse) don't receive them.
+ */
+const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | "negotiated">> = {
+  claudeAgent: "literal",
+  codex: "literal",
+  cursor: "literal",
+  opencode: "prefixed",
+  acpRegistry: "negotiated",
+  antigravity: "negotiated",
+  droid: "negotiated",
+  fx: "negotiated",
+  grok: "negotiated",
+  kiro: "negotiated",
 };
 
 /**
@@ -136,14 +176,20 @@ export const make = Effect.gen(function* () {
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
     readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
+    /** Planned after the runtime's connectors. */
+    readonly pluginKeyHttp?: PluginKeyHttpConnectors;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
     if (Option.isNone(runtime)) return NO_CONNECTORS;
-    const resolution = yield* runtime.value.resolveDelivery({
+    const stored = yield* runtime.value.resolveDelivery({
       projectId: yield* input.projectId,
       providerInstanceId: input.providerInstanceId,
     });
+    const resolution: ConnectorDeliveryResolution =
+      input.pluginKeyHttp === undefined
+        ? stored
+        : { ...stored, eligible: [...stored.eligible, ...input.pluginKeyHttp.connectors] };
     const support: ConnectorTransportSupport = input.mcpInjection
       ? connectorTransportSupport(input.driver)
       : { status: "unsupported", reason: "This session has no Scient MCP channel." };
@@ -151,21 +197,38 @@ export const make = Effect.gen(function* () {
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
         : (yield* input.provider)?.mcpServers;
-    // These adapters always consume settings MCP under its literal name.
-    // ACP and OpenCode settle overlaps after selecting their runtime transport.
-    const directSettingsServers = ["claudeAgent", "codex", "cursor"].includes(input.driver)
-      ? input.settingsServers
-      : undefined;
-    return planConnectorDelivery({
+    const replaced = new Set(Object.values(input.pluginKeyHttp?.serverNames ?? {}));
+    const settingsDelivery = SETTINGS_SERVER_DELIVERY[input.driver];
+    const settingsServers = settingsDelivery === undefined ? [] : (input.settingsServers ?? []);
+    const settingsIdentities = new Set(
+      settingsServers.flatMap((server) => settingsServerIdentity(server) ?? []),
+    );
+    const planned = planConnectorDelivery({
       resolution,
       support,
       nativeServerNames: new Set([
         ...(nativeServers ?? [])
-          .filter((server) => input.driver !== "scient" || server.status === "connected")
+          .filter((server) =>
+            input.driver === "scient"
+              ? server.status === "connected"
+              : server.status !== "disabled" && server.status !== "failed",
+          )
+          .filter((server) => !replaced.has(server.name))
           .map(({ name }) => name),
-        ...(directSettingsServers ?? []).map(({ name }) => name),
+        ...(settingsDelivery === "literal" ? settingsServers.map(({ name }) => name) : []),
       ]),
+      occupiedIdentities: settingsDelivery === "negotiated" ? new Set() : settingsIdentities,
     });
+    if (settingsDelivery !== "negotiated") return planned;
+    const httpSettingsSameServiceConnectors = planned.delivered
+      .filter(
+        ({ serviceIdentity }) =>
+          serviceIdentity !== undefined && settingsIdentities.has(serviceIdentity),
+      )
+      .map(({ serverName }) => serverName);
+    return httpSettingsSameServiceConnectors.length === 0
+      ? planned
+      : { ...planned, httpSettingsSameServiceConnectors };
   });
 
   /**

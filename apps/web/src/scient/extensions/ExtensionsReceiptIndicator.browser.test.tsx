@@ -1,4 +1,5 @@
 import {
+  ConnectorId,
   EnvironmentId,
   type ExtensionDeliveryReceipt,
   IsoDateTime,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
@@ -45,6 +47,7 @@ vi.mock("./extensionsState", () => ({
   testConnector: { permissionAtom: () => Atom.make(true) },
 }));
 
+import { ExtensionsReceiptIndicator } from "./ExtensionsReceiptIndicator";
 import { RequestedMcpSignInAction } from "./RequestedMcpSignIn";
 
 const environmentId = EnvironmentId.make("local");
@@ -56,6 +59,38 @@ function setup() {
   state.receiptAtom.mockClear();
   state.mcpStatusAtom.mockClear();
 }
+
+describe("ExtensionsReceiptIndicator", () => {
+  it("names a connector skipped for its service and says why", async () => {
+    setup();
+    state.receipt = {
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerSessionId: "session-1",
+      issuedAt: "2026-10-21T00:00:00.000Z",
+      delivered: [],
+      skipped: [
+        {
+          entry: {
+            kind: "connector",
+            connectorId: ConnectorId.make("con_deepwiki01"),
+            displayName: "DeepWiki",
+            serverName: "deepwiki",
+          },
+          reason: "same-service",
+        },
+      ],
+    };
+    await using screen = await render(
+      <ExtensionsReceiptIndicator environmentId={environmentId} threadId={threadId} />,
+    );
+    await userEvent.click(
+      screen.container.querySelector<HTMLButtonElement>("[data-extensions-receipt]")!,
+    );
+    const row = document.querySelector<HTMLElement>('[data-skip-reason="same-service"]');
+    expect(row?.textContent).toBe("DeepWikiSame service already provided by another server");
+  });
+});
 
 describe("RequestedMcpSignInAction", () => {
   const snapshot = (
