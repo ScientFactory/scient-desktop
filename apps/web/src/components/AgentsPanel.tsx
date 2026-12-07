@@ -11,6 +11,7 @@ import type {
 import {
   formatSubagentModelLabel,
   formatSubagentTokenCount,
+  isTerminalSubagentStatus,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -210,13 +211,7 @@ function AgentRow({ agent }: { agent: RuntimeSubagent }) {
 }
 
 function workflowIsLive(group: AgentPanelWorkflowGroup): boolean {
-  const status = group.workflow.status;
-  return (
-    status !== "completed" &&
-    status !== "failed" &&
-    status !== "cancelled" &&
-    status !== "interrupted"
-  );
+  return !isTerminalSubagentStatus(group.workflow.status);
 }
 
 function workflowMembers(group: AgentPanelWorkflowGroup): ReadonlyArray<RuntimeSubagent> {
@@ -414,13 +409,7 @@ function ExpandedWorkflowSection({
   const gt = useGT();
   const [scriptOpen, setScriptOpen] = useState(false);
   const members = workflowMembers(group);
-  const settled = members.filter(
-    (member) =>
-      member.status === "completed" ||
-      member.status === "failed" ||
-      member.status === "cancelled" ||
-      member.status === "interrupted",
-  ).length;
+  const settled = members.filter((member) => isTerminalSubagentStatus(member.status)).length;
   const scriptPath = group.workflow.runHandles?.scriptPath;
   const canShowScript =
     !group.workflow.historical &&
