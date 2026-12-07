@@ -766,7 +766,8 @@ export function resolveElectronLaunchCommand(args = []) {
   };
 }
 
-function resolveElectronBinaryPath({
+// SCIENT-FORK: exported for Scient's PDF smoke scripts (test:pdf-pagination, test:document-pdf).
+export function resolveElectronBinaryPath({
   ensureRuntime = ensureElectronRuntime,
   createRequire = NodeModule.createRequire,
   moduleUrl = import.meta.url,
