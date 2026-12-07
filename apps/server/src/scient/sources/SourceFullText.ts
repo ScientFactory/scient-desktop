@@ -421,9 +421,17 @@ async function storedTexts(
     const found = await Promise.all(batch.map((sha256) => storedTextFileExists(root, sha256)));
     for (const [index, sha256] of batch.entries()) if (found[index]) present.add(sha256);
   }
-  for (const sha256 of hashes) {
-    if (present.has(sha256)) summarized.push(sha256);
-    else texts.set(sha256, await readStoredText(root, sha256));
+  const unread: string[] = [];
+  for (const sha256 of hashes) (present.has(sha256) ? summarized : unread).push(sha256);
+  // Read a few at a time, kept in order; a failure is the first one in that order.
+  for (let start = 0; start < unread.length; start += 16) {
+    const batch = unread.slice(start, start + 16);
+    const read = await Promise.allSettled(batch.map((sha256) => readStoredText(root, sha256)));
+    for (const [index, sha256] of batch.entries()) {
+      const result = read[index]!;
+      if (result.status === "rejected") throw result.reason;
+      texts.set(sha256, result.value);
+    }
   }
   const values = [...texts.values()];
   const withText = summarized.filter((sha256) => storedSummaries.get(sha256)!.hasText).length;
