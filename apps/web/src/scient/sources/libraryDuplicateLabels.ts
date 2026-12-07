@@ -298,7 +298,7 @@ export function differingFields(
   return DUPLICATE_FIELDS.filter((field) => fieldValue(left, field) !== fieldValue(right, field));
 }
 
-const DUPLICATE_FIELDS = [
+export const DUPLICATE_FIELDS = [
   "title",
   "authors",
   "year",
