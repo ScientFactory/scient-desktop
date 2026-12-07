@@ -55,8 +55,6 @@ import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
 import { computeActiveCell, computeCellQuote } from "./computeSourceSlices";
 import {
   DEFAULT_COMPUTE_FILE_SPLIT,
-  DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT,
-  DEFAULT_COMPUTE_FILE_RESULTS_VIEW,
   MIN_COMPUTE_FILE_SPLIT,
   COMPUTE_FILE_SPLIT_KEYBOARD_STEP,
   COMPUTE_FILE_SPLIT_LAYOUT_STORAGE_KEY,
@@ -106,38 +104,26 @@ interface ScientComputeFileSurfaceProps {
   readonly onEditorChange?: ComponentProps<typeof EditableFileSurface>["onEditorChange"];
 }
 
-function initialResultsView(): ComputeFileResultsView {
+/** A stored preference, normalized; storage that cannot be read counts as nothing stored. */
+function readStored<T, E, A>(
+  key: string,
+  schema: Schema.Codec<T, E>,
+  normalize: (value: T | null) => A,
+): A {
   try {
-    return normalizeComputeFileResultsView(
-      getLocalStorageItem(COMPUTE_FILE_RESULTS_VIEW_STORAGE_KEY, Schema.String),
-    );
+    return normalize(getLocalStorageItem(key, schema));
   } catch (error) {
     console.error(error);
-    return DEFAULT_COMPUTE_FILE_RESULTS_VIEW;
+    return normalize(null);
   }
 }
 
-function initialSplit(): number {
-  try {
-    return normalizeComputeFileSplit(
-      getLocalStorageItem(COMPUTE_FILE_SPLIT_STORAGE_KEY, Schema.Number),
-    );
-  } catch (error) {
-    console.error(error);
-    return DEFAULT_COMPUTE_FILE_SPLIT;
-  }
-}
-
-function initialSplitLayout(): ComputeFileSplitLayout {
-  try {
-    return normalizeComputeFileSplitLayout(
-      getLocalStorageItem(COMPUTE_FILE_SPLIT_LAYOUT_STORAGE_KEY, Schema.String),
-    );
-  } catch (error) {
-    console.error(error);
-    return DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT;
-  }
-}
+const initialResultsView = () =>
+  readStored(COMPUTE_FILE_RESULTS_VIEW_STORAGE_KEY, Schema.String, normalizeComputeFileResultsView);
+const initialSplit = () =>
+  readStored(COMPUTE_FILE_SPLIT_STORAGE_KEY, Schema.Number, normalizeComputeFileSplit);
+const initialSplitLayout = () =>
+  readStored(COMPUTE_FILE_SPLIT_LAYOUT_STORAGE_KEY, Schema.String, normalizeComputeFileSplitLayout);
 
 function persist<T, E>(key: string, value: T, schema: Schema.Codec<T, E>): void {
   try {

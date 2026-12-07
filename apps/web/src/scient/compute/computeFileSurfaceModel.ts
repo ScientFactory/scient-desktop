@@ -201,8 +201,8 @@ export const COMPUTE_FILE_VIEW_LABELS: Readonly<Record<ComputeFileView, string |
   results: msg({ context: "file view: the results only" })`Results`,
 };
 
-export const DEFAULT_COMPUTE_FILE_RESULTS_VIEW: ComputeFileResultsView = "split";
-export const DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT: ComputeFileSplitLayout = "side-by-side";
+const DEFAULT_COMPUTE_FILE_RESULTS_VIEW: ComputeFileResultsView = "split";
+const DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT: ComputeFileSplitLayout = "side-by-side";
 export const DEFAULT_COMPUTE_FILE_SPLIT = 0.5;
 export const MIN_COMPUTE_FILE_SPLIT = 0.3;
 export const COMPUTE_FILE_SPLIT_KEYBOARD_STEP = 0.02;
