@@ -678,6 +678,27 @@ const make = Effect.gen(function* () {
       return undefined;
     }
   };
+  // A corrected transcript's review count, parsed once per version of the file: the Recordings
+  // page lists every few seconds, and each review decision adds a corrected revision.
+  const reviewCounts = new Map<string, { fingerprint: string; count: number | undefined }>();
+  const reviewCountFor = async (directory: string) => {
+    const file = NodePath.join(directory, "transcript.json");
+    try {
+      const stat = await NodeFSP.lstat(file);
+      const fingerprint = `${stat.size}:${stat.mtimeMs}`;
+      const cached = reviewCounts.get(file);
+      if (cached?.fingerprint === fingerprint) return cached.count;
+      const count = (await readJson<Published>(directory, "transcript.json")).reviewItems?.length;
+      if (reviewCounts.size >= 2048) {
+        const oldest = reviewCounts.keys().next();
+        if (!oldest.done) reviewCounts.delete(oldest.value);
+      }
+      reviewCounts.set(file, { fingerprint, count });
+      return count;
+    } catch {
+      return undefined;
+    }
+  };
   // A found file's duration is listed once probed; the listing never waits for the probe, and
   // the entry, set before the probe, keeps later polls from queueing it again.
   const foundDurations = new Map<string, { fingerprint: string; value?: number }>();
@@ -2043,12 +2064,12 @@ const make = Effect.gen(function* () {
                   (current.job.correctionOnly ||
                     (current.job.correction && current.job.correction.mode !== "off"));
                 const query = input.query?.trim().toLocaleLowerCase();
-                const published =
-                  corrected || (query && current.state.stage === "completed")
-                    ? await readJson<Published>(NodePath.join(root, name), "transcript.json").catch(
-                        () => undefined,
-                      )
-                    : undefined;
+                const searched = query && current.state.stage === "completed";
+                const published = searched
+                  ? await readJson<Published>(NodePath.join(root, name), "transcript.json").catch(
+                      () => undefined,
+                    )
+                  : undefined;
                 const match =
                   query && published ? findTranscriptMatch(published.segments, query) : undefined;
                 const duration = current.job.transcriptOnly
@@ -2058,7 +2079,11 @@ const make = Effect.gen(function* () {
                   current.job.settings?.engine === "local"
                     ? getTranscriptionModel(current.job.settings.model)?.name
                     : undefined;
-                const reviewCount = published?.reviewItems?.length;
+                const reviewCount = searched
+                  ? published?.reviewItems?.length
+                  : corrected
+                    ? await reviewCountFor(NodePath.join(root, name))
+                    : undefined;
                 return {
                   ...current,
                   created: metadata.birthtimeMs || metadata.mtimeMs,

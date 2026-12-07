@@ -1,5 +1,3 @@
-import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -19,6 +17,7 @@ import {
   type PdfEditWorkerRequest,
   type PdfEditWorkerResponse,
 } from "./pdfPageEdits";
+import { sha256Hex } from "./sha256Hex";
 
 type WorkerInput =
   | Omit<Extract<PdfEditWorkerRequest, { kind: "load" }>, "id">
@@ -47,7 +46,6 @@ const INITIAL_SNAPSHOT = {
   copiedPath: null as string | null,
   restorePage: 1,
 };
-const revisionForBytes = (bytes: Uint8Array) => `sha256:${bytesToHex(sha256(bytes))}`;
 
 export class PdfEditSession {
   private listeners = new Set<() => void>();
@@ -160,7 +158,10 @@ export class PdfEditSession {
       if (this.snapshot.active) return;
       const bytes = await getBytes();
       const original = getOriginal ? await getOriginal() : bytes;
-      const result = await this.request({ kind: "load", sourceId: createPdfEditId(), bytes });
+      const [originalHash, result] = await Promise.all([
+        sha256Hex(original),
+        this.request({ kind: "load", sourceId: createPdfEditId(), bytes }),
+      ]);
       if (result.kind !== "loaded") throw new Error("Could not open this PDF for editing.");
       this.baseBytes = bytes;
       const previous = this.snapshot.frame;
@@ -170,7 +171,7 @@ export class PdfEditSession {
       }));
       this.basePages = pages;
       // The server checks a save against the file as it is on disk.
-      this.revision = revisionForBytes(original);
+      this.revision = "sha256:" + originalHash;
       this.focusedId = pages[pageNumber - 1]?.id ?? pages[0]!.id;
       this.update({
         active: true,

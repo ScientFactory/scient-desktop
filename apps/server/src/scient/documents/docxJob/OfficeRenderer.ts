@@ -182,14 +182,28 @@ const runOffice = (input: {
         let logged = 0;
         const stdout: Buffer[] = [];
         const closedPromise = new Promise<void>((settle) => child.once("close", () => settle()));
+        // Windows tree kill runs off the event loop; stop() waits for it as well as the close.
+        let treeKill: Promise<void> | undefined;
         const kill = () => {
-          if (closed || child.pid === undefined) return;
+          if (closed || child.pid === undefined || treeKill !== undefined) return;
           if (input.platform === "win32") {
-            NodeChildProcess.spawnSync(
-              windowsSystem32Path(input.hostEnvironment, "taskkill.exe"),
-              ["/PID", String(child.pid), "/T", "/F"],
-              { windowsHide: true, timeout: 5_000 },
-            );
+            const pid = child.pid;
+            treeKill = new Promise<void>((settle) => {
+              // Like spawnSync, a launch failure only means this kill attempt did nothing.
+              try {
+                const taskkill = NodeChildProcess.spawn(
+                  windowsSystem32Path(input.hostEnvironment, "taskkill.exe"),
+                  ["/PID", String(pid), "/T", "/F"],
+                  { stdio: "ignore", windowsHide: true, timeout: 5_000 },
+                );
+                taskkill.once("error", () => settle());
+                taskkill.once("close", () => settle());
+              } catch {
+                settle();
+              }
+            }).finally(() => {
+              treeKill = undefined;
+            });
           } else {
             try {
               process.kill(-child.pid, "SIGKILL");
@@ -202,7 +216,7 @@ const runOffice = (input: {
         };
         stop = async () => {
           kill();
-          await closedPromise;
+          await Promise.all([treeKill, closedPromise]);
         };
         const drain = (chunk: Buffer) => {
           logged += chunk.byteLength;

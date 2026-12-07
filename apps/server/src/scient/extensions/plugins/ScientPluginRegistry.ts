@@ -40,6 +40,7 @@ import * as ScientSkillRegistry from "../../skills/ScientSkillRegistry.ts";
 import {
   ConnectorRuntime,
   ScientPluginRegistry,
+  type ConnectorRuntimeShape,
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
 import { BUILT_IN_SCIENT_PLUGINS, isReservedScientPluginId } from "./BuiltInPlugins.ts";
@@ -75,6 +76,7 @@ const OwnedConnector = Schema.Struct({
   url: TrimmedNonEmptyString,
 });
 type OwnedConnector = typeof OwnedConnector.Type;
+type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["list"]>>;
 
 const InstalledPluginRecord = Schema.Struct({
   pluginId: ScientPluginId,
@@ -452,19 +454,14 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
    * inventory is incomplete (unreadable store or records): absence from such an
    * inventory proves nothing, so nothing may be pruned or treated as gone.
    */
-  const authoritativeConnectorIds = connectors
-    .list()
-    .pipe(
-      Effect.map((inventory) =>
-        inventory.diagnostics.some(
-          (diagnostic) =>
-            diagnostic.code === "state-unreadable" ||
-            diagnostic.code === "connector-record-unreadable",
-        )
-          ? undefined
-          : new Set(inventory.connectors.map((connector) => connector.connectorId)),
-      ),
-    );
+  const authoritativeIds = (inventory: ConnectorInventory) =>
+    inventory.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.code === "state-unreadable" || diagnostic.code === "connector-record-unreadable",
+    )
+      ? undefined
+      : new Set(inventory.connectors.map((connector) => connector.connectorId));
+  const authoritativeConnectorIds = connectors.list().pipe(Effect.map(authoritativeIds));
 
   /** Drop ownership of connectors confirmed gone (their ids are never reused). */
   const pruneOwnership = (
@@ -599,16 +596,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     return plugin;
   });
 
+  const ownedIn = (inventory: ConnectorInventory, owned: ReadonlyArray<OwnedConnector>) =>
+    inventory.connectors.filter((connector) =>
+      owned.some((entry) => entry.connectorId === connector.connectorId),
+    );
   const liveOwned = (owned: ReadonlyArray<OwnedConnector>) =>
-    connectors
-      .list()
-      .pipe(
-        Effect.map((inventory) =>
-          inventory.connectors.filter((connector) =>
-            owned.some((entry) => entry.connectorId === connector.connectorId),
-          ),
-        ),
-      );
+    connectors.list().pipe(Effect.map((inventory) => ownedIn(inventory, owned)));
 
   /**
    * One serialized, uninterruptible change. Once started, every filesystem and
@@ -702,7 +695,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           // listing can make a retained connector appear dropped and erase its ownership/sign-in.
           const owned = previous?.record.connectors ?? [];
           const wanted = manifest.contributes.connectors ?? [];
-          const liveIds = yield* authoritativeConnectorIds;
+          // One listing answers both: is it complete, and which owned connectors are live.
+          const inventory = yield* connectors.list();
+          const liveIds = authoritativeIds(inventory);
           if (liveIds === undefined && (owned.length > 0 || wanted.length > 0)) {
             return yield* new ExtensionsError({
               reason: "state-unavailable",
@@ -710,7 +705,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 "Connector storage could not be read completely, so this plugin's connectors cannot be changed now.",
             });
           }
-          const live = yield* liveOwned(owned);
+          const live = ownedIn(inventory, owned);
           const wantedUrls = new Set(wanted.map((definition) => normalizedUrl(definition.url)));
           const retained = owned.filter(
             (entry) =>

@@ -44,14 +44,11 @@ import {
   withdrawFromMain,
 } from "./mainFill.ts";
 import {
-  documentFailedScript,
-  documentIdScript,
   loginFillScript,
   loginFormReportScript,
-  pageLimitedScript,
   pageSecretsScript,
   PRELOAD_WORLD_ID,
-  signInPageStateScript,
+  signInPageReportScript,
   staySignedInScript,
   submitPageLookScript,
 } from "./loginFields.ts";
@@ -1064,6 +1061,10 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   // A username step is kept for the password step that follows, in this process: a page's own
   // memory ends with the page. It is never sent on its own.
   if (step === "username" && !newPassword) {
+    // A step past its window is never carried (below), so it is not kept either.
+    for (const [stale, { at }] of earlierUsernames) {
+      if (now - at >= USERNAME_STEP_MS) earlierUsernames.delete(stale);
+    }
     if (username) earlierUsernames.set(key, { username, at: now });
     return;
   }
@@ -1141,8 +1142,13 @@ const inspectLoginForm = Effect.fn("DesktopAccounts.inspectLoginForm")(function*
   if (Option.isNone(input)) return null;
   return yield* readLoginForm(input.value.tabId).pipe(Effect.orElseSucceed(() => null));
 });
-const decodeSignInPageState = Schema.decodeUnknownOption(
-  Schema.Literals(["loading", "login", "code", "done"]),
+const decodeSignInPageReport = Schema.decodeUnknownOption(
+  Schema.Struct({
+    state: Schema.Literals(["loading", "login", "code", "done"]),
+    failed: Schema.Unknown,
+    limited: Schema.Unknown,
+    documentId: Schema.Unknown,
+  }),
 );
 /** Where the sign-in on a Scient tab stands now, and the page it is on. */
 const inspectSignInPage = Effect.fn("DesktopAccounts.inspectSignInPage")(function* (
@@ -1165,15 +1171,14 @@ const inspectSignInPage = Effect.fn("DesktopAccounts.inspectSignInPage")(functio
         url: contents.getURL(),
         ...(submitted ? { submitted } : {}),
       };
-    const state = decodeSignInPageState(yield* inPage(contents, signInPageStateScript));
-    if (Option.isNone(state)) return null;
-    const failed = yield* inPage(contents, documentFailedScript);
-    // A lockout or rate-limit page: a form shown again there says nothing of the password.
-    const limited = yield* inPage(contents, pageLimitedScript);
-    // Which document: an answer counts only on a page that replaced the form's own.
-    const documentId = yield* inPage(contents, documentIdScript);
+    // One evaluation: each one is a round trip into the guest renderer, repeated every look.
+    const report = decodeSignInPageReport(yield* inPage(contents, signInPageReportScript));
+    if (Option.isNone(report)) return null;
+    // `limited`: a lockout or rate-limit page, where a form shown again says nothing of the
+    // password. `documentId`: an answer counts only on a page that replaced the form's own.
+    const { state, failed, limited, documentId } = report.value;
     return {
-      state: state.value,
+      state,
       url: contents.getURL(),
       ...(failed === true ? { failed: true as const } : {}),
       ...(limited === true ? { limited: true as const } : {}),

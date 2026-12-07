@@ -45,6 +45,7 @@ const decodeState = Schema.decodeUnknownSync(
   Schema.Struct({
     revision: Schema.Number,
     source_token: Schema.NullOr(Schema.String),
+    last_error: Schema.NullOr(Schema.String),
   }),
 );
 
@@ -78,7 +79,7 @@ export const refreshLegacyV1Snapshot = Effect.fn("refreshLegacyV1Snapshot")(func
           const state = decodeState(
             db
               .prepare(
-                "SELECT revision, source_token FROM scient_legacy_reconciliation_state WHERE id = 1",
+                "SELECT revision, source_token, last_error FROM scient_legacy_reconciliation_state WHERE id = 1",
               )
               .get(),
           );
@@ -148,6 +149,11 @@ export const refreshLegacyV1Snapshot = Effect.fn("refreshLegacyV1Snapshot")(func
           // A durable event watermark avoids rescanning large histories on
           // every V2 boot. Event-free recovery fixtures are compared each time.
           if (sourceToken !== null && sourceToken === state.source_token) {
+            // Nothing to write unless an earlier failure must be cleared.
+            if (state.last_error === null) {
+              db.exec("ROLLBACK");
+              return 0;
+            }
             db.exec("UPDATE scient_legacy_reconciliation_state SET last_error = NULL WHERE id = 1");
             db.exec("COMMIT");
             return 0;

@@ -159,20 +159,25 @@ interface LatexVisualSetup {
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
 }
 
-const visualSetups = new Map<string, LatexVisualSetup>();
+// Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
+const visualSetups = new Map<
+  string,
+  { readonly preamble: string; readonly characters: number; readonly setup: LatexVisualSetup }
+>();
 let visualSetupCharacters = 0;
 
 function visualSetup(source: string): LatexVisualSetup {
   const preamble = source.slice(0, latexPreambleEnd(source));
-  const key = preamble.length <= 65536 ? JSON.stringify(preamble) : undefined;
-  const cached = key === undefined ? undefined : visualSetups.get(key);
-  if (cached && key !== undefined) {
-    visualSetups.delete(key);
-    visualSetups.set(key, cached);
-    return cached;
+  const cacheable = preamble.length <= 65536;
+  const cached = cacheable ? visualSetups.get(preamble) : undefined;
+  if (cached) {
+    visualSetups.delete(cached.preamble);
+    visualSetups.set(cached.preamble, cached);
+    return cached.setup;
   }
   // Own the small preamble string instead of retaining a substring of the body.
   // A fragment without a document boundary uses its complete declaration input.
+  const key = cacheable ? JSON.stringify(preamble) : undefined;
   const input = key === undefined ? preamble : (JSON.parse(key) as string);
   const setup = {
     contentCalls: latexContentCallCounts(input),
@@ -183,13 +188,13 @@ function visualSetup(source: string): LatexVisualSetup {
     declarations: latexEnvironmentDeclarations(input),
   };
   if (key !== undefined && key.length <= 131072) {
-    visualSetups.set(key, setup);
+    visualSetups.set(input, { preamble: input, characters: key.length, setup });
     visualSetupCharacters += key.length;
     while (visualSetups.size > 8 || visualSetupCharacters > 131072) {
-      const oldest = visualSetups.keys().next().value;
+      const oldest = visualSetups.values().next().value;
       if (oldest === undefined) break;
-      visualSetups.delete(oldest);
-      visualSetupCharacters -= oldest.length;
+      visualSetups.delete(oldest.preamble);
+      visualSetupCharacters -= oldest.characters;
     }
   }
   return setup;

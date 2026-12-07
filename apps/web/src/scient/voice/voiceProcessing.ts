@@ -254,7 +254,7 @@ async function run(job: VoiceJob): Promise<void> {
         job.waiting = waiting;
         publishJobs();
       }
-      timer = setTimeout(() => void poll(), 250);
+      timer = setTimeout(() => void poll(), 1_000);
     };
     if (wait) timer = setTimeout(() => void poll(), 2_000);
     const transcript = await input.voiceBridge

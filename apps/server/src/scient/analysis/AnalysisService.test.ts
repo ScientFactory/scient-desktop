@@ -975,13 +975,7 @@ describe("analysis service coordination", () => {
         Effect.gen(function* () {
           const store = yield* LocalAnalysisStore.LocalAnalysisStore;
           yield* store.persistRun(run);
-          yield* Effect.forEach(
-            output,
-            (chunk) => store.appendOutput(harness.projectId, runId, chunk),
-            {
-              discard: true,
-            },
-          );
+          yield* store.appendOutputs(harness.projectId, runId, output);
         }).pipe(Effect.provide(harness.localStoreLayer)),
       );
 

@@ -99,13 +99,17 @@ type ThreadUpdater = (current: ThreadRightPanelState) => ThreadRightPanelState;
  * the store's own update helpers, so user choices and automatic updates are
  * counted exactly as for the inherited actions.
  */
-export function scientRightPanelActions<State>(
+export function scientRightPanelActions<
+  State extends { readonly byThreadKey: Readonly<Record<string, ThreadRightPanelState>> },
+>(
   set: (update: (state: State) => Partial<State>) => void,
   {
+    get,
     updateThread,
     upsertSurface,
     userAction,
   }: {
+    readonly get: () => State;
     readonly updateThread: (
       state: State,
       threadKey: string,
@@ -184,26 +188,29 @@ export function scientRightPanelActions<State>(
           };
         }),
       ),
-    updateScientArtifact: (ref: ScopedThreadRef, artifact: PreviewStaticImageSurfaceDescriptor) =>
-      set((state) =>
-        updateThread(state, scopedThreadKey(ref), (current) => {
-          const surface = scientArtifactSurface(artifact);
-          const existing = current.surfaces.find((entry) => entry.id === surface.id);
-          if (!existing || existing.kind !== "scient" || existing.module !== "artifact") {
-            return current;
-          }
-          if (
-            previewStaticImageDescriptorKey(existing.artifact) ===
-            previewStaticImageDescriptorKey(artifact)
-          ) {
-            return current;
-          }
-          return {
-            ...current,
-            surfaces: current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
-          };
-        }),
-      ),
+    // Figures refresh on every run update; an unchanged one skips `set`, which would persist the panel.
+    updateScientArtifact: (ref: ScopedThreadRef, artifact: PreviewStaticImageSurfaceDescriptor) => {
+      const threadKey = scopedThreadKey(ref);
+      const surface = scientArtifactSurface(artifact);
+      const existing = get().byThreadKey[threadKey]?.surfaces.find(
+        (entry) => entry.id === surface.id,
+      );
+      if (
+        !existing ||
+        existing.kind !== "scient" ||
+        existing.module !== "artifact" ||
+        previewStaticImageDescriptorKey(existing.artifact) ===
+          previewStaticImageDescriptorKey(artifact)
+      ) {
+        return;
+      }
+      set((state) => ({
+        ...updateThread(state, threadKey, (current) => ({
+          ...current,
+          surfaces: current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+        })),
+      }));
+    },
     consumeLatexPresentationRequest: consumePresentationRequest("latexPresentationRequest"),
     consumeHtmlPresentationRequest: consumePresentationRequest("htmlPresentationRequest"),
   };

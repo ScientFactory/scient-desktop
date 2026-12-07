@@ -61,6 +61,7 @@ async function runDevElectronStartup({
             processes.filter(({ pid }) => !signals.some((sent) => sent.pid === pid)),
         }),
       inspectProcessCommand: () => null,
+      inspectProcesses: () => [],
       makeMacDevelopmentAppLaunchCommand,
       readOwnedDevelopmentAppProcess: () => null,
       removeDevelopmentLaunchFiles: () => undefined,

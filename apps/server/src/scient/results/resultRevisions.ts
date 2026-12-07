@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- revisions are files under Scient's compute state, hashed and moved with Node.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -749,8 +749,13 @@ export async function publishScriptRun(
 async function writeRevision(folder: string, revision: ComputeResultRevision) {
   const target = NodePath.join(folder, "revision.json");
   const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
-  await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
-  await NodeFSP.rename(temporary, target);
+  try {
+    await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
+    await NodeFSP.rename(temporary, target);
+  } finally {
+    // A failed write or rename must not leave its temporary file behind.
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 async function readRevisions(
@@ -804,7 +809,13 @@ async function pruneFigureBytes(layout: ResultsLayout, projectId: string, script
   }
 }
 
-async function fileChanged(root: string, input: ComputeResultInput): Promise<boolean | null> {
+type InputHash = (path: string, status: NodeFS.BigIntStats) => Promise<string>;
+
+async function fileChanged(
+  root: string,
+  input: ComputeResultInput,
+  hash: InputHash = (path) => sha256File(path),
+): Promise<boolean | null> {
   const path = await projectEntry(root, NodePath.join(root, ...input.path.split("/")));
   if (path === null) return null;
   const status = await NodeFSP.stat(path, { bigint: true }).catch(() => null);
@@ -816,8 +827,38 @@ async function fileChanged(root: string, input: ComputeResultInput): Promise<boo
   )
     return false;
   if (input.sha256 === null) return true;
-  return (await sha256File(path)) !== input.sha256;
+  return (await hash(path, status)) !== input.sha256;
 }
+
+/**
+ * Hashes of changed inputs by path and stat, so each refresh does not re-read the same data.
+ * Like fileChanged, it trusts that the same size and times mean the same contents; a file
+ * touched in the last few seconds is not kept, since a coarse filesystem clock could give
+ * a same-size rewrite in that window the same times.
+ */
+const inputHashes = new Map<string, string>();
+const MAXIMUM_CACHED_INPUT_HASHES = 1000;
+const SETTLED_INPUT_AGE_NS = 10_000_000_000n;
+
+const cachedInputHash: InputHash = async (path, status) => {
+  const key = `${path}\0${status.size}\0${status.mtimeNs}\0${status.ctimeNs}`;
+  const cached = inputHashes.get(key);
+  if (cached !== undefined) {
+    inputHashes.delete(key);
+    inputHashes.set(key, cached);
+    return cached;
+  }
+  const settledBefore = BigInt(Date.now()) * 1_000_000n - SETTLED_INPUT_AGE_NS;
+  const sha256 = await sha256File(path);
+  if (status.mtimeNs < settledBefore && status.ctimeNs < settledBefore) {
+    inputHashes.set(key, sha256);
+    if (inputHashes.size > MAXIMUM_CACHED_INPUT_HASHES) {
+      const [oldest] = inputHashes.keys();
+      if (oldest !== undefined) inputHashes.delete(oldest);
+    }
+  }
+  return sha256;
+};
 
 function notebookSourceCause(script: Buffer, saved: ComputeResultRevision["script"]) {
   try {
@@ -870,7 +911,7 @@ async function revisionCauses(
       causes.push({ kind: "input-changed-during-run", path: input.path });
       continue;
     }
-    const changed = await fileChanged(realRoot, input);
+    const changed = await fileChanged(realRoot, input, cachedInputHash);
     if (changed === null) causes.push({ kind: "input-missing", path: input.path });
     else if (changed) causes.push({ kind: "input-changed", path: input.path });
   }

@@ -94,47 +94,73 @@ export const makeCheckpointSizeCheck = (deps: {
       })).stdout.replace(/\r?\n$/, "");
     const rootPrefix = Buffer.from(`${root}/`);
     let changedBytes = 0n;
+    // Paths the consumer listed from the current stdout chunk, not yet measured.
+    let listed: Uint8Array[] = [];
+    const lstatChanged = (name: Uint8Array) => {
+      // Join as bytes so a filename that is not valid UTF-8 is looked up as is.
+      const filePath = Buffer.concat([rootPrefix, name]);
+      // Git stores the link text, not the target bytes. lstat also preserves
+      // dangling links; a following exists/stat pair incorrectly treats them as deletions.
+      return Effect.tryPromise({
+        try: () =>
+          NodeFSP.lstat(filePath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return null; // Deleted while enumerating.
+            throw error;
+          }),
+        catch: (error) =>
+          checkpointFileError(cwd, "checkpoint size check", {
+            message: error instanceof Error ? error.message : String(error),
+          }),
+      });
+    };
+    // A chunk's paths are looked up together, then counted in listing order, so the first
+    // failing path and the running total are what one lookup at a time would give.
+    const measureListed = Effect.suspend(() => {
+      const names = listed;
+      listed = [];
+      return Effect.forEach(names, (name) => Effect.exit(lstatChanged(name)), {
+        concurrency: 16,
+      }).pipe(
+        Effect.flatMap((lookups) =>
+          Effect.forEach(
+            lookups,
+            (lookup) =>
+              Effect.gen(function* () {
+                const info = yield* lookup;
+                if (info === null || info.isDirectory()) return; // Gitlinks contain no file payload.
+                if (!info.isFile() && !info.isSymbolicLink()) {
+                  return yield* new VcsCheckpointUnavailableError({
+                    operation,
+                    cwd,
+                    reason: "unsupported-file",
+                    detail: "A changed special file cannot be included in file history.",
+                  });
+                }
+                const size = info.size;
+                changedBytes += size;
+                if (
+                  size > CHECKPOINT_CAPTURE_MAX_FILE_BYTES ||
+                  changedBytes > CHECKPOINT_CAPTURE_MAX_CHANGED_BYTES
+                ) {
+                  return yield* tooLarge(
+                    cwd,
+                    "Changed files exceed the checkpoint capture size limit (512 MiB per file, 1 GiB total).",
+                  );
+                }
+              }),
+            { discard: true },
+          ),
+        ),
+      );
+    });
     const consumer = makeCheckpointStatusConsumer({
       cwd,
       operation,
       platform: yield* HostProcess.Platform,
-      onPath: Effect.fnUntraced(function* (name: Uint8Array) {
-        // Join as bytes so a filename that is not valid UTF-8 is looked up as is.
-        const filePath = Buffer.concat([rootPrefix, name]);
-        // Git stores the link text, not the target bytes. lstat also preserves
-        // dangling links; a following exists/stat pair incorrectly treats them as deletions.
-        const info = yield* Effect.tryPromise({
-          try: () =>
-            NodeFSP.lstat(filePath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-              if (error.code === "ENOENT") return null; // Deleted while enumerating.
-              throw error;
-            }),
-          catch: (error) =>
-            checkpointFileError(cwd, "checkpoint size check", {
-              message: error instanceof Error ? error.message : String(error),
-            }),
-        });
-        if (info === null || info.isDirectory()) return; // Gitlinks contain no file payload.
-        if (!info.isFile() && !info.isSymbolicLink()) {
-          return yield* new VcsCheckpointUnavailableError({
-            operation,
-            cwd,
-            reason: "unsupported-file",
-            detail: "A changed special file cannot be included in file history.",
-          });
-        }
-        const size = info.size;
-        changedBytes += size;
-        if (
-          size > CHECKPOINT_CAPTURE_MAX_FILE_BYTES ||
-          changedBytes > CHECKPOINT_CAPTURE_MAX_CHANGED_BYTES
-        ) {
-          return yield* tooLarge(
-            cwd,
-            "Changed files exceed the checkpoint capture size limit (512 MiB per file, 1 GiB total).",
-          );
-        }
-      }),
+      onPath: (name: Uint8Array) =>
+        Effect.sync(() => {
+          listed.push(name);
+        }),
     });
     yield* Effect.gen(function* () {
       yield* execute({
@@ -148,6 +174,9 @@ export const makeCheckpointSizeCheck = (deps: {
         timeoutMs: scanTimeoutMs,
         onStdoutChunkEffect: (chunk) =>
           consumer.consume(chunk).pipe(
+            // Paths listed before a bad record are measured first, as they were listed first.
+            Effect.exit,
+            Effect.flatMap((parsed) => Effect.andThen(measureListed, parsed)),
             Effect.mapError(
               (cause) =>
                 new ProcessReadError({

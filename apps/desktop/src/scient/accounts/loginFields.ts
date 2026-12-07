@@ -428,14 +428,13 @@ function submitPageLook(login: LoginFieldsKit = loginFieldsKit) {
 
 export const submitPageLookScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${submitPageLook.toString()})(${loginFieldsKitSource}); })()`;
 
-/** The page's own document came back as an HTTP error, such as a refused form's 400 or a 404. */
-export const documentFailedScript = `(() => (performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0) >= 400)()`;
-
-/** The page says the site is limiting sign-ins (too many attempts, a lockout). */
-export const pageLimitedScript = `(() => new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""))()`;
-
-/** The page's document as the form reports name it (`LoginDocumentState`); null before one. */
-export const documentIdScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return loginDocumentState()?.documentId ?? null; })()`;
+/**
+ * One look at a sign-in page, in one evaluation: its `signInPageState`; `failed`, the page's own
+ * document came back as an HTTP error, such as a refused form's 400 or a 404; `limited`, the page
+ * says the site is limiting sign-ins (too many attempts, a lockout); and `documentId`, the page's
+ * document as the form reports name it (`LoginDocumentState`), null before one.
+ */
+export const signInPageReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return { state: ${signInPageStateScript}, failed: (performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0) >= 400, limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""), documentId: loginDocumentState()?.documentId ?? null }; })()`;
 
 export const loginFormReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${loginFormReport.toString()})(${loginFieldsKitSource}); })()`;
 

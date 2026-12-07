@@ -116,7 +116,8 @@ function recordTabHistoryChange(
   previous: ThreadRightPanelState | undefined,
   closed: boolean,
 ) {
-  if (applying || !previous) return;
+  // A store update that left this thread's panel as it was moved and closed nothing.
+  if (applying || !previous || next === previous) return;
   // A panel whose last tab closed leaves no state behind.
   const openIds = new Set(next?.surfaces.map((surface) => surface.id));
   const closedIds = new Set(

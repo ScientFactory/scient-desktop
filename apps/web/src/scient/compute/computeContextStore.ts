@@ -179,12 +179,13 @@ const decodeComputeContextBinding = Schema.decodeUnknownOption(
 function pruneTerminalBindings(
   bindings: Readonly<Record<string, ComputeContextBinding>>,
 ): Record<string, ComputeContextBinding> {
+  const parentIds = new Set(Object.values(bindings).map((binding) => binding.parentContextId));
   const terminalIds = Object.entries(bindings)
     .filter(
       ([, binding]) =>
         binding.lifecycle === "terminal" &&
         binding.parentContextId === undefined &&
-        !Object.values(bindings).some((child) => child.parentContextId === binding.contextId),
+        !parentIds.has(binding.contextId),
     )
     .map(([contextId]) => contextId);
   if (terminalIds.length <= MAX_TERMINAL_COMPUTE_CONTEXT_BINDINGS) return { ...bindings };

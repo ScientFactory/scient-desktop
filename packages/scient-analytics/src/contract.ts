@@ -2030,8 +2030,10 @@ function wireValue(value: unknown): WireValue | undefined {
   return typeof value === "string" && isPrivateLooking(value) ? undefined : value;
 }
 
-function propertiesBytes(properties: Readonly<Record<string, WireValue>>): number {
-  return new TextEncoder().encode(JSON.stringify(properties)).byteLength;
+const utf8 = new TextEncoder();
+
+function jsonBytes(value: unknown): number {
+  return utf8.encode(JSON.stringify(value)).byteLength;
 }
 
 function normalizeReading(
@@ -2087,6 +2089,9 @@ export function normalizeInheritedEvent(
     if (safe !== undefined) properties[key] = safe;
   }
   const room = MAX_EVENT_PROPERTIES - Object.keys(envelope).length;
+  // The JSON size of `{ ...properties, ...envelope }`, measured once a key may pass through. A
+  // passthrough key is new to both, so adding it adds a comma and its `"key":value` entry.
+  let bytes: number | undefined;
   for (const [key, value] of Object.entries(input)) {
     if (Object.keys(properties).length >= room) break;
     if (
@@ -2100,10 +2105,11 @@ export function normalizeInheritedEvent(
       continue;
     const safe = wireValue(value);
     if (safe === undefined) continue;
+    bytes ??= jsonBytes({ ...properties, ...envelope });
+    const entryBytes = 1 + jsonBytes(key) + 1 + jsonBytes(safe);
+    if (bytes + entryBytes > MAX_EVENT_PROPERTIES_BYTES) continue;
     properties[key] = safe;
-    if (propertiesBytes({ ...properties, ...envelope }) > MAX_EVENT_PROPERTIES_BYTES) {
-      delete properties[key];
-    }
+    bytes += entryBytes;
   }
   return { ...normalized, properties: { ...properties, ...envelope } };
 }

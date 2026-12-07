@@ -18,6 +18,7 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Bot, Braces, Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -81,36 +82,21 @@ function elapsedBetween(startedAt: string, endIso: string | null): string {
 }
 
 /**
- * Elapsed time for the current activation. Live agents self-tick via DOM
- * writes (zero React commits per tick); settled agents freeze at completedAt.
+ * Elapsed time for the current activation. Live agents tick on the shared
+ * second clock via DOM writes (zero React commits per tick); settled agents
+ * freeze at completedAt.
  */
 function AgentElapsed({ agent }: { agent: RuntimeSubagent }) {
-  const textRef = useRef<HTMLSpanElement>(null);
   const live = agent.status === "running" || agent.status === "waiting";
-  const startedAt = agent.startedAt;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the elapsed-time DOM node in step with a 1s interval via direct text writes
-  useEffect(() => {
-    if (!live || !startedAt) {
-      return;
-    }
-    const update = () => {
-      if (textRef.current) {
-        textRef.current.textContent = elapsedBetween(startedAt, null);
-      }
-    };
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, [live, startedAt]);
-
+  const { startedAt, completedAt } = agent;
   if (!startedAt) {
     return null;
   }
   return (
-    <span ref={textRef} className="tabular-nums">
-      {elapsedBetween(startedAt, live ? null : agent.completedAt)}
-    </span>
+    <span
+      ref={tickTextContent(() => elapsedBetween(startedAt, live ? null : completedAt), live)}
+      className="tabular-nums"
+    />
   );
 }
 

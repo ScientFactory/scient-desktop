@@ -441,7 +441,9 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
     rollbacks.clear();
     reverted.clear();
   };
-  return { event, clear };
+  /** Whether a metadata update of this thread can complete a fork, so its fork is worth reading. */
+  const watchesFork = (threadId: string) => forks.has(threadId);
+  return { event, clear, watchesFork };
 }
 
 /** Native event and lifecycle observers share one availability gate. */
@@ -481,7 +483,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     yield* record(accounts.observe(snapshot));
     yield* record(extensions.observe(snapshot));
   });
-  return { enabled, event, providers };
+  return { enabled, event, providers, watchesFork: mapper.watchesFork };
 });
 
 /** Disabled hosts acquire no observers; only live committed V2 events are observed. */
@@ -527,7 +529,8 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
           instanceId === undefined ? undefined : yield* instances.getInstance(instanceId);
         const providerVersion = instanceId === undefined ? undefined : versions.get(instanceId);
         const fork =
-          entry.type === "thread.created" || entry.type === "thread.metadata-updated"
+          entry.type === "thread.created" ||
+          (entry.type === "thread.metadata-updated" && observer.watchesFork(entry.threadId))
             ? yield* projections
                 .getConversationFork(entry.threadId)
                 .pipe(Effect.orElseSucceed(() => null))

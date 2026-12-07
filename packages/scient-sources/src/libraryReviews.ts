@@ -624,16 +624,14 @@ interface Resolved {
   readonly unmerged: ReadonlySet<string>;
 }
 
-async function resolveReviewIds(
-  input: ReviewAccess & {
-    readonly root: string;
-    readonly sourceIds: ReadonlyArray<string>;
-    readonly entries: ReadonlyMap<string, StoredWork>;
-  },
-): Promise<Resolved> {
-  if (input.library === null) {
-    return { resolutions: new Map(), records: new Map(), unmerged: new Set() };
-  }
+type ReviewIdsInput = ReviewAccess & {
+  readonly root: string;
+  readonly sourceIds: ReadonlyArray<string>;
+  readonly entries: ReadonlyMap<string, StoredWork>;
+};
+
+async function resolveReviewSources(input: ReviewIdsInput): Promise<Resolved["resolutions"]> {
+  if (input.library === null) return new Map();
   const resolutions = await resolveScientProjectSources({
     library: input.library,
     projectRoot: input.root,
@@ -643,9 +641,15 @@ async function resolveReviewIds(
       work: input.entries.get(projectSourceId)?.work ?? null,
     })),
   });
+  return new Map(resolutions.map((resolution) => [resolution.projectSourceId, resolution]));
+}
+
+async function resolveReviewIds(input: ReviewIdsInput): Promise<Resolved> {
+  const resolutions = await resolveReviewSources(input);
+  if (input.library === null) return { resolutions, records: new Map(), unmerged: new Set() };
   const records = await listScientSourceRecords(input.library);
   return {
-    resolutions: new Map(resolutions.map((resolution) => [resolution.projectSourceId, resolution])),
+    resolutions,
     records: new Map(records.map((record) => [record.sourceId, record])),
     unmerged: scientUnmergedSourceIds(await readScientLibraryAliases(input.library)),
   };
@@ -668,7 +672,10 @@ const wasRemoved = (resolution: ScientProjectSourceResolution | undefined) =>
  * Every ID the review names counts, from the library, the snapshot, or with its details missing.
  * Only a record removed from this computer's library is left out, as the project store does.
  */
-function presentIds(review: ScientSystematicReview, resolved: Resolved): ReadonlySet<string> {
+function presentIds(
+  review: ScientSystematicReview,
+  resolved: Pick<Resolved, "resolutions">,
+): ReadonlySet<string> {
   return new Set(
     scientReviewNamedIds(review).filter(
       (sourceId) => !wasRemoved(resolved.resolutions.get(sourceId)),
@@ -1011,13 +1018,14 @@ export async function listScientLibraryReviews(
     for (const review of reviews) {
       if (review.deletedAt !== undefined) continue;
       const document = await readSnapshotState(folder, review.reviewId, "read");
-      const resolved = await resolveReviewIds({
+      // Presence needs only the resolutions: the library's records and aliases are not read again.
+      const resolutions = await resolveReviewSources({
         ...reviewAccess(input),
         root,
         sourceIds: scientReviewNamedIds(review),
         entries: document.entries,
       });
-      present.set(review.reviewId, presentIds(review, resolved));
+      present.set(review.reviewId, presentIds(review, { resolutions }));
     }
     if (input.mode === "write") await removeOrphanSnapshots(folder, reviews);
     return reviewList(reviews, issues, (review) => present.get(review.reviewId) ?? new Set());

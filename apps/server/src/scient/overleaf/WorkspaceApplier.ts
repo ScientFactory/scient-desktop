@@ -634,6 +634,8 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
           yield* files
             .withSettledWorkspaceRead({ cwd: state.cwd }, () => Effect.void)
             .pipe(Effect.mapError((cause) => new WorkspaceApplyError({ cause })));
+        // Every step in plan order: a step's index names its records.
+        const stepOrder = state.plan.units.flat();
         if (state.phase === "applying")
           for (const [unitIndex, unit] of state.plan.units.entries()) {
             if (state.outcomes[unitIndex] !== "pending") continue;
@@ -683,12 +685,13 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
               }
               if (ownValue(state.steps, name) === "done") continue;
               yield* applyStep(() => hooks.at?.("before-step", name) ?? Promise.resolve());
-              if (!(yield* applyStep(destinationsIntact))) {
+              // Without a hook nothing ran since the check above, so it still holds.
+              if (hooks.at !== undefined && !(yield* applyStep(destinationsIntact))) {
                 failed = true;
                 break;
               }
               const file = ownValue(state.plan.target, name);
-              const index = state.plan.units.flat().indexOf(name);
+              const index = stepOrder.indexOf(name);
               // The rest of the unit as it must stand when this file becomes visible:
               // steps before this one applied, later ones still as captured. The record
               // keeps them, so a crash's recovery cannot publish into a changed group.
@@ -810,7 +813,7 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
               const retained: Array<
                 RetainedMutationResult & { changed: boolean; relativePath: string }
               > = [];
-              for (const [index, name] of state.plan.units.flat().entries())
+              for (const [index, name] of stepOrder.entries())
                 for (const attempt of await stepAttempts(begin.retentionDirectory, index)) {
                   const directory = NodePath.join(begin.retentionDirectory, attempt);
                   try {
@@ -820,11 +823,15 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
                     for (const leaf of ["slot", "retained", "provisional"]) {
                       const kept = NodePath.join(directory, leaf);
                       const current = await fileRevision(kept);
+                      const identity =
+                        current === null || leaf === "retained"
+                          ? null
+                          : await fileIdentity(kept, helper);
                       if (
                         current !== null &&
                         (leaf === "retained" ||
-                          record.stagedIdentity?.ino !== (await fileIdentity(kept, helper))?.ino ||
-                          record.stagedIdentity?.dev !== (await fileIdentity(kept, helper))?.dev ||
+                          record.stagedIdentity?.ino !== identity?.ino ||
+                          record.stagedIdentity?.dev !== identity?.dev ||
                           current !== record.desired)
                       ) {
                         retained.push({

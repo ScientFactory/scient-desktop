@@ -114,11 +114,40 @@ export interface XAiAcpSubagentEndNotice {
 }
 
 const XAI_UUID_RE = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+// Built once: these run on every Grok tool-call update. Global ones are used only with
+// matchAll/replace, which never read a stale lastIndex.
 const XAI_UUID_ONLY = new RegExp(`^${XAI_UUID_RE}$`, "i");
+const XAI_AGENT_ID_LINE = new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*(${XAI_UUID_RE})\\b`, "i");
+const XAI_SUBAGENT_ID_LINE = new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*(${XAI_UUID_RE})\\b`, "i");
+const XAI_SUBAGENT_ID_MENTION = new RegExp(`subagent_id:\\s*${XAI_UUID_RE}`, "i");
+const XAI_TASK_HEADER = new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i");
+const XAI_MONITOR_START_ACK = new RegExp(
+  `monitor started\\s*\\(\\s*task\\s+(${XAI_UUID_RE})\\b`,
+  "i",
+);
+const XAI_MONITOR_EVENTS = new RegExp(
+  `<monitor-event\\s+task_id=["']?(${XAI_UUID_RE})["']?\\s*>\\s*([\\s\\S]*?)\\s*</monitor-event>`,
+  "gi",
+);
+const XAI_MONITOR_BATCHES = new RegExp(
+  `<monitor\\s[^>]*task_id=["']?(${XAI_UUID_RE})["']?[^>]*>\\s*([\\s\\S]*?)\\s*</monitor>`,
+  "gi",
+);
+const XAI_MONITOR_ENDINGS = new RegExp(`Monitor\\s+["']?(${XAI_UUID_RE})["']?\\s+ended`, "gi");
+const XAI_BACKGROUND_SUBAGENT = new RegExp(
+  `Background subagent\\s+["']?(${XAI_UUID_RE})["']?`,
+  "i",
+);
+const XAI_AGENT_ID_LINES = new RegExp(
+  `(?:^|\\n)\\s*Agent ID:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`,
+  "gi",
+);
+const XAI_SUBAGENT_ID_LINES = new RegExp(
+  `(?:^|\\n)\\s*subagent_id:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`,
+  "gi",
+);
 
-function isXAiUuid(value: string): boolean {
-  return XAI_UUID_ONLY.test(value);
-}
+const isXAiUuid = (value: string) => XAI_UUID_ONLY.test(value);
 
 function unknownRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -204,9 +233,9 @@ function firstUuidMatch(text: string, pattern: RegExp): string | undefined {
 function extractXAiChildSessionId(output: string | undefined): string | null {
   if (output === undefined) return null;
   return (
-    firstUuidMatch(output, new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*(${XAI_UUID_RE})\\b`, "i")) ??
-    firstUuidMatch(output, new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*(${XAI_UUID_RE})\\b`, "i")) ??
-    firstUuidMatch(output, new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i")) ??
+    firstUuidMatch(output, XAI_AGENT_ID_LINE) ??
+    firstUuidMatch(output, XAI_SUBAGENT_ID_LINE) ??
+    firstUuidMatch(output, XAI_TASK_HEADER) ??
     null
   );
 }
@@ -214,10 +243,7 @@ function extractXAiChildSessionId(output: string | undefined): string | null {
 function isXAiAsyncSpawnAck(output: string | undefined): boolean {
   if (output === undefined) return false;
   if (/subagent started in background/i.test(output)) return true;
-  return (
-    new RegExp(`subagent_id:\\s*${XAI_UUID_RE}`, "i").test(output) &&
-    /get_command_or_subagent_output/i.test(output)
-  );
+  return XAI_SUBAGENT_ID_MENTION.test(output) && /get_command_or_subagent_output/i.test(output);
 }
 
 function isXAiMonitorStartAck(output: string | undefined): boolean {
@@ -299,10 +325,7 @@ export function extractXAiMonitorTaskId(toolCall: AcpToolCallState): string | un
   }
   const output = xAiToolOutputText(toolCall);
   if (output !== undefined) {
-    const fromAck = firstUuidMatch(
-      output,
-      new RegExp(`monitor started\\s*\\(\\s*task\\s+(${XAI_UUID_RE})\\b`, "i"),
-    );
+    const fromAck = firstUuidMatch(output, XAI_MONITOR_START_ACK);
     if (fromAck !== undefined) return fromAck;
   }
   const rawInput = unknownRecord(toolCall.data.rawInput);
@@ -655,15 +678,7 @@ export function extractXAiAcpBackgroundToolMutation(
   const mutations: XAiAcpBackgroundToolMutation[] = [];
 
   // Single <monitor-event> ticks first, then batched <monitor> blocks.
-  const eventRe = new RegExp(
-    `<monitor-event\\s+task_id=["']?(${XAI_UUID_RE})["']?\\s*>\\s*([\\s\\S]*?)\\s*</monitor-event>`,
-    "gi",
-  );
-  const batchedRe = new RegExp(
-    `<monitor\\s[^>]*task_id=["']?(${XAI_UUID_RE})["']?[^>]*>\\s*([\\s\\S]*?)\\s*</monitor>`,
-    "gi",
-  );
-  for (const tickRe of [eventRe, batchedRe]) {
+  for (const tickRe of [XAI_MONITOR_EVENTS, XAI_MONITOR_BATCHES]) {
     for (const tickMatch of text.matchAll(tickRe)) {
       if (tickMatch[1] === undefined) continue;
       const lines = (tickMatch[2] ?? "").trim();
@@ -675,8 +690,7 @@ export function extractXAiAcpBackgroundToolMutation(
     }
   }
 
-  const endedRe = new RegExp(`Monitor\\s+["']?(${XAI_UUID_RE})["']?\\s+ended`, "gi");
-  for (const endedMatch of text.matchAll(endedRe)) {
+  for (const endedMatch of text.matchAll(XAI_MONITOR_ENDINGS)) {
     if (endedMatch[1] === undefined) continue;
     // Only the monitor header describes outcome; output can contain error words without failure.
     const outcomeClause = (endedMatch[0] ?? "").trim();
@@ -715,7 +729,7 @@ function stripLeadingBalancedParenGroup(text: string): string {
 }
 
 export function extractXAiAcpSubagentEndNotice(text: string): XAiAcpSubagentEndNotice | undefined {
-  const match = text.match(new RegExp(`Background subagent\\s+["']?(${XAI_UUID_RE})["']?`, "i"));
+  const match = text.match(XAI_BACKGROUND_SUBAGENT);
   if (match?.[1] === undefined) return undefined;
   // Skip balanced descriptor parentheses so nested titles cannot supply false outcome verbs.
   const tail = stripLeadingBalancedParenGroup(text.slice((match.index ?? 0) + match[0].length));
@@ -760,11 +774,7 @@ function resultTaskIdFromGetOutputTool(
     return structured;
   }
   if (output === undefined) return undefined;
-  const taskHeader = firstUuidMatch(
-    output,
-    new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i"),
-  );
-  return taskHeader;
+  return firstUuidMatch(output, XAI_TASK_HEADER);
 }
 
 function resultFromGetOutputTool(
@@ -853,13 +863,7 @@ export function extractXAiAcpSubagentUpdate(
   const childSessionId = extractXAiChildSessionId(output);
   const asyncSpawnAck = isXAiAsyncSpawnAck(output);
   const legacyResult =
-    output
-      ?.replace(new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`, "gi"), "\n")
-      .replace(
-        new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`, "gi"),
-        "\n",
-      )
-      .trim() || null;
+    output?.replace(XAI_AGENT_ID_LINES, "\n").replace(XAI_SUBAGENT_ID_LINES, "\n").trim() || null;
 
   let status: "running" | "completed" | "failed";
   if (toolCall.status === "failed") {

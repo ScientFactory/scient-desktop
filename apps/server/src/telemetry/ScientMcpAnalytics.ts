@@ -435,6 +435,11 @@ export function browserTurnSummary(
   let recoveredFailures = 0;
   let streak = 0;
   let longestFailureStreak = 0;
+  // A failure counts as recovered when the same tool succeeds later in the turn.
+  const lastSuccess = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    if (!entry.failed) lastSuccess.set(entry.tool, index);
+  });
   entries.forEach((entry, index) => {
     const group = SUMMARY_TOOLS[entry.tool] ?? "other";
     groups[`${group}Calls`] = (groups[`${group}Calls`] ?? 0) + 1;
@@ -446,8 +451,7 @@ export function browserTurnSummary(
     groups[`${group}Failures`] = (groups[`${group}Failures`] ?? 0) + 1;
     streak += 1;
     longestFailureStreak = Math.max(longestFailureStreak, streak);
-    if (entries.slice(index + 1).some((later) => later.tool === entry.tool && !later.failed))
-      recoveredFailures += 1;
+    if ((lastSuccess.get(entry.tool) ?? -1) > index) recoveredFailures += 1;
   });
   const failures = entries.filter((entry) => entry.failed);
   const sites = byFrequency(entries.flatMap((entry) => (entry.site ? [entry.site] : [])));

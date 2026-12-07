@@ -1,6 +1,4 @@
-import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
-
+import { sha256Hex } from "../sha256Hex";
 import type { PdfOcrCache } from "./pdfOcrCache";
 import type { PdfOcrEngine } from "./pdfOcrEngine";
 import { pdfPageImageCoverage, PDF_SCAN_IMAGE_COVERAGE, type PdfImageOps } from "./pdfOcrPageImage";
@@ -135,19 +133,6 @@ function readable(lines: ReadonlyArray<PdfOcrLine>): { characters: number; words
     }
   }
   return { characters, words };
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const buffer =
-      bytes.buffer instanceof ArrayBuffer &&
-      bytes.byteOffset === 0 &&
-      bytes.byteLength === bytes.buffer.byteLength
-        ? bytes.buffer
-        : bytes.slice().buffer;
-    return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)));
-  }
-  return bytesToHex(sha256(bytes));
 }
 
 /** Collects a text content stream as PDF.js's `getTextContent` does. */

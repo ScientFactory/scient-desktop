@@ -1352,7 +1352,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           }));
         }),
       // SCIENT-FORK:START — Scient surfaces and file presentation requests
-      ...scientRightPanelActions(set, { updateThread, upsertSurface, userAction }),
+      ...scientRightPanelActions(set, { get, updateThread, upsertSurface, userAction }),
       // SCIENT-FORK:END
       renameFileSurface: (ref, fromPath, toPath, options) =>
         set((state) =>

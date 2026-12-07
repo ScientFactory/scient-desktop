@@ -263,19 +263,22 @@ export function LatexReferencesPanel(props: {
   const updateFile = useStableCallback((file: BibliographyDocument) =>
     setFiles((current) => ({ ...current, [file.id]: file })),
   );
-  const documents = [
-    ...props.documents.filter(
-      (document) => manualBibliography(document.source).containers.length > 0,
-    ),
-    ...paths.slice(0, 24).flatMap((path) => (files[`bib:${path}`] ? [files[`bib:${path}`]!] : [])),
+  // A supplied document is parsed once: the manual parse that admits it also indexes it.
+  const indexed = [
+    ...props.documents.flatMap((document) => {
+      const manual = manualBibliography(document.source);
+      if (manual.containers.length === 0) return [];
+      return [
+        { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
+      ];
+    }),
+    // BibliographyFile publishes every file as kind "bibtex".
+    ...paths.slice(0, 24).flatMap((path) => {
+      const document = files[`bib:${path}`];
+      return document ? [{ document, parsed: bibtexEntries(document.source) }] : [];
+    }),
   ];
-  const indexed = documents.map((document) => ({
-    document,
-    parsed:
-      document.kind === "bibtex"
-        ? bibtexEntries(document.source)
-        : manualBibliography(document.source),
-  }));
+  const documents = indexed.map(({ document }) => document);
   const candidates = indexed.flatMap(({ document, parsed }) =>
     parsed.entries.map((entry) => ({ document, entry })),
   );

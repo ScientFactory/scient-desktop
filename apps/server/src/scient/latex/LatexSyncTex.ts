@@ -356,6 +356,7 @@ export const make = Effect.gen(function* () {
         "This PDF has no proven compiled source revision. Rebuild the document.",
       );
     }
+    // Callers query right after this check and load again afterwards.
     const current = yield* validateSources(input.workspaceRoot, receipt);
     if (current !== null) return current;
     return {
@@ -482,8 +483,6 @@ export const make = Effect.gen(function* () {
       );
     const resolvedRuntime = yield* resolveNavigator;
     if (resolvedRuntime._tag === "unavailable") return resolvedRuntime;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
     const view = (file: string) =>
       queryNavigation({
         ...navigation,
@@ -544,8 +543,6 @@ export const make = Effect.gen(function* () {
     if (navigation._tag === "unavailable") return navigation;
     const resolvedRuntime = yield* resolveNavigator;
     if (resolvedRuntime._tag === "unavailable") return resolvedRuntime;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
     const result = yield* queryNavigation({
       ...navigation,
       command: resolvedRuntime.command,
@@ -720,8 +717,6 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<ScientLatexPageAnchorsResult> {
     const navigation = yield* loadNavigation(input);
     if (navigation._tag === "unavailable") return navigation;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
     const key = [input.workspaceRoot, input.artifactId, input.revisionId].join("\u0000");
     const cached = anchorCache.get(key);
     if (cached) return cached;

@@ -122,6 +122,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
           send: Effect.fn("LegacyAntigravityAdapterV2.send")(
             function* (turnInput, nativeTurnId) {
               const attachmentLines: string[] = [];
+              let root: string | undefined;
               for (const attachment of turnInput.message.attachments) {
                 const attachmentPath = resolveAttachmentPath({
                   attachmentsDir: options.serverConfig.attachmentsDir,
@@ -131,9 +132,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
                   return yield* new NativeSessionOperationError({
                     detail: "Invalid Antigravity attachment path.",
                   });
-                const root = yield* options.fileSystem.realPath(
-                  options.serverConfig.attachmentsDir,
-                );
+                root ??= yield* options.fileSystem.realPath(options.serverConfig.attachmentsDir);
                 const real = yield* options.fileSystem.realPath(attachmentPath);
                 const relative = options.path.relative(root, real);
                 const info = yield* options.fileSystem.stat(real);

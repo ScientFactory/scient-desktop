@@ -89,10 +89,13 @@ export function useScientSources(input: {
   // tokens. Keep import, overview, and Zotero lanes independent so routine refreshes cannot
   // invalidate import progress.
   const requestRef = useRef(0);
-  /** The finished parts of the large Zotero import this panel is showing. */
+  /**
+   * The finished parts of the large Zotero import this panel is showing, by reference: a
+   * reference a later part took again keeps its first place and its last state.
+   */
   const runSoFar = useRef<{
     readonly runId: string;
-    readonly items: Array<ScientSourceImportOperation["items"][number]>;
+    readonly items: Map<string, ScientSourceImportOperation["items"][number]>;
     notBrought?: ScientSourceImportOperation["notBrought"];
   } | null>(null);
   const overviewRequestRef = useRef(0);
@@ -493,8 +496,10 @@ export function useScientSources(input: {
    */
   const wholeRun = (part: ScientSourceImportOperation): ScientSourceImportOperation => {
     const before = runSoFar.current;
-    if (!part.run || before?.runId !== part.run.runId || before.items.length === 0) return part;
-    const items = new Map([...before.items, ...part.items].map((item) => [item.itemKey, item]));
+    if (!part.run || before?.runId !== part.run.runId || before.items.size === 0) return part;
+    // Copies the finished parts as one map, so a progress step does not re-key the whole run.
+    const items = new Map(before.items);
+    for (const item of part.items) items.set(item.itemKey, item);
     return {
       ...part,
       items: [...items.values()],
@@ -539,7 +544,7 @@ export function useScientSources(input: {
       return { ...shown, ...(next.run ? { run: next.run } : {}) };
     }
     if (next.run && runSoFar.current?.runId !== next.run.runId) {
-      runSoFar.current = { runId: next.run.runId, items: [] };
+      runSoFar.current = { runId: next.run.runId, items: new Map() };
     }
     for (let first = true; ; first = false) {
       if (isCurrentRequest(request)) {
@@ -560,7 +565,7 @@ export function useScientSources(input: {
       if (began.operationId === next.operationId) return wholeRun(began);
       const before = runSoFar.current;
       if (before?.runId === run.runId) {
-        before.items.push(...next.items);
+        for (const item of next.items) before.items.set(item.itemKey, item);
         // What belongs to no reference was counted once, with the first part.
         if (!before.notBrought && next.notBrought) before.notBrought = next.notBrought;
       }
