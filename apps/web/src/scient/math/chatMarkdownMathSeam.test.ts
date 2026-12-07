@@ -15,10 +15,10 @@ describe("ChatMarkdown math seam", () => {
   it("routes math code nodes to the Scient components, with streaming state", () => {
     expect(chatMarkdownSource).toContain("const tex = nodeToPlainText(children);");
     expect(chatMarkdownSource).toMatch(
-      /<ScientInlineMath\s+tex=\{tex\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s*\/>/,
+      /<ScientInlineMath\s+tex=\{tex\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s+readAloudRange=\{scientMathReadAloudRange\(node\)\}\s*\/>/,
     );
     expect(chatMarkdownSource).toMatch(
-      /<ScientDisplayMath\s+tex=\{codeBlock.code\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s*\/>/,
+      /<ScientDisplayMath\s+tex=\{codeBlock.code\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s+readAloudRange=\{scientMathReadAloudRange\(node\)\}\s*\/>/,
     );
   });
 });
@@ -289,6 +289,26 @@ describe("math inside RTL prose", () => {
     const html = chatHtml("הנוסחה $x^2 + 1$ מופיעה במשפט הזה.", { direction: "rtl" });
 
     expect(html).toContain('<p dir="rtl">');
-    expect(html).toContain(`${INLINE_MATH_SHAPE} data-scient-math-source="$x^2 + 1$" dir="ltr">`);
+    expect(html).toContain(
+      `${INLINE_MATH_SHAPE} data-scient-math-source="$x^2 + 1$" data-math-start="7" data-math-end="16" dir="ltr">`,
+    );
+  });
+});
+
+describe("math read-aloud ranges", () => {
+  it("gives each formula its own range in the message, or none", () => {
+    const markdown = "-      Formula $b^2$\n- Now equals $a^2$";
+    const html = chatHtml(markdown);
+    // A list item Words reparses has positions in the rewritten text; a range given must point at
+    // that formula's own source in the message.
+    const formulas = [
+      ...html.matchAll(
+        /data-scient-math-source="([^"]+)"( data-math-start="(\d+)" data-math-end="(\d+)")?/g,
+      ),
+    ];
+    for (const [, source, , start, end] of formulas) {
+      if (start !== undefined) expect(markdown.slice(Number(start), Number(end))).toBe(source);
+    }
+    expect(formulas).toHaveLength(2);
   });
 });

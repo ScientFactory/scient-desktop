@@ -121,6 +121,12 @@ A computer is reachable only while Scient runs on it: the desktop app, or
 is the same on macOS, Windows and Linux; Scient does not install a background
 service.
 
+- **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+
+### Name your environments
+
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
+
 ### Approve new devices
 
 By default, any device signed in to your Scient Connect account can open a linked
@@ -227,6 +233,11 @@ shown there apply only to the route marked **In use**; other routes are not
 checked. Separately paired routes have separate sessions and may grant
 different permissions.
 
+To use Tailscale instead, pick one of these routes:
+
+- **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+- **CLI**: Run `scient serve --tailscale-serve` or `scient pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+
 ### Balance new threads across machines
 
 Auto balance is off by default. On web and desktop, enable it in
@@ -244,6 +255,10 @@ a specific machine to override it. Choosing a branch or worktree also keeps the 
 on that machine. Existing threads stay where they started. If resource checks are
 unavailable or all eligible machines are full, choose a machine manually to continue.
 Mobile keeps its manual environment selection.
+
+### Machines that are often offline
+
+Scient learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ### Tailscale HTTPS
 

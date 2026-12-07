@@ -188,6 +188,15 @@ export function restoreScientWordsMath(
         ? written(code)
         : String(code.properties.dataScientMathSource);
     if (!mathAllowed) return text(authored);
+    // Read aloud tints the formula whose words it is saying by its message range; a formula Words
+    // read from a rewritten block (a list item's reparse) has positions in that text, not the reply.
+    const inMessage = (offset: number) => (toOriginal ? toOriginal(offset) : offset);
+    const start = code.position?.start.offset;
+    const end = code.position?.end.offset;
+    const range =
+      formula.origin !== source || start === undefined || end === undefined
+        ? {}
+        : { dataMathStart: inMessage(start), dataMathEnd: inMessage(end) };
     if (formula.unclosed) {
       return BLOCK_PARENTS.has(parentTag)
         ? {
@@ -209,7 +218,7 @@ export function restoreScientWordsMath(
       const element: Element = {
         type: "element",
         tagName: "pre",
-        properties: formula.literal ? {} : { dataScientMathSource: authored },
+        properties: formula.literal ? {} : { dataScientMathSource: authored, ...range },
         children: [
           {
             type: "element",
@@ -231,6 +240,7 @@ export function restoreScientWordsMath(
       properties: {
         className: [MATH_CODE_CLASS_NAME, "math-inline"],
         dataScientMathSource: authored,
+        ...range,
         // A one-line preview keeps it as math (wordsHast's flattenPreview).
         ...(options.preview ? { dataMarkdownMath: "inline" } : {}),
       },
@@ -399,4 +409,11 @@ function splitAroundDisplays(paragraph: Element, displays: WeakSet<Element>) {
 export function scientMathNodeSource(node: Element | undefined, tex: string): string {
   const source = node?.properties?.dataScientMathSource;
   return typeof source === "string" ? source : tex;
+}
+
+/** Where a math element was written in its message, for read aloud. */
+export function scientMathReadAloudRange(node: Element | undefined) {
+  const start = node?.properties?.dataMathStart;
+  const end = node?.properties?.dataMathEnd;
+  return typeof start === "number" && typeof end === "number" ? { start, end } : undefined;
 }

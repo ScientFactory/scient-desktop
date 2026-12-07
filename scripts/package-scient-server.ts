@@ -162,11 +162,16 @@ export async function packageScientServer(args: ReadonlyArray<string>): Promise<
   // Check the emitted artifact as well as the bundler configuration. A change
   // that externalizes ordinary JS would otherwise produce an incomplete npm
   // manifest; inlining a native loader breaks its filesystem-relative lookup.
+  // The bundle is minified, so its module paths survive only in the source maps.
   const scans = NodeFS.readdirSync(distDir)
-    .filter((name) => name.endsWith(".mjs"))
-    .map((name) =>
-      findInlinedExternalPackages(NodeFS.readFileSync(NodePath.join(distDir, name), "utf8")),
-    );
+    .filter((name) => name.endsWith(".mjs.map"))
+    .map((name) => {
+      const { sources } = JSON.parse(NodeFS.readFileSync(NodePath.join(distDir, name), "utf8"));
+      if (!Array.isArray(sources) || !sources.every((source) => typeof source === "string")) {
+        throw new Error(`Server release source map apps/server/dist/${name} has no sources.`);
+      }
+      return findInlinedExternalPackages(sources);
+    });
   if (
     !scans.some((scan) => scan.inlinedPackages.includes("effect")) ||
     scans.some((scan) => scan.inlined.length > 0)

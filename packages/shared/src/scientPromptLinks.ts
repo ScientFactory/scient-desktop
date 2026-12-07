@@ -6,7 +6,7 @@ import {
   promptLinkDeepLink,
   type PromptLinkRepository,
 } from "./promptLinks.ts";
-import { parseThreadLinkPrompt } from "./promptLinksCopy.ts";
+import { parseThreadLinkPrompt, type PromptLinkFormatOptions } from "./promptLinksCopy.ts";
 import { SCIENT_DESKTOP_IDENTITY } from "./scientDesktopIdentity.ts";
 
 const APP_PROTOCOLS = [
@@ -38,5 +38,8 @@ export function scientPromptLinkDeepLink(appPath: string): string {
  * Errors name Scient and follow the app language when the caller passes its resolver. New-thread
  * links parse in client-runtime's `parseNewThreadLink`, which knows the source control hosts.
  */
-export const parseScientThreadLinkPrompt = (search: string, resolve?: M) =>
-  parseThreadLinkPrompt(search, resolve);
+export const parseScientThreadLinkPrompt = (
+  search: string,
+  resolve?: M,
+  options?: PromptLinkFormatOptions,
+) => parseThreadLinkPrompt(search, resolve, options);

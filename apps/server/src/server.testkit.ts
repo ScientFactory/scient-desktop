@@ -172,6 +172,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { CodexInstallation } from "./provider/CodexInstallation.ts";
+import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -296,9 +297,18 @@ const TRANSFER_CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
   dedupeBodies: "1",
   compactIds: "1",
+  compactItemBodies: "1",
+  pruneOffWindowMessages: "1",
   deferWork: "1",
+  deferTurns: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const TRANSFER_CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
+const TRANSFER_CLIENT_HISTORY_OPT_INS = {
+  dedupeBodies: "1",
+  compactIds: "1",
+  compactItemBodies: "1",
+  deferWork: "1",
+  deferTurns: "1",
+} satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
     "cursor" | "throughEntryId" | "view" | "detach"
@@ -307,20 +317,29 @@ const TRANSFER_CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } sati
 const TRANSFER_CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  compactShell: "1",
+  compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
 const TRANSFER_CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
+  acceptDeferredTurns: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
   acceptDedupedBodies: true,
+  acceptTextDeltas: true,
+  acceptCompactItemBodies: true,
+  acceptPrunedOffWindowMessages: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type TransferShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const TRANSFER_CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  compactShell: true,
+  compactIds: true,
+  acceptShellDeltas: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeShellInput, TransferShellResumeField>>;
 const transferQuery = (optIns: Readonly<Record<string, string>>) =>
   new URLSearchParams(optIns).toString();
@@ -434,6 +453,17 @@ export const nativeAdmissionInstance: ProviderInstance = {
 
 export const providerSetupInstanceId = ProviderInstanceId.make("antigravity-custom-profile");
 export const providerSetupDriver = ProviderDriverKind.make("antigravity");
+const idleVendorInstallState = (driver: string): ProviderInstallState => ({
+  driver: ProviderDriverKind.make(driver),
+  operationId: null,
+  phase: "idle",
+  downloadedBytes: 0,
+  totalBytes: null,
+  version: null,
+  installedVersion: null,
+  canRemove: false,
+  message: null,
+});
 export const providerSetupInstallState: ProviderInstallState = {
   driver: providerSetupDriver,
   operationId: "install-operation",
@@ -1159,7 +1189,21 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(AntigravityInstallation)({
               managedDirectory: "unused-test-antigravity-runtime",
+              supported: true,
               ...options?.layers?.antigravityInstallation,
+            }),
+            // T3's vendor installs back provider setup; none is running, so it owns no operation.
+            Layer.mock(VendorCliInstallation.VendorCliInstallation)({
+              state: (driver) => Effect.succeed(idleVendorInstallState(driver)),
+              changes: (driver) => Stream.succeed(idleVendorInstallState(driver)),
+              cancel: (driver) =>
+                Effect.fail(
+                  new VendorCliInstallation.VendorCliInstallationError({
+                    driver,
+                    operation: "cancel",
+                    detail: "This installation is no longer current.",
+                  }),
+                ),
             }),
             Layer.mock(DeviceService.DeviceService)({
               state: Effect.succeed(EMPTY_DEVICE_STATE),
@@ -2080,6 +2124,8 @@ export const assertBrowserApiCorsPreflightHeaders = (
     "b3",
     "content-type",
     "dpop",
+    "if-modified-since",
+    "if-none-match",
     "range",
     "traceparent",
     ORCHESTRATION_PROTOCOL_HEADER,

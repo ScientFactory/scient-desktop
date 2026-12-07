@@ -5,6 +5,15 @@ commands, and connected tools. Scient can use an existing Claude installation
 or manage a private copy, then connect it to a Claude or Anthropic Console
 account. Installing the tool and signing in are separate steps.
 
+## Set up Claude Code
+
+Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in **Settings → Providers**. Scient installs Claude Code with Anthropic's installer if it is missing, then starts Claude Code's own sign-in.
+
+- Sign-in happens at claude.ai in your browser. Scient never asks for your Claude password.
+- **Another device**: claude.ai shows a code after you sign in. Paste it into Scient.
+- **Sign-in method**: Choose **Claude subscription** or **Anthropic Console**.
+- You can still run `claude auth login` yourself, or choose **Do it in a terminal instead**. See [provider setup](./install.md#providers).
+
 For the behavior shared by all assisted providers, see [Providers in Scient](./providers.md).
 
 ## The Easiest Setup Path

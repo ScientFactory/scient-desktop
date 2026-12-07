@@ -595,7 +595,17 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }),
     }).pipe(Effect.asVoid);
 
-  const handleTermination = (classify: () => Effect.Effect<AcpError.AcpError>) =>
+  // A broken pipe can win the race against the exit that explains it; wait briefly on the live clock.
+  const preferProcessExit = Effect.fn("preferProcessExit")(function* (error: AcpError.AcpError) {
+    if (!options.terminationError) return error;
+    return yield* options.terminationError.pipe(
+      Effect.timeoutOption("250 millis"),
+      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+      Effect.map(Option.getOrElse(() => error)),
+    );
+  });
+
+  const handleTermination = (classify: Effect.Effect<AcpError.AcpError>) =>
     Ref.modify(terminationHandled, (handled) => {
       if (handled) {
         return [Effect.void, true] as const;
@@ -604,7 +614,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         Effect.gen(function* () {
           yield* Queue.offer(disconnects, 0);
           yield* Queue.end(rawNotifications);
-          const error = yield* classify();
+          const error = yield* classify;
           yield* Deferred.fail(terminationFailure, error);
           yield* failAllExtPending(error);
           yield* emitClientProtocolError(error);
@@ -932,34 +942,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
               operation: "read-input-stream",
               cause: error,
             });
-        return handleTermination(() => Effect.succeed(normalized));
+        // A failed read may be the exit's echo; an ACP error or a defect is the cause itself.
+        return handleTermination(
+          Option.isSome(failure) && !isAcpError(failure.value)
+            ? preferProcessExit(normalized)
+            : Effect.succeed(normalized),
+        );
       },
       onSuccess: () =>
-        handleTermination(() => {
-          const ended = new AcpError.AcpInputStreamEndedError({});
-          if (!options.terminationError) return Effect.succeed(ended);
-          // Stdout can close without process exit; use a live-clock diagnostic grace period.
-          return options.terminationError.pipe(
-            Effect.timeoutOption("250 millis"),
-            Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-            Effect.map(Option.getOrElse(() => ended)),
-          );
-        }),
+        handleTermination(preferProcessExit(new AcpError.AcpInputStreamEndedError({}))),
     }),
     Effect.forkScoped,
   );
-
-  // A closed native stdin can beat stdout EOF. Prefer the child's observed
-  // exit when available, but do not let a live process delay writer failure.
-  const classifyWriterTermination = (error: AcpError.AcpError) =>
-    options.terminationError === undefined
-      ? Effect.succeed(error)
-      : options.terminationError.pipe(
-          Effect.timeoutOption("250 millis"),
-          Effect.map((exit) =>
-            Option.isSome(exit) && exit.value._tag === "AcpProcessExitedError" ? exit.value : error,
-          ),
-        );
 
   const failOutgoingWrites = (error: AcpError.AcpError) =>
     Ref.modify(outgoingWriterState, (state) => {
@@ -1027,19 +1021,11 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
               : "Failed to write an outgoing ACP message",
             cause,
           });
-          return (
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.succeed(error)
-              : classifyWriterTermination(error)
-          ).pipe(
-            Effect.flatMap((terminalError) =>
-              failOutgoingWrites(terminalError).pipe(
-                Effect.andThen(
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.void
-                    : handleTermination(() => Effect.succeed(terminalError)),
-                ),
-              ),
+          return failOutgoingWrites(error).pipe(
+            Effect.andThen(
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : handleTermination(preferProcessExit(error)),
             ),
           );
         },
@@ -1053,12 +1039,8 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
                       detail: "ACP output writer ended before the protocol closed",
                       cause: "Output writer ended",
                     });
-                    return classifyWriterTermination(error).pipe(
-                      Effect.flatMap((terminalError) =>
-                        failOutgoingWrites(terminalError).pipe(
-                          Effect.andThen(handleTermination(() => Effect.succeed(terminalError))),
-                        ),
-                      ),
+                    return failOutgoingWrites(error).pipe(
+                      Effect.andThen(handleTermination(preferProcessExit(error))),
                     );
                   })();
               return handled.pipe(

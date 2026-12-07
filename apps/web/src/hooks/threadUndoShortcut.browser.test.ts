@@ -1,15 +1,22 @@
 import { AsyncResult } from "effect/reactivity";
+import { createElement } from "react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { fakeTimers } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
+import { useCommandPalettePopupMount } from "../commandPaletteStore";
 import { randomUUID } from "../lib/utils";
 import { registerModelPickerContent } from "../modelPickerVisibility";
 import { registerShortcutClaim } from "../scient/keyboard/ownership";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { installThreadUndoShortcut } from "./threadUndoShortcut";
+
+function PalettePopup() {
+  useCommandPalettePopupMount();
+  return null;
+}
 
 function setup(noticeVisible = true, enabled?: () => boolean) {
   const stack = new DisposableStack();
@@ -122,12 +129,16 @@ it("does not suppress held repeats after a menu paste hands input back", () => {
 
 it.each(["palette", "model picker", "keybinding capture"] as const)(
   "leaves undo to an open %s",
-  (owner) => {
+  async (owner) => {
     using app = setup();
     const undo = app.notice();
-    if (owner === "palette") app.root.dataset.commandPalette = "";
-    else if (owner === "model picker") app.openModelPicker();
-    else app.root.dataset.keybindingCapture = "";
+    // The palette counts as open while its popup is mounted.
+    await using _palette =
+      owner === "palette"
+        ? await render(createElement(PalettePopup), { router: false, locale: false })
+        : undefined;
+    if (owner === "model picker") app.openModelPicker();
+    else if (owner === "keybinding capture") app.root.dataset.keybindingCapture = "";
     const editorUndo = vi.fn();
     app.input.addEventListener("keydown", editorUndo);
     expect(press().defaultPrevented).toBe(false);

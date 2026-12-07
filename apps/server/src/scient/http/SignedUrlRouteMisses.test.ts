@@ -105,6 +105,7 @@ const serveSignedRoutes = Effect.fn("serveSignedRoutes")(function* (withRouteMis
     }),
     HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak)),
     PlatformNodeCrypto.layerSignature,
+    PlatformNodeCrypto.layerDigest,
   );
   // HttpRouter.serve prefers outer services; route handlers resolve them from there.
   const services = yield* Layer.build(

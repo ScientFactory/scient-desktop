@@ -307,7 +307,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
   };
 
   const readContext = Ref.get(projection).pipe(
-    Effect.map((current) => ({ ...current, hasConversation: true })),
+    Effect.map((current) => ({ ...current, hasConversation: true, routableSubagents: [] })),
   );
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
@@ -362,6 +362,9 @@ const makeStartFixture = Effect.fnUntraced(function* () {
           getThreadRecords: () => Ref.get(projection),
           getTurnStartContext: () => readContext,
           getRuntimeRecoveryProjection: () => readContext,
+          getInheritedBackgroundTurnItems: () => Effect.succeed([]),
+          getThread: () => Ref.get(projection).pipe(Effect.map((current) => current.thread)),
+          getTurnItem: () => Effect.succeed(null),
           getRun: (_threadId, id) =>
             Ref.get(projection).pipe(
               Effect.map((current) => current.runs.find((candidate) => candidate.id === id)),

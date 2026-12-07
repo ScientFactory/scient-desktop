@@ -499,6 +499,7 @@ interface Walk {
   readonly definitions: (markdown: string) => string;
   readonly source: string;
   readonly options: WordsHastOptions;
+  readonly mathEnabled: boolean;
   readonly math: Map<string, Element>;
   /** A per-render id prefix for math placeholders, which authored ids cannot share. */
   readonly mathKey: string;
@@ -760,7 +761,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
       // SCIENT-FORK:START — Scient's chat typesets Words' formula with KaTeX (scient/math).
       const clean =
-        walk.options.math && child.position
+        walk.mathEnabled && child.position
           ? walk.options.scient?.math
             ? scientWordsFormula(child, walk.source)
             : sanitizeMath(child)
@@ -957,7 +958,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
     lines.forEach((line, index) => {
       // A hard break's own line ending follows its <br>, and adds no second one;
       // structural line endings around a list item's block children stay breaks between blocks.
-      const afterHardBreak = index === 1 && isElement(items[at - 1], "br");
+      const afterHardBreak = index === 1 && lines[0] === "" && isElement(items[at - 1], "br");
       const blockBoundary =
         (index === 1 && lines[0] === "" && afterBlock) ||
         (index === lines.length - 1 && line === "" && beforeBlock);
@@ -1008,22 +1009,30 @@ const MATH_SCROLL = [
 function mathWrapper(svg: Element): Element {
   const tex = String(svg.properties.ariaLabel ?? "").trim();
   const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
+  // Read aloud tints the formula whose words it is saying by this markdown range.
+  const source = svg.position && {
+    dataMathStart: svg.position.start.offset,
+    dataMathEnd: svg.position.end.offset,
+  };
   return {
     type: "element",
     tagName: "span",
-    properties: display
-      ? {
-          className: ["chat-markdown-math-display", "block", ...MATH_SCROLL],
-          dataMarkdownMath: "display",
-          dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
-        }
-      : {
-          className: ["inline-block", "align-middle", ...MATH_SCROLL],
-          // An inherited rtl direction misplaces and clips the SVG's glyphs.
-          dir: "ltr",
-          dataMarkdownMath: "inline",
-          dataMarkdownCopy: `\\(${tex}\\)`,
-        },
+    properties: {
+      ...source,
+      ...(display
+        ? {
+            className: ["chat-markdown-math-display", "block", ...MATH_SCROLL],
+            dataMarkdownMath: "display",
+            dataMarkdownCopy: `\\[\n${tex}\n\\]\n\n`,
+          }
+        : {
+            className: ["inline-block", "align-middle", ...MATH_SCROLL],
+            // An inherited rtl direction misplaces and clips the SVG's glyphs.
+            dir: "ltr",
+            dataMarkdownMath: "inline",
+            dataMarkdownCopy: `\\(${tex}\\)`,
+          }),
+    },
     children: [svg],
   };
 }
@@ -1361,10 +1370,11 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
+  const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
-    math: options.math,
+    math: mathEnabled,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
-    texDelimiters: options.math,
+    texDelimiters: mathEnabled,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -1398,6 +1408,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       }),
     source,
     options,
+    mathEnabled,
     math: new Map(),
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
@@ -1407,7 +1418,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
   // SCIENT-FORK:START — Scient's math elements, which chat typesets with KaTeX.
-  if (options.math && options.scient?.math) {
+  if (mathEnabled && options.scient?.math) {
     restoreScientWordsMath(hast, walk.math, {
       preview: extensions.preview !== undefined,
       text,
@@ -1417,9 +1428,16 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       breaks: options.breaks,
       breakLines: (paragraph) => breakLines(paragraph, options.breaks),
     });
-  } else if (walk.math.size > 0) restoreMath(hast, walk.math);
+    if (insights) restorePositions(hast, insights.toOriginal);
+  } else {
+    if (insights) {
+      restorePositions(hast, insights.toOriginal);
+      // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
+      restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    }
+    if (walk.math.size > 0) restoreMath(hast, walk.math);
+  }
   // SCIENT-FORK:END
-  if (insights) restorePositions(hast, insights.toOriginal);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   // SCIENT-FORK:START
@@ -1550,16 +1568,20 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
+// Backslashes before a `*` are doubled too, or `\\*` would leave the `*` unescaped.
+// The lookbehind starts each match at a run's first backslash, keeping long runs linear.
+const escapeAsterisks = (text: string) => text.replace(/(?<!\\)(\\*)\*/g, "$1$1\\*");
+
 /** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas stay math. */
 export function escapeAsterisksOutsideMath(text: string): string {
   if (!text.includes("*")) return text;
   let escaped = "";
   let from = 0;
   for (const { start, end } of markdownMathRanges(text)) {
-    escaped += text.slice(from, start).replaceAll("*", "\\*") + text.slice(start, end);
+    escaped += escapeAsterisks(text.slice(from, start)) + text.slice(start, end);
     from = end;
   }
-  return escaped + text.slice(from).replaceAll("*", "\\*");
+  return escaped + escapeAsterisks(text.slice(from));
 }
 
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */

@@ -123,6 +123,8 @@
         "@napi-rs/canvas",
         "@napi-rs/keyring",
         "ffi-rs",
+        "koffi",
+        "speech-rule-engine",
         "transcribe-cpp",
       ],
     },

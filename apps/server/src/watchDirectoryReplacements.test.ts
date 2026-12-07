@@ -68,6 +68,8 @@ it.effect.each(["linked", "plain"] as const)(
       const secondIdentity = yield* fs.stat(second);
       let identity = firstIdentity;
       const events = yield* Queue.unbounded<"probe" | "refresh">();
+      const probeEntry = (file: string, real: typeof fs.stat) =>
+        file === entry ? Queue.offer(events, "probe").pipe(Effect.map(() => identity)) : real(file);
 
       // An ended child emits a final refresh, as it does when registration fails.
       yield* watchDirectoryPath(entry, Stream.succeed(undefined), Effect.succeed(false)).pipe(
@@ -76,10 +78,10 @@ it.effect.each(["linked", "plain"] as const)(
           FileSystem.FileSystem,
           FileSystem.FileSystem.of({
             ...fs,
-            stat: (file) =>
-              file === entry
-                ? Queue.offer(events, "probe").pipe(Effect.map(() => identity))
-                : fs.stat(file),
+            // SCIENT-FORK: a plain entry's identity is its own lstat; a link's is its target's stat.
+            ...(kind === "plain"
+              ? { lstat: (file: string) => probeEntry(file, fs.lstat) }
+              : { stat: (file: string) => probeEntry(file, fs.stat) }),
           }),
         ),
         Effect.forkScoped,
@@ -156,6 +158,10 @@ it.effect.each([
           FileSystem.FileSystem.of({
             ...fs,
             // The watcher reuses the effects it builds, so each run reads the fixture afresh.
+            lstat: (file) =>
+              file === entry
+                ? Effect.sync(() => (linked ? { ...plain, type: "SymbolicLink" as const } : plain))
+                : fs.lstat(file),
             readLink: (file) =>
               silent.owns(file)
                 ? Effect.suspend(() =>

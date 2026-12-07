@@ -52,6 +52,9 @@ that names it. Choose **Apply to all** to write your current values to the envir
 the warning. The same applies to the new-thread workspace mode and the source control writing
 style.
 
+- **Background start** (web/desktop): Press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) in a new thread to submit it and immediately open another draft with the same workspace mode and base branch.
+- **Send and go to next** (web/desktop): Press the same shortcut in an existing idle thread to send and open the next thread in the list. After the last thread, it opens a new thread. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`.
+
 To send the same prompt to several models on web or desktop, **Shift-click** models
 in a new thread's model picker to add or remove them. A regular click returns to a
 single model. Choose a base branch and send. Each selection starts a separate thread
@@ -394,8 +397,9 @@ This is off by default. Turn it on with **Settings → General → Working secti
 or **Settings → General → Working section** on iOS and Android. Each device keeps its own
 choice.
 
-While this is on, the active list is ordered by when each thread last came back to you, so you
-cannot drag or move threads within it. Your saved order returns when you turn it off.
+While this is on, a thread that returns from **Working** moves to the top of **Active**, and
+the other threads keep their order. On web and desktop you can still drag a thread in **Active**
+to change its position. Your saved order returns when you turn it off.
 
 This belongs to the default Pinned and Active layout. Turn off **Group by section** to use it;
 the Sections view replaces that layout and never folds threads into a shelf.

@@ -43,7 +43,7 @@ import * as Redacted from "effect/Redacted";
 import * as AcpErrors from "effect-acp/errors";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import { type ChildProcess, ChildProcessSpawner } from "effect/process";
 import { HttpBody, HttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
 import { type DroidAcpRuntime } from "./provider/acp/DroidAcpSupport.ts";
@@ -95,6 +95,9 @@ import {
   testEnvironmentDescriptor,
   withWsRpcClient,
 } from "./server.testkit.ts";
+
+const isVmStat = (command: ChildProcess.Command) =>
+  command._tag === "StandardCommand" && command.command === "/usr/bin/vm_stat";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
   "server router seam: rpc",
@@ -473,6 +476,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           "b3",
           "content-type",
           "dpop",
+          "if-modified-since",
+          "if-none-match",
           "range",
           "traceparent",
           ORCHESTRATION_PROTOCOL_HEADER,
@@ -2298,6 +2303,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                     state = { ...state, phase: "cancelled" };
                     return state;
                   }),
+                // An installed managed runtime keeps its own installs instead of Google's script.
+                state: Effect.sync(() => ({ ...state, canRemove: true })),
                 changes: Stream.fromEffect(Effect.sync(() => state)),
               },
             },
@@ -2558,14 +2565,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           Effect.provide(
             Layer.mergeAll(
               Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
-                string: () =>
-                  Ref.update(commandCalls, (count) => count + 1).pipe(
-                    Effect.as(
-                      "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
-                        "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
-                        "Pages purgeable: 999.\n",
-                    ),
-                  ),
+                // Disk discovery also lists mounts; only vm_stat samples memory.
+                string: (command) =>
+                  isVmStat(command)
+                    ? Ref.update(commandCalls, (count) => count + 1).pipe(
+                        Effect.as(
+                          "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
+                            "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
+                            "Pages purgeable: 999.\n",
+                        ),
+                      )
+                    : Effect.succeed(""),
               }),
               // Pressure reads the sidecar; disk space reads the server's folders.
               NativeTelemetryClient.layerTest(),
@@ -2592,8 +2602,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           Effect.provide(
             Layer.mergeAll(
               Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
-                string: () =>
+                string: (command) =>
                   Effect.gen(function* () {
+                    if (!isVmStat(command)) return "";
                     const call = yield* Ref.updateAndGet(commandCalls, (count) => count + 1);
                     if (call === 1) {
                       yield* Deferred.succeed(started, undefined);

@@ -1,5 +1,6 @@
 {
   "integration/transferBudgetV2.integration.test.ts": 8.158,
+  "integration/wireTransferBenchmark.integration.test.ts": 4.3,
   "scripts/acpReplayStatus.test.ts": 0.009,
   "scripts/migrate-dev-db.test.ts": 8.134,
   "scripts/speech-catalog.test.ts": 0.04,

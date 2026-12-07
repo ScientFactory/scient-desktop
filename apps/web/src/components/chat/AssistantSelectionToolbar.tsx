@@ -37,14 +37,21 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   subscribeSelection,
   selectionOwnerId,
   preserveSelection = false,
+  readFromHere,
 }: {
   viewport: HTMLElement | null;
   capture: () => { citation: T; sourceAnchor: AssistantCitationSourceAnchor } | null;
-  onCite: (
-    citation: T,
-    sourceAnchor: AssistantCitationSourceAnchor,
-    destination: CitationDestination,
-  ) => boolean;
+  onCite?:
+    | ((
+        citation: T,
+        sourceAnchor: AssistantCitationSourceAnchor,
+        destination: CitationDestination,
+      ) => boolean)
+    | undefined;
+  /** Reads a reply aloud from the start of the selection, when the selection can be read. */
+  readFromHere?:
+    | ((citation: T, sourceAnchor: AssistantCitationSourceAnchor) => (() => void) | null)
+    | undefined;
   allowPreventedSelectionStart?: (target: EventTarget | null) => boolean;
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
@@ -190,8 +197,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       // SCIENT-FORK:START — in a code editor, Tab indents the selected lines.
       if (event.target instanceof Element && event.target.closest(".cm-editor") !== null) return;
       // SCIENT-FORK:END
-      const action = toolbar.querySelector("button");
-      if (!action || action.disabled) return;
+      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+      if (!action) return;
       event.preventDefault();
       event.stopPropagation();
       action.focus({ preventScroll: true });
@@ -215,7 +222,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     setSelection(null);
   };
   const cite = (destination: CitationDestination) => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor, destination)) return false;
+    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor, destination)) return false;
     if (!preserveSelection) window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
@@ -227,6 +234,15 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       dismiss();
     }
   };
+  const readAction = readFromHere?.(selection.citation, selection.sourceAnchor) ?? null;
+  const read = readAction
+    ? () => {
+        readAction();
+        window.getSelection()?.removeAllRanges();
+        dismiss();
+      }
+    : undefined;
+  if (!onCite && !readAction) return null;
   return createPortal(
     <CitationActionBar
       ref={toolbarRef}
@@ -239,8 +255,9 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
             disabled: true,
           }
         : {})}
-      onAskInChat={() => cite("chat")}
-      onAskInSideChat={sideChatOffered && !tooLong ? () => cite("side-chat") : undefined}
+      onAskInChat={onCite ? () => cite("chat") : undefined}
+      onAskInSideChat={onCite && sideChatOffered && !tooLong ? () => cite("side-chat") : undefined}
+      onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,
     document.body,
@@ -251,14 +268,20 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  readFromHere,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
-  onCite: (
+  onCite?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
     destination: CitationDestination,
   ) => boolean;
+  /** Reads a reply aloud from the start of the selection. */
+  readFromHere?: {
+    readonly canRead: (messageId: MessageId) => boolean;
+    readonly read: (messageId: MessageId, node: Node, offset: number) => void;
+  };
 }) {
   const capture = () => {
     if (!viewport) return null;
@@ -275,5 +298,19 @@ export function AssistantSelectionToolbar({
       sourceAnchor: { source: captured.source, range: captured.range, viewport },
     };
   };
-  return <SelectionCitationToolbar viewport={viewport} capture={capture} onCite={onCite} />;
+  return (
+    <SelectionCitationToolbar
+      viewport={viewport}
+      capture={capture}
+      onCite={onCite}
+      readFromHere={
+        readFromHere
+          ? ({ messageId }, { range }) =>
+              readFromHere.canRead(messageId)
+                ? () => readFromHere.read(messageId, range.startContainer, range.startOffset)
+                : null
+          : undefined
+      }
+    />
+  );
 }

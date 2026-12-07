@@ -28,6 +28,7 @@ vi.mock("../voice-input/voiceDestination", () => ({
   cloudVoiceModelsAtom: () => "models",
 }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => state.canManage }));
+vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: state.children }));
 vi.mock("../../components/ui/Dialog", () => ({}));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));

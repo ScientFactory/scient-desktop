@@ -138,7 +138,8 @@ export function useScientRightPanelOpeners(input: {
   const openFileSurfaceNow = useScientFileOpening({
     threadRef: activeThreadRef,
     workspaceRoot: activeWorkspaceRoot ?? null,
-    openSource: openFileSourceSurfaceNow,
+    openSource: (relativePath, tabMode) =>
+      openFileSourceSurfaceNow(relativePath, undefined, tabMode === undefined ? {} : { tabMode }),
   });
   const openFileSourceSurface = (
     relativePath: string,

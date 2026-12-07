@@ -24,6 +24,15 @@ The flow:
    confirm that the browser can be closed; and
 5. asks Codex for fresh account, model, and runtime state before reporting the provider as ready.
 
+## Sign in to Codex
+
+Choose **Set up** next to Codex on the Welcome page, or choose Codex in **Settings > Providers**. Scient installs the Codex CLI when it is missing, then signs you in.
+
+- **Same computer**: OpenAI's sign-in page opens in your browser. Sign in with your ChatGPT account and Scient updates.
+- **Another device**: Scient shows a code. Open the link, enter the code, and sign in. The first time, turn on device code sign-in in your ChatGPT security settings.
+- **API key**: Choose **API key** as the sign-in method and paste your key.
+- **Your own login**: You can also run `codex login` on the environment's machine. To use a custom binary or `CODEX_HOME`, add a Codex instance with **Configure manually**. See [provider setup](./install.md#providers).
+
 Scient never asks for or receives the provider password. Codex continues to own its credentials,
 refresh, expiry, and revocation.
 
@@ -31,6 +40,8 @@ refresh, expiry, and revocation.
 another app using those same account files; Scient explains that scope beside the action.
 
 ## Computers And Installations
+
+Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads.
 
 Scient never silently replaces a healthy custom or system installation. A Scient-managed copy is
 kept in the app's private data, and removing it does not remove a system or custom Codex install.
@@ -126,6 +137,16 @@ separate Codex sessions and configuration. That instance cannot continue threads
 from the other home.
 
 ## Approve app access
+
+## Connect a ChatGPT account
+
+Scient can also run its own Codex runtime on a ChatGPT account connection. Open **Settings > Providers > Add provider > Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
+
+- Manage shared usage and credits through **Manage usage** in Scient.
+- **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
+- **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
+- **Use existing CLI** on the connection's settings switches it to the Codex CLI.
+- Disconnecting stops running threads while preserving history.
 
 Codex tools can request access to another app. Respond to the named app's request
 in the thread on web, desktop, or mobile. Some tools offer access for one request,

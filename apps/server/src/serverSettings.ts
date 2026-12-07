@@ -7,7 +7,6 @@ import { mergeLegacySpeechWords } from "@t3tools/shared/serverSettings";
 import {
   DEFAULT_SERVER_SETTINGS,
   type AccountId,
-  type CloudSpeechProvider,
   SettingsSecretValue,
   type McpServerName,
   type McpServerProjectOverride,
@@ -58,6 +57,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { LegacySpeechProvider } from "./speech/LegacySpeechKeys.ts";
 // SCIENT-FORK:START — agent feedback and the MCP gateway stay off in Scient.
 import { withScientLabsOff } from "./scient/ScientMcpGatewayGate.ts";
 import { withScientAgentFeedbackOff } from "./scient/ScientAgentFeedbackGate.ts";
@@ -465,11 +465,11 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly replaceLegacySpeechReference?: (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       next: SettingsSecretValue,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
     readonly commitLegacySpeechTransfer?: (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       expected: SettingsSecretValue,
       accountId: AccountId,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
@@ -544,7 +544,7 @@ export class ServerSettingsService extends Context.Service<
 
 const replaceLegacySpeechReference = (
   current: ServerSettings,
-  provider: CloudSpeechProvider,
+  provider: LegacySpeechProvider,
   next: SettingsSecretValue,
 ): ServerSettings => {
   const legacySpeechAccountIds = { ...current.legacySpeechAccountIds };
@@ -560,7 +560,7 @@ const transferLegacySpeechSettings = (
   settingsPath: string,
   stored: ServerSettings,
   effective: ServerSettings,
-  provider: CloudSpeechProvider,
+  provider: LegacySpeechProvider,
   expected: SettingsSecretValue,
   accountId: AccountId,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>

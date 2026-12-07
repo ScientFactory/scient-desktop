@@ -2749,7 +2749,8 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
                   listPermissionRules: Effect.die("unexpected permission rules read"),
                   setPermissionMode: () =>
                     Effect.die("Permission-mode mutation is outside this fixture."),
-                  messages: Stream.empty,
+                  // An open stream: a query that already ended fails the turn start.
+                  messages: Stream.never,
                   offer: () => Effect.void,
                   setModel: () => Effect.void,
                   applyFlagSettings: () => Effect.void,

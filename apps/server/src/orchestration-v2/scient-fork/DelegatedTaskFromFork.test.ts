@@ -88,6 +88,7 @@ const helperFields = {
   autoSettleDisabledAt: "reset",
   pinOrderKey: "reset",
   activeOrderKey: "reset",
+  activeOrderAt: "reset",
   tags: "inherited",
   lastVisitedAt: "reset",
   opens: "reset",
