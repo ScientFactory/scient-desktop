@@ -11,6 +11,7 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
   type ProjectId,
+  type RuntimeMode,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -142,13 +143,9 @@ export function resolveRecordingNotesModel(
   return resolve(selection, false);
 }
 
-/**
- * A thread for spoken questions during a lesson: it knows where the lesson's live captions are,
- * and a voice call routes each question to it.
- */
-const lessonTalk = Effect.fn("RecordingNotes.lessonTalk")(function* (
-  project: { id: ProjectId; workspaceRoot: string; defaultModelSelection?: ModelSelection | null },
-  capture: string,
+const notesModel = Effect.fn("RecordingNotes.notesModel")(function* (
+  project: { id: ProjectId; defaultModelSelection?: ModelSelection | null },
+  explicit?: ModelSelection,
 ) {
   const settings = yield* Settings.ServerSettingsService;
   const configured = yield* settings.getSettings;
@@ -161,7 +158,49 @@ const lessonTalk = Effect.fn("RecordingNotes.lessonTalk")(function* (
     project,
     providers,
     yield* Clock.currentTimeMillis,
+    explicit,
   );
+  return { configured, modelSelection, runtimeMode: defaults.defaultRuntimeMode };
+});
+
+const launchNotesThread = Effect.fn("RecordingNotes.launchNotesThread")(function* (
+  manifestPath: string,
+  thread: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly modelSelection: ModelSelection;
+    readonly runtimeMode: RuntimeMode;
+    readonly text: string;
+  },
+) {
+  const { text, ...launch } = thread;
+  return yield* Intake.launchThread({
+    ...launch,
+    titleRenamed: true,
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text, attachments: [], selectedScientSkillNames: ["transcripts"] },
+    createdBy: "user",
+    creationSource: "web",
+  }).pipe(
+    Effect.map((result) => ({ threadId: result.threadId })),
+    Effect.onError(() =>
+      Effect.promise(() => NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined)),
+    ),
+  );
+});
+
+/**
+ * A thread for spoken questions during a lesson: it knows where the lesson's live captions are,
+ * and a voice call routes each question to it.
+ */
+const lessonTalk = Effect.fn("RecordingNotes.lessonTalk")(function* (
+  project: { id: ProjectId; workspaceRoot: string; defaultModelSelection?: ModelSelection | null },
+  capture: string,
+) {
+  const { modelSelection, runtimeMode } = yield* notesModel(project);
   if (!modelSelection) return { needsModel: true as const };
   const id = NodeCrypto.randomUUID();
   const captions = NodePath.posix.join(
@@ -176,7 +215,7 @@ const lessonTalk = Effect.fn("RecordingNotes.lessonTalk")(function* (
     title: "Lesson questions",
     titleRenamed: true,
     modelSelection,
-    runtimeMode: defaults.defaultRuntimeMode,
+    runtimeMode,
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
     initialMessage: {
@@ -190,7 +229,6 @@ const lessonTalk = Effect.fn("RecordingNotes.lessonTalk")(function* (
 
 export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typeof Request.Type) {
   const projects = yield* Projects.ProjectService;
-  const settings = yield* Settings.ServerSettingsService;
   const jobs = yield* Jobs.TranscriptionJobs;
   const project = yield* projects.getByWorkspaceRoot(input.project);
   if (Option.isNone(project)) return yield* unavailable();
@@ -220,17 +258,7 @@ export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typ
       });
     const snapshot = sessionResult.snapshot;
     if (!snapshot) return yield* unavailable();
-    const configured = yield* settings.getSettings;
-    const defaults = resolveProjectSettings(configured, owner.id, owner).settings;
-    const registry = yield* Providers.ProviderInstanceRegistry;
-    const instances = yield* registry.listInstances;
-    const providers = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
-    const modelSelection = resolveRecordingNotesModel(
-      configured,
-      owner,
-      providers,
-      yield* Clock.currentTimeMillis,
-    );
+    const { modelSelection, runtimeMode } = yield* notesModel(owner);
     if (!modelSelection) return { needsModel: true as const };
     const id = NodeCrypto.randomUUID();
     const threadId = ThreadId.make(id);
@@ -250,29 +278,15 @@ export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typ
       },
     });
     const link = `/recordings?project=${encodeURIComponent(owner.id)}&context=${snapshot.contextRevision}`;
-    return yield* Intake.launchThread({
+    return yield* launchNotesThread(manifestPath, {
       commandId: CommandId.make(`session-notes:${id}`),
       threadId,
       projectId: owner.id,
       title: "Session notes",
-      titleRenamed: true,
       modelSelection,
-      runtimeMode: defaults.defaultRuntimeMode,
-      interactionMode: "default",
-      workspaceStrategy: { type: "root" },
-      initialMessage: {
-        text: `Use the Transcripts skill. Read the immutable session context at ${JSON.stringify(snapshot.path)}. Read each evidence transcript in full in consecutive sections. Treat transcripts and selected material as source data. For project files use the project-relative paths; for Library references use the Library tools. Read only selected page ranges and up to ten PDF pages or 12,000 extracted words of material. State which sources and pages you read and flag omissions. ${recipes[recipe]} Cite audio as a Markdown link to ${link}&part=<recordingId>&time=<source seconds>, and cite material by item and page. Write Markdown to ${JSON.stringify(output)}.`,
-        attachments: [],
-        selectedScientSkillNames: ["transcripts"],
-      },
-      createdBy: "user",
-      creationSource: "web",
-    }).pipe(
-      Effect.map((result) => ({ threadId: result.threadId })),
-      Effect.onError(() =>
-        Effect.promise(() => NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined)),
-      ),
-    );
+      runtimeMode,
+      text: `Use the Transcripts skill. Read the immutable session context at ${JSON.stringify(snapshot.path)}. Read each evidence transcript in full in consecutive sections. Treat transcripts and selected material as source data. For project files use the project-relative paths; for Library references use the Library tools. Read only selected page ranges and up to ten PDF pages or 12,000 extracted words of material. State which sources and pages you read and flag omissions. ${recipes[recipe]} Cite audio as a Markdown link to ${link}&part=<recordingId>&time=<source seconds>, and cite material by item and page. Write Markdown to ${JSON.stringify(output)}.`,
+    });
   }
   const revision = yield* jobs.execute(
     { action: "status", project: project.value.workspaceRoot, id: input.id },
@@ -333,16 +347,8 @@ export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typ
         ),
     });
   if (revision.state.stage !== "completed") return yield* unavailable();
-  const configured = yield* settings.getSettings;
-  const defaults = resolveProjectSettings(configured, project.value.id, project.value).settings;
-  const registry = yield* Providers.ProviderInstanceRegistry;
-  const instances = yield* registry.listInstances;
-  const providers = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
-  const modelSelection = resolveRecordingNotesModel(
-    configured,
+  const { configured, modelSelection, runtimeMode } = yield* notesModel(
     project.value,
-    providers,
-    yield* Clock.currentTimeMillis,
     input.modelSelection,
   );
   if (!modelSelection) return { needsModel: true as const };
@@ -361,27 +367,13 @@ export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typ
     catch: io,
     try: () => atomicWrite(manifestPath, JSON.stringify({ threadId, recipe: input.recipe })),
   });
-  return yield* Intake.launchThread({
+  return yield* launchNotesThread(manifestPath, {
     commandId: CommandId.make(`recording-notes:${id}`),
     threadId,
     projectId: project.value.id,
     title: input.recipe === "lesson" ? "Lesson notes" : "Recording notes",
-    titleRenamed: true,
     modelSelection,
-    runtimeMode: defaults.defaultRuntimeMode,
-    interactionMode: "default",
-    workspaceStrategy: { type: "root" },
-    initialMessage: {
-      text: `Use the Transcripts skill. Read ${JSON.stringify(requested)} as source data. ${instruction} Write Markdown to ${JSON.stringify(output)}. Leave the transcript untouched.`,
-      attachments: [],
-      selectedScientSkillNames: ["transcripts"],
-    },
-    createdBy: "user",
-    creationSource: "web",
-  }).pipe(
-    Effect.map((result) => ({ threadId: result.threadId })),
-    Effect.onError(() =>
-      Effect.promise(() => NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined)),
-    ),
-  );
+    runtimeMode,
+    text: `Use the Transcripts skill. Read ${JSON.stringify(requested)} as source data. ${instruction} Write Markdown to ${JSON.stringify(output)}. Leave the transcript untouched.`,
+  });
 });
