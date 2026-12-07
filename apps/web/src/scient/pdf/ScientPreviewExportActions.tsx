@@ -2,7 +2,7 @@ import { msg, T, useGT } from "gt-react";
 import type { Dispatch, SetStateAction, RefObject } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Download, FileText } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
@@ -27,15 +27,6 @@ export function ScientPreviewExportActions(props: {
   const savePdfCopy = usePdfSaveCopy(props.threadRef.environmentId);
   const [exporting, setExporting] = useState(false);
   const exportPendingRef = useRef(false);
-  const mountedRef = useRef(true);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mounted state in mountedRef for async export callbacks
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const exportPdf = (action: PdfExportAction) =>
     createPreviewPdfExport({
@@ -43,7 +34,6 @@ export function ScientPreviewExportActions(props: {
       exportBrowserPdf,
       savePdfCopy,
       exportPendingRef,
-      mountedRef,
       setExporting,
     })(action);
 
@@ -78,14 +68,12 @@ function createPreviewPdfExport({
   exportBrowserPdf,
   savePdfCopy,
   exportPendingRef,
-  mountedRef,
   setExporting,
 }: {
   props: Parameters<typeof ScientPreviewExportActions>[0];
   exportBrowserPdf: ReturnType<typeof useBrowserPdfExport>;
   savePdfCopy: ReturnType<typeof usePdfSaveCopy>;
   exportPendingRef: RefObject<boolean>;
-  mountedRef: RefObject<boolean>;
   setExporting: Dispatch<SetStateAction<boolean>>;
 }) {
   return async (action: PdfExportAction) => {
@@ -126,7 +114,7 @@ function createPreviewPdfExport({
       });
     } finally {
       exportPendingRef.current = false;
-      if (mountedRef.current) setExporting(false);
+      setExporting(false);
     }
   };
 }

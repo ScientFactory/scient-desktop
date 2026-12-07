@@ -665,8 +665,7 @@ function LoadedScientPdfReader(props: {
       props,
       saveCopyPendingRef,
       setSavingCopy,
-      editedCopy:
-        edit.url && edit.bytes ? { bytes: edit.bytes, fileName: props.source.fileName } : null,
+      editedBytes: edit.url && edit.bytes ? edit.bytes : null,
       fileName: props.source.fileName,
       runtime: reader.runtimeRef.current,
     })();
@@ -1105,7 +1104,7 @@ function createReaderSaveCopy({
   props,
   saveCopyPendingRef,
   setSavingCopy,
-  editedCopy,
+  editedBytes,
   fileName,
   runtime,
 }: {
@@ -1113,12 +1112,12 @@ function createReaderSaveCopy({
   props: { readonly actions: PdfSourceActions };
   saveCopyPendingRef: RefObject<boolean>;
   setSavingCopy: Dispatch<SetStateAction<boolean>>;
-  editedCopy: { readonly bytes: Uint8Array; readonly fileName: string } | null;
+  editedBytes: Uint8Array | null;
   fileName: string;
   runtime: ScientPdfRuntime | null;
 }) {
   return async () => {
-    if (saveCopyPendingRef.current || (presentedSource === null && editedCopy === null)) return;
+    if (saveCopyPendingRef.current || (presentedSource === null && editedBytes === null)) return;
     const bundle = presentedSource;
     saveCopyPendingRef.current = true;
     setSavingCopy(true);
@@ -1128,8 +1127,8 @@ function createReaderSaveCopy({
         announcePdfSaveCopyResult(
           await saveEditedPdfCopy(await runtime.document.saveDocument(), fileName),
         );
-      } else if (editedCopy) {
-        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedCopy.bytes, editedCopy.fileName));
+      } else if (editedBytes) {
+        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedBytes, fileName));
       } else if (bundle) {
         const result = await observePdfCopy(EnvironmentId.make(bundle.source.authority), () =>
           props.actions.saveCopy(bundle.source, bundle.resolved),
@@ -1139,7 +1138,7 @@ function createReaderSaveCopy({
       }
     } catch {
       toastManager.add(
-        editedCopy
+        editedBytes
           ? { type: "error", title: resolveMessage(msg("The PDF copy could not be saved")) }
           : {
               type: "error",
