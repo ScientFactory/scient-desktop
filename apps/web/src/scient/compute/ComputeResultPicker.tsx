@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import { ChevronDown } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -11,12 +12,15 @@ import { useComputeFilePresentationStore } from "./computeFilePresentationStore"
 export function ComputeResultPicker({ contextId }: { readonly contextId: ComputeContextId }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const bindings = useComputeContextStore((state) => state.bindings);
+  const batches = useComputeContextStore(
+    useShallow((state) =>
+      Object.values(state.bindings).filter(
+        (binding) => binding.parentContextId === contextId && binding.batchRunId !== undefined,
+      ),
+    ),
+  );
   const selected = useComputeFilePresentationStore(
     (state) => state.presentations[contextId]?.resultsContextId ?? contextId,
-  );
-  const batches = Object.values(bindings).filter(
-    (binding) => binding.parentContextId === contextId && binding.batchRunId !== undefined,
   );
   if (batches.length === 0) return null;
   const choices = [
