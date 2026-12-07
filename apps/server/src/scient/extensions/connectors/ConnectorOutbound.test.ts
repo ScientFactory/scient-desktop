@@ -1,5 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests run real local HTTP origins.
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+import type * as NodeNet from "node:net";
+import * as NodePath from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -16,6 +20,7 @@ import {
   makeConnectorFetch,
   signInEgressPolicy,
   STRICT_EGRESS_POLICY,
+  UNTRUSTED_CERTIFICATE_MESSAGE,
 } from "./ConnectorOutbound.ts";
 
 interface Received {
@@ -490,3 +495,45 @@ describe("typed address classes at the socket", () => {
     expect(other.received).toEqual([]);
   });
 });
+
+// SCIENT-FORK:START — live finding L1: a self-signed lab server gets its own message.
+describe("connector certificates", () => {
+  const fixtures = NodePath.join(import.meta.dirname, "../../../peer/fixtures");
+  let server: NodeHttps.Server;
+  let origin: string;
+
+  beforeAll(async () => {
+    server = NodeHttps.createServer(
+      {
+        key: NodeFS.readFileSync(NodePath.join(fixtures, "localhost-key.pem")),
+        cert: NodeFS.readFileSync(NodePath.join(fixtures, "localhost-cert.pem")),
+      },
+      (_request, response) => response.end("{}"),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `https://localhost:${(server.address() as NodeNet.AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  const failureAt = (url: string) =>
+    makeConnectorFetch({
+      policy: egressPolicyFor(url, { type: "url" }, "loopback"),
+      redirect: "error",
+      timeoutMs: 5_000,
+      maxResponseBytes: 1024,
+    })(url).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+  it("says an untrusted certificate is the problem, not reachability", async () => {
+    expect(describeEgressFailure(await failureAt(`${origin}/mcp`))).toBe(
+      UNTRUSTED_CERTIFICATE_MESSAGE,
+    );
+    // A closed port keeps the reachability message.
+    expect(describeEgressFailure(await failureAt("https://localhost:1/mcp"))).toBe(
+      "The connector could not be reached.",
+    );
+  });
+});
+// SCIENT-FORK:END

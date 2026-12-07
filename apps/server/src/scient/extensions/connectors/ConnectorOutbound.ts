@@ -553,11 +553,40 @@ const withSignal =
       signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
     });
 
+// SCIENT-FORK:START — a lab server's untrusted certificate gets its own message (live finding L1).
+/** Node's TLS verification failures, as `code` on the socket error. */
+const CERTIFICATE_CODES = new Set([
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_UNTRUSTED",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "CERT_SIGNATURE_FAILURE",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+export const UNTRUSTED_CERTIFICATE_MESSAGE =
+  "The connector's certificate isn't trusted. For a server on your network, use http:// or install its certificate on this computer.";
+
+const isCertificateFailure = (error: unknown): boolean => {
+  for (let current = error, depth = 0; current instanceof Error && depth < 4; depth += 1) {
+    const code = (current as { readonly code?: unknown }).code;
+    if (typeof code === "string" && CERTIFICATE_CODES.has(code)) return true;
+    current = current.cause;
+  }
+  return false;
+};
+// SCIENT-FORK:END
+
 /** User-facing description of an egress failure; never includes upstream content. */
 export const describeEgressFailure = (error: unknown): string => {
   // undici reports a refused lookup as `TypeError: fetch failed` with the policy error as cause.
   const reason = error instanceof TypeError && error.cause !== undefined ? error.cause : error;
   if (isConnectorEgressRejected(reason)) return reason.message;
+  if (isCertificateFailure(error)) return UNTRUSTED_CERTIFICATE_MESSAGE;
   return reason instanceof Error && reason.name === "TimeoutError"
     ? "The connector did not answer in time."
     : "The connector could not be reached.";
