@@ -342,6 +342,6 @@ export function mathReadingPreview(
       active = undefined;
       stopWorker();
       pump();
-    } else if (pending.size === 0 && !active) stopWorker();
+    } else if (pending.size === 0 && !active) pump();
   };
 }
