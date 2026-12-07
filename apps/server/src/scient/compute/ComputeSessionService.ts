@@ -1006,6 +1006,21 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const requireBinding = (
+    operation: ComputeOperation,
+    languageId: ComputeLanguageId,
+  ): Effect.Effect<ComputeRuntimeBinding, ComputeOperationError> => {
+    const binding = bindings.find((candidate) => candidate.adapter.languageId === languageId);
+    if (binding !== undefined) return Effect.succeed(binding);
+    return Effect.fail(
+      computeError(
+        operation,
+        "runtime-missing",
+        `No compute runtime is registered for '${languageId}'.`,
+      ),
+    );
+  };
+
   const managedController = (
     languageId: ComputeLanguageId,
   ): Effect.Effect<NonNullable<ComputeRuntimeBinding["managedRuntime"]>, ComputeOperationError> => {
@@ -1093,16 +1108,7 @@ const make = Effect.gen(function* () {
     function* (input: ComputeRuntimeVerificationRequest) {
       const workspaceReceipt = yield* ComputeWorkspaceAdmission;
       if (workspaceReceipt) yield* workspaceReceipt.assertCurrent;
-      const binding = bindings.find(
-        (candidate) => candidate.adapter.languageId === input.languageId,
-      );
-      if (binding === undefined) {
-        return yield* computeError(
-          "verify",
-          "runtime-missing",
-          `No compute runtime is registered for '${input.languageId}'.`,
-        );
-      }
+      const binding = yield* requireBinding("verify", input.languageId);
       const workingDirectory = yield* runtimeDirectory("verify", input.workingDirectory);
       const { environment } = runtimeEnvironment();
       const profiles = yield* binding.adapter
@@ -1873,9 +1879,21 @@ const make = Effect.gen(function* () {
       yield* publishOutputs(live, executionId, [marker]);
       return { retained: false, reason: "output-limit" as const };
     }
-    // Store image bytes before their transcript reference. Missing or refused bytes must produce
-    // the same visible loss marker as a ceiling, even when an internal transport supplied the
-    // invalid image.
+    // Missing or refused bytes must produce the same visible loss marker as a ceiling, even when
+    // an internal transport supplied the invalid image.
+    const recordInvalidOutput = Effect.gen(function* () {
+      const scope = budgets.execution === null ? "session" : "execution";
+      const ceiling =
+        budgets.execution === null ? budgets.session.ceiling : budgets.execution.ceiling;
+      const marker = truncationMarker(event.output, scope, ceiling);
+      yield* appendOutputs(live, executionId, [marker]);
+      yield* chargeBudget("outputs", live, executionId, computeOutputByteLength(marker), 1, 0, {
+        execution: executionId !== null,
+        session: executionId === null,
+      });
+      yield* publishOutputs(live, executionId, [marker]);
+    });
+    // Store image bytes before their transcript reference.
     if (event.output._tag === "image") {
       const carried = event.image;
       if (carried === null) {
@@ -1885,16 +1903,7 @@ const make = Effect.gen(function* () {
           executionId,
           contentHash: event.output.contentHash,
         });
-        const scope = budgets.execution === null ? "session" : "execution";
-        const ceiling =
-          budgets.execution === null ? budgets.session.ceiling : budgets.execution.ceiling;
-        const marker = truncationMarker(event.output, scope, ceiling);
-        yield* appendOutputs(live, executionId, [marker]);
-        yield* chargeBudget("outputs", live, executionId, computeOutputByteLength(marker), 1, 0, {
-          execution: executionId !== null,
-          session: executionId === null,
-        });
-        yield* publishOutputs(live, executionId, [marker]);
+        yield* recordInvalidOutput;
         return { retained: false, reason: "missing-resource" as const };
       }
       yield* store
@@ -1945,16 +1954,7 @@ const make = Effect.gen(function* () {
           expected: expected.length,
           carried: event.resources.length,
         });
-        const scope = budgets.execution === null ? "session" : "execution";
-        const ceiling =
-          budgets.execution === null ? budgets.session.ceiling : budgets.execution.ceiling;
-        const marker = truncationMarker(event.output, scope, ceiling);
-        yield* appendOutputs(live, executionId, [marker]);
-        yield* chargeBudget("outputs", live, executionId, computeOutputByteLength(marker), 1, 0, {
-          execution: executionId !== null,
-          session: executionId === null,
-        });
-        yield* publishOutputs(live, executionId, [marker]);
+        yield* recordInvalidOutput;
         return { retained: false, reason: "resource-mismatch" as const };
       }
       for (const resource of event.resources) {
@@ -2884,14 +2884,7 @@ const make = Effect.gen(function* () {
   ) {
     if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent;
     yield* bindNewLanguages(input.workingDirectory);
-    const binding = bindings.find((candidate) => candidate.adapter.languageId === input.languageId);
-    if (binding === undefined) {
-      return yield* computeError(
-        "start",
-        "runtime-missing",
-        `No compute runtime is registered for '${input.languageId}'.`,
-      );
-    }
+    const binding = yield* requireBinding("start", input.languageId);
     // Removal admission shares the start lock. Once admitted, its background
     // operation must finish before another session can claim this runtime.
     if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage) {
@@ -2914,6 +2907,19 @@ const make = Effect.gen(function* () {
     const { environment: hostRuntimeEnvironment } = runtimeEnvironment();
     const once = input.runOnce;
     const environment = { ...hostRuntimeEnvironment };
+    const resultsFolder = (executionId: ComputeExecutionId) =>
+      store
+        .prepareResultsFolder(input.projectId, input.sessionId, executionId)
+        .pipe(
+          Effect.mapError((cause) =>
+            computeError(
+              "start",
+              "runtime-unusable",
+              "The results folder could not be made.",
+              cause,
+            ),
+          ),
+        );
     if (
       once?.source._tag === "document" &&
       (once.publishResults === true || once.parameters !== undefined || once.inputs !== undefined)
@@ -2942,18 +2948,7 @@ const make = Effect.gen(function* () {
       if (setup.parameterJson !== undefined)
         environment[RESULTS_PARAMETERS_VARIABLE] = setup.parameterJson;
       if (once.publishResults) {
-        const stagingFolder = yield* store
-          .prepareResultsFolder(input.projectId, input.sessionId, once.executionId)
-          .pipe(
-            Effect.mapError((cause) =>
-              computeError(
-                "start",
-                "runtime-unusable",
-                "The results folder could not be made.",
-                cause,
-              ),
-            ),
-          );
+        const stagingFolder = yield* resultsFolder(once.executionId);
         yield* Effect.tryPromise({
           try: () => writeResultRunSetup(stagingFolder, setup),
           catch: (cause) =>
@@ -2968,19 +2963,7 @@ const make = Effect.gen(function* () {
       }
     }
     if (input.notebookRun !== undefined) {
-      const resultsFolder = yield* store
-        .prepareResultsFolder(input.projectId, input.sessionId, input.notebookRun.executionId)
-        .pipe(
-          Effect.mapError((cause) =>
-            computeError(
-              "start",
-              "runtime-unusable",
-              "The results folder could not be made.",
-              cause,
-            ),
-          ),
-        );
-      environment[RESULTS_FOLDER_VARIABLE] = resultsFolder;
+      environment[RESULTS_FOLDER_VARIABLE] = yield* resultsFolder(input.notebookRun.executionId);
       environment[RESULTS_PARAMETERS_VARIABLE] = input.notebookRun.parameters;
     }
     const profiles = yield* binding.adapter
@@ -3327,16 +3310,7 @@ const make = Effect.gen(function* () {
             `Compute session '${input.sessionId}' has already ended; start a new session rather than reusing its name.`,
           );
         }
-        const binding = bindings.find(
-          (candidate) => candidate.adapter.languageId === input.languageId,
-        );
-        if (binding === undefined) {
-          return yield* computeError(
-            "start",
-            "runtime-missing",
-            `No compute runtime is registered for '${input.languageId}'.`,
-          );
-        }
+        const binding = yield* requireBinding("start", input.languageId);
         if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage) {
           return yield* computeError(
             "start",
