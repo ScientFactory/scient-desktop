@@ -351,16 +351,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
-  // SCIENT-FORK:START — a call finishes on the engine it began on before that engine's database
-  // closes: each call holds one permit, and closing an engine waits until it can take them all.
-  // The wait is capped, since a cancel can wait out running turns for minutes while every new
-  // call queues behind the reload; a call still running then meets the closed engine.
+  // SCIENT-FORK:START — each engine's calls hold its own permits, and closing it waits to take
+  // them all, so its database stays open until they finish and a straggler never holds up the
+  // next engine. Capped: a cancel can wait out turns for minutes while new calls queue behind the
+  // reload; a call still running then meets the closed engine.
   const ENGINE_CALLS = 1 << 20;
   const ENGINE_DRAIN = "10 seconds";
-  const engineCalls = yield* Semaphore.make(ENGINE_CALLS);
-  const drainEngineCalls = Effect.interruptible(
-    engineCalls.withPermits(ENGINE_CALLS)(Effect.void),
-  ).pipe(Effect.timeoutOption(ENGINE_DRAIN), Effect.asVoid);
+  const engineCalls = new WeakMap<Workflows.Workflows["Service"], Semaphore.Semaphore>();
   // SCIENT-FORK:END
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
   let engineScope: Scope.Closeable | undefined;
@@ -435,7 +432,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     else {
       // SCIENT-FORK:START — added last, so it runs first: a reload and turning workflows off both
       // close this scope, and either way calls on this engine finish before its database closes.
-      yield* Scope.addFinalizer(scope, drainEngineCalls);
+      const calls = yield* Semaphore.make(ENGINE_CALLS);
+      engineCalls.set(Context.get(built.value, Workflows.Workflows), calls);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.interruptible(calls.withPermits(ENGINE_CALLS)(Effect.void)).pipe(
+          Effect.timeoutOption(ENGINE_DRAIN),
+          Effect.asVoid,
+        ),
+      );
       // SCIENT-FORK:END
       engineScope = scope;
     }
@@ -718,11 +723,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     while (true) {
       const at = ready;
       const live = yield* Deferred.await(at);
-      const done = yield* engineCalls.withPermits(1)(
-        Effect.suspend(() =>
-          at === ready ? Effect.asSome(use(live)) : Effect.succeed(Option.none<A>()),
-        ),
+      const run = Effect.suspend(() =>
+        at === ready ? Effect.asSome(use(live)) : Effect.succeed(Option.none<A>()),
       );
+      // An engine that is off has no database, so it has nothing to wait for.
+      const calls = engineCalls.get(live);
+      const done = yield* calls === undefined ? run : calls.withPermits(1)(run);
       if (Option.isSome(done)) return done.value;
     }
   });
