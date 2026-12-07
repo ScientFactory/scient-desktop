@@ -568,12 +568,6 @@ export async function syncDirectory(directory: string) {
   const handle = await NodeFSP.open(directory, "r");
   try {
     await handle.sync();
-  } catch (e) {
-    if (
-      HostProcess.Platform.defaultValue() !== "win32" ||
-      !["EINVAL", "EPERM", "EISDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
-    )
-      throw e;
   } finally {
     await handle.close();
   }
