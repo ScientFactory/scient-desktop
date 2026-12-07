@@ -159,6 +159,14 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     environmentId: props.environmentId,
     input: { cwd: props.cwd, relativePath: props.relativePath },
   };
+  const file = {
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    relativePath: props.relativePath,
+  };
+  // A failed read can still describe a missing current file.
+  const currentOf = (read: Awaited<ReturnType<typeof readFile>>) =>
+    read._tag === "Failure" ? documentCurrentMissingReview(read.cause, request.input) : read.value;
   const [metadataIntent, setMetadataIntent] = useState<MetadataFileRenameIntent | null>(null);
   const [metadataReady, setMetadataReady] = useState(false);
   const metadataOwner = useRef<object | null>(null);
@@ -193,14 +201,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
   const readMetadataIntent = useEffectEvent((..._changes: readonly unknown[]) => {
     if (!props.metadataOnly) return;
     const owner = metadataOwner.current;
-    void readMetadataRenameIntent(
-      {
-        environmentId: props.environmentId,
-        cwd: props.cwd,
-        relativePath: props.relativePath,
-      },
-      props.metadataStore,
-    ).then(
+    void readMetadataRenameIntent(file, props.metadataStore).then(
       (intent) => {
         if (metadataOwner.current !== owner) return;
         setMetadataIntent(intent);
@@ -239,11 +240,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     await settleAfter(
       async () => {
         try {
-          const result = await readFile(request);
-          const current =
-            result._tag === "Failure"
-              ? documentCurrentMissingReview(result.cause, request.input)
-              : result.value;
+          const current = currentOf(await readFile(request));
           if (!current || current.truncated || current.readOnly) {
             setError(
               gt`The current source path could not be reviewed completely. Open the actual source, destination, and retained versions read-only.`,
@@ -266,11 +263,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     await settleAfter(
       async () => {
         try {
-          const read = await readFile(request);
-          const current =
-            read._tag === "Failure"
-              ? documentCurrentMissingReview(read.cause, request.input)
-              : read.value;
+          const current = currentOf(await readFile(request));
           if (
             !current ||
             current.truncated ||
@@ -296,11 +289,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
                 },
               });
               if (result._tag === "Success" && result.value.revision === review.revision) {
-                const read = await readFile(request);
-                const verified =
-                  read._tag === "Failure"
-                    ? documentCurrentMissingReview(read.cause, request.input)
-                    : read.value;
+                const verified = currentOf(await readFile(request));
                 accepted =
                   verified !== null &&
                   verified.revision === review.revision &&
@@ -320,11 +309,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
           }
           if (accepted && props.metadataOnly && metadataIntent) {
             accepted = await settleMetadataRenameIntent(
-              {
-                environmentId: props.environmentId,
-                cwd: props.cwd,
-                relativePath: props.relativePath,
-              },
+              file,
               metadataIntent.mutationId,
               props.metadataStore,
             );
@@ -415,11 +400,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
         async () => {
           try {
             const outcome = await renameMetadataFile({
-              from: {
-                environmentId: props.environmentId,
-                cwd: props.cwd,
-                relativePath: props.relativePath,
-              },
+              from: file,
               destination: {
                 environmentId: props.environmentId,
                 cwd: props.cwd,
@@ -460,14 +441,9 @@ export function FileRenameButton(props: FileRenameButtonProps) {
               setOpen(false);
               props.onRenamed(outcome.destinationRelativePath, outcome.revision);
             } else {
-              const retained = await readMetadataRenameIntent(
-                {
-                  environmentId: props.environmentId,
-                  cwd: props.cwd,
-                  relativePath: props.relativePath,
-                },
-                props.metadataStore,
-              ).catch(() => metadataIntent);
+              const retained = await readMetadataRenameIntent(file, props.metadataStore).catch(
+                () => metadataIntent,
+              );
               if (metadataOwner.current !== owner) return;
               setMetadataIntent(retained);
               if (outcome.kind === "attention")
