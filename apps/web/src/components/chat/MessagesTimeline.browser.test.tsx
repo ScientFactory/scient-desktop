@@ -511,6 +511,9 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
       expect(heading.element().checkVisibility({ opacityProperty: true })).toBe(true);
+      // SCIENT-FORK: a click on the opening cover makes Playwright retry, scrolling the heading
+      // to the viewport's bottom edge before it clicks.
+      expect(screen.container.querySelector("[data-timeline-opening-cover]")).toBeNull();
     });
     expect(viewport.scrollTop).toBeGreaterThan(0);
     const top = heading.element().getBoundingClientRect().top;
