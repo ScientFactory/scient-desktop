@@ -90,50 +90,45 @@ function addCounts(left: StrongScriptCounts, right: StrongScriptCounts): StrongS
   return { ltr: left.ltr + right.ltr, rtl: left.rtl + right.rtl };
 }
 
-/** Visible prose only: code, equations, exact source, and reference syntax do not steer layout. */
-function proseCounts(node: ProseMirrorNode): StrongScriptCounts {
-  const cached = proseCountCache.get(node);
-  if (cached) return cached;
+/**
+ * A cached count of a node's strong scripts. Code, equations, exact source and
+ * reference syntax do not steer layout; `countAtoms` adds image alt text and
+ * wiki-link labels.
+ */
+function scriptCounter(
+  cache: WeakMap<ProseMirrorNode, StrongScriptCounts>,
+  countText: (text: string) => StrongScriptCounts,
+  countAtoms: boolean,
+): (node: ProseMirrorNode) => StrongScriptCounts {
+  const count = (node: ProseMirrorNode): StrongScriptCounts => {
+    const cached = cache.get(node);
+    if (cached) return cached;
 
-  let counts = ZERO_COUNTS;
-  if (!TECHNICAL_NODE_NAMES.has(node.type.name)) {
-    if (node.isText) {
-      counts = node.marks.some((mark) => mark.type.name === "code")
-        ? ZERO_COUNTS
-        : countStrongScripts(node.text ?? "");
-    } else if (node.type.name === "image") {
-      counts = countStrongScripts(String(node.attrs.alt ?? ""));
-    } else if (node.type.name === "wiki_link") {
-      counts = countStrongScripts(String(node.attrs.label ?? node.attrs.target ?? ""));
-    } else if (!node.isLeaf) {
-      node.forEach((child) => {
-        counts = addCounts(counts, proseCounts(child));
-      });
+    let counts = ZERO_COUNTS;
+    if (!TECHNICAL_NODE_NAMES.has(node.type.name)) {
+      if (node.isText) {
+        counts = node.marks.some((mark) => mark.type.name === "code")
+          ? ZERO_COUNTS
+          : countText(node.text ?? "");
+      } else if (countAtoms && node.type.name === "image") {
+        counts = countText(String(node.attrs.alt ?? ""));
+      } else if (countAtoms && node.type.name === "wiki_link") {
+        counts = countText(String(node.attrs.label ?? node.attrs.target ?? ""));
+      } else if (!node.isLeaf) {
+        node.forEach((child) => {
+          counts = addCounts(counts, count(child));
+        });
+      }
     }
-  }
-  proseCountCache.set(node, counts);
-  return counts;
+    cache.set(node, counts);
+    return counts;
+  };
+  return count;
 }
 
-function tableDirectionCounts(node: ProseMirrorNode): StrongScriptCounts {
-  const cached = tableCountCache.get(node);
-  if (cached) return cached;
-
-  let counts = ZERO_COUNTS;
-  if (!TECHNICAL_NODE_NAMES.has(node.type.name)) {
-    if (node.isText) {
-      counts = node.marks.some((mark) => mark.type.name === "code")
-        ? ZERO_COUNTS
-        : countTableStrongScripts(node.text ?? "");
-    } else if (!node.isLeaf) {
-      node.forEach((child) => {
-        counts = addCounts(counts, tableDirectionCounts(child));
-      });
-    }
-  }
-  tableCountCache.set(node, counts);
-  return counts;
-}
+/** Visible prose only, with image alt text and wiki-link labels. */
+const proseCounts = scriptCounter(proseCountCache, countStrongScripts, true);
+const tableDirectionCounts = scriptCounter(tableCountCache, countTableStrongScripts, false);
 
 function tableRowColumnCounts(row: ProseMirrorNode): TableColumnCounts {
   const cached = tableRowColumnCountCache.get(row);
