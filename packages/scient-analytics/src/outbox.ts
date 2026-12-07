@@ -35,6 +35,10 @@ export class AnalyticsOutbox {
   readonly #markAttempted: NodeSqlite.StatementSync;
   readonly #markRejected: NodeSqlite.StatementSync;
   readonly #countDropped: NodeSqlite.StatementSync;
+  readonly #selectExpired: NodeSqlite.StatementSync;
+  readonly #selectHeld: NodeSqlite.StatementSync;
+  readonly #pruneDeadLetters: NodeSqlite.StatementSync;
+  readonly #selectDue: NodeSqlite.StatementSync;
   #size: number;
 
   constructor(filename: string) {
@@ -112,6 +116,23 @@ export class AnalyticsOutbox {
       this.#countDropped = this.#database.prepare(
         `INSERT INTO analytics_meta (key, value) VALUES ('dropped_count', ?)
          ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + excluded.value`,
+      );
+      this.#selectExpired = this.#database.prepare(`SELECT id, name FROM analytics_outbox
+      WHERE rejection_count >= ? OR julianday(occurred_at) < julianday(?, 'unixepoch')
+        OR (privacy_level = 'diagnostic' AND julianday(occurred_at) < julianday(?, 'unixepoch'))`);
+      this.#selectHeld = this.#database.prepare(
+        "SELECT id, name FROM analytics_outbox WHERE name = 'agent.feedback'",
+      );
+      this.#pruneDeadLetters = this.#database.prepare(
+        "DELETE FROM analytics_dead_letter WHERE julianday(failed_at) < julianday(?, 'unixepoch')",
+      );
+      this.#selectDue = this.#database.prepare(
+        `SELECT id, name, distinct_id, session_id, occurred_at, privacy_level,
+                consent_level, properties_json, attempt_count, rejection_count, priority
+           FROM analytics_outbox
+          WHERE next_attempt_at <= ?
+          ORDER BY priority, occurred_at, id
+          LIMIT ?`,
       );
       const row = this.#database
         .prepare("SELECT COUNT(*) AS count FROM analytics_outbox")
@@ -196,37 +217,18 @@ export class AnalyticsOutbox {
 
   pending(limit: number, now: number): ReadonlyArray<PendingAnalyticsEvent> {
     // Only rejections and age retire an event: a network outage must not.
-    const expired = this.#database
-      .prepare(`SELECT id, name FROM analytics_outbox
-      WHERE rejection_count >= ? OR julianday(occurred_at) < julianday(?, 'unixepoch')
-        OR (privacy_level = 'diagnostic' AND julianday(occurred_at) < julianday(?, 'unixepoch'))`)
-      .all(
-        MAX_REJECTIONS,
-        (now - 180 * 86400000) / 1000,
-        (now - 30 * 86400000) / 1000,
-      ) as unknown as ReadonlyArray<{ id: string; name: string }>;
+    const expired = this.#selectExpired.all(
+      MAX_REJECTIONS,
+      (now - 180 * 86400000) / 1000,
+      (now - 30 * 86400000) / 1000,
+    ) as unknown as ReadonlyArray<{ id: string; name: string }>;
     this.#quarantine(expired, "retired");
     // Scient holds agent feedback (apps/server ScientAgentFeedbackGate): a report an earlier build
     // queued is dropped here, keeping only its id and name, and never sent.
-    const held = this.#database
-      .prepare("SELECT id, name FROM analytics_outbox WHERE name = 'agent.feedback'")
-      .all() as unknown as ReadonlyArray<{ id: string; name: string }>;
+    const held = this.#selectHeld.all() as unknown as ReadonlyArray<{ id: string; name: string }>;
     this.#quarantine(held, "held");
-    this.#database
-      .prepare(
-        "DELETE FROM analytics_dead_letter WHERE julianday(failed_at) < julianday(?, 'unixepoch')",
-      )
-      .run((now - 30 * 86400000) / 1000);
-    const rows = this.#database
-      .prepare(
-        `SELECT id, name, distinct_id, session_id, occurred_at, privacy_level,
-                consent_level, properties_json, attempt_count, rejection_count, priority
-           FROM analytics_outbox
-          WHERE next_attempt_at <= ?
-          ORDER BY priority, occurred_at, id
-          LIMIT ?`,
-      )
-      .all(now, limit) as unknown as ReadonlyArray<{
+    this.#pruneDeadLetters.run((now - 30 * 86400000) / 1000);
+    const rows = this.#selectDue.all(now, limit) as unknown as ReadonlyArray<{
       readonly id: string;
       readonly name: string;
       readonly distinct_id: string;
