@@ -32,6 +32,7 @@ import {
 } from "@scientfactory/scient-sources/store";
 import type { ScientSourceStoreLocation } from "@scientfactory/scient-sources/library-root";
 
+import { makeKeyedLane } from "./keyedLanes.ts";
 import {
   inspectZotero,
   listZoteroGroups,
@@ -1043,21 +1044,11 @@ function noFilesMessage(library: ZoteroWebLibrary): string {
     : "The Zotero key in Accounts does not allow files.";
 }
 
-const itemSends = new Map<string, Promise<unknown>>();
-
 /**
  * One PDF Send at a time for each Zotero item in this server: two that overlap would both find
  * no attachment and each make one. A Send from another computer is not kept out.
  */
-async function oneSendPerItem<A>(key: string, run: () => Promise<A>): Promise<A> {
-  const current = (itemSends.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
-  itemSends.set(key, current);
-  try {
-    return await current;
-  } finally {
-    if (itemSends.get(key) === current) itemSends.delete(key);
-  }
-}
+const oneSendPerItem = makeKeyedLane();
 
 /**
  * Each PDF of the source that the item lacks, through Zotero's file upload. An attachment left

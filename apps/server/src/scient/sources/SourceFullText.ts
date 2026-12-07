@@ -37,6 +37,7 @@ import {
 import type { ScientSourceAttachment, ScientSourceRecord } from "@scientfactory/scient-sources";
 import * as Predicate from "effect/Predicate";
 
+import { makeCoalescingPass } from "./keyedLanes.ts";
 import { makeSourceFullTextCache } from "./SourceFullTextCache.ts";
 import {
   canonicalScientSourceLocation,
@@ -386,25 +387,13 @@ export async function indexSourceFullText(root: ScientSourceStoreLocation): Prom
   }
 }
 
-const indexingPasses = new Map<string, Promise<void>>();
-const passRequested = new Set<string>();
+const indexingPass = makeCoalescingPass();
 
 /** Starts a background indexing pass, or queues one more after the running pass. */
 export function scheduleSourceFullTextIndexing(root: ScientSourceStoreLocation): Promise<void> {
-  const key = scientSourceStoreKey(root);
-  const running = indexingPasses.get(key);
-  if (running) {
-    passRequested.add(key);
-    return running;
-  }
-  const pass = (async () => {
-    do {
-      passRequested.delete(key);
-      await indexSourceFullText(root).catch(() => undefined);
-    } while (passRequested.has(key));
-  })().finally(() => indexingPasses.delete(key));
-  indexingPasses.set(key, pass);
-  return pass;
+  return indexingPass(scientSourceStoreKey(root), () =>
+    indexSourceFullText(root).catch(() => undefined),
+  );
 }
 
 export interface SourceFullTextStatus {

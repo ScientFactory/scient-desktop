@@ -22,6 +22,7 @@ import {
   updateScientSourceMetadata,
 } from "@scientfactory/scient-sources/store";
 
+import { makeKeyedLane } from "../sources/keyedLanes.ts";
 import { refreshProjectAfterLibraryChange } from "../sources/LibraryProjectSources.ts";
 import { updateScientSource } from "../sources/ScientSourcesCoordinator.ts";
 import type { ScientSourcesLibraryStore } from "../sources/SourcesBackend.ts";
@@ -206,18 +207,7 @@ async function applySourceFixes(
 
 // Fixes and ignores read a file, change it and write it back, so two at once could each
 // overwrite the other's change; they run one at a time per project.
-const projectWrites = new Map<string, Promise<unknown>>();
-
-function oneAtATime<A>(root: string, run: () => Promise<A>): Promise<A> {
-  const previous = projectWrites.get(root) ?? Promise.resolve();
-  const next = previous.then(run, run);
-  const settled = next.catch(() => undefined);
-  projectWrites.set(root, settled);
-  void settled.then(() => {
-    if (projectWrites.get(root) === settled) projectWrites.delete(root);
-  });
-  return next;
-}
+const oneAtATime = makeKeyedLane();
 
 type ResolveInput = {
   readonly root: string;
