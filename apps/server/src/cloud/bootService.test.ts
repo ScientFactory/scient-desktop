@@ -330,6 +330,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    // SCIENT-FORK: `node --version` output of the Node.js executables on PATH.
+    nodeVersions?: Record<string, string>;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -421,6 +423,21 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       ) {
         yield* fs.writeFileString(statePath, control.stateAfterStop);
       }
+      // SCIENT-FORK:START — a Node.js on PATH reports its own version.
+      if (input.args.length === 1 && input.args[0] === "--version") {
+        const version = control.nodeVersions?.[input.command];
+        return {
+          stdout: version === undefined ? "" : `${version}\n`,
+          stderr: "",
+          code: ChildProcessSpawner.ExitCode(version === undefined ? 1 : 0),
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        };
+      }
+      // SCIENT-FORK:END
       return {
         stdout:
           input.command === "busctl"
@@ -484,6 +501,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     hostExecPath = "/usr/bin/node",
     underSudo = false,
     serviceInstallBinDir: string | null | undefined = installBinDir,
+    // SCIENT-FORK:START — a CLI running on the desktop app's Electron.
+    scientHost: {
+      readonly electronVersion?: string;
+      readonly env?: Readonly<Record<string, string>>;
+    } = {},
+    // SCIENT-FORK:END
   ) =>
     Effect.gen(function* () {
       const paths = pinnedRuntimePaths(path, serviceBaseDir, cliVersion);
@@ -501,6 +524,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         host: {
           execPath: hostExecPath,
           ...(usePinnedLauncher ? {} : { launcherSourcePath: sourceLauncher }),
+          // SCIENT-FORK: a CLI running on the desktop app's Electron.
+          electronVersion: scientHost.electronVersion,
         },
       });
     }).pipe(
@@ -535,6 +560,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                     }
                   : {}),
                 ...(underSudo ? { SUDO_USER: "julius" } : {}),
+                // SCIENT-FORK: a desktop host's own variables, such as APPIMAGE.
+                ...scientHost.env,
               },
             }),
           ),
@@ -1303,7 +1330,6 @@ process.disconnect();
         `--property=StandardOutput=append:${plan.logPath}`,
         `--property=StandardError=append:${plan.logPath}`,
         "--setenv=T3_BOOT_SERVICE_UNIT=",
-        "--setenv=ELECTRON_RUN_AS_NODE=1",
         "/usr/bin/node",
         pinnedRuntimePaths(path, baseDir, "1.2.4").entryPath.replaceAll("$", () => "$"),
         "service",
@@ -1766,4 +1792,164 @@ process.disconnect();
       }
     }),
   );
+
+  // SCIENT-FORK:START — Scient never reads, adopts, or changes T3's own service on the same account.
+  it.effect.each(["linux", "darwin", "win32"] as const)(
+    "leaves T3's installed service untouched on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, home, commands } = yield* makeHarness(platform);
+        const path = yield* Path.Path;
+        const t3Unit =
+          platform === "linux"
+            ? path.join(home, ".config", "systemd", "user", "t3code.service")
+            : platform === "darwin"
+              ? path.join(home, "Library", "LaunchAgents", "com.t3tools.t3code.service.plist")
+              : path.join(home, "AppData", "Local", "t3code", "t3code-task.xml");
+        const t3Contents = `T3CODE_HOME=${path.join(home, ".t3code-home")}\n`;
+        yield* fs.makeDirectory(path.dirname(t3Unit), { recursive: true });
+        yield* fs.writeFileString(t3Unit, t3Contents);
+
+        expect((yield* service.status).installed).toBe(false);
+        const plan = yield* service.install();
+        expect(yield* service.uninstall).toBe(true);
+
+        expect(path.basename(plan.unitPath)).toBe(
+          {
+            linux: "scient.service",
+            darwin: "com.scientfactory.scient.service.plist",
+            win32: "scient-task.xml",
+          }[platform],
+        );
+        expect(commands.filter((command) => /t3code|com\.t3tools/.test(command))).toEqual([]);
+        expect(yield* fs.readFileString(t3Unit)).toBe(t3Contents);
+      }),
+  );
+
+  const writeFakeNode = (fs: FileSystem.FileSystem, path: Path.Path, file: string) =>
+    fs
+      .makeDirectory(path.dirname(file), { recursive: true })
+      .pipe(Effect.andThen(fs.writeFileString(file, "")));
+
+  // A desktop-app CLI runs on Electron: Task Scheduler cannot set ELECTRON_RUN_AS_NODE, and an
+  // AppImage's mount or a moved app vanishes under the unit, so the service runs PATH's Node.js.
+  it.effect.each([
+    {
+      platform: "win32",
+      app: ["Programs", "Scient", "Scient.exe"],
+      bundledNode: ["Programs", "Scient", "node.exe"],
+      node: "node.exe",
+      env: {},
+    },
+    {
+      platform: "linux",
+      app: [".mount_Scient1", "scient"],
+      bundledNode: [".mount_Scient1", "usr", "bin", "node"],
+      node: "node",
+      env: { APPIMAGE: "/home/theo/Applications/Scient.AppImage" },
+    },
+    {
+      platform: "darwin",
+      app: ["Applications", "Scient.app", "Contents", "MacOS", "Scient"],
+      bundledNode: ["Applications", "Scient.app", "Contents", "Resources", "node"],
+      node: "node",
+      env: {},
+    },
+  ] as const)("runs PATH's Node.js, not the desktop app, on $platform", (input) =>
+    Effect.gen(function* () {
+      const { fs, home, makeService, control, commands, invocations } = yield* makeHarness(
+        input.platform,
+      );
+      const path = yield* Path.Path;
+      const app = path.join(home, ...input.app);
+      const bundledNode = path.join(home, ...input.bundledNode);
+      const pathNode = path.join(home, "nodejs", "bin", input.node);
+      yield* writeFakeNode(fs, path, bundledNode);
+      yield* writeFakeNode(fs, path, pathNode);
+      control.nodeVersions = { [bundledNode]: "v24.11.0", [pathNode]: "v24.11.0" };
+      const environmentPath = [path.dirname(bundledNode), path.dirname(pathNode)].join(
+        input.platform === "win32" ? ";" : ":",
+      );
+      const desktop = (insideService: boolean) =>
+        makeService(environmentPath, undefined, undefined, insideService, app, false, undefined, {
+          electronVersion: "40.0.0",
+          env: input.env,
+        });
+
+      const plan = yield* (yield* desktop(false)).install();
+      const unit = decodeServiceUnit(yield* fs.readFile(plan.unitPath));
+
+      expect(plan.nodePath).toBe(pathNode);
+      expect(BootService.bootServiceProgramOf(unit)).toBe(pathNode);
+      expect(unit).not.toContain(path.dirname(app));
+      expect(unit).not.toContain(path.dirname(bundledNode));
+      expect(unit).not.toContain("ELECTRON_RUN_AS_NODE");
+      expect(commands).not.toContain(`${bundledNode} --version`);
+      // The pinned runtime is verified with the Node.js the service runs.
+      expect(
+        invocations.some(({ command, args }) => command === pathNode && args[1] === "--version"),
+      ).toBe(true);
+      if (input.platform === "linux") {
+        invocations.length = 0;
+        yield* (yield* desktop(true)).install();
+        const handoff = invocations.find(({ command }) => command === "systemd-run");
+        expect(handoff?.args).toContain(pathNode);
+        expect(handoff?.args).not.toContain(app);
+      }
+    }),
+  );
+
+  it.effect("refuses to install without a Node.js on PATH that the server supports", () =>
+    Effect.gen(function* () {
+      const { fs, home, makeService, control } = yield* makeHarness("linux");
+      const path = yield* Path.Path;
+      const oldNode = path.join(home, "old", "node");
+      const newNode = path.join(home, "new", "node");
+      yield* writeFakeNode(fs, path, oldNode);
+      yield* writeFakeNode(fs, path, newNode);
+      control.nodeVersions = { [oldNode]: "v22.15.1", [newNode]: "v24.10.0" };
+      const desktop = (environmentPath: string) =>
+        makeService(
+          environmentPath,
+          undefined,
+          undefined,
+          false,
+          path.join(home, "app", "scient"),
+          false,
+          undefined,
+          { electronVersion: "40.0.0" },
+        );
+
+      const missing = yield* (yield* desktop(path.join(home, "empty"))).install().pipe(Effect.flip);
+      expect(missing._tag).toBe("BootServiceNodeUnavailableError");
+      expect(missing.message).toContain("The background service needs Node.js 22.16+");
+
+      const tooOld = yield* desktop(path.dirname(oldNode));
+      const refused = yield* tooOld.install().pipe(Effect.flip);
+      expect(refused._tag).toBe("BootServiceNodeUnavailableError");
+      expect(refused.message).toContain(`${oldNode} is v22.15.1`);
+      expect(yield* tooOld.status).toMatchObject({ supported: true, installed: false });
+
+      const plan = yield* (yield* desktop(
+        `${path.dirname(oldNode)}:${path.dirname(newNode)}`,
+      )).install();
+      expect(plan.nodePath).toBe(newNode);
+    }),
+  );
+
+  it.effect("keeps running a Node.js CLI's own executable", () =>
+    Effect.gen(function* () {
+      const { fs, home, makeService, control, commands } = yield* makeHarness("linux");
+      const path = yield* Path.Path;
+      const pathNode = path.join(home, "nodejs", "bin", "node");
+      yield* writeFakeNode(fs, path, pathNode);
+      control.nodeVersions = { [pathNode]: "v24.11.0" };
+
+      const plan = yield* (yield* makeService(path.dirname(pathNode))).install();
+
+      expect(plan.nodePath).toBe("/usr/bin/node");
+      expect(commands).not.toContain(`${pathNode} --version`);
+    }),
+  );
+  // SCIENT-FORK:END
 });

@@ -116,10 +116,11 @@ Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
 access** shows the reason.
 
-A computer is reachable only while Scient runs on it: the desktop app, or
-`scient serve` on a server (see [headless server](background-service.md)). This
-is the same on macOS, Windows and Linux; Scient does not install a background
-service.
+A computer is reachable only while Scient runs on it: the desktop app,
+`scient serve` on a server, or the Scient
+[background service](background-service.md), which keeps it reachable with no
+app open. `scient up` (or `scient connect`) on that computer sets up Scient
+Connect and the service together, on macOS, Windows and Linux.
 
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
@@ -283,7 +284,7 @@ pairing model.
 
 For a separately managed server, use the exact Scient release archive and
 `SCIENT_SERVER_PACKAGE` variable described in
-[Run a Scient server without the desktop app](background-service.md). Do not
+[Run a server by hand](background-service.md#run-a-server-by-hand). Do not
 substitute a package name for the release URL. For example, a Tailnet-only
 server can be started with:
 

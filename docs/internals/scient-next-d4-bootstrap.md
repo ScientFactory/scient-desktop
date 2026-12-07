@@ -119,13 +119,15 @@ The D4 runtime also:
   D4 identity explicitly disables cloud configuration and relay tracing. It
   does not enable a live Scient service endpoint, production credential, cloud
   account, mobile UI, or release feed;
-- keeps the inherited service/self-update implementation in the source tree for
-  later review, but does not expose `service` or `__service-preflight` commands
-  in D4 because the donor currently targets the global `t3code.service` unit;
-  the T3 Connect onboarding flow also skips its inherited background-service
-  offer for the same reason;
-  re-enabling service lifecycle requires a distinct Scient service identity and
-  a separate release/security review;
+- originally kept the inherited service lifecycle unregistered because the donor
+  targeted the global `t3code.service` unit. By the owner's decision of
+  2026-12-07 Scient now registers `up`, `status`, `connect` (as `up --connect`),
+  `service`, `update` and `__service-preflight` under its own identity:
+  systemd `scient.service`, launchd `com.scientfactory.scient.service`, Task
+  Scheduler `scient-<domain>-<user>`, the `scient-next` home and Scient's
+  release archive. A future T3 merge must keep those identities and never
+  touch `t3code` units or `~/.t3`. T3's standalone `install` and `uninstall`
+  stay unregistered because Scient ships no standalone CLI;
 - guards the release, relay-deployment, mobile-publication, and screenshot
   workflow jobs with an explicit false condition. The inherited workflow files
   remain for later deliberate re-enablement; any future T3 merge must audit

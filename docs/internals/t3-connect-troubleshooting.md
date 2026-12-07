@@ -163,8 +163,8 @@ After you fix a permanent rejection, restart the host's server with
 `t3 service restart`. For a foreground server, stop it and run `t3 serve` again.
 
 If an upstream host disappears when SSH closes, check its service status and
-log. Scient has no equivalent background-service command; see the
-[Scient server boundary](../user/background-service.md#no-background-service-command).
+log. In Scient that is `scient service status`; see
+[Run Scient in the background](../user/background-service.md#troubleshooting).
 
 ## Report a problem
 

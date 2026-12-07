@@ -8,9 +8,6 @@ import {
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
 import { RelayOkResponse } from "@t3tools/contracts/relay";
-// SCIENT-FORK:START — the kept service onboarding report reads the platform.
-import * as HostProcess from "@t3tools/shared/HostProcess";
-// SCIENT-FORK:END
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -419,7 +416,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
   yield* Console.error(
     formatAlertBox(
       last === null
-        ? "✕ Could not check Scient Connect\n  The Scient server on this machine did not answer.\n  Fix: start Scient (the desktop app or `scient serve`), then run `scient connect status`."
+        ? "✕ Could not check Scient Connect\n  The Scient server on this machine did not answer.\n  Fix: run `scient service status`, then `scient connect status`."
         : formatReachabilityFailure(last),
     ),
   );
@@ -561,7 +558,9 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   });
 
   if (options.clearAuthorization) {
-    yield* Console.log("Signed out of Scient Connect locally.");
+    yield* Console.log(
+      "Signed out of Scient Connect locally.\nThe background service is managed separately with `scient service`.",
+    );
   }
   return liveResult;
 });
@@ -896,61 +895,3 @@ export const connectSubcommands = [
   connectUnlinkCommand,
   connectLogoutCommand,
 ] as const;
-
-// SCIENT-FORK:START — `up` stays dormant with the service lifecycle, so this connect
-// links only and leaves the service to the onboarding offer's gate.
-export const reportServiceOnboarding = Effect.fn("cli.connect.report_service_onboarding")(
-  function* (outcome: CliService.ServiceOnboardingOutcome) {
-    if (outcome === "pending") {
-      yield* Console.log(
-        "\nBackground service restarting\n\nThe server establishes the Scient Connect link once it is back. Check the log above if it does not come back.",
-      );
-      return;
-    }
-    if (outcome === "ready") {
-      const platform = yield* HostProcess.Platform;
-      yield* Console.log(
-        platform === "darwin"
-          ? "\n✓ Background service ready\n\nScient is set to run while you are logged in to this Mac. The server establishes the Scient Connect link on startup."
-          : "\n✓ Background service ready\n\nScient is set to keep running after you log out. The server establishes the Scient Connect link on startup.",
-      );
-      return;
-    }
-    // Recovery stays on this installation and resolved profile.
-    const config = yield* ServerConfig.ServerConfig;
-    const serveCommand = yield* resolveCliCommand(["serve", "--base-dir", config.baseDir]);
-    yield* Console.log(
-      `\nNext\n  Start the server with \`${serveCommand}\` to make this machine reachable.\n  It checks that other devices can reach this machine when it starts.`,
-    );
-  },
-);
-
-export const scientConnectCommand = Command.make("connect", {
-  ...projectLocationFlags,
-  headless: headlessFlag,
-}).pipe(
-  Command.withDescription("Set up Scient Connect for this machine."),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        yield* Console.log("Scient Connect\n");
-        const linked = yield* linkEnvironmentForConnect(flags);
-        if (!linked) {
-          return;
-        }
-        yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}`);
-
-        const outcome = yield* CliService.recoverServiceOnboardingOffer(
-          CliService.offerServiceDuringOnboarding,
-        );
-        yield* reportServiceOnboarding(outcome);
-        if (outcome !== "skipped") {
-          yield* waitForReachability();
-        }
-      }),
-    ),
-  ),
-  Command.withSubcommands(connectSubcommands),
-);
-// SCIENT-FORK:END

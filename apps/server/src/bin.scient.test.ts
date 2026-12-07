@@ -675,7 +675,10 @@ describe("Restored bin.test.ts", () => {
           runConnectCli(["connect", "logout", "--base-dir", baseDir]),
         );
 
-        assert.equal(output, "Signed out of Scient Connect locally.");
+        assert.equal(
+          output,
+          "Signed out of Scient Connect locally.\nThe background service is managed separately with `scient service`.",
+        );
         assert.isFalse(NodeFS.existsSync(tokenPath));
       }),
     );

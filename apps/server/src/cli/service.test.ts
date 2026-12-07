@@ -8,25 +8,14 @@ import * as Effect from "effect/Effect";
 import * as Console from "effect/Console";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-// SCIENT-FORK:START — the dormant connect keeps the onboarding offer.
-import * as Terminal from "effect/Terminal";
-// SCIENT-FORK:END
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-// SCIENT-FORK:START — the dormant connect keeps the onboarding offer.
-import * as ServerConfig from "../config.ts";
-// SCIENT-FORK:END
 import { resolveCliCommand } from "./invocation.ts";
-import {
-  formatServiceStatus as formatStatus,
-  offerServiceDuringOnboarding,
-  recoverServiceOnboardingOffer,
-  serviceCommand,
-} from "./service.ts";
+import { formatServiceStatus as formatStatus, serviceCommand } from "./service.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -47,7 +36,7 @@ it("reports the installed service version and host paths", () => {
     formatServiceStatus(status, "0.0.29"),
     [
       "Scient service",
-      "  Status: installed · t3@0.0.29",
+      "  Status: installed · Scient 0.0.29",
       "  Unit: /home/me/.config/systemd/user/scient.service",
       "  Logs: /home/me/.t3/userdata/logs/boot-service.log",
     ].join("\n"),
@@ -103,8 +92,8 @@ it("reports a newer installed service and gives an exact-version repair command"
     "0.0.31",
   );
 
-  assert.include(output, "t3@0.0.32-nightly.1 (newer than this t3@0.0.31 CLI)");
-  assert.include(output, "Use a Scient CLI matching t3@0.0.32-nightly.1 to repair it");
+  assert.include(output, "Scient 0.0.32-nightly.1 (newer than this Scient 0.0.31 CLI)");
+  assert.include(output, "Use a Scient CLI matching Scient 0.0.32-nightly.1 to repair it");
   assert.notInclude(output, "npx");
   assert.notInclude(output, "npx t3@latest service update");
 });
@@ -173,7 +162,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
 
       const output = lines.join("\n");
       expect(output).not.toContain("Restarted");
-      expect(output).toContain("Queued a restart of the Scient service on t3@0.0.30");
+      expect(output).toContain("Queued a restart of the Scient service on Scient 0.0.30");
       expect(output).toContain(`Logs: ${status.logPath}`);
     }),
   );
@@ -397,97 +386,3 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
     }),
   );
 });
-
-// SCIENT-FORK:START — the dormant connect keeps the onboarding offer.
-const layerOnboardingRuntime = ServerConfig.layerTest("/tmp", {
-  prefix: "scient-service-onboarding-",
-}).pipe(Layer.provideMerge(NodeServices.layer));
-
-it.effect("leaves a newer service unchanged during onboarding without prompting", () =>
-  Effect.gen(function* () {
-    const { service, installOptions } = makeTestService(newerServiceStatus);
-    const terminal = Terminal.make({
-      columns: Effect.succeed(80),
-      rows: Effect.succeed(24),
-      size: Effect.die("Onboarding must not prompt to replace a newer service."),
-      readInput: Effect.die("Onboarding must not prompt to replace a newer service."),
-      readLine: Effect.die("Onboarding must not prompt to replace a newer service."),
-      display: () => Effect.die("Onboarding must not prompt to replace a newer service."),
-    });
-
-    const ready = yield* offerServiceDuringOnboarding.pipe(
-      Effect.provideService(BootService.BootService, service),
-      Effect.provideService(Terminal.Terminal, terminal),
-      Effect.provide(layerOnboardingRuntime),
-    );
-
-    expect(ready).toBe("skipped");
-    expect(installOptions).toEqual([]);
-  }),
-);
-
-const withTerminal = (isTTY: { readonly stdin: boolean; readonly stdout: boolean }) =>
-  Effect.acquireRelease(
-    Effect.sync(() =>
-      (
-        [
-          [process.stdin, isTTY.stdin],
-          [process.stdout, isTTY.stdout],
-        ] as const
-      ).map(([stream, value]) => {
-        const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
-        Object.defineProperty(stream, "isTTY", { configurable: true, value });
-        return { stream, descriptor };
-      }),
-    ),
-    (saved) =>
-      Effect.sync(() => {
-        for (const { stream, descriptor } of saved) {
-          if (descriptor === undefined) Reflect.deleteProperty(stream, "isTTY");
-          else Object.defineProperty(stream, "isTTY", descriptor);
-        }
-      }),
-  );
-
-it.effect.each([
-  { label: "stdin and stdout are", stdin: false, stdout: false },
-  { label: "stdin is", stdin: false, stdout: true },
-  { label: "stdout is", stdin: true, stdout: false },
-])("skips the onboarding service prompt when $label not a terminal", (isTTY) =>
-  Effect.gen(function* () {
-    yield* withTerminal(isTTY);
-    const { service, installOptions } = makeTestService({
-      ...status,
-      installed: false,
-      current: false,
-    });
-    const terminal = Terminal.make({
-      columns: Effect.succeed(80),
-      rows: Effect.succeed(24),
-      size: Effect.die("Onboarding must not prompt without a terminal."),
-      readInput: Effect.die("Onboarding must not prompt without a terminal."),
-      readLine: Effect.die("Onboarding must not prompt without a terminal."),
-      display: () => Effect.die("Onboarding must not prompt without a terminal."),
-    });
-
-    const ready = yield* offerServiceDuringOnboarding.pipe(
-      Effect.provideService(BootService.BootService, service),
-      Effect.provideService(Terminal.Terminal, terminal),
-      Effect.provide(layerOnboardingRuntime),
-    );
-
-    expect(ready).toBe("skipped");
-    expect(installOptions).toEqual([]);
-  }),
-);
-
-// regression: #9602 diagnose incomplete headless server setup
-it.effect("keeps the manual-server fallback when background prerequisites fail", () =>
-  Effect.gen(function* () {
-    const ready = yield* recoverServiceOnboardingOffer(
-      Effect.fail(new BootService.BootServicePrerequisiteError({ problem: "linger-disabled" })),
-    );
-    expect(ready).toBe("skipped");
-  }),
-);
-// SCIENT-FORK:END
