@@ -354,6 +354,18 @@ export function CodexInlineSetup(props: {
     const verifying = activeConnectionOperation?.status === "verifying";
     const usingDeviceCode = activeConnectionOperation?.method === "codex_device_code";
     const openFailure = !starting && !verifying ? page.failure : null;
+    const cancelButton = activeConnectionOperation ? (
+      <Button
+        aria-label={gt`Cancel Codex sign-in`}
+        disabled={pendingAction === "cancel-sign-in"}
+        onClick={() => void cancelSignIn()}
+        size="sm"
+        type="button"
+        variant="ghost-destructive-action"
+      >
+        <T>Cancel</T>
+      </Button>
+    ) : null;
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
@@ -399,32 +411,10 @@ export function CodexInlineSetup(props: {
               <ExternalLinkIcon aria-hidden />{" "}
               {page.notOpenedHere || page.blocked ? gt`Open sign-in page` : gt`Reopen sign-in page`}
             </Button>
-            {activeConnectionOperation ? (
-              <Button
-                aria-label={gt`Cancel Codex sign-in`}
-                disabled={pendingAction === "cancel-sign-in"}
-                onClick={() => void cancelSignIn()}
-                size="sm"
-                type="button"
-                variant="ghost-destructive-action"
-              >
-                <T>Cancel</T>
-              </Button>
-            ) : null}
+            {cancelButton}
           </AssistedSetupActions>
-        ) : activeConnectionOperation ? (
-          <AssistedSetupActions>
-            <Button
-              aria-label={gt`Cancel Codex sign-in`}
-              disabled={pendingAction === "cancel-sign-in"}
-              onClick={() => void cancelSignIn()}
-              size="sm"
-              type="button"
-              variant="ghost-destructive-action"
-            >
-              <T>Cancel</T>
-            </Button>
-          </AssistedSetupActions>
+        ) : cancelButton ? (
+          <AssistedSetupActions>{cancelButton}</AssistedSetupActions>
         ) : null}
       </AssistedSetupFrame>
     );
