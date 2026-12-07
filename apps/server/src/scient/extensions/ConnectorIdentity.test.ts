@@ -242,13 +242,12 @@ describe("ConnectorIdentity", () => {
         acpSupportsHttp: true,
       }),
     ).toHaveLength(2);
-    // Scient Agent's extension sends headers and starts commands, but cannot sign in.
-    for (const driver of ["scient", "omp"]) {
+    // Scient Agent's and Pi's extensions send headers and start commands, but cannot sign in.
+    for (const driver of ["scient", "omp", "pi"]) {
       expect(
         settingsMcpServersSupportedByDriver(ProviderDriverKind.make(driver), [...servers, signIn]),
       ).toEqual(servers);
     }
-    expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("pi"), servers)).toEqual([]);
     expect(settingsMcpServersSupportedByDriver(ProviderDriverKind.make("muse"), servers)).toEqual(
       [],
     );

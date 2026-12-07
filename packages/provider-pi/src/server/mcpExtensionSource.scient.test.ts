@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
@@ -36,6 +39,9 @@ async function runPiExtension(input: {
   readonly scientTools?: ReadonlyArray<{ readonly name: string; readonly description: string }>;
   readonly onRegister?: (name: string) => void;
   readonly onActiveTools?: (names: ReadonlyArray<string>) => void;
+  readonly settingsServers?: ReadonlyArray<unknown>;
+  readonly endpoints?: ReadonlyArray<Pick<CustomConnectorSpec, "url" | "handle">>;
+  readonly onRequest?: (url: string, headers: Record<string, string>) => void;
 }) {
   const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
   const tools: RegisteredTool[] = [];
@@ -57,19 +63,22 @@ async function runPiExtension(input: {
       "async function",
     ),
   );
+  const exitHooks: Array<() => void> = [];
+  const env: Record<string, string> = {
+    T3_MCP_URL: "http://fixture.invalid/mcp",
+    T3_MCP_BEARER_TOKEN: "fixture-token",
+    T3_MCP_CONNECTORS: JSON.stringify(
+      input.connectors.map(({ serverName, url }) => ({ serverName, url })),
+    ),
+    T3_PI_CONNECTOR_STARTUP_WAIT_MS: String(input.startupWaitMs ?? 30),
+    T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
+    ...(input.settingsServers === undefined
+      ? {}
+      : { T3_MCP_SETTINGS_SERVERS: JSON.stringify(input.settingsServers) }),
+  };
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-    process: {
-      argv: [],
-      env: {
-        T3_MCP_URL: "http://fixture.invalid/mcp",
-        T3_MCP_BEARER_TOKEN: "fixture-token",
-        T3_MCP_CONNECTORS: JSON.stringify(
-          input.connectors.map(({ serverName, url }) => ({ serverName, url })),
-        ),
-        T3_PI_CONNECTOR_STARTUP_WAIT_MS: String(input.startupWaitMs ?? 30),
-        T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
-      },
-    },
+    process: { argv: [], env, once: (_event: string, hook: () => void) => exitHooks.push(hook) },
+    NodeChildProcess,
     AbortController,
     AbortSignal,
     setTimeout,
@@ -83,8 +92,11 @@ async function runPiExtension(input: {
       transport: { body: string; headers: Record<string, string>; signal?: AbortSignal },
     ) => {
       transport.signal?.throwIfAborted();
+      input.onRequest?.(url, transport.headers);
       const request = JSON.parse(transport.body) as { id: number; method: string };
-      const connector = input.connectors.find((entry) => entry.url === url);
+      const connector = [...input.connectors, ...(input.endpoints ?? [])].find(
+        (entry) => entry.url === url,
+      );
       if (connector !== undefined) {
         return connector.handle(request.method, transport.signal);
       }
@@ -128,6 +140,8 @@ async function runPiExtension(input: {
     }
   };
   return {
+    env,
+    exit: () => exitHooks.forEach((hook) => hook()),
     tools,
     notifications,
     getActiveTools: () => activeTools,
@@ -417,5 +431,107 @@ describe("Pi bounded connector startup and late registration", () => {
       runtime.tools.map((tool) => tool.name),
       "slow__after_close",
     );
+  });
+});
+
+describe("Pi settings servers", () => {
+  const sessionStart = (runtime: Awaited<ReturnType<typeof runPiExtension>>) =>
+    runtime.emit(
+      "session_start",
+      {},
+      { model: { api: "openai-completions" }, ui: { notify: () => undefined } },
+    );
+
+  it("reaches a URL server with its own headers, never the session's bearer, and clears the list", async () => {
+    const requests: Array<readonly [string, Record<string, string>]> = [];
+    const runtime = await runPiExtension({
+      connectors: [],
+      onRequest: (url, headers) => requests.push([url, headers]),
+      settingsServers: [
+        {
+          type: "http",
+          serverName: "lab",
+          url: "http://10.0.4.20:8000/mcp",
+          headers: { "X-Lab-Key": "lab-secret" },
+        },
+      ],
+      endpoints: [
+        {
+          url: "http://10.0.4.20:8000/mcp",
+          handle: async (method) =>
+            method === "tools/list"
+              ? jsonRpcTools([{ name: "samples" }])
+              : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                  headers: { "content-type": "application/json" },
+                }),
+        },
+      ],
+    });
+    await sessionStart(runtime);
+
+    assert.include(
+      runtime.tools.map((tool) => tool.name),
+      "lab__samples",
+    );
+    assert.notProperty(runtime.env, "T3_MCP_SETTINGS_SERVERS");
+    const lab = requests.filter(([url]) => url === "http://10.0.4.20:8000/mcp");
+    const scient = requests.filter(([url]) => url === "http://fixture.invalid/mcp");
+    assert.isNotEmpty(lab);
+    assert.isNotEmpty(scient);
+    for (const [, headers] of lab) {
+      assert.equal(headers["X-Lab-Key"], "lab-secret");
+      assert.notProperty(headers, "authorization");
+    }
+    for (const [, headers] of scient) assert.notProperty(headers, "X-Lab-Key");
+  });
+
+  it("starts a command server with its arguments and variables, and calls its tools", async () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-server-"));
+    const script = NodePath.join(directory, "server.mjs");
+    NodeFS.writeFileSync(
+      script,
+      [
+        'import * as readline from "node:readline";',
+        "const lines = readline.createInterface({ input: process.stdin });",
+        "const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');",
+        "lines.on('line', (line) => {",
+        "  const message = JSON.parse(line);",
+        "  if (message.id === undefined) return;",
+        "  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'whoami', inputSchema: { type: 'object', properties: {} } }] } });",
+        "  if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: [process.env.LAB_KEY, ...process.argv.slice(2)].join(' ') }] } });",
+        "  send({ jsonrpc: '2.0', id: message.id, result: {} });",
+        "});",
+      ].join("\n"),
+    );
+    // A started program can answer after the startup wait; it then registers late.
+    const registered = deferred<void>();
+    const runtime = await runPiExtension({
+      connectors: [],
+      onRegister: (name) => {
+        if (name === "papers__whoami") registered.resolve();
+      },
+      settingsServers: [
+        {
+          type: "stdio",
+          serverName: "papers",
+          command: process.execPath,
+          args: [script, "my lab"],
+          env: { LAB_KEY: "lab-secret" },
+        },
+      ],
+    });
+    try {
+      await sessionStart(runtime);
+      await registered.promise;
+      const tool = runtime.tools.find((entry) => entry.name === "papers__whoami");
+      assert.isDefined(tool);
+      const result = (await tool!.execute("call-1", {}, undefined)) as {
+        content: ReadonlyArray<{ type: string; text?: string }>;
+      };
+      assert.deepEqual(result.content, [{ type: "text", text: "lab-secret my lab" }]);
+    } finally {
+      runtime.exit();
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

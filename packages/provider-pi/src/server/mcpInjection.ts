@@ -1,5 +1,8 @@
 import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+// SCIENT-FORK:START — Scient Extensions: settings servers reach Pi through its extension.
+import { extensionSettingsServers } from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -12,6 +15,7 @@ import {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Extensions: connectors ride the session's MCP credential.
   T3_MCP_CONNECTORS_ENV,
+  T3_MCP_SETTINGS_SERVERS_ENV,
   // SCIENT-FORK:END
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
@@ -318,6 +322,10 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   // SCIENT-FORK:START — Scient Extensions: the connector list belongs to the current session too.
   delete environment[T3_MCP_CONNECTORS_ENV];
+  delete environment[T3_MCP_SETTINGS_SERVERS_ENV];
+  const settingsServers = hasT3Mcp
+    ? extensionSettingsServers("pi", input.mcpSession?.tools?.servers ?? [])
+    : [];
   // SCIENT-FORK:END
 
   return {
@@ -348,6 +356,10 @@ export function buildPiRpcLaunch(input: {
               input.mcpSession.connectors.map(({ serverName, url }) => ({ serverName, url })),
             ),
           }
+        : {}),
+      // Settings servers carry their own keys, never the bearer; the extension clears this on read.
+      ...(settingsServers.length > 0
+        ? { [T3_MCP_SETTINGS_SERVERS_ENV]: JSON.stringify(settingsServers) }
         : {}),
       // SCIENT-FORK:END
     },

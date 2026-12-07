@@ -2045,7 +2045,8 @@ describe("Installed", () => {
     await userEvent.selectOptions(worksWith, "pi");
     const forPi = fixture.rowNames(fixture.section("Yours"));
     expect(forPi).not.toContain("Linear");
-    expect(forPi).not.toContain("docs");
+    // A settings server reaches Pi through its own extension, without connectors.
+    expect(forPi).toContain("docs");
     expect(fixture.section("Yours").textContent).toContain("Pi cannot reach remote MCP servers.");
   });
 
