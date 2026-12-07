@@ -1017,6 +1017,10 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
   >;
+  // SCIENT-FORK:START Scient Extensions connectors
+  /** Servers this query sent to setMcpServers; a withheld connector's name stays native. */
+  readonly registeredMcpServerNames?: ReadonlySet<string>;
+  // SCIENT-FORK:END
   readonly readMcpResource: (input: {
     readonly server: string;
     readonly uri: string;
@@ -2143,6 +2147,9 @@ export const layerQueryRunner: Layer.Layer<
         });
         return child;
       };
+      // SCIENT-FORK:START Scient Extensions connectors
+      let registeredMcpServerNames: ReadonlySet<string> | undefined;
+      // SCIENT-FORK:END
       const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
         Effect.try({
           try: () =>
@@ -2232,9 +2239,14 @@ export const layerQueryRunner: Layer.Layer<
                             orElse: () => Effect.fail("timeout"),
                           }),
                           Effect.catch(() => {
-                            const cachedNative =
-                              yielding?.cachedNativeServerNames ??
+                            // Each cache may have missed a native server the other saw.
+                            const adapterCached = yielding?.cachedNativeServerNames;
+                            const runnerCached =
                               lastNativeServerNamesByScopeAndCwd.get(nativeCacheKey);
+                            const cachedNative =
+                              adapterCached === undefined && runnerCached === undefined
+                                ? undefined
+                                : [...(adapterCached ?? []), ...(runnerCached ?? [])];
                             const settingsNames = yielding?.settingsServerNames ?? [];
                             const colliding = new Set([...settingsNames, ...(cachedNative ?? [])]);
                             const fallbackWithheld = yieldNames.filter((name) =>
@@ -2265,6 +2277,7 @@ export const layerQueryRunner: Layer.Layer<
                       : Object.fromEntries(
                           Object.entries(mcpServers).filter(([name]) => !withheld.includes(name)),
                         );
+                  registeredMcpServerNames = new Set(Object.keys(registered));
                   if (withholding !== undefined && withheld.length > 0)
                     yield* Effect.logInfo("orchestration-v2.claude-connectors-withheld", {
                       threadId: input.threadId,
@@ -2548,6 +2561,9 @@ export const layerQueryRunner: Layer.Layer<
           try: () => queryRuntime.mcpServerStatus(),
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),
+        // SCIENT-FORK:START Scient Extensions connectors
+        ...(registeredMcpServerNames === undefined ? {} : { registeredMcpServerNames }),
+        // SCIENT-FORK:END
         readMcpResource: ({ server, uri }) =>
           Effect.tryPromise({
             try: () => queryRuntime.readMcpResource(server, uri),
@@ -16015,7 +16031,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               receivedInit: false,
               checkMcpSignIns: false,
               mcpStatusAttachment: undefined,
-              injectedMcpServerNames: new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
+              // SCIENT-FORK:START Scient Extensions: a withheld connector's name belongs to a native server.
+              injectedMcpServerNames:
+                querySession.registeredMcpServerNames ??
+                new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
+              // SCIENT-FORK:END
               capabilities: new Set(),
               claudeCodeVersion: undefined,
               permissionMode: queryOptions.permissionMode,
@@ -16155,7 +16175,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (message.type === "system" && message.subtype === "init") {
                       const initInventory = claudeNativeInventoryFromInit(
                         message,
-                        new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
+                        context.injectedMcpServerNames,
                       );
                       if (initInventory.mcpServers !== undefined) {
                         rememberNativeMcpNames(

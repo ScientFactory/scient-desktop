@@ -1,11 +1,26 @@
+import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
+import type { McpConnectorRegistrationReporter } from "@t3tools/provider-core/server/mcpSession";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
-import { makeClaudeDescendantPoll } from "./ClaudeAdapterV2.ts";
+import * as PortScanner from "../../preview/PortScanner.ts";
+import {
+  ClaudeAgentSdkQueryRunner,
+  layerQueryRunner,
+  makeClaudeDescendantPoll,
+} from "./ClaudeAdapterV2.ts";
+
+vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
 const processRow = (pid: number, ppid: number, startedSecond: number) => ({
   pid,
@@ -112,3 +127,75 @@ it.effect("follows the CLI's pid only while it is the process first seen there",
     );
   });
 });
+
+it.effect(
+  "withholds a native server the runner saw even when the adapter's cached snapshot omits it",
+  () =>
+    Effect.gen(function* () {
+      const setMcpServers = vi.fn(async (_servers: Record<string, unknown>) => ({
+        added: [],
+        removed: [],
+        errors: {},
+      }));
+      const mcpServerStatus = vi
+        .fn<() => Promise<ReadonlyArray<ClaudeSdk.McpServerStatus>>>()
+        .mockResolvedValueOnce([{ name: "github", status: "connected" }])
+        .mockRejectedValueOnce(new Error("mcp_status failed"));
+      const query = vi.spyOn(ClaudeSdk, "query").mockReturnValue({
+        initializationResult: async () => ({}),
+        setMcpServers,
+        mcpServerStatus,
+      } as unknown as ClaudeSdk.Query);
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const reports: Array<Parameters<McpConnectorRegistrationReporter>[0]> = [];
+      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const open = (cachedNativeServerNames?: ReadonlyArray<string>) =>
+        runner.open({
+          threadId: ThreadId.make("thread-native-cache-merge"),
+          providerSessionId: ProviderSessionId.make("session-native-cache-merge"),
+          options: {
+            sessionId: "native-session-cache-merge",
+            model: "claude-sonnet-4-6",
+            tools: [],
+            permissionMode: "default",
+            cwd: "/workspace/native-cache-merge",
+            mcpServers: {
+              scient: { type: "http", url: "http://127.0.0.1:1/mcp" },
+              github: { type: "http", url: "http://127.0.0.1:1/mcp/connectors/con_github0001" },
+            },
+          },
+          yieldToNativeServers: {
+            serverNames: ["github"],
+            cacheScopeKey: "claude-cache-merge:1",
+            ...(cachedNativeServerNames === undefined ? {} : { cachedNativeServerNames }),
+            beginRegistration: Effect.succeed((report) =>
+              Effect.sync(() => void reports.push(report)),
+            ),
+          },
+        });
+
+      const first = yield* open();
+      assert.deepStrictEqual([...(first.registeredMcpServerNames ?? [])], ["scient"]);
+      // A less complete snapshot, such as one taken without `source`, must not erase "github".
+      const second = yield* open([]);
+      assert.deepStrictEqual([...(second.registeredMcpServerNames ?? [])], ["scient"]);
+      assert.deepStrictEqual(
+        setMcpServers.mock.calls.map(([servers]) => Object.keys(servers)),
+        [["scient"], ["scient"]],
+      );
+      assert.deepStrictEqual(reports.at(-1), {
+        withheld: [{ serverName: "github", reason: "native-servers-unknown" }],
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerQueryRunner.pipe(
+          Layer.provide(PortScanner.layerTest),
+          Layer.provide(
+            Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);

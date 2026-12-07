@@ -92,6 +92,12 @@ import { providerThreadRosterEvents } from "./ClaudeAdapterV2.wake.testkit.ts";
 // Scient's ClaudeAdapterV2 cases: native Stop fencing, workflows, account auth, MCP connectors
 // and awareness, attachments. Upstream's own cases live in ClaudeAdapterV2.test.ts.
 import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
+import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { vi } from "vite-plus/test";
+import * as PortScanner from "../../preview/PortScanner.ts";
+
+vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 import * as Clock from "effect/Clock";
 import type { ProviderNativeInventory } from "../../provider/ScientProviderInstanceSeams.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -949,6 +955,159 @@ describe("ClaudeAdapterV2 provider-native inventory (NativeInventory)", () => {
         assert.deepStrictEqual(reports, []);
       }),
     ).pipe(Effect.provide(adapterServices)),
+  );
+});
+
+describe("ClaudeAdapterV2 native MCP collisions across queries (NativeInventory)", () => {
+  const realQueryRunner = ClaudeAdapterV2.layerQueryRunner.pipe(
+    Layer.provide(PortScanner.layerTest),
+    Layer.provide(Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined })),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+  it.effect(
+    "keeps a withheld connector's native server known after an unsourced init, so a failed probe never registers it",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // A CLI whose MCP reports omit `source`: the first probe sees the user's github, the next fails.
+          const setMcpServers = vi.fn(async (_servers: Record<string, unknown>) => ({
+            added: [],
+            removed: [],
+            errors: {},
+          }));
+          const mcpServerStatus = vi
+            .fn<() => Promise<ReadonlyArray<McpServerStatus>>>()
+            .mockResolvedValueOnce([{ name: "github", status: "connected" }])
+            .mockRejectedValueOnce(new Error("mcp_status failed"));
+          const query = vi.spyOn(ClaudeSdk, "query").mockReturnValue({
+            initializationResult: async () => ({}),
+            setMcpServers,
+            mcpServerStatus,
+          } as unknown as ClaudeSdk.Query);
+          yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+
+          const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+          const processQueues: Array<Queue.Queue<SDKMessage>> = [];
+          const reports: Array<ProviderNativeInventory> = [];
+          const fileSystem = yield* FileSystem.FileSystem;
+          const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+            random: yield* SecureRandom.SecureRandom,
+            instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+            settings: DEFAULT_CLAUDE_SETTINGS,
+            environment: {},
+            attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({
+              prefix: "t3-claude-native-collision-",
+            }),
+            fileSystem,
+            path: yield* Path.Path,
+            idAllocator: yield* IdAllocator.IdAllocatorV2,
+            onNativeInventory: (inventory) => Effect.sync(() => void reports.push(inventory)),
+            queryRunner: {
+              allocateSessionId: Effect.sync(() => `native-collision-${processQueues.length}`),
+              // Registration runs through the production runner; frames come from the test.
+              open: (input) =>
+                Effect.gen(function* () {
+                  const registeredSession = yield* realRunner.open(input);
+                  const messages = yield* Queue.unbounded<SDKMessage>();
+                  processQueues.push(messages);
+                  return {
+                    ...(registeredSession.registeredMcpServerNames === undefined
+                      ? {}
+                      : { registeredMcpServerNames: registeredSession.registeredMcpServerNames }),
+                    renameSession: () => Effect.void,
+                    stopTask: () => Effect.die("unexpected task stop"),
+                    backgroundTasks: () => Effect.succeed(false),
+                    mcpServerStatus: Effect.never,
+                    readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                    mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                    mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                    reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                    callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                    listPermissionRules: Effect.die("unexpected permission rules read"),
+                    setPermissionMode: () => Effect.void,
+                    messages: Stream.fromQueue(messages),
+                    offer: () => Effect.void,
+                    setModel: () => Effect.void,
+                    applyFlagSettings: () => Effect.void,
+                    interrupt: Effect.void,
+                    close: Queue.shutdown(messages),
+                  };
+                }),
+              forkSession: () => Effect.die("unused forkSession"),
+              subagentLaunchToolUseId: () => Effect.succeed(null),
+              subagentModel: () => Effect.succeed(null),
+              assertComplete: Effect.void,
+            },
+          });
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const startThread = Effect.fnUntraced(function* (name: string) {
+            const threadId = ThreadId.make(`thread-claude-native-collision-${name}`);
+            yield* mcpSessions.set({
+              environmentId: EnvironmentId.make("environment-claude-native-collision"),
+              threadId,
+              providerSessionId: `mcp-session-claude-native-collision-${name}`,
+              providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer native-collision-token",
+              capabilities: new Set(),
+              connectors: [
+                {
+                  connectorId: "connector-github",
+                  serverName: "github",
+                  displayName: "GitHub",
+                  url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
+                },
+              ],
+            });
+            const runtime = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`provider-session-native-${name}`),
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+              runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            });
+            const providerThread = yield* runtime.ensureThread({
+              threadId,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+              runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+            });
+            yield* runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`attempt-claude-native-collision-${name}`),
+                text: "List my issues.",
+                attachments: [],
+              }),
+            );
+          });
+          const registeredNames = () =>
+            setMcpServers.mock.calls.map(([servers]) => Object.keys(servers).toSorted());
+
+          yield* startThread("first");
+          assert.deepStrictEqual(registeredNames(), [["scient"]]);
+          yield* Queue.offer(
+            processQueues[0]!,
+            claudeSdkFrame({
+              type: "system",
+              subtype: "init",
+              uuid: "00000000-0000-4000-8000-000000009301",
+              session_id: "native-collision-session",
+              mcp_servers: [
+                { name: "github", status: "connected" },
+                { name: "scient", status: "connected" },
+              ],
+            }),
+          );
+          yield* awaitUntil(() => reports.length === 1, "the init inventory report");
+          assert.deepStrictEqual(reports[0]?.mcpServers, [{ name: "github", status: "connected" }]);
+
+          yield* startThread("second");
+          assert.strictEqual(mcpServerStatus.mock.calls.length, 2);
+          assert.deepStrictEqual(registeredNames(), [["scient"], ["scient"]]);
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(adapterServices, realQueryRunner))),
   );
 });
 
