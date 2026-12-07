@@ -139,6 +139,14 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   connector-supplied metadata, or a redirect reaches a non-public address; when
   a public name reaches one after rebinding; or when anything reaches a
   link-local or cloud metadata address.
+- **Short credentials.** Scient accepts any nonempty key, password, token or
+  cookie and masks it as a substring in the forms the proxy decodes (plain,
+  JSON escapes, percent up to three rounds, base64 of those), withholding what
+  it cannot check or rewrite in shape. A short secret can garble output; that
+  is the user's choice. It is a finding when an applied credential reaches an
+  agent in one of those forms, or when text still percent-encoded after three
+  rounds passes. Other encodings, and a deliberately obfuscated echo by a
+  server that holds the credential, are outside this boundary.
 
 <!-- SCIENT-FORK:END -->
 

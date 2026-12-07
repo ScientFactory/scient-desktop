@@ -102,7 +102,7 @@ interface FakeVendor {
   releaseSlow: (() => void) | undefined;
   tokenSerial: number;
   revoked: (() => void) | undefined;
-  /** Issue the next access and refresh tokens shorter than Scient accepts. */
+  /** Issue the next access and refresh tokens short (under the old 16-character floor). */
   shortTokens: boolean;
   /** Access tokens in issue order, with the grant type that produced each. */
   issued: Array<{ readonly grant: string; readonly token: string }>;
@@ -905,26 +905,28 @@ describe("connector OAuth sign-in", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("never returns an entered credential in the inventory and refuses short ones", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-      });
-      expect(added.nextStep).toBe("ready");
-      const listed = yield* harness.runtime.list();
-      expect(JSON.stringify(listed)).not.toContain("entered-secret-value");
-      expect(JSON.stringify(added)).not.toContain("entered-secret-value");
-      const short = yield* Effect.exit(
-        harness.runtime.add({
-          target: { type: "url", url: `${vendor.base}/secure/mcp/short` },
-          credential: { type: "entered", strategy: "bearer", value: "abc" },
-        }),
-      );
-      expect(Exit.isFailure(short)).toBe(true);
-    }).pipe(Effect.provide(testLayer)),
+  it.live(
+    "never returns an entered credential in the inventory and refuses an empty password",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        vendor.validTokens.add("entered-secret-value");
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
+        });
+        expect(added.nextStep).toBe("ready");
+        const listed = yield* harness.runtime.list();
+        expect(JSON.stringify(listed)).not.toContain("entered-secret-value");
+        expect(JSON.stringify(added)).not.toContain("entered-secret-value");
+        const empty = yield* Effect.flip(
+          harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/secure/mcp/short` },
+            credential: { type: "entered", strategy: "basic", value: "averylongusername:" },
+          }),
+        );
+        expect(empty.message).toContain("cannot be empty");
+      }).pipe(Effect.provide(testLayer)),
   );
 });
 
@@ -1048,41 +1050,38 @@ describe("connector credential isolation, equivalent encodings", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses and revokes issued OAuth tokens too short to keep out of agent output", () =>
+  it.live("uses short issued OAuth tokens and hides them in every echoed form", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.shortTokens = true;
-      const revoked = Promise.withResolvers<void>();
-      vendor.revoked = () => {
-        if (vendor.revocations.includes("short-1")) revoked.resolve();
-      };
       const added = yield* harness.addSecure();
-      const { response } = yield* harness.signIn(added.connector.connectorId);
-      expect(response.status).toBe(400);
-      expect(yield* readText(response)).toContain(
-        "shorter than Scient can keep out of agent output",
-      );
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]?.status).toBe("needs-auth");
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
-      yield* Effect.promise(() => revoked.promise);
+      const connectorId = added.connector.connectorId;
+      const { response } = yield* harness.signIn(connectorId);
+      expect(response.status).toBe(200);
+      harness.delivered.add(connectorId);
+      expect(vendor.revocations).toEqual([]);
+      for (const [id, tool] of [
+        [1, "echo-auth"],
+        [2, "echo-encoded"],
+      ] as const) {
+        const text = yield* readText(yield* harness.proxy(connectorId, toolCall(id, tool)));
+        expect(JSON.parse(text)).toMatchObject({ id, result: {} });
+        expect(text).not.toContain("short-1");
+        expect(text).not.toContain(Buffer.from("short-1").toString("base64").slice(0, 8));
+      }
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses a short refreshed token and asks for sign-in again", () =>
+  it.live("applies a short refreshed token", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.accessTokenTtlSeconds = 30;
       const connectorId = yield* harness.connectSecure();
       vendor.shortTokens = true;
       const response = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(response)).toMatchObject({ id: 1, error: { code: -32001 } });
-      expect(vendor.upstream.map((entry) => entry.authorization)).not.toContain("Bearer short-2");
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]).toMatchObject({
-        status: "needs-auth",
-        lastError: expect.stringContaining("16 characters"),
-      });
+      expect(yield* readJson(response)).toMatchObject({ id: 1, result: {} });
+      expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer short-2");
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
     }).pipe(Effect.provide(testLayer)),
   );
 
