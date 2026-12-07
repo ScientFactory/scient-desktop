@@ -11,6 +11,7 @@ import {
   scientServerAssetName,
 } from "@t3tools/shared/scientRelease";
 
+import { requiredValue } from "./lib/scient-cli-args.ts";
 import { assertBlockmapDescribesPayload } from "./lib/update-blockmap.ts";
 import { parseUpdateManifest } from "./lib/update-manifest.ts";
 
@@ -22,13 +23,6 @@ interface ManifestDefinition {
   readonly requiredBlockmaps: ReadonlyArray<string>;
   /** The only payloads that may ship a `.blockmap`, even if the manifest lists other files. */
   readonly blockmapPayloads: ReadonlyArray<string>;
-}
-
-function requiredValue(args: ReadonlyArray<string>, flag: string): string {
-  const index = args.indexOf(flag);
-  const value = index >= 0 ? args[index + 1]?.trim() : undefined;
-  if (!value) throw new Error(`${flag} is required.`);
-  return value;
 }
 
 function assertRegularNonemptyFile(path: string, label: string): NodeFS.Stats {
