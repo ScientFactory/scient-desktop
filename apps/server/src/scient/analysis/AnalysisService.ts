@@ -765,11 +765,9 @@ const make = Effect.gen(function* () {
       return [{ run: nextRun, chunks }, next] as const;
     });
     if (update === null || update.chunks.length === 0) return;
-    for (const chunk of update.chunks) {
-      yield* store
-        .appendOutput(update.run.projectId, runId, chunk)
-        .pipe(failAs("start", "persistence-failed", "Unable to append run output."));
-    }
+    yield* store
+      .appendOutputs(update.run.projectId, runId, update.chunks)
+      .pipe(failAs("start", "persistence-failed", "Unable to append run output."));
     if (update.run.receipt.outputTruncated) yield* persist("start", update.run);
     yield* publishOutput(update.run, update.chunks);
   });
