@@ -76,11 +76,53 @@ export function managedRuntimeInstallationFailureMessage(
 }
 
 /** Progress text while a download waits to try again after a temporary failure. */
-export function managedRuntimeRetryMessage(
+function managedRuntimeRetryMessage(
   providerName: string,
   retry: NonNullable<ManagedProviderRuntimeProgress["retry"]>,
 ): string {
   return `Couldn't download ${providerName} (${retry.reason}). Trying again, ${retry.retry} of ${retry.retries}.`;
+}
+
+function managedRuntimeStageMessage(
+  providerName: string,
+  stage: ManagedProviderRuntimeProgress["stage"],
+  releaseSource: string,
+): string {
+  switch (stage) {
+    case "preparing":
+      return `Preparing the private ${providerName} runtime.`;
+    case "downloading":
+      return `Downloading ${providerName} from the qualified ${releaseSource} release.`;
+    case "verifying":
+      return `Verifying the ${providerName} download.`;
+    case "installing":
+      return `Installing the private ${providerName} runtime.`;
+    case "testing":
+      return `Testing the installed ${providerName} runtime.`;
+    case "activating":
+      return `Activating the verified ${providerName} runtime.`;
+  }
+}
+
+/** The progress report shown for one step of a managed install. */
+export function managedRuntimeProgressReport(
+  providerName: string,
+  progress: ManagedProviderRuntimeProgress,
+  releaseSource = "official",
+): ProviderManagedRuntimeProgress {
+  const retry = progress.retry;
+  return {
+    status: progress.stage,
+    message: retry
+      ? managedRuntimeRetryMessage(providerName, retry)
+      : managedRuntimeStageMessage(providerName, progress.stage, releaseSource),
+    ...(retry ? { retrying: true } : {}),
+    ...(progress.downloadedBytes === undefined
+      ? {}
+      : { downloadedBytes: progress.downloadedBytes }),
+    ...(progress.totalBytes === undefined ? {} : { totalBytes: progress.totalBytes }),
+    ...(progress.download ? { download: progress.download } : {}),
+  };
 }
 
 /**
@@ -297,7 +339,7 @@ export function nativeProviderRuntimeBackendLabel(platform: NodeJS.Platform): st
   return "Linux native";
 }
 
-function makeManagedProviderRuntimeDiagnostics(input: {
+export function makeManagedProviderRuntimeDiagnostics(input: {
   readonly executable: string;
   readonly source: ProviderRuntimeSummary["source"];
   readonly managedVersion: string | null;
@@ -629,23 +671,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
   const plan: ProviderManagedRuntimeActions["plan"] = (action) =>
     prepareAction(action).pipe(Effect.map((prepared) => prepared.plan));
 
-  const progressMessage = (progress: ManagedProviderRuntimeProgress): string => {
-    switch (progress.stage) {
-      case "preparing":
-        return `Preparing the private ${providerName} runtime.`;
-      case "downloading":
-        return `Downloading ${providerName} from the qualified official release.`;
-      case "verifying":
-        return `Verifying the ${providerName} download.`;
-      case "installing":
-        return `Installing the private ${providerName} runtime.`;
-      case "testing":
-        return `Testing the installed ${providerName} runtime.`;
-      case "activating":
-        return `Activating the verified ${providerName} runtime.`;
-    }
-  };
-
   const runEffect = Effect.fn("ManagedProviderRuntimeActions.run")(function* (
     action: Parameters<ProviderManagedRuntimeActions["run"]>[0],
     catalogRevision: Parameters<ProviderManagedRuntimeActions["run"]>[1],
@@ -689,22 +714,9 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
           beforeActivate: (activationSignal) =>
             runPromise(awaitActivationWindow, { signal: activationSignal }),
           onProgress: (progress) => {
-            if (!worthReporting(progress)) return;
-            const retry = progress.retry;
-            runFork(
-              report({
-                status: progress.stage,
-                message: retry
-                  ? managedRuntimeRetryMessage(providerName, retry)
-                  : progressMessage(progress),
-                ...(retry ? { retrying: true } : {}),
-                ...(progress.downloadedBytes === undefined
-                  ? {}
-                  : { downloadedBytes: progress.downloadedBytes }),
-                ...(progress.totalBytes === undefined ? {} : { totalBytes: progress.totalBytes }),
-                ...(progress.download ? { download: progress.download } : {}),
-              } satisfies ProviderManagedRuntimeProgress),
-            );
+            if (worthReporting(progress)) {
+              runFork(report(managedRuntimeProgressReport(providerName, progress)));
+            }
           },
         }),
       catch: (cause) =>
