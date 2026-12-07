@@ -5428,9 +5428,6 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      recordChange: Effect.fn("AccountsService.recordChange")((entry, by) =>
-        locked(appendChange(entry, by)).pipe(Effect.ignore),
-      ),
       setAgentAccess: Effect.fn("AccountsService.setAgentAccess")((enabled) =>
         locked(
           Effect.suspend(() =>

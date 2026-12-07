@@ -501,7 +501,6 @@ export function fakeAccounts(
     agentControls: () => unsupported,
     agentRemove: () => unsupported,
     agentSaveOffer: () => unsupported,
-    recordChange: () => Effect.void,
     checkCodeSources: unsupported,
     undoPasswordUpdate: () => unsupported,
     codeSourcesOn: Effect.succeed(false),

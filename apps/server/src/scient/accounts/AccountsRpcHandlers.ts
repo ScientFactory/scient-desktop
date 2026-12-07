@@ -913,7 +913,6 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         agentControls: unavailable,
         agentRemove: unavailable,
         agentSaveOffer: unavailable,
-        recordChange: Effect.fn("AccountsService.recordChange")(() => Effect.void),
         checkCodeSources: unavailable(),
         undoPasswordUpdate: unavailable,
         codeSourcesOn: Effect.succeed(false),
