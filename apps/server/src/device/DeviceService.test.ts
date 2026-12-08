@@ -151,7 +151,8 @@ const fixture = Effect.fn("fixture")(function* (
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
-  const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+  // Agent device access is on by default; these cases start from it off.
+  const settings = yield* Ref.make({ ...DEFAULT_SERVER_SETTINGS, enableAgentDeviceAccess: false });
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
@@ -1138,7 +1139,11 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
       ]);
       expect(recovered.hostStatuses[hostId]).toEqual({ status: "ready" });
       if (hostId === LOCAL_DEVICE_HOST_ID) expect(recovered.hostStatusDetail).toBeUndefined();
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
+      ),
+    ),
 );
 
 it.effect(
