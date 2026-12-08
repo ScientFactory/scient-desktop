@@ -3,6 +3,7 @@ import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
   failedSaying,
+  holdEnds,
   readySession,
   lastEndOf,
   openSignOut,
@@ -145,6 +146,31 @@ describe("the Library's word on a university", () => {
     expect(status(refused, able)).toBe("sign-in-needed");
     const failedNow = saved({ state: "failed", at: "2026-12-08T08:50:00.000Z" });
     expect(status(failedNow, able)).toBe("sign-in-needed");
+    // Ready again once that hold ends, when the screen looks again.
+    expect(holdEnds([failedNow])).toEqual([Date.parse("2026-12-08T09:20:00.000Z")]);
+    expect(
+      universityStatus(
+        group(failedNow),
+        { signInEnds: [], ...able },
+        undefined,
+        false,
+        Date.parse("2026-12-08T09:21:00.000Z"),
+      ),
+    ).toBe("ready");
+    // The login's newer failure on a copy in another profile holds it, as the engine reads it.
+    const copy = (signIn: AccountSummary["signIn"], extra: object = {}) =>
+      ({
+        ...saved(signIn),
+        accountId: "acc_huji_b",
+        details: { ...saved().details, profileId: "profile-b", ...extra },
+      }) as AccountSummary;
+    const accounts = (other: AccountSummary) => ({ ...able, accounts: [saved(ended), other] });
+    expect(status(saved(ended), accounts(copy(failedNow.signIn)))).toBe("sign-in-needed");
+    expect(status(saved(ended), accounts(copy(ended)))).toBe("ready");
+    // A copy that keeps one session stops Scient signing in by itself.
+    expect(status(saved(ended), accounts(copy(ended, { oneSession: true })))).toBe(
+      "sign-in-needed",
+    );
     // Signed in stays Signed in; signed out on purpose stays signed out.
     expect(status(saved({ state: "signed-in", at: "2026-12-08T08:01:19.000Z" }), able)).toBe(
       "signed-in",

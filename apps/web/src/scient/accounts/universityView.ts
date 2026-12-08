@@ -4,7 +4,11 @@ import {
   type AccountSummary,
   type UniversitySignOut,
 } from "@t3tools/contracts";
-import { signedOutOnPurpose, signsInAlone } from "@t3tools/shared/scientAccountSignIn";
+import {
+  signedOutOnPurpose,
+  signInHoldEnds,
+  signsInAlone,
+} from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
@@ -46,7 +50,8 @@ export function universityStatus(
   snapshot: Pick<
     AccountsSnapshot,
     "attempts" | "signInEnds" | "universitySignOuts" | "renewAutomatically" | "signInFactors"
-  >,
+  > &
+    Partial<Pick<AccountsSnapshot, "accounts">>,
   pressed: { readonly lastEnd: string | undefined } | undefined,
   unclear: boolean,
   nowMs = Date.now(),
@@ -58,7 +63,8 @@ export function universityStatus(
   if (ended) return ended;
   if (group.rows.every(({ signIn }) => signedOutOnPurpose(signIn)))
     return openSignOut(group, snapshot) ? "sign-out-unfinished" : "signed-out";
-  if (group.rows.some((row) => readyToSignIn(row, snapshot, nowMs))) return "ready";
+  // Only the row Sign in goes through: Ready says that press, or a paper, would sign in alone.
+  if (readyToSignIn(signInRow(group), snapshot, nowMs)) return "ready";
   return unclear ? "unclear" : "sign-in-needed";
 }
 
@@ -69,13 +75,22 @@ export const readySession = (group: UniversityGroup): UniversityStatus =>
 /** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
 export const readyToSignIn = (
   row: AccountSummary,
-  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors">,
+  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors"> &
+    Partial<Pick<AccountsSnapshot, "accounts">>,
   nowMs = Date.now(),
 ) =>
   signsInAlone(row, {
+    rows: snapshot.accounts ?? [row],
     renewAutomatically: snapshot.renewAutomatically,
     factor: snapshot.signInFactors?.[row.accountId],
     nowMs,
+  });
+
+/** When each hold on automatic sign-in lifts by itself: "Ready" may come back then. */
+export const holdEnds = (accounts: ReadonlyArray<AccountSummary>) =>
+  accounts.flatMap((row) => {
+    const end = signInHoldEnds(row);
+    return end === undefined ? [] : [end];
   });
 
 /**

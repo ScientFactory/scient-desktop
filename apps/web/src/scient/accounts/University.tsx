@@ -25,11 +25,13 @@ import { libraryLinkTemplate } from "./accountsView";
 import { accountsState } from "./accountsState";
 import { SiteFavicon } from "./AccountLogo";
 import { useAccountCommand, useAccounts } from "./useAccounts";
+import { useNowPast } from "./useNowPast";
 import { useSignIn } from "./useSignIn";
 import { useRemoveWithUndo } from "./removeWithUndo";
 import { useSiteSignOut } from "./siteSignOut";
 import {
   failedSaying,
+  holdEnds,
   lastEndOf,
   openSignOut,
   readySession,
@@ -382,12 +384,14 @@ export function UniversityCrest({
     }
   });
   const gt = useGT();
+  const nowMs = useNowPast(holdEnds(data?.accounts ?? []));
   const statusOf = (group: UniversityGroup) =>
     universityStatus(
       group,
       data ?? {},
       pressed.get(group.key),
       group.rows.some((row) => unclear.has(row.accountId)),
+      nowMs,
     );
   const picker = (
     <UniversityPicker

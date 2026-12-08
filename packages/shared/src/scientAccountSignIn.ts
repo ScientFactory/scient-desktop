@@ -101,26 +101,56 @@ export const signInHeld = (account: SignInFields, nowMs: number, attended = fals
 };
 
 /**
- * Whether Scient can sign this login in again by itself when something needs it, such as a paper:
- * its password is saved, "Renew sign-ins automatically" is on, nothing holds or stops it, and its
- * last second step needs nobody (`none`, or the saved 2FA key's `totp`). Its session may have
- * ended all the same: the Library and Accounts say "Ready" then, not "Sign in needed".
+ * When a stop's hold on automatic sign-in lifts by itself (`signInHeld`), passed or not: a
+ * failure's or a limit's wait. None for a hold that waits for a new value or for the person.
+ */
+export const signInHoldEnds = (account: SignInFields) => {
+  const { signIn } = account;
+  if (!signIn || !signInStopped(signIn) || account.secrets?.["password"]?.refusedAt) return;
+  if (signInRefused(account) || signIn.state === "needs-you") return;
+  const wait =
+    signIn.state === "limited"
+      ? LIMITED_PAUSE_MS
+      : (signIn.failures ?? 1) > 1
+        ? LATER_RETRY_MS
+        : FIRST_RETRY_MS;
+  return Date.parse(signIn.at) + wait;
+};
+
+/**
+ * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
+ * saved password, renewal on, second step `none` or `totp`, not signed out on purpose, no copy
+ * (`attemptKeys` over `rows`) `oneSession`, and no hold on the newest sign-in across the copies.
  */
 export const signsInAlone = (
-  row: Pick<AccountSummary, "details" | "secrets" | "signIn">,
+  row: AccountSummary,
   context: {
+    readonly rows: ReadonlyArray<AccountSummary>;
     readonly renewAutomatically: boolean | undefined;
     readonly factor: "none" | "totp" | "code" | undefined;
     readonly nowMs: number;
   },
-) =>
-  row.details.kind === "website" &&
-  row.details.oneSession !== true &&
-  row.secrets["password"] !== undefined &&
-  context.renewAutomatically !== false &&
-  (context.factor === "none" || context.factor === "totp") &&
-  !signedOutOnPurpose(row.signIn) &&
-  !signInHeld(row, context.nowMs);
+) => {
+  if (
+    row.details.kind !== "website" ||
+    row.secrets["password"] === undefined ||
+    context.renewAutomatically === false ||
+    (context.factor !== "none" && context.factor !== "totp") ||
+    signedOutOnPurpose(row.signIn)
+  )
+    return false;
+  const rows = context.rows.some(({ accountId }) => accountId === row.accountId)
+    ? context.rows
+    : [...context.rows, row];
+  const keyOf = attemptKeys(rows);
+  const copies = rows.filter((other) => keyOf(other) === keyOf(row));
+  if (copies.some(({ details }) => details.kind === "website" && details.oneSession === true))
+    return false;
+  const newest = copies
+    .flatMap(({ signIn }) => (signIn ? [signIn] : []))
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  return !signInHeld({ signIn: newest, secrets: row.secrets }, context.nowMs);
+};
 
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */
 export const automaticSignInOnHold = (account: SignInFields, nowMs: number, attended = false) =>
