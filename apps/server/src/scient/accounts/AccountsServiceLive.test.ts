@@ -4287,6 +4287,7 @@ describe("AccountsService profiles and evidence", () => {
         signIn: { state: "password-rejected" },
         secrets: { password: { refusedAt: expect.any(String) } },
       });
+      expect((yield* row(a)).secrets.password?.refusedAt).toBeDefined();
       // A new value clears the doubt on every copy it reaches.
       yield* save("profile-a", syntheticValue(), a);
       expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();

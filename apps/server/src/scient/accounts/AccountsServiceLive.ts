@@ -4589,6 +4589,7 @@ export const layer = Layer.effect(
       for (const row of others) {
         const held = row.values["password"]!;
         const other = held === ref ? value : yield* Effect.option(readValue(held));
+        // Plain compare: both values are this process's own, with no one to time it.
         if (Option.isSome(other) && Redacted.value(other.value) === Redacted.value(value.value))
           same.push(row);
       }
@@ -9270,7 +9271,10 @@ export const layer = Layer.effect(
                                   ...row.summary,
                                   secrets: doubted
                                     ? doubtedPassword(row.summary.secrets, at)
-                                    : undoubtedPassword(row.summary.secrets),
+                                    : refusal === "counted" &&
+                                        entry.signInOutcome === "password-rejected"
+                                      ? refusedPassword(undoubtedPassword(row.summary.secrets), at)
+                                      : undoubtedPassword(row.summary.secrets),
                                 },
                               }
                             : row,
