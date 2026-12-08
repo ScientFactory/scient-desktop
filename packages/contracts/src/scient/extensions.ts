@@ -10,6 +10,7 @@ import { ExtensionAgentStores } from "./extensionAudience.ts";
 export {
   ExtensionAudience,
   ExtensionAgentStores,
+  isCodexRemoteCatalogPlugin,
   supportsScientClaudePlugins,
 } from "./extensionAudience.ts";
 

@@ -5,6 +5,7 @@ import {
   preparePluginKeyStartup,
 } from "../scient/extensions/PluginKeyStartup.ts";
 import { preparePluginKeyHttpDelivery } from "../scient/extensions/PluginKeyHttpDelivery.ts";
+import { scientAgentCodexRemotePlugins } from "../scient/extensions/ScientAgentCodexPlugins.ts";
 import { ServerConfig } from "../config.ts";
 import {
   makePluginKeyStdioSessions,
@@ -1122,6 +1123,11 @@ export const layerWithOptions = (
             capabilities.add("accounts");
             // SCIENT-FORK:END
             // SCIENT-FORK:START Scient Extensions connector delivery
+            // Scient Agent loads the Codex plugins Codex keeps out of its config.toml from this list.
+            const codexRemotePlugins =
+              adapter.driver === "scient"
+                ? yield* scientAgentCodexRemotePlugins(providerRegistry, providerInstanceId)
+                : [];
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
@@ -1257,6 +1263,8 @@ export const layerWithOptions = (
                     // SCIENT-FORK:START Scient Extensions: follows the settings servers sent now.
                     httpSettingsSameServiceConnectors:
                       connectorPlan.httpSettingsSameServiceConnectors ?? [],
+                    // The agent process this session starts reads the list Codex has now.
+                    codexRemotePlugins,
                     // SCIENT-FORK:END
                     tools: yield* routeThroughGateway(
                       threadId,
@@ -1346,6 +1354,7 @@ export const layerWithOptions = (
                   credential.config.capabilities,
                 ),
                 ...(pluginKeyPolicies.length ? { pluginKeyPolicies } : {}),
+                ...(codexRemotePlugins.length ? { codexRemotePlugins } : {}),
                 ...(pluginKeyStdioServers.length ? { pluginKeyStdioServers } : {}),
                 ...(pluginHttp.connectors.length
                   ? { pluginKeyServerNames: pluginHttp.serverNames }
