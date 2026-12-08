@@ -33,6 +33,7 @@ const SOURCE_LABELS: Record<FeedbackSource, string> = {
   "turn-error": msg("A failed turn"),
   "error-page": msg("The error page"),
   "slash-command": msg("The /feedback command"),
+  "sign-in-failure": msg("A sign-in problem"),
 };
 
 function openedFrom(source: FeedbackSource, screen: FeedbackScreen, resolve: MessageResolver) {

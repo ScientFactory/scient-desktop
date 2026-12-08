@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+
+import { providerSignInFailure } from "./providerSignInFailure";
+
+const codex: ServerProvider = {
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "0.147.0",
+  status: "ready",
+  auth: { status: "authenticated", required: true },
+  checkedAt: "2026-12-08T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+  connection: { methods: ["codex_browser"], canDisconnect: true, operation: null },
+};
+
+const failedOperation = (failedAfterSignIn?: boolean) =>
+  ({
+    operationId: "connect-1",
+    method: "codex_browser",
+    status: "failed",
+    startedAt: "2026-12-08T00:00:00.000Z",
+    finishedAt: "2026-12-08T00:01:00.000Z",
+    message: "The sign-in page closed before it finished.",
+    ...(failedAfterSignIn ? { failedAfterSignIn } : {}),
+  }) as const;
+
+describe("providerSignInFailure", () => {
+  it("names each sign-in failure with a closed code and the words the person saw", () => {
+    expect(providerSignInFailure(codex)).toBeNull();
+    expect(
+      providerSignInFailure({
+        ...codex,
+        status: "warning",
+        auth: { status: "unauthenticated", required: true },
+        message: "Codex sign-in expired. Sign in again.",
+      }),
+    ).toEqual({
+      reason: "sign-in-expired",
+      error: { message: "Codex sign-in expired. Sign in again.", code: "codex/sign-in-expired" },
+    });
+    expect(
+      providerSignInFailure({
+        ...codex,
+        status: "error",
+        auth: { status: "unauthenticated", required: true },
+        message: "Not signed in.",
+      })?.error.code,
+    ).toBe("codex/signed-out");
+    expect(providerSignInFailure(codex, failedOperation())?.error).toEqual({
+      message: "The sign-in page closed before it finished.",
+      code: "codex/sign-in-failed",
+    });
+    expect(providerSignInFailure(codex, failedOperation(true))?.reason).toBe(
+      "sign-in-failed-after-sign-in",
+    );
+  });
+});
