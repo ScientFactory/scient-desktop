@@ -12,7 +12,10 @@ import {
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 // SCIENT-FORK: a tooltip shown from an English surface keeps its language and direction.
-import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import {
+  usePortalInterfaceProps,
+  type PortalInterfaceProps,
+} from "~/scient/bidi/EnglishInterfaceScope";
 import { usePortalContainer } from "./portal-container";
 
 // Base UI's default, restated because a padding object zeroes the sides it omits.
@@ -161,6 +164,7 @@ function TooltipPopup({
   size = "default",
   anchor,
   instantPosition = false,
+  interfaceProps,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
@@ -172,12 +176,15 @@ function TooltipPopup({
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean;
+  // SCIENT-FORK: the trigger's surface, for a popup mounted elsewhere (the shared tooltip).
+  interfaceProps?: PortalInterfaceProps | undefined;
 }) {
+  const scopeInterfaceProps = usePortalInterfaceProps();
   return (
     <TooltipPrimitive.Portal
       container={usePortalContainer()}
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
-      {...usePortalInterfaceProps()}
+      {...(interfaceProps ?? scopeInterfaceProps)}
     >
       <TooltipPositioner
         align={align}
