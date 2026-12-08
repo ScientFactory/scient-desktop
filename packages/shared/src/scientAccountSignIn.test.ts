@@ -6,6 +6,7 @@ import {
   refusalCounts,
   signInChoiceLabels,
   signInsForTab,
+  signsInAlone,
 } from "./scientAccountSignIn.ts";
 
 const id = (name: string) => AccountId.make(`acc_${name.padEnd(8, "_")}`);
@@ -130,5 +131,19 @@ describe("a refused password", () => {
     expect(refusalCounts([{}], silent)).toBe(true);
     expect(refusalCounts([{ verifiedAt: "2026-10-01T07:00:00.000Z" }], silent)).toBe(true);
     expect(refusalCounts([worked], { explicit: true, nowMs })).toBe(true);
+  });
+});
+
+describe("signing in alone", () => {
+  it("answers a recorded 2FA step only while its key is still saved", () => {
+    const context = { renewAutomatically: true, factor: "totp" as const, nowMs: 0 };
+    const withKey = {
+      ...row("lab", {}),
+      secrets: { password: {}, totp: {} },
+    } as unknown as AccountSummary;
+    expect(signsInAlone(withKey, { ...context, rows: [withKey] })).toBe(true);
+    const keyCleared = row("lab", {});
+    expect(signsInAlone(keyCleared, { ...context, rows: [keyCleared] })).toBe(false);
+    expect(signsInAlone(keyCleared, { ...context, factor: "none", rows: [keyCleared] })).toBe(true);
   });
 });

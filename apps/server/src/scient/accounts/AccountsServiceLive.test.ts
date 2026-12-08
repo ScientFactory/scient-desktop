@@ -4298,6 +4298,24 @@ describe("AccountsService profiles and evidence", () => {
       expect((yield* row(b)).secrets.password?.doubtedAt).toBeDefined();
       yield* use(b, "signed-in");
       expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();
+      // Refused on A, then counted on B: a sign-in through A that works proves the value on B too,
+      // without signing B's own session in.
+      yield* use(a, "password-rejected");
+      yield* use(b, "password-rejected");
+      expect((yield* row(b)).secrets.password?.refusedAt).toBeDefined();
+      yield* use(a, "signed-in");
+      const copy = yield* row(b);
+      expect(copy).toMatchObject({
+        signIn: { state: "password-rejected" },
+        secrets: { password: { verifiedAt: expect.any(String) } },
+      });
+      expect(copy.secrets.password?.refusedAt).toBeUndefined();
+      expect(copy.secrets.password?.doubtedAt).toBeUndefined();
+      // Past the site's failure window, B's tab may submit the value by itself again.
+      yield* TestClock.adjust("61 minutes");
+      expect(
+        (yield* service.fillValues(b, "https://example.com", undefined, undefined, true)).submit,
+      ).toBe(true);
     }),
   );
 

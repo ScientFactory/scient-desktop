@@ -1,6 +1,7 @@
 import {
   ACCOUNTS_PROTOCOL_2,
   type AccountsSnapshot,
+  type AccountSignInEnd,
   type AccountSummary,
   type UniversitySignOut,
 } from "@t3tools/contracts";
@@ -59,18 +60,35 @@ export function universityStatus(
   if (signingIn(group, snapshot)) return "signing-in";
   if (pressed && pressed.lastEnd === lastEndOf(group, snapshot)) return "signing-in";
   if (group.rows.some(({ signIn }) => signIn?.state === "signed-in")) return "signed-in";
-  const ended = recentEnd(group, snapshot);
-  if (ended) return ended;
+  const ended = recentEndOf(group, snapshot);
+  // Only the row Sign in goes through: Ready says that press, or a paper, would sign in alone.
+  const ready = readyToSignIn(signInRow(group), snapshot, nowMs);
+  // A failure gives way to Ready once its hold has lifted; it stays beside it (`readySession`).
+  if (ended && !(ready && holdLifted(group, ended, nowMs))) return ended.outcome;
   if (group.rows.every(({ signIn }) => signedOutOnPurpose(signIn)))
     return openSignOut(group, snapshot) ? "sign-out-unfinished" : "signed-out";
-  // Only the row Sign in goes through: Ready says that press, or a paper, would sign in alone.
-  if (readyToSignIn(signInRow(group), snapshot, nowMs)) return "ready";
+  if (ready) return "ready";
   return unclear ? "unclear" : "sign-in-needed";
 }
 
-/** Beside "Ready", what the university's own session last showed: ended, or unknown. */
-export const readySession = (group: UniversityGroup): UniversityStatus =>
-  group.rows.some(({ signIn }) => signIn?.state === "signed-out") ? "signed-out" : "unclear";
+/** A failed attempt whose hold on signing in alone has passed (`signInHoldEnds`). */
+function holdLifted(group: UniversityGroup, end: AccountSignInEnd, nowMs: number) {
+  if (end.outcome !== "failed") return false;
+  const row = group.rows.find(({ accountId }) => accountId === end.accountId);
+  const lifts = row && signInHoldEnds(row);
+  return lifts !== undefined && lifts <= nowMs;
+}
+
+/** Beside "Ready", the press's failure it outlived, else what the university's session last showed. */
+export const readySession = (
+  group: UniversityGroup,
+  snapshot: Pick<AccountsSnapshot, "signInEnds">,
+): UniversityStatus =>
+  recentEnd(group, snapshot) === "failed"
+    ? "failed"
+    : group.rows.some(({ signIn }) => signIn?.state === "signed-out")
+      ? "signed-out"
+      : "unclear";
 
 /** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
 export const readyToSignIn = (

@@ -9103,10 +9103,7 @@ export const layer = Layer.effect(
                   savedPasswordUsed === true &&
                   held !== undefined &&
                   !versionMoved &&
-                  !stale &&
-                  state.accounts.some(
-                    (row) => row.summary.secrets["password"]?.doubtedAt !== undefined,
-                  );
+                  !stale;
                 // Every copy holding this password for this login: one refusal or proof is all of theirs.
                 const twins =
                   judged || proven ? yield* samePasswordRows(accountId, (used ?? held)!) : [];
@@ -9255,30 +9252,54 @@ export const layer = Layer.effect(
                     byPerson && !stale
                       ? ops.filter((op) => !op.accountIds.includes(account.summary.accountId))
                       : ops;
-                  const twinIds = new Set(
+                  // A copy's own session isn't signed in by another's: only its password is proven.
+                  const proofShared = proven && entry.signInOutcome === "signed-in";
+                  const twinRefs = new Map(
                     twins
-                      .map((row) => row.summary.accountId)
-                      .filter((id) => id !== account.summary.accountId),
+                      .filter((row) => row.summary.accountId !== account.summary.accountId)
+                      .map((row) => [row.summary.accountId, row.values["password"]!] as const),
                   );
-                  const withTwins = twinIds.size
+                  const withTwins = twinRefs.size
                     ? {
                         ...replaced,
                         accounts: replaced.accounts.map((row) =>
-                          twinIds.has(row.summary.accountId)
+                          twinRefs.has(row.summary.accountId)
                             ? {
                                 ...row,
                                 summary: {
                                   ...row.summary,
-                                  secrets: doubted
-                                    ? doubtedPassword(row.summary.secrets, at)
-                                    : refusal === "counted" &&
-                                        entry.signInOutcome === "password-rejected"
-                                      ? refusedPassword(undoubtedPassword(row.summary.secrets), at)
-                                      : undoubtedPassword(row.summary.secrets),
+                                  secrets: proofShared
+                                    ? verifiedPassword(row.summary.secrets, at)
+                                    : doubted
+                                      ? doubtedPassword(row.summary.secrets, at)
+                                      : refusal === "counted" &&
+                                          entry.signInOutcome === "password-rejected"
+                                        ? refusedPassword(
+                                            undoubtedPassword(row.summary.secrets),
+                                            at,
+                                          )
+                                        : undoubtedPassword(row.summary.secrets),
                                 },
                               }
                             : row,
                         ),
+                        ...(proofShared
+                          ? {
+                              passwordHistory: (replaced.passwordHistory ?? []).map((history) => {
+                                const ref = twinRefs.get(history.accountId);
+                                return ref === undefined
+                                  ? history
+                                  : {
+                                      ...history,
+                                      versions: history.versions.map((version) => {
+                                        if (version.ref !== ref) return version;
+                                        const { refused: _, ...kept } = version;
+                                        return { ...kept, provenAt: at };
+                                      }),
+                                    };
+                              }),
+                            }
+                          : {}),
                       }
                     : replaced;
                   yield* commit(

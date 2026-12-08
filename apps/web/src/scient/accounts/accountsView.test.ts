@@ -787,10 +787,11 @@ describe("account status", () => {
     expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
       "Ready · Couldn't check",
     );
-    // A failure stays a failure, whatever comes after it.
+    // A failure holds it a while; once Scient can sign in again, the failure is the detail.
     const failed = { ...university, signIn: { state: "failed" as const, at } };
+    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
     expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
-      "Sign-in failed · 2h ago",
+      "Ready · Sign-in failed · 2h ago",
     );
   });
 });

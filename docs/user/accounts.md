@@ -364,8 +364,9 @@ every window: **Signing in…** while a sign-in runs, then how it ended (signed 
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
 university whose session has ended says **Ready** while Scient can sign you in again by itself the
 moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
-it and its last sign-in needed no texted code), with the session's state beside it, and **Sign in needed** only
-when it can't. Its row in Settings says the same. A small
+it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
+session's state beside it, and **Sign in needed** only when it can't. A failed sign-in shows as
+failed until its wait is over; then the university says **Ready** again, with the failure beside it. Its row in Settings says the same. A small
 spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
 one with a saved password, else the one signed in last), and each other way in has its own Sign in
 below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own

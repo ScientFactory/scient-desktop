@@ -1112,8 +1112,13 @@ export function accountStatusLabel(
     return signIn?.state === "failed" ? resolve(msg("Key refused")) : null;
   const university = account.details && universityDetails(account.details);
   if (!signIn) return university ? resolve(msg("Not signed in yet")) : null;
-  // Its session ended or is unknown, which Scient mends by itself: that is only a detail.
-  if (ready && university && (signIn.state === "signed-out" || signIn.state === "unknown")) {
+  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself:
+  // that is only a detail.
+  if (
+    ready &&
+    university &&
+    (signIn.state === "signed-out" || signIn.state === "unknown" || signIn.state === "failed")
+  ) {
     const session =
       signIn.state === "signed-out"
         ? resolve(msg("Signed out"))

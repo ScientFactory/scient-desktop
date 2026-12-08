@@ -119,8 +119,9 @@ export const signInHoldEnds = (account: SignInFields) => {
 
 /**
  * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
- * saved password, renewal on, second step `none` or `totp`, not signed out on purpose, no copy
- * (`attemptKeys` over `rows`) `oneSession`, and no hold on the newest sign-in across the copies.
+ * saved password, renewal on, second step `none`, or `totp` with its 2FA key still saved, not
+ * signed out on purpose, no copy (`attemptKeys` over `rows`) `oneSession`, and no hold on the
+ * newest sign-in across the copies.
  */
 export const signsInAlone = (
   row: AccountSummary,
@@ -136,6 +137,7 @@ export const signsInAlone = (
     row.secrets["password"] === undefined ||
     context.renewAutomatically === false ||
     (context.factor !== "none" && context.factor !== "totp") ||
+    (context.factor === "totp" && row.secrets["totp"] === undefined) ||
     signedOutOnPurpose(row.signIn)
   )
     return false;

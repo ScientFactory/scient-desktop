@@ -480,7 +480,7 @@ export function UniversityCrest({
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`
                       : null}
                     {status === "ready"
-                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group)])}`
+                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group, data)])}`
                       : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
