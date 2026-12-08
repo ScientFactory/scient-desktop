@@ -1,4 +1,7 @@
-import { investigationUnsupported } from "@t3tools/provider-core/server/textGenerationOperations";
+import {
+  investigationUnsupported,
+  timeoutResponse,
+} from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -472,7 +475,12 @@ export const makeDroidTextGeneration = Effect.fn("makeDroidTextGeneration")(func
         prompt,
         outputSchemaJson: outputSchema,
         modelSelection: input.modelSelection,
-      });
+      }).pipe(
+        timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+      );
 
       return {
         branch: sanitizeBranchFragment(generated.branch),

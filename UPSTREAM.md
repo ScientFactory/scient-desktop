@@ -746,6 +746,13 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`6e864a17b24898fb91aee5dcb0ef145659c26111` is recorded in
+[the 2026-12-08 6e864a17b24 receipt](docs/internals/t3-upstream-sync-20261208-6e864a17b24.md), Scient PR #1273.
+Literal merge `166d4e6810192dc09c46fc9b09c858c188d199c1` retains the 10 official commits after
+`7c6d78336c9`, starting from owned base `a95b451843ee02de16ab5862ad2a80847ae3e5dd`.
+It brings fixes only: Claude's waiting label, full issue keys in the sidebar and the quit hint above popups.
+
+The previous committed alignment through
 `7c6d78336c9655ac43953bbe0d82c0fa165269a2` is recorded in
 [the 2026-12-08 7c6d78336c9 receipt](docs/internals/t3-upstream-sync-20261208-7c6d78336c9.md), Scient PR #1267.
 Literal merge `3583427db928c3b4e9bf1dabf7be78b50b1f1551` retains the 203 official commits after

@@ -145,7 +145,7 @@ function DialogPopup({
   // SCIENT-FORK:END
   padding?: "default" | "none";
   gap?: "default" | "none";
-  /** A viewer opened from a menu or preview card must sit above its opener. */
+  /** A viewer opened from a menu or preview card must sit above its opener, and below the quit hint. */
   layer?: "default" | "above-popovers";
 }) {
   const isViewer = variant !== "default";
@@ -201,7 +201,7 @@ function DialogPopup({
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       {showBackdrop ? (
         <DialogBackdrop
-          className={cn(isViewer && "z-[60]", layer === "above-popovers" && "z-[150]")}
+          className={cn(isViewer && "z-[60]", layer === "above-popovers" && "z-[145]")}
           variant={variant}
         />
       ) : null}
@@ -214,7 +214,7 @@ function DialogPopup({
           isViewer &&
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
-          layer === "above-popovers" && "z-[150]",
+          layer === "above-popovers" && "z-[145]",
         )}
         style={
           isViewer

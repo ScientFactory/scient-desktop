@@ -287,7 +287,6 @@ const REMOTE_SERVER_INPUTS = new Set([
   "scripts/lib/cli-bundle-aliases.ts",
   "scripts/lib/cli-executable-imports.ts",
   "scripts/lib/cli-external-packages.ts",
-  "scripts/lib/linux-arm64-sea.ts",
   "scripts/lib/public-config.ts",
   "scripts/lib/resolve-catalog.ts",
   "scripts/lib/tagged-source-version.ts",
