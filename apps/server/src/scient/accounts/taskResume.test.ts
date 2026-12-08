@@ -35,6 +35,10 @@ const resumeOnce = Effect.fn("resumeOnce")(function* (
     readonly enabled?: boolean;
     readonly listed?: ReadonlyArray<string>;
     readonly gate?: (current: TaskPin) => TaskPin;
+    /** Tasks whose stored pin can't be read; a drop takes one off. */
+    readonly unreadable?: string[];
+    /** Unreadable pins dropped, by task. */
+    readonly dropped?: string[];
   },
 ) {
   const ran: string[] = [];
@@ -50,8 +54,14 @@ const resumeOnce = Effect.fn("resumeOnce")(function* (
     taskPins: Effect.suspend(() =>
       ++reads === 3 ? Deferred.succeed(passed, [...ran]) : Effect.void,
     ).pipe(Effect.map(() => [...pins.values()])),
-    updateTaskPin: (id, update) =>
+    unreadableTaskPins: Effect.sync(() => [...(scheduler.unreadable ?? [])]),
+    updateTaskPin: (id, update, options) =>
       Effect.sync(() => {
+        const at = scheduler.unreadable?.indexOf(id) ?? -1;
+        if (options?.dropUnreadable === true && at >= 0) {
+          scheduler.unreadable!.splice(at, 1);
+          scheduler.dropped?.push(id);
+        }
         const next = update(pins.get(id));
         if (next === undefined) pins.delete(id);
         else pins.set(id, next);
@@ -203,6 +213,20 @@ describe("taskResumeLayer", () => {
       expect(ran).toEqual(["task:hours"]);
       expect(pins.get("task:hours")?.replayedFor).toBe("2026-11-26T12:00:00.000Z");
     }),
+  );
+
+  it.effect(
+    "drops a pin that can't be read once its task is gone, never one whose task is here",
+    () =>
+      Effect.gen(function* () {
+        const pins = new Map<string, TaskPin>();
+        const dropped: string[] = [];
+        const unreadable = ["task:hours", "task:gone"];
+        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, unreadable, dropped });
+        // regression: an unreadable pin outlived its task forever.
+        expect(dropped).toEqual(["task:gone"]);
+        expect(unreadable).toEqual(["task:hours"]);
+      }),
   );
 
   it.effect("drops the pins of deleted tasks on every pass, waiting or not", () =>

@@ -51,13 +51,18 @@ export const taskResumeLayer = Layer.effectDiscard(
       // Pins before tasks: a pin is written only for a task that exists, so one seen here whose
       // task the later list lacks was deleted, never one not yet listed.
       const pins = yield* accounts.taskPins;
-      if (pins.length === 0) return;
+      const unreadable = yield* accounts.unreadableTaskPins;
+      if (pins.length === 0 && unreadable.length === 0) return;
       const tasksById = new Map(
         (yield* tasks.list()).tasks.map((task) => [task.id as string, task] as const),
       );
       for (const pin of pins)
         if (!tasksById.has(pin.scheduledTaskId))
           yield* accounts.updateTaskPin(pin.scheduledTaskId, () => undefined);
+      // A pin that can't be read names its task; once that task is gone, nothing it blocks is left.
+      for (const taskId of new Set(unreadable))
+        if (!tasksById.has(taskId))
+          yield* accounts.updateTaskPin(taskId, () => undefined, { dropUnreadable: true });
       // A sign-in not yet used, on any wake: a paused task turned back on is a scheduler change.
       // A busy replay, only when the scheduler changed (a run ending), on the sign-in it used.
       const ready: Array<{ readonly pin: TaskPin; readonly at: string; readonly used: boolean }> =

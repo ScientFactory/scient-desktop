@@ -6697,7 +6697,7 @@ export const layer = Layer.effect(
         if (!initialized && !(yield* persistence.exists("accounts-state"))) return undefined;
         return yield* locked(Effect.sync(() => taskPinIn(state.taskPins, scheduledTaskId)));
       }),
-      updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update) =>
+      updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update, opts) =>
         locked(
           Effect.gen(function* () {
             const read = readTaskPins(state.taskPins);
@@ -6706,7 +6706,8 @@ export const layer = Layer.effect(
               (pin) => pin.scheduledTaskId === scheduledTaskId,
             );
             const next = update(current);
-            if (next === current && !(unreadable && next !== undefined)) return;
+            const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
+            if (next === current && !drop) return;
             // Every other stored entry stays as it is, an unreadable one included.
             const others = (state.taskPins ?? []).filter(
               (entry) =>

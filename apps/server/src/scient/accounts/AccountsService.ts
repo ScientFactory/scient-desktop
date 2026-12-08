@@ -378,11 +378,13 @@ export interface AccountsServiceShape {
   readonly noteSignInFactor: (accountId: AccountId, factor: SignInFactor) => Effect.Effect<void>;
   /**
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
-   * the write, so two writers never lose each other's change.
+   * the write, so two writers never lose each other's change. A stored pin that can't be read is
+   * `undefined` here and stays unless replaced, or `dropUnreadable` (its task is known gone).
    */
   readonly updateTaskPin: (
     scheduledTaskId: string,
     update: (current: TaskPin | undefined) => TaskPin | undefined,
+    options?: { readonly dropUnreadable?: boolean },
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Runs `effect` as the only pin or trigger edit of this task: pinning reads the task's trigger
