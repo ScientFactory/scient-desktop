@@ -1421,9 +1421,24 @@ it.effect("in the person's own tab only the code step is answered, and past it t
       undefined,
       (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
     );
-    expect(past.typed).toEqual(["111222"]);
+    // Past it, the code is cleared wherever it still shows, only while the box holds it.
+    expect(past.typed).toEqual(["111222", ""]);
+    expect(past.typedInputs[1]).toMatchObject({ text: "", expected: "111222" });
     expect(past.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
     expect(found.used).toEqual(["messages:111222"]);
+    // A clear that fails keeps nothing: the tab is not held private for it.
+    const stuck = yield* run(
+      { ...own, codes: finding(sure("111222")).codes },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+      { clearFails: Number.POSITIVE_INFINITY },
+    );
+    expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect("message" in stuck.result && stuck.result.message).not.toMatch(/still in its tab/);
+    expect(stuck.heldBy).toEqual([]);
     // A password box is not a code step: nothing is typed, no card shows, the tab stays put.
     const login = yield* run(
       { ...own, codes: finding(sure("111222")).codes },
@@ -1482,7 +1497,7 @@ it.effect("in the person's own tab a half-typed box gets a certain code only on 
       },
     );
     expect(typedBeforeTap).toBe(0);
-    expect(ran.typed).toEqual(["111222"]);
+    expect(ran.typed).toEqual(["111222", ""]);
     expect(ran.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
   }),
 );
