@@ -223,6 +223,20 @@ describe("Provider sign-in attempts", () => {
     expect(again!.properties.attemptRef).not.toBe(started!.properties.attemptRef);
   });
 
+  it("counts a sign-in after a restart as a reconnect when an earlier run saw the account", () => {
+    const restarted = createProviderLifecycleAnalyticsMapper();
+    const before = new Set([String(signingIn("unauthenticated", null).instanceId)]);
+    restarted.observe([signingIn("unauthenticated", null)], before);
+    const [started] = restarted.observe(
+      [signingIn("unauthenticated", { operationId: "private-after-restart", status: "starting" })],
+      before,
+    );
+    expect(started).toMatchObject({
+      name: "provider.lifecycle.started",
+      properties: { action: "sign-in", signInKind: "reconnect" },
+    });
+  });
+
   it("ends a started sign-in that disappears before its outcome as cancelled, once", () => {
     const mapper = createProviderLifecycleAnalyticsMapper();
     mapper.observe([signingIn("authenticated", null)]);

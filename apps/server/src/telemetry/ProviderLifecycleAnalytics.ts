@@ -249,7 +249,14 @@ export function createProviderLifecycleAnalyticsMapper() {
   const signedIn = new Set<string>();
   let initialized = false;
 
-  const observe = (providers: ReadonlyArray<ServerProvider>): ReadonlyArray<Event> => {
+  /**
+   * `signedInBefore` lists the instances an earlier run saw signed in, from the credential ledger,
+   * so a sign-in after a restart still counts as a reconnect.
+   */
+  const observe = (
+    providers: ReadonlyArray<ServerProvider>,
+    signedInBefore: ReadonlySet<string> = new Set(),
+  ): ReadonlyArray<Event> => {
     const events: Event[] = [];
     const present = new Set<string>();
     const presentDrivers = new Set<string>();
@@ -296,7 +303,7 @@ export function createProviderLifecycleAnalyticsMapper() {
       const before = previous.get(id);
       const next = keepSignInPage(before, snapshot(provider));
       previous.set(id, next);
-      const hadAccount = signedIn.has(id);
+      const hadAccount = signedIn.has(id) || signedInBefore.has(id);
       if (provider.auth.status === "authenticated") signedIn.add(id);
       const driver = String(provider.driver);
       const failure =

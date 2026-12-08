@@ -17,9 +17,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
@@ -307,6 +307,7 @@ export function createCredentialLedger(initial: LedgerFile = { v: 1, entries: {}
     forget(credential: Credential): void {
       if (entries.delete(ledgerKey(credential))) changed = true;
     },
+    known: (credential: Credential) => entries.has(ledgerKey(credential)),
     /** Milliseconds since its last sign-in, when the ledger saw it. */
     sinceSignIn(credential: Credential, now: number): number | undefined {
       const signedInAt = entries.get(ledgerKey(credential))?.signedInAt;
@@ -383,11 +384,14 @@ export class CredentialAnalytics extends Context.Service<
     ) => Effect.Effect<void>;
     /** The credential was removed. */
     readonly forget: (credential: Credential) => Effect.Effect<void>;
+    /** Whether this computer has seen it before, in this run or an earlier one. */
+    readonly known: (credential: Credential) => Effect.Effect<boolean>;
     /** How long it has been broken, when it is. */
     readonly sinceBroke: (credential: Credential) => Effect.Effect<number | undefined>;
+    /** One event about `credential`; undefined when the event is not about a known one. */
     readonly record: <E extends keyof CredentialEvents>(
       name: E,
-      credential: Credential,
+      credential: Credential | undefined,
       fields: CredentialEvents[E],
     ) => Effect.Effect<void>;
     /**
@@ -420,11 +424,12 @@ export const layer = Layer.effect(
         )
       : undefined;
     const ledger = createCredentialLedger(saved);
-    const lock = yield* Semaphore.make(1);
     const sources = new Set<{
       readonly kinds: ReadonlyArray<CredentialKind>;
       readonly states: Effect.Effect<ReadonlyArray<CredentialState> | undefined>;
     }>();
+    // Each change's events, in the order the ledger took them; one fiber sends them and saves.
+    const outbox = yield* Queue.unbounded<ReadonlyArray<RecordedEvent>>();
 
     const save = Effect.suspend(() => {
       const changes = ledger.takeChanges();
@@ -438,25 +443,38 @@ export const layer = Layer.effect(
       Effect.provideService(Path.Path, path),
     );
 
-    /** Updates the ledger, then sends what it reported; analytics never fails its caller. */
-    const step = Effect.fn("CredentialAnalytics.step")(
-      function* (
-        change: (now: number) => RecordedEvent | ReadonlyArray<RecordedEvent> | undefined,
-      ) {
-        if (!available) return;
-        const events = yield* lock.withPermit(
-          Effect.gen(function* () {
-            const reported = [change(yield* Clock.currentTimeMillis)]
-              .flat()
-              .filter((event) => event !== undefined);
-            yield* save;
-            return reported;
-          }),
-        );
-        for (const event of events) yield* analytics.record(event.name, event.properties);
-      },
-      Effect.catchCause((cause) => Effect.logDebug("A credential was not counted", { cause })),
-    );
+    const send = (batches: ReadonlyArray<ReadonlyArray<RecordedEvent>>) =>
+      Effect.forEach(batches.flat(), (event) => analytics.record(event.name, event.properties), {
+        discard: true,
+      }).pipe(
+        Effect.andThen(save),
+        Effect.catchCause((cause) => Effect.logDebug("A credential was not counted", { cause })),
+      );
+
+    if (available) {
+      yield* Queue.takeAll(outbox).pipe(Effect.flatMap(send), Effect.forever, Effect.forkScoped);
+      // What the last changes reported still goes out, and their ledger is kept, on shutdown.
+      yield* Effect.addFinalizer(() => Queue.clear(outbox).pipe(Effect.flatMap(send)));
+    }
+
+    /**
+     * Updates the ledger in memory now and queues what it reported: callers never wait on the
+     * file or the send, and analytics never fails them.
+     */
+    const step = (
+      change: (now: number) => RecordedEvent | ReadonlyArray<RecordedEvent> | undefined,
+    ) =>
+      available
+        ? Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              const reported = [change(now)].flat().filter((event) => event !== undefined);
+              Queue.offerUnsafe(outbox, reported);
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logDebug("A credential was not counted", { cause }),
+            ),
+          )
+        : Effect.void;
 
     const inventory = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -496,19 +514,23 @@ export const layer = Layer.effect(
           return undefined;
         });
       }),
+      known: Effect.fn("CredentialAnalytics.known")(function* (credential) {
+        return available && ledger.known(credential);
+      }),
       sinceBroke: Effect.fn("CredentialAnalytics.sinceBroke")(function* (credential) {
         return ledger.sinceBroke(credential, yield* Clock.currentTimeMillis);
       }),
       record: Effect.fn("CredentialAnalytics.record")(function* (name, credential, fields) {
         yield* step((now) => {
-          const sinceSignInMs = WITH_SIGN_IN_AGE.has(name)
-            ? ledger.sinceSignIn(credential, now)
-            : undefined;
+          const sinceSignInMs =
+            credential !== undefined && WITH_SIGN_IN_AGE.has(name)
+              ? ledger.sinceSignIn(credential, now)
+              : undefined;
           return {
             name,
             properties: {
               ...fields,
-              ...credentialFields(credential),
+              ...(credential === undefined ? {} : credentialFields(credential)),
               ...(sinceSignInMs === undefined ? {} : { sinceSignInMs }),
             },
           };

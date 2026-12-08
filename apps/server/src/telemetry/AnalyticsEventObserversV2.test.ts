@@ -141,6 +141,7 @@ function credentialFixture() {
     working: (credential) => Effect.suspend(() => report(ledger.working(credential, at))),
     broke: (credential, facts) => Effect.suspend(() => report(ledger.broke(credential, facts, at))),
     forget: (credential) => Effect.sync(() => ledger.forget(credential)),
+    known: (credential) => Effect.sync(() => ledger.known(credential)),
     sinceBroke: (credential) => Effect.sync(() => ledger.sinceBroke(credential, at)),
     record: () => Effect.void,
     inventorySource: () => Effect.void,
@@ -493,6 +494,12 @@ describe("native V2 analytics", () => {
       { provider: "scient", failure: { code: "oauth-expiry" }, expected: "expired" },
       { provider: "scient", failure: { code: "http_401", httpStatus: 401 }, expected: "invalid" },
       { provider: "codex", failure: { code: "serverOverloaded" }, expected: undefined },
+      // A 403 that names no account problem may refuse a model or region, not the sign-in.
+      {
+        provider: "claudeAgent",
+        failure: { code: "api_error_403", httpStatus: 403 },
+        expected: undefined,
+      },
     ])("says what a $provider failure ($failure.code) meant for the account", (input) => {
       const mapper = createV2AnalyticsEventMapper();
       const providerDriver = ProviderDriverKind.make(input.provider);
@@ -570,6 +577,32 @@ describe("native V2 analytics", () => {
             ]);
             expect(JSON.stringify(credentials.events)).not.toContain("private");
           }),
+        );
+      });
+
+      it.effect("a sign-in after a restart reconnects an account an earlier run saw", () => {
+        const credentials = credentialFixture();
+        const analytics = analyticsFixture();
+        return Effect.gen(function* () {
+          // An earlier run's ledger: the instance was signed in.
+          yield* credentials.service.signedIn(
+            { kind: "provider", id: instanceId, owner: "claudeAgent" },
+            "person",
+          );
+          const observer = yield* makeV2AnalyticsObservers;
+          yield* observer.providers([claudeProvider("unauthenticated")]);
+          yield* observer.providers([
+            claudeProvider("unauthenticated", { id: "private-sign-in", status: "starting" }),
+          ]);
+          expect(
+            analytics.events.find((event) => event.name === "provider.lifecycle.started")
+              ?.properties,
+          ).toMatchObject({ action: "sign-in", signInKind: "reconnect" });
+        }).pipe(
+          Effect.provideService(AnalyticsService, analytics.service),
+          Effect.provideService(ScientAnalytics.ScientAnalyticsAvailability, { available: true }),
+          Effect.provideService(CredentialAnalytics, credentials.service),
+          Effect.provideService(ProviderSignOuts, new Map()),
         );
       });
 

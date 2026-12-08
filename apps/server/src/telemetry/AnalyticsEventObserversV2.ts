@@ -38,6 +38,7 @@ import {
 import { CredentialAnalytics } from "./CredentialAnalytics.ts";
 import {
   createProviderCredentialMapper,
+  providerCredential,
   ProviderSignOuts,
   type ProviderCredentialAction,
 } from "./ProviderCredentialAnalytics.ts";
@@ -527,7 +528,16 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     snapshot: ReadonlyArray<ServerProvider>,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(lifecycle.observe(snapshot));
+    const signedInBefore = new Set<string>();
+    if (credentialAnalytics !== undefined)
+      for (const provider of snapshot)
+        if (
+          yield* credentialAnalytics.known(
+            providerCredential(String(provider.instanceId), String(provider.driver)),
+          )
+        )
+          signedInBefore.add(String(provider.instanceId));
+    yield* record(lifecycle.observe(snapshot, signedInBefore));
     yield* record(accounts.observe(snapshot));
     yield* record(extensions.observe(snapshot));
     if (credentialAnalytics === undefined) return;

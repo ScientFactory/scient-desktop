@@ -55,30 +55,27 @@ export const taskResumeLayer = Layer.effectDiscard(
     /** Each wait's last reported outcome: a replay refused or busy again says nothing new. */
     const reported = new Map<string, string>();
     /** The waiting work a sign-in's return tried, and how long it had waited. */
-    const resumed = Effect.fn("TaskResume.resumed")(
-      function* (
-        pin: TaskPin,
-        rows: ReadonlyArray<AccountSummary>,
-        outcome: CredentialEvents["credential.resumed"]["outcome"],
-      ) {
-        const key = `${outcome}:${pin.waiting}`;
-        if (reported.get(pin.scheduledTaskId) === key) return;
-        if (outcome === "ran" || outcome === "dropped") reported.delete(pin.scheduledTaskId);
-        else reported.set(pin.scheduledTaskId, key);
-        const row = rows.find((account) => account.accountId === pin.accountId);
-        const credential = row === undefined ? undefined : accountCredential(row);
-        if (credential === undefined) return;
-        const since = Date.parse(pin.waiting ?? "");
-        const now = yield* Clock.currentTimeMillis;
-        yield* withCredentialAnalytics((credentials) =>
-          credentials.record("credential.resumed", credential, {
-            outcome,
-            ...(Number.isFinite(since) ? { waitMs: Math.max(0, now - since) } : {}),
-          }),
-        );
-      },
-      Effect.catchCause(() => Effect.void),
-    );
+    const resumed = Effect.fn("TaskResume.resumed")(function* (
+      pin: TaskPin,
+      rows: ReadonlyArray<AccountSummary>,
+      outcome: CredentialEvents["credential.resumed"]["outcome"],
+    ) {
+      const key = `${outcome}:${pin.waiting}`;
+      if (reported.get(pin.scheduledTaskId) === key) return;
+      if (outcome === "ran" || outcome === "dropped") reported.delete(pin.scheduledTaskId);
+      else reported.set(pin.scheduledTaskId, key);
+      const row = rows.find((account) => account.accountId === pin.accountId);
+      const credential = row === undefined ? undefined : accountCredential(row);
+      if (credential === undefined) return;
+      const since = Date.parse(pin.waiting ?? "");
+      const now = yield* Clock.currentTimeMillis;
+      yield* withCredentialAnalytics((credentials) =>
+        credentials.record("credential.resumed", credential, {
+          outcome,
+          ...(Number.isFinite(since) ? { waitMs: Math.max(0, now - since) } : {}),
+        }),
+      );
+    }, Effect.ignoreCause());
     const resume = Effect.fn("TaskResume.resume")(function* (
       rows: ReadonlyArray<AccountSummary>,
       woken: "sign-in" | "scheduler",

@@ -44,7 +44,7 @@ const AUTH_FAILURES: Record<AuthFailure, true> = {
   invalid: true,
 };
 
-function providerCredential(instanceId: string, driver: string): Credential {
+export function providerCredential(instanceId: string, driver: string): Credential {
   return { kind: "provider", id: instanceId, owner: driver };
 }
 
@@ -133,6 +133,9 @@ export function createProviderCredentialMapper() {
           TERMINAL_OPERATION.has(before.operation.status)
         );
       let kept = (before?.kept ?? false) || (auth === "authenticated" && usesSignIn);
+      // First known signed in: the ledger learns of it, so a later run knows it signed in before.
+      if (before?.auth === undefined && auth === "authenticated" && usesSignIn)
+        actions.push({ type: "working", credential });
       let awaitingAccount = before?.awaitingAccount ?? false;
       if (finished) {
         actions.push({ type: "signedIn", credential, via: "person" });

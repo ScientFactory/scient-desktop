@@ -1,6 +1,20 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
-import { createCredentialLedger, type Credential } from "./CredentialAnalytics.ts";
+import * as ServerConfig from "../config.ts";
+import { AnalyticsService } from "./AnalyticsService.ts";
+import {
+  CredentialAnalytics,
+  createCredentialLedger,
+  layer as credentialAnalyticsLayer,
+  type Credential,
+} from "./CredentialAnalytics.ts";
+import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -115,4 +129,63 @@ describe("credential ledger", () => {
         .sinceSignInMs,
     ).toBe(2 * DAY);
   });
+});
+
+describe("credential analytics service", () => {
+  it.effect("never makes its caller wait for the ledger's file", () =>
+    Effect.gen(function* () {
+      const writeStarted = yield* Deferred.make<void>();
+      const writing = yield* Deferred.make<void>();
+      const recorded = yield* Deferred.make<void>();
+      const events: string[] = [];
+      const layer = credentialAnalyticsLayer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerConfig.ServerConfig.layerTest(process.cwd(), {
+              prefix: "credential-analytics-",
+            }).pipe(Layer.provide(NodeServices.layer)),
+            // The atomic write's first step hangs until the test lets it go.
+            FileSystem.layerNoop({
+              readLink: (path) =>
+                Deferred.succeed(writeStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(writing)),
+                  Effect.andThen(FileSystem.makeNoop({}).readLink(path)),
+                ),
+            }),
+            Path.layer,
+            Layer.succeed(
+              AnalyticsService,
+              AnalyticsService.of({
+                record: (name) =>
+                  Effect.sync(() => events.push(name)).pipe(
+                    Effect.tap((count) =>
+                      count === 2 ? Deferred.succeed(recorded, undefined) : Effect.void,
+                    ),
+                    Effect.as(true),
+                  ),
+                flush: Effect.void,
+                recordOwners: () => Effect.void,
+              }),
+            ),
+            Layer.succeed(ScientAnalyticsAvailability, { available: true }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const credentials = yield* CredentialAnalytics;
+        yield* credentials.signedIn(university, "person");
+        yield* Deferred.await(writeStarted);
+        // The first save hangs; these callers return at once, and the ledger already knows.
+        yield* credentials.broke(university, { detectedBy: "page", state: "signed_out" });
+        yield* credentials.signedIn(university, "person");
+        expect(yield* credentials.known(university)).toBe(true);
+        expect(yield* credentials.sinceBroke(university)).toBeUndefined();
+        expect(events).toEqual([]);
+        // Once the file answers, what they reported goes out, in order.
+        yield* Deferred.succeed(writing, undefined);
+        yield* Deferred.await(recorded);
+        expect(events).toEqual(["credential.broke", "credential.restored"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });
