@@ -184,7 +184,7 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import { refusalCounts, signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -223,12 +223,17 @@ const withoutProfileSignIns = (accounts: ReadonlyArray<StoredAccount>, profileId
 const verifiedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   if (!password) return secrets;
-  const { refusedAt: _, ...rest } = password;
+  const { refusedAt: _, doubtedAt: _doubted, ...rest } = password;
   return { ...secrets, password: { ...rest, verifiedAt: at } };
 };
 const refusedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   return password ? { ...secrets, password: { ...password, refusedAt: at } } : secrets;
+};
+/** The saved password refused once after it had worked: not yet held against it. */
+const doubtedPassword = (secrets: AccountSummary["secrets"], at: string) => {
+  const password = secrets["password"];
+  return password ? { ...secrets, password: { ...password, doubtedAt: at } } : secrets;
 };
 
 const valueName = () => `accounts-value-${NodeCrypto.randomUUID()}`;
@@ -4364,7 +4369,12 @@ export const layer = Layer.effect(
             const secret = row.summary.secrets["password"];
             const { previous: _previous, ...rest } = row;
             if (secret) {
-              const { verifiedAt: _verified, previousAt: _previousAt, ...unverified } = secret;
+              const {
+                verifiedAt: _verified,
+                doubtedAt: _doubted,
+                previousAt: _previousAt,
+                ...unverified
+              } = secret;
               kept = {
                 ...rest,
                 summary: {
@@ -4458,7 +4468,12 @@ export const layer = Layer.effect(
     };
     /** A website password's secret as held anew: what the site said of another isn't said of it. */
     const freshPassword = (secret: AccountSecretSummary, provenAt: string | undefined) => {
-      const { refusedAt: _refused, verifiedAt: _verified, ...password } = secret;
+      const {
+        refusedAt: _refused,
+        verifiedAt: _verified,
+        doubtedAt: _doubted,
+        ...password
+      } = secret;
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
     };
     /**
@@ -7460,7 +7475,7 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt } = copy.beforeSecret;
+                const { verifiedAt, changedAt, refusedAt, doubtedAt } = copy.beforeSecret;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -7473,6 +7488,7 @@ export const layer = Layer.effect(
                           ...(verifiedAt ? { verifiedAt } : {}),
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
+                          ...(doubtedAt ? { doubtedAt } : {}),
                         },
                       },
                     },
@@ -9028,6 +9044,12 @@ export const layer = Layer.effect(
                     : undefined;
                 const used = attempt === undefined ? passwordVersion : bound?.ref;
                 const versionMoved = version !== undefined && !unchangedSince(before, version);
+                // One refusal of a password that has worked counts as an ordinary failure.
+                const doubted =
+                  logged.signInOutcome === "password-rejected" &&
+                  used !== undefined &&
+                  before?.values["password"] === used &&
+                  !refusalCounts(before.summary.secrets["password"]);
                 // A person's result for an attempt this server doesn't know, or for the login as
                 // it was before an edit, says nothing of the login as it is now.
                 const stale =
@@ -9042,6 +9064,7 @@ export const layer = Layer.effect(
                   used !== undefined &&
                   !versionMoved &&
                   !stale &&
+                  !doubted &&
                   (logged.signInOutcome === "signed-in" ||
                     logged.signInOutcome === "password-rejected")
                 )
@@ -9136,12 +9159,17 @@ export const layer = Layer.effect(
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
-                              : entry.signInOutcome === "password-rejected" && used !== undefined
-                                ? { secrets: refusedPassword(account.summary.secrets, at) }
-                                : {}),
+                              : entry.signInOutcome === "password-rejected" && doubted
+                                ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                : entry.signInOutcome === "password-rejected" && used !== undefined
+                                  ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                  : {}),
                           },
                           {
-                            state: outcomeSignInState(entry.signInOutcome),
+                            state:
+                              entry.signInOutcome === "password-rejected" && doubted
+                                ? "failed"
+                                : outcomeSignInState(entry.signInOutcome),
                             at,
                             ...(message === undefined ? {} : { detail: message }),
                           },

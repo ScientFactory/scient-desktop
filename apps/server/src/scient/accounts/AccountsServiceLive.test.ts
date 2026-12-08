@@ -1788,7 +1788,14 @@ describe("AccountsService profiles and evidence", () => {
         yield* seen("signed-in", yield* fill);
         expect(secretEquals(yield* password, "working-A")).toBe(true);
         expect(yield* earlierPasswords(service, shop)).toEqual(["never-took-C", "never-took-B"]);
-        // A refused too: with every one refused, the newest is held, for the person.
+        // A refused once after it worked: an ordinary failure, A stays and isn't marked refused.
+        yield* seen("password-rejected", yield* fill);
+        expect(secretEquals(yield* password, "working-A")).toBe(true);
+        const once = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
+        expect(once.secrets.password).toMatchObject({ doubtedAt: expect.any(String) });
+        expect(once.secrets.password?.refusedAt).toBeUndefined();
+        expect(once.signIn?.state).toBe("failed");
+        // Refused again: with every one refused, the newest is held, for the person.
         yield* seen("password-rejected", yield* fill);
         expect(secretEquals(yield* password, "never-took-C")).toBe(true);
         const row = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
@@ -1893,7 +1900,9 @@ describe("AccountsService profiles and evidence", () => {
       yield* seen("signed-in", lateB);
       expect(secretEquals(yield* password, "took-B")).toBe(true);
       expect((yield* service.reveal(shop, "previous")).value).toBe("working-A");
-      // A proof (even a false one) only puts B first: refused later, A is still there to try.
+      // A proof (even a false one) only puts B first: refused twice later, A is still there to try.
+      yield* seen("password-rejected", yield* fill);
+      expect(secretEquals(yield* password, "took-B")).toBe(true);
       yield* seen("password-rejected", yield* fill);
       expect(secretEquals(yield* password, "working-A")).toBe(true);
     }),
@@ -4195,6 +4204,22 @@ describe("AccountsService profiles and evidence", () => {
       yield* signedIn(false);
       expect((yield* password)?.refusedAt).toBeDefined();
       yield* signedIn(true);
+      expect((yield* password)?.refusedAt).toBeUndefined();
+      // Now it has worked: one refusal is a failure, the second in a row a refusal again.
+      const row = Effect.map(service.snapshot, ({ accounts }) => accounts[0]!);
+      yield* refused(yield* service.passwordVersion(accountId));
+      expect(yield* row).toMatchObject({
+        signIn: { state: "failed" },
+        secrets: { password: { doubtedAt: expect.any(String) } },
+      });
+      expect((yield* password)?.refusedAt).toBeUndefined();
+      yield* refused(yield* service.passwordVersion(accountId));
+      expect((yield* row).signIn?.state).toBe("password-rejected");
+      expect((yield* password)?.refusedAt).toBeDefined();
+      // A sign-in that works between two refusals starts the count again.
+      yield* signedIn(true);
+      expect((yield* password)?.doubtedAt).toBeUndefined();
+      yield* refused(yield* service.passwordVersion(accountId));
       expect((yield* password)?.refusedAt).toBeUndefined();
     }),
   );

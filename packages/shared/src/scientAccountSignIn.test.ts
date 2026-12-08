@@ -1,7 +1,12 @@
 import { AccountId, type AccountSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { attemptKeys, signInChoiceLabels, signInsForTab } from "./scientAccountSignIn.ts";
+import {
+  attemptKeys,
+  refusalCounts,
+  signInChoiceLabels,
+  signInsForTab,
+} from "./scientAccountSignIn.ts";
 
 const id = (name: string) => AccountId.make(`acc_${name.padEnd(8, "_")}`);
 
@@ -108,5 +113,15 @@ describe("sign-in choices on a tab", () => {
     });
     const all = [...rows, vendor];
     expect(attemptKeys(all)(vendor)).toBe(attemptKeys(all)(rows[1]!));
+  });
+});
+
+describe("a refused password", () => {
+  it("counts at once when it never worked, and only the second time in a row when it did", () => {
+    expect(refusalCounts(undefined)).toBe(true);
+    expect(refusalCounts({})).toBe(true);
+    const worked = { verifiedAt: "2026-12-08T07:00:00.000Z" };
+    expect(refusalCounts(worked)).toBe(false);
+    expect(refusalCounts({ ...worked, doubtedAt: "2026-12-08T08:00:14.000Z" })).toBe(true);
   });
 });

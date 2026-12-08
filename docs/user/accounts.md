@@ -199,7 +199,9 @@ logins and keys, each with **Check** and **Turn on/off for agents**.
 **When a sign-in doesn't go through**, Scient waits before trying that site by itself again: half
 an hour after a failure, then a day; an hour after the site limits it; until you're back when it
 needs you. A refused password, or a refused code from the saved 2FA key, waits for a new value, so
-Scient never repeats it. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+Scient never repeats it. A password that has worked and is refused once counts as an ordinary
+failure, since the site may have been at fault or Scient may have misread the page; a second
+refusal in a row waits for a new value. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the

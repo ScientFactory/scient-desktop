@@ -39,6 +39,17 @@ export const signInRefused = (account: SignInFields) =>
   // A one-time code the user typed says nothing about what's saved, and nothing here can change it.
   (account.signIn?.state === "code-rejected" && account.secrets?.totp !== undefined);
 
+/**
+ * Whether the site's refusal of the saved password counts against it. A password that has worked
+ * (`verifiedAt`) refused once may be a misreading or the site's own fault: only a second refusal
+ * in a row (`doubtedAt` already set) counts.
+ */
+export const refusalCounts = (
+  password:
+    | { readonly verifiedAt?: string | undefined; readonly doubtedAt?: string | undefined }
+    | undefined,
+) => password?.verifiedAt === undefined || password.doubtedAt !== undefined;
+
 /** Signed in within 15 minutes and needed again: something keeps ending it. */
 export const signedInMomentsAgo = (account: Pick<AccountSummary, "signIn">, nowMs: number) =>
   account.signIn?.state === "signed-in" && within(account.signIn, RETRY_PAUSE_MS, nowMs);

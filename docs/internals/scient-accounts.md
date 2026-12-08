@@ -253,7 +253,11 @@ caller may type without asking and whose password differs (`AccountsService.take
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
 (`passwordVersion`): one for a value saved anew meanwhile is dropped, a hand sign-in leaves it,
-and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A person's hand-off on a sign-in that typed no saved password offers Use saved,
+and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A value that
+has worked (`verifiedAt`) refused once is doubted, not refused (`refusalCounts`): `recordUse` sets
+`doubtedAt`, writes the row `failed` (the ordinary 30-minute hold) and leaves its password history
+alone; a second refusal in a row is the refusal. A sign-in that works with it, or a new value, clears
+`doubtedAt`. A person's hand-off on a sign-in that typed no saved password offers Use saved,
 which types it through the same attempt (`accounts.handoffs.useSaved`). In the person's own tab,
 `accounts.fillValues` grants a submit by itself (`autoSubmit`), counted once in the same write
 (`autoSubmits`): never with a failed, limited or unsettled sign-in on the site's registrable

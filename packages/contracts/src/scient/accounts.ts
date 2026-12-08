@@ -167,6 +167,12 @@ export const AccountSecretSummary = Schema.Struct({
    */
   refusedAt: Schema.optional(IsoDateTime),
   /**
+   * Passwords only: when the site refused this value once after it had worked (`verifiedAt`). That
+   * one refusal holds nothing beyond an ordinary failure; a second sets `refusedAt`. A sign-in
+   * with it that works, or a new value, clears it.
+   */
+  doubtedAt: Schema.optional(IsoDateTime),
+  /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
    */
