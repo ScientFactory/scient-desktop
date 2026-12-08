@@ -86,9 +86,9 @@ it("reads what a sign-in form says on screen, and nothing from a page without a 
       (await seen(`<div role="alert">Signed in</div><p>Your library</p>`)).notice,
     ).toBeUndefined();
     const long = await seen(
-      `<main><div role="alert">${"x".repeat(400)}</div><form><input type="password"></form></main>`,
+      `<main><div role="alert">${"x".repeat(500)}</div><form><input type="password"></form></main>`,
     );
-    expect(long.notice).toHaveLength(200);
+    expect(long.notice).toHaveLength(400);
   } finally {
     await browser.close();
   }

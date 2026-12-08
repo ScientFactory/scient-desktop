@@ -115,6 +115,8 @@ const world = (
 ) => {
   const opened: string[] = [];
   const operations: string[] = [];
+  /** Where a tab other than the engine's shows, when asked about by id. */
+  const elsewhere = new Map<string, string>();
   const cleared: Array<ReadonlyArray<string>> = [];
   const resolved: string[] = [];
   const fake = fakeAccounts({ accounts: rows, values: { password: "synthetic-password" } });
@@ -180,7 +182,11 @@ const world = (
     connect: () => Effect.succeed(Stream.empty),
     focusHost: () => Effect.void,
     respond: () => Effect.void,
-    invoke: <A>(request: { readonly operation: string; readonly input?: unknown }) =>
+    invoke: <A>(request: {
+      readonly operation: string;
+      readonly input?: unknown;
+      readonly tabId?: string;
+    }) =>
       Effect.gen(function* () {
         operations.push(request.operation);
         if (request.operation === "accountClearCookies")
@@ -203,9 +209,21 @@ const world = (
           }
         }
         if (request.operation === "evaluate") return { ...shown(), url } as A;
+        const other = request.tabId !== undefined && request.tabId !== "tab-fixture";
         return {
           tabId: "tab-fixture",
-          tabs: [{ tabId: "tab-fixture", url, profileId: tabProfile, ownedByCaller: true }],
+          tabs: [
+            { tabId: "tab-fixture", url, profileId: tabProfile, ownedByCaller: true },
+            ...(other
+              ? [
+                  {
+                    tabId: request.tabId,
+                    url: elsewhere.get(request.tabId!) ?? url,
+                    profileId: tabProfile,
+                  },
+                ]
+              : []),
+          ],
         } as A;
       }),
   });
@@ -226,7 +244,17 @@ const world = (
         issuedAt: 0,
       }),
     );
-  return { run, opened, operations, cleared, resolved, service, calls: fake.calls, fake };
+  return {
+    run,
+    opened,
+    operations,
+    elsewhere,
+    cleared,
+    resolved,
+    service,
+    calls: fake.calls,
+    fake,
+  };
 };
 
 it.effect("duplicate rows are one sign-in: concurrent calls run the engine once", () =>
@@ -1741,13 +1769,21 @@ it.effect("the person's failed university sign-in shows what the site said, or k
     expect(ended).not.toHaveProperty("siteSaid");
     expect(quiet.operations).not.toContain("close");
     // Their next press there, in a new tab (this fixture has one tab id), closes the one that
-    // failure left open.
+    // failure left open, while it still shows where the failure ended.
     const { keptFailures } = yield* quiet.service.signInAttempts;
     const left = keptFailures.get(silent[0]!.accountId)!;
-    expect(left.tabId).toBe("tab-fixture");
-    keptFailures.set(silent[0]!.accountId, { ...left, tabId: PreviewTabId.make("tab-earlier") });
+    expect(left).toMatchObject({ tabId: "tab-fixture", origin: "https://example.com" });
+    const earlier = PreviewTabId.make("tab-earlier");
+    const closes = () => quiet.operations.filter((operation) => operation === "close").length;
+    // regression: the press closed the kept tab whatever the person had opened in it since.
+    quiet.elsewhere.set(earlier, "https://news.example.org/today");
+    keptFailures.set(silent[0]!.accountId, { ...left, tabId: earlier });
     yield* quiet.run(silent[0]!, { kind: "person" });
-    expect(quiet.operations).toContain("close");
+    expect(closes()).toBe(0);
+    quiet.elsewhere.delete(earlier);
+    keptFailures.set(silent[0]!.accountId, { ...left, tabId: earlier });
+    yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(closes()).toBe(1);
     // An agent's sign-in never carries the page's words.
     const agents = huji();
     const agent = world(agents, undefined, new Set(), undefined, "default", () => ({
@@ -1755,5 +1791,34 @@ it.effect("the person's failed university sign-in shows what the site said, or k
       notice: "Incorrect username or password.",
     }));
     expect(yield* agent.run(agents[0]!, { kind: "agent", scope })).not.toHaveProperty("siteSaid");
+  }),
+);
+
+it.effect("a sign-in page's words keep no number, email or username, in any script", () =>
+  Effect.gen(function* () {
+    const said = (notice: string, username = "Fixture-User") => {
+      const base = university("said", "https://idp.cc.huji.ac.il/entity");
+      const rows = [{ ...base, details: { ...base.details, username } } as AccountSummary];
+      const { run } = world(rows, undefined, new Set(), undefined, "default", () => ({
+        ...signInPage("https://idp.cc.huji.ac.il"),
+        notice,
+      }));
+      return run(rows[0]!, { kind: "person" }).pipe(
+        Effect.map((result) => ("siteSaid" in result ? result.siteSaid?.text : undefined)),
+      );
+    };
+    // regression: only ASCII digits were blanked, and a phone in short groups not at all.
+    expect(yield* said("Code ٢٠٢٦١٢ sent")).toBe("Code •••• sent");
+    expect(yield* said("Code ２０２６１２ sent")).toBe("Code •••• sent");
+    expect(yield* said("Call 054-123-4567 or 02 658 5111 for help")).toBe(
+      "Call •••• or •••• for help",
+    );
+    expect(yield* said("Step 1 of 3, attempt 12")).toBe("Step 1 of 3, attempt 12");
+    // regression: a one- or two-character username blanked out every word containing it.
+    expect(yield* said("Wrong password", "or")).toBe("Wrong password");
+    expect(yield* said("No user ada here", "ada")).toBe("No user … here");
+    // Redacted whole, then cut: the detector leaves the cut to this.
+    const kept = yield* said(`${"x".repeat(190)} fixture.user@mail.example.edu`);
+    expect(kept).toBe(`${"x".repeat(190)} …`);
   }),
 );

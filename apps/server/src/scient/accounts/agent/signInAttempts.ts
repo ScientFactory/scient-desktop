@@ -100,10 +100,13 @@ export class SignInAttempts extends Context.Service<
     readonly usedCodes: Map<string, number>;
     /** By site: senders whose code the site accepted, so a code from them can go in by itself. */
     readonly codeSenders: Map<string, Set<string>>;
-    /** By row: the tab a person's failed sign-in left open, closed by their next press there. */
+    /**
+     * By row: the tab a person's failed sign-in left open, and the origin it ended on; closed by
+     * their next press there while it still shows that origin.
+     */
     readonly keptFailures: Map<
       string,
-      { readonly invocation: Invocation; readonly tabId: PreviewTabId }
+      { readonly invocation: Invocation; readonly tabId: PreviewTabId; readonly origin: string }
     >;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
     readonly exclusive: <A, E, R>(
@@ -122,7 +125,10 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   const codeWaits = new Map<string, Set<string>>();
   const usedCodes = new Map<string, number>();
   const codeSenders = new Map<string, Set<string>>();
-  const keptFailures = new Map<string, { invocation: Invocation; tabId: PreviewTabId }>();
+  const keptFailures = new Map<
+    string,
+    { invocation: Invocation; tabId: PreviewTabId; origin: string }
+  >();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   return SignInAttempts.of({
     pending,

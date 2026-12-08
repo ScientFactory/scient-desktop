@@ -73,7 +73,8 @@ export const SignInDetection = Schema.Struct({
   refused: Schema.optional(Schema.Boolean),
   /**
    * What the page says on screen beside a sign-in form, such as its error: kept with a failed
-   * attempt on this computer only, never sent to an agent. At most 200 characters.
+   * attempt on this computer only, never sent to an agent. At most 400 characters, cut to 200
+   * once redacted.
    */
   notice: Schema.optional(Schema.String),
   /** The organization admits the account only from a managed or compliant device. */
@@ -522,7 +523,8 @@ export const signInDetectionScript = String.raw`(() => {
     .map((box) => norm(box.innerText))
     .filter((said, index, all) => said.length > 0 && all.indexOf(said) === index);
   const refusedLine = refused ? text.split(/\n+/).map(norm).find((line) => refusedText.test(line)) : undefined;
-  const notice = (alerts.length > 0 ? alerts.join(" · ") : refusedLine ?? "").slice(0, 200);
+  // Cut after redaction, not before: a username or email split here would escape it.
+  const notice = (alerts.length > 0 ? alerts.join(" · ") : refusedLine ?? "").slice(0, 400);
   // Microsoft Conditional Access: a managed, compliant or registered device, or token protection.
   const managedDevice = !password && !otp && /\bAADSTS(?:53000|53001|53003|50097|530003|530033)\b|you can.?t get there from here/i.test(text);
   // Which second factor, in the person's words: a hardware key rather than a passkey, a texted code.

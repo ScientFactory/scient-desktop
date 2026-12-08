@@ -1406,7 +1406,8 @@ A password the site refused holds renewal until it changes (`signInHeld`: `refus
 A failed attempt's Activity entry keeps where it ended: `detail` is the origin of the last page the
 engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`refused`: the form said
 it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
-and error boxes, else the line that says it refused, at most 200 characters). A password form back
+and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
+the words are cut to 200 after redaction). A password form back
 with no such words is the engine's reading alone. The words stay in Accounts and its clients:
 `scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
 never `lastPage`.
@@ -1734,8 +1735,8 @@ provider environment. The existing proxy redacts reflected values in responses.
   doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
   its last page said nothing the detector read (`SignInDetection.notice`, read only from alert and
   error boxes in the sign-in form's container, so a page-wide banner alone says nothing): then the
-  tab stays for the person to read, until their next press on that row closes it
-  (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
+  tab stays for the person to read, until their next press on that row closes it while it still
+  shows the origin the failure ended on (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
   words, redacted, to the person's own press only (`SignInAttempt.siteSaid` →
   `AccountSignInEnd.siteSaid`, host and 200 characters), never to an agent's result; a press an
   agent asked for keeps its tab and shows no words. A tab the web client opened for a press

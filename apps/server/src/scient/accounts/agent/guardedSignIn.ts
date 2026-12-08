@@ -553,11 +553,16 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
-  // The person presses again: the tab their last failure left open there has done its job.
+  // The person presses again: the tab their last failure left open there has done its job,
+  // unless they have taken it elsewhere since.
   const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
   if (leftOpen) {
     keptFailures.delete(accountId);
-    if (leftOpen.tabId !== request.page?.tabId)
+    const showing =
+      leftOpen.tabId === request.page?.tabId
+        ? undefined
+        : yield* tabUrl(leftOpen.invocation, leftOpen.tabId);
+    if (showing !== undefined && new URL(showing).origin === leftOpen.origin)
       yield* closeTab(leftOpen.invocation, leftOpen.tabId);
   }
   const keyOf = attemptKeys(rows);
@@ -1123,8 +1128,19 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // press an agent asked for keeps its tab too, its words shown to nobody.
   const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
   const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
-  if (caller.kind === "person" && university && failure && said === undefined && !kept)
-    keptFailures.set(account.accountId, { invocation, tabId: result.tabId });
+  if (
+    caller.kind === "person" &&
+    university &&
+    failure &&
+    said === undefined &&
+    !kept &&
+    finalUrl !== undefined
+  )
+    keptFailures.set(account.accountId, {
+      invocation,
+      tabId: result.tabId,
+      origin: new URL(finalUrl).origin,
+    });
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"
@@ -1259,17 +1275,20 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
 });
 
 /**
- * A page's words as kept: the person's own username, email addresses and runs of four or more
- * digits (codes, phone or card numbers) blanked out, at most 200 characters.
+ * A page's words as kept: the person's own username, email addresses, and numbers of four or
+ * more digits in any script or seven or more in spaced or dashed groups (codes, phone or card
+ * numbers) blanked out, at most 200 characters.
  */
 const redactedSaid = (text: string, username: string | undefined) => {
   const name = username?.trim();
-  const named = name
-    ? text.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "…")
-    : text;
+  // A name of one or two characters would blank out ordinary words.
+  const named =
+    name && name.length >= 3
+      ? text.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "…")
+      : text;
   return named
     .replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g, "…")
-    .replace(/\d{4,}/g, "••••")
+    .replace(/\p{Nd}[\p{Nd} -]{5,}\p{Nd}|\p{Nd}{4,}/gu, "••••")
     .trim()
     .slice(0, 200);
 };
