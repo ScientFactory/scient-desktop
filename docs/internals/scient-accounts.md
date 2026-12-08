@@ -1666,11 +1666,12 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   can't tell a ChatGPT sign-in from an API key or custom `model_provider`, so a 401 from those
   also offers Reconnect. `CodexDriver`'s `auth.json` watcher publishes `credentialChanges` with the
   file's modification time. The registry acts only on a change newer than `failedAt`, re-reads the
-  instance with `onlyIfAuthenticated`, and clears only when that re-read reports `authenticated`;
-  a removed `auth.json` publishes nothing. No new token coordinator.
+  instance with `onlyIfAuthenticated` and the change's `changedAt`, and clears only when that
+  re-read reports `authenticated` and the failure it reads is still older than the change; a
+  removed `auth.json` publishes nothing. No new token coordinator.
 - **Scient Agent.** `OmpAdapterV2` maps `oauth-expiry`, and `auth-failed` with HTTP 401 or no
   status, to an `account-signed-out` native update carrying the model's account. `auth-failed`
-  with 403 and `account-policy` (plan, model or organization refusals, `cyber_policy`) are not
+  with 403, or with no status and a message naming 403 or "forbidden", and `account-policy` (plan, model or organization refusals, `cyber_policy`) are not
   sign-in failures. The event's optional `account` makes the overlay per account: entries of
   `connection.accounts` that share that account's sign-in (`sameAccountAs`, either direction) turn
   `connected: false`, while the provider stays ready for its other accounts. It needs no
@@ -1678,7 +1679,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   ignored. A sign-in or sign-out that names an account clears only that account's sign-in. A
   completed turn emits `authentication.verified` for its model's account, which clears that
   account and republishes the source's own snapshot. A terminal `scient-agent login` clears
-  nothing by itself: Reconnect in Scient or a successful turn does.
+  nothing by itself: Reconnect in Scient or a turn already running on that account that succeeds
+  does, since the composer offers no send while the selected model's account is signed out.
 - **New chat.** `composerNamesProviderToReconnect` names the provider only when the draft, sticky
   or project choice requested it, or the thread is locked to it; a provider Scient picked on its
   own keeps **Choose your AI**.
