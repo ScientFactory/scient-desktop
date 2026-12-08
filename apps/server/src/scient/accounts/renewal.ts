@@ -1,4 +1,9 @@
-import { GOOGLE_SITE, type AccountId, type AccountSummary } from "@t3tools/contracts";
+import {
+  GOOGLE_SITE,
+  type AccountId,
+  type AccountSummary,
+  type ScheduledTask,
+} from "@t3tools/contracts";
 import { attemptKeys, signInHeld, signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Clock from "effect/Clock";
@@ -8,13 +13,14 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
-import { waitReason } from "./taskPinRules.ts";
+import { pinBinds, waitReason } from "./taskPinRules.ts";
 
 /** One row a turn, so the sites never see a burst of visits from this computer. */
 const TURN = "10 minutes";
@@ -34,13 +40,19 @@ const renewedOf = (account: AccountSummary, renewedAt: Readonly<Record<string, s
 
 /**
  * For each row a pinned task waits on to reach its site or for a check, when the latest such wait
- * began: the look that finds the row signed in is what resumes the task (`taskResume.ts`).
+ * began: the look that finds the row signed in is what resumes the task (`taskResume.ts`). A task
+ * that is paused, gone, or no longer bound by its pin wouldn't replay, so its wait asks no look.
  */
-export function pinWaitsOf(pins: ReadonlyArray<TaskPin>) {
+export function pinWaitsOf(
+  pins: ReadonlyArray<TaskPin>,
+  tasks: ReadonlyArray<Pick<ScheduledTask, "id" | "enabled" | "projectId">>,
+) {
   const since: Record<string, string> = {};
   for (const pin of pins) {
     const reason = waitReason(pin);
     if (reason !== "computer" && reason !== "check") continue;
+    const task = tasks.find((candidate) => candidate.id === pin.scheduledTaskId);
+    if (task === undefined || !task.enabled || !pinBinds(pin, task.projectId)) continue;
     const kept = since[pin.accountId];
     if (kept === undefined || Date.parse(pin.waiting!) > Date.parse(kept))
       since[pin.accountId] = pin.waiting!;
@@ -83,10 +95,9 @@ export function dueRenewals(
 }
 
 /**
- * This turn's rows, each with whether it may only be looked at: with nobody at a window, a row that
- * may send a code (`mayAskCode`); the rest sign in silently. A row looked at and found signed out
- * goes first once someone is back (`deferred`), then a row a pinned task waits on (`pinWaits`), a
- * turn after its wait began and about hourly after. "Renew sign-ins automatically" off: only looks.
+ * This turn's rows; `lookOnly` with nobody at a window for a row that may send a code. Rows found
+ * signed out go first once someone is back, then one row a task waits on (`pinWaits`, ahead of due
+ * renewals unless the last turn went to one: `pinWaitedLast`). Auto-renew off: only looks.
  */
 export function renewalTurn(input: {
   readonly accounts: ReadonlyArray<AccountSummary>;
@@ -99,6 +110,8 @@ export function renewalTurn(input: {
   readonly renewAutomatically: boolean;
   /** `pinWaitsOf` the task pins. */
   readonly pinWaits?: Readonly<Record<string, string>>;
+  /** The last turn went to a row a pinned task waits on. */
+  readonly pinWaitedLast?: boolean;
 }) {
   // A login that keeps one session is only looked at: signing in would end the person's own.
   const keyOf = attemptKeys(input.accounts);
@@ -120,23 +133,29 @@ export function renewalTurn(input: {
             !oneSession(account),
         )
       : [];
-  const pinWaited = input.accounts.filter((account) => {
-    const since = input.pinWaits?.[account.accountId];
-    if (since === undefined) return false;
-    const renewed = renewedOf(account, input.renewedAt);
-    return (
-      account.details.kind === "website" &&
-      !googleRow(account) &&
-      worthChecking(account) &&
-      !signInHeld(account, input.now) &&
-      (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
-    );
-  });
+  const pinWaited = input.accounts
+    .filter((account) => {
+      const since = input.pinWaits?.[account.accountId];
+      if (since === undefined) return false;
+      const renewed = renewedOf(account, input.renewedAt);
+      return (
+        account.details.kind === "website" &&
+        !googleRow(account) &&
+        worthChecking(account) &&
+        !signInHeld(account, input.now) &&
+        (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
+      );
+    })
+    .toSorted((a, b) => {
+      const [left, right] = [renewedOf(a, input.renewedAt), renewedOf(b, input.renewedAt)];
+      return left === right ? 0 : left < right ? -1 : 1;
+    })
+    .slice(0, 1);
+  const due = dueRenewals(input.accounts, input.now, input.renewedAt);
   const listed = new Set<string>();
   const rows = [
     ...waiting,
-    ...pinWaited,
-    ...dueRenewals(input.accounts, input.now, input.renewedAt),
+    ...(input.pinWaitedLast === true ? [...due, ...pinWaited] : [...pinWaited, ...due]),
   ].filter((account) => !listed.has(account.accountId) && listed.add(account.accountId));
   return rows.map((account) => {
     const kept = oneSession(account);
@@ -145,6 +164,8 @@ export function renewalTurn(input: {
       account,
       lookOnly: !input.renewAutomatically || kept || away,
       defers: input.renewAutomatically && !kept,
+      /** Listed for a pinned task's wait, not for its own renewal. */
+      ...(pinWaited.includes(account) && !waiting.includes(account) ? { pinWait: true } : {}),
     };
   });
 }
@@ -158,8 +179,12 @@ export function renewalTurn(input: {
 export const accountRenewalLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const environment = yield* ServerEnvironment;
-    const services = yield* Effect.context<AccountsService | PreviewAutomationBroker>();
+    const services = yield* Effect.context<
+      AccountsService | PreviewAutomationBroker | ScheduledTaskService
+    >();
     const misses = new Map<AccountId, number>();
+    /** The last turn went to a row a pinned task waits on: the next gives a due renewal its turn. */
+    let pinWaitedLast = false;
     const turn = Effect.gen(function* () {
       const accounts = yield* AccountsService;
       // Unattended: never opens a store whose key would ask the person. Closed, the turn waits for
@@ -168,6 +193,10 @@ export const accountRenewalLayer = Layer.effectDiscard(
         yield* accounts.changes.pipe(Stream.take(1), Stream.runDrain, Effect.timeoutOption(TURN));
       const snapshot = yield* accounts.snapshot;
       const now = yield* Clock.currentTimeMillis;
+      const pins = yield* accounts.taskPins;
+      const pinWaits = pins.some((pin) => pin.waiting !== undefined)
+        ? pinWaitsOf(pins, (yield* (yield* ScheduledTaskService).list()).tasks)
+        : {};
       const rows = renewalTurn({
         accounts: snapshot.accounts,
         now,
@@ -176,10 +205,12 @@ export const accountRenewalLayer = Layer.effectDiscard(
         personActive: yield* personActive,
         factors: yield* accounts.signInFactors,
         renewAutomatically: yield* accounts.renewAutomatically,
-        pinWaits: pinWaitsOf(yield* accounts.taskPins),
+        pinWaits,
+        pinWaitedLast,
       });
-      for (const { account, lookOnly, defers } of rows) {
+      for (const { account, lookOnly, defers, pinWait } of rows) {
         if (yield* signedOutHere(account)) continue;
+        pinWaitedLast = pinWait === true;
         const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
         const looked = seen !== undefined;
         const after = (yield* accounts.snapshot).accounts.find(
