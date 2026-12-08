@@ -446,7 +446,7 @@ const connectorAdd = metadata(
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add a connector as the Extensions page does, on for every project: from = a name from scient_connector_list, an MCP address (https, or http on this computer or the local network), or a .mcpb/.zip file. A key or the user's own sign-in app is asked in a private card; never ask for one in chat. needs-setup: scient_connector_setup. needs-sign-in: scient_connector_control sign-in.",
+      "Add a connector as the Extensions page does, on for every project: from = a name from scient_connector_list, an MCP address, or a .mcpb/.zip file. A key or the user's own sign-in app is asked in a private card; never ask for one in chat. needs-setup: scient_connector_setup. needs-sign-in: scient_connector_control sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
     }),
@@ -467,7 +467,7 @@ const connectorControl = metadata(
     // A restart starts the connector once, with only what the chat's project may use.
     dependencies: connectorDependencies,
     description:
-      "Turn a connector on or off, restart a local one, sign in, or remove it. A hosted connector's sign-in opens in this chat's browser as the user's own tab, which your preview tools don't see, for them to finish. remove: the user can bring it back, with its sign-in or key, for 30 days from Settings → Extensions.",
+      "Turn a connector on/off, restart a local one, sign in, or remove it (restorable for 30 days). A hosted connector's sign-in opens in this chat's browser in the user's tab, unseen by your preview tools, for them to finish.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
         description: "Its MCP server name.",
