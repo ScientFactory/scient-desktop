@@ -514,6 +514,7 @@ export function fakeAccounts(
     codeSourcesOn: Effect.succeed(false),
     codeSourcesVersion: Effect.succeed(0),
     macCodesOn: Effect.succeed(false),
+    codeSourceOn: () => Effect.succeed(false),
     registerCodeReader: () => Effect.void,
     readConnectedCodes: () => Effect.succeed([]),
     setKeyLink: () => Effect.void,

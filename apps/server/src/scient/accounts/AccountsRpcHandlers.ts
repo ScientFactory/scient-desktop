@@ -760,6 +760,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         codeSourcesOn: Effect.succeed(false),
         codeSourcesVersion: Effect.succeed(0),
         macCodesOn: Effect.succeed(false),
+        codeSourceOn: Effect.fn("AccountsService.codeSourceOn")(() => Effect.succeed(false)),
         registerCodeReader: Effect.fn("AccountsService.registerCodeReader")(() => Effect.void),
         readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")(() =>
           Effect.succeed([]),

@@ -1878,10 +1878,18 @@ export const layer = Layer.effect(
       sourceId === "whatsapp"
         ? state.codeSources?.whatsapp === true
         : state.codeSources?.mailboxes?.includes(sourceId) === true;
-    const anyCodeSourceOn = () =>
-      macCodesOn() ||
-      state.codeSources?.whatsapp === true ||
-      (state.codeSources?.mailboxes?.length ?? 0) > 0;
+    /** This Mac's, or a mailbox or WhatsApp that is on and can be read now. */
+    const anyCodeSourceOn = Effect.suspend(() =>
+      macCodesOn()
+        ? Effect.succeed(true)
+        : state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
+          ? Effect.succeed(false)
+          : listConnectedSources(codeReaders).pipe(
+              Effect.map((listed) =>
+                listed.some((source) => source.state === "ready" && connectedOn(source.id)),
+              ),
+            ),
+    );
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
     let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
@@ -5314,32 +5322,36 @@ export const layer = Layer.effect(
           ),
         ),
       ),
-      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, codeId) =>
-        locked(
-          Effect.gen(function* () {
-            const handoff = handoffs.get(handoffId);
-            // Its sign-in takes a click until the wait's own deadline, and not after.
-            const backup = codeId === BACKUP_CODE_ID;
-            const key = codeId === SAVED_KEY_CODE_ID;
-            if (
-              !(backup
-                ? handoff?.backupCodes
-                : key
-                  ? handoff?.savedKey
-                  : handoff?.codes?.some((code) => code.codeId === codeId)) ||
-              Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
-            )
-              return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code and the saved key are the person's own; the codes switches are about
-            // found ones. One turned off since the code was found stops it when it would go in.
-            if (!backup && !key && !anyCodeSourceOn())
-              return yield* fail("denied", "Sign-in codes are off.");
-            if (claimedCodes.has(handoffId))
-              return yield* fail("conflict", "A code already went in for this sign-in.");
-            claimedCodes.add(handoffId);
-            chosenCodes.set(handoffId, codeId);
-          }),
-        ),
+      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")(
+        function* (handoffId, codeId) {
+          const backup = codeId === BACKUP_CODE_ID;
+          const key = codeId === SAVED_KEY_CODE_ID;
+          // Outside the lock: a connector or WhatsApp says whether it is ready.
+          const sourcesOn = backup || key || (yield* anyCodeSourceOn);
+          return yield* locked(
+            Effect.gen(function* () {
+              const handoff = handoffs.get(handoffId);
+              // Its sign-in takes a click until the wait's own deadline, and not after.
+              if (
+                !(backup
+                  ? handoff?.backupCodes
+                  : key
+                    ? handoff?.savedKey
+                    : handoff?.codes?.some((code) => code.codeId === codeId)) ||
+                Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
+              )
+                return yield* fail("not-found", "The code is no longer waiting.");
+              // A backup code and the saved key are the person's own; the codes switches are about
+              // found ones. The code's own source turned off since it was found stops it when it
+              // would go in.
+              if (!sourcesOn) return yield* fail("denied", "Sign-in codes are off.");
+              if (claimedCodes.has(handoffId))
+                return yield* fail("conflict", "A code already went in for this sign-in.");
+              claimedCodes.add(handoffId);
+              chosenCodes.set(handoffId, codeId);
+            }),
+          );
+        },
       ),
       claimHandoffCode: Effect.fn("AccountsService.claimHandoffCode")((handoffId) =>
         locked(
@@ -7545,8 +7557,11 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      codeSourcesOn: Effect.sync(anyCodeSourceOn),
+      codeSourcesOn: anyCodeSourceOn,
       macCodesOn: Effect.sync(macCodesOn),
+      codeSourceOn: Effect.fn("AccountsService.codeSourceOn")((sourceId) =>
+        Effect.sync(() => (sourceId === undefined ? macCodesOn() : connectedOn(sourceId))),
+      ),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
       registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
         Effect.sync(() => {
@@ -7554,7 +7569,9 @@ export const layer = Layer.effect(
         }),
       ),
       readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
-        readConnectedSources(codeReaders, connectedOn, look),
+        state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
+          ? Effect.succeed([])
+          : readConnectedSources(codeReaders, connectedOn, look),
       ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(

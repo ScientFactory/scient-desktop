@@ -1050,7 +1050,20 @@ describe("AccountsService code sources", () => {
           whatsapp: true,
         });
         expect(yield* restarted.service.macCodesOn).toBe(false);
+        // Switched on, but the mailbox's connector is gone and WhatsApp isn't linked: no source.
+        yield* restarted.service.registerCodeReader({
+          sources: Effect.succeed([
+            { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+          ]),
+          read: () => Effect.succeed([]),
+        });
+        expect(yield* restarted.service.codeSourcesOn).toBe(false);
+        yield* restarted.service.registerCodeReader(connectedReader([]));
         expect(yield* restarted.service.codeSourcesOn).toBe(true);
+        // One source's switch at a time: a code from a source turned off is that source's alone.
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_outlook")).toBe(true);
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_gmail")).toBe(false);
+        expect(yield* restarted.service.codeSourceOn(undefined)).toBe(false);
       }),
   );
 });

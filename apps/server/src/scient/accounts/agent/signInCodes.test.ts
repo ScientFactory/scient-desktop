@@ -123,30 +123,46 @@ const account = {
   },
 };
 
+type Look = Effect.Success<
+  ReturnType<Effect.Success<ReturnType<typeof signInCodes>>["codes"]["look"]>
+>;
+
+const mailCode = (sourceId: string) => ({
+  key: `${sourceId}:1`,
+  code: "482913",
+  source: "mail" as const,
+  sourceId,
+  at: 5_000,
+  sender: "no-reply@example.com",
+  toAccount: true,
+});
+const chatCode = {
+  key: "whatsapp:1",
+  code: "771204",
+  source: "whatsapp" as const,
+  sourceId: "whatsapp",
+  at: 5_000,
+  sender: "15550001111@s.whatsapp.net",
+  senderName: "Example",
+  toAccount: undefined,
+};
+const bothReady = Effect.succeed([
+  { id: "mailbox:con_outlook", kind: "mailbox" as const, name: "Outlook", state: "ready" as const },
+  { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "ready" as const },
+]);
+const codesOf = ({ offered }: Look) => offered.map(({ code }) => code);
+
 describe("sign-in codes from a connected mailbox", () => {
   it.effect("stops reading a mailbox the moment it is turned off, mid-wait", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       const reads: Array<string> = [];
       yield* service.registerCodeReader({
-        sources: Effect.succeed([
-          { id: "mailbox:con_outlook", kind: "mailbox", name: "Outlook", state: "ready" },
-          { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" },
-        ]),
+        sources: bothReady,
         read: (sourceId) =>
           Effect.sync(() => {
             reads.push(sourceId);
-            if (sourceId === "whatsapp") return [];
-            return [
-              {
-                key: `${sourceId}:1`,
-                code: "482913",
-                source: "mail" as const,
-                at: 5_000,
-                sender: "no-reply@example.com",
-                toAccount: true,
-              },
-            ];
+            return sourceId === "whatsapp" ? [] : [mailCode(sourceId)];
           }),
       });
       yield* service.setCodeSources({
@@ -158,18 +174,101 @@ describe("sign-in codes from a connected mailbox", () => {
         Effect.provideService(AccountsService, service),
       );
       const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
-      expect((yield* lookNow).offered.map(({ code }) => code)).toEqual(["482913"]);
+      // The first look starts the read and doesn't wait for it; the next uses what it found.
+      expect(yield* lookNow).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.settled;
+      expect(codesOf(yield* lookNow)).toEqual(["482913"]);
       // A service is asked again only after a while, not at every look of the wait.
       yield* TestClock.adjust("2 seconds");
       yield* lookNow;
       expect(reads.toSorted()).toEqual(["mailbox:con_outlook", "whatsapp"]);
-      // Turned off: the next look no longer offers its code, without waiting out the gap.
+      // Turned off: the very next look no longer offers its code, before any new read ends.
       yield* service.setCodeSources({ messages: true, mailboxes: [] });
       reads.length = 0;
       expect(yield* lookNow).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.settled;
       yield* TestClock.adjust("20 seconds");
       yield* lookNow;
+      yield* codes.settled;
       expect(reads).toEqual(["whatsapp", "whatsapp"]);
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("never holds a wait on a connector that doesn't answer", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      // The mailbox's connector hangs on every read; WhatsApp answers.
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (sourceId) => (sourceId === "whatsapp" ? Effect.succeed([chatCode]) : Effect.never),
+      });
+      yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook"],
+        whatsapp: true,
+      });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
+      // Every look returns while the read hangs, so the wait reads the person's click and its
+      // deadline as before.
+      const pending = yield* lookNow.pipe(Effect.andThen(lookNow), Effect.andThen(lookNow));
+      expect(pending).toEqual({ automatic: undefined, offered: [] });
+      expect(yield* codes.enabled).toBe(true);
+      // The person's Insert on a card is taken while the read hangs.
+      const { accountId } = yield* service.save({
+        name: "Example",
+        details: { kind: "website", sites: ["example.com"], username: "me@example.org" },
+        secrets: {},
+      });
+      yield* service.setHandoff({
+        handoffId: "hanging-read",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Example",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          { codeId: "chat", source: "messages", app: "whatsapp", at: "1970-01-01T00:00:05Z" },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      });
+      yield* service.insertHandoffCode("hanging-read", "chat");
+      expect(yield* service.chosenHandoffCode("hanging-read")).toBe("chat");
+      // The hung read gives up in a few seconds; what answered is offered.
+      yield* TestClock.adjust("5 seconds");
+      yield* codes.settled;
+      expect(codesOf(yield* lookNow)).toEqual(["771204"]);
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("a code from a source turned off is that source's alone to drop", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (sourceId) =>
+          Effect.succeed(sourceId === "whatsapp" ? [chatCode] : [mailCode(sourceId)]),
+      });
+      yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook"],
+        whatsapp: true,
+      });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const mailbox = mailCode("mailbox:con_outlook");
+      expect(yield* codes.sourceOn(mailbox)).toBe(true);
+      // WhatsApp stays on, so codes as a whole are on; the mailbox's own code is not.
+      yield* service.setCodeSources({ messages: true, mailboxes: [] });
+      expect(yield* codes.enabled).toBe(true);
+      expect(yield* codes.sourceOn(mailbox)).toBe(false);
+      expect(yield* codes.sourceOn(chatCode)).toBe(true);
       yield* codes.release;
     }),
   );

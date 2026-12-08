@@ -88,6 +88,8 @@ export interface SignInOptions {
       readonly offered: ReadonlyArray<CodeCandidate>;
     }>;
     readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
+    /** Whether the source a code came from is still on: one turned off stops its codes alone. */
+    readonly sourceOn?: (candidate: CodeCandidate) => Effect.Effect<boolean>;
   };
   /**
    * The login's attempt budget, asked before an automatic second submission of a password or code
@@ -1107,7 +1109,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
             const chosen = claimedId === undefined ? undefined : offered.get(claimedId);
-            if (action.kind === "code" && chosen && options.codes && claimedUnder !== undefined) {
+            // Its own source turned off since it was offered: the click counts for nothing.
+            const chosenOff =
+              chosen !== undefined &&
+              options.codes?.sourceOn !== undefined &&
+              !(yield* options.codes.sourceOn(chosen));
+            if (chosenOff && claimedId !== undefined) offered.delete(claimedId);
+            if (
+              action.kind === "code" &&
+              chosen &&
+              !chosenOff &&
+              options.codes &&
+              claimedUnder !== undefined
+            ) {
               const entered = yield* enterCode(chosen.code, false, claimedUnder);
               if (entered === "refused") return entered;
               if (entered !== "spent") {

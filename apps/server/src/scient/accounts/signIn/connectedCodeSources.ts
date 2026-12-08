@@ -15,13 +15,25 @@ export interface ConnectedCodeReader {
   readonly read: (sourceId: string, look: CodeLook) => Effect.Effect<ReadonlyArray<CodeCandidate>>;
 }
 
-/** Every source of every reader; a reader that fails lists none. */
-export const listConnectedSources = (readers: ReadonlyArray<ConnectedCodeReader>) =>
-  Effect.forEach(readers, (reader) => reader.sources.pipe(Effect.orElseSucceed(() => [])), {
-    concurrency: "unbounded",
-  }).pipe(Effect.map((lists) => lists.flat()));
+/** A connector or wacli that doesn't answer in this long gives nothing this time. */
+const CONNECTED_READ_LIMIT = "5 seconds";
 
-/** The codes in the sources switched on (`on`), read at once; a source that fails gives none. */
+const listed = (reader: ConnectedCodeReader) =>
+  reader.sources.pipe(
+    Effect.timeoutOrElse({ duration: CONNECTED_READ_LIMIT, orElse: () => Effect.succeed([]) }),
+    Effect.orElseSucceed(() => []),
+  );
+
+/** Every source of every reader; a reader that fails or doesn't answer lists none. */
+export const listConnectedSources = (readers: ReadonlyArray<ConnectedCodeReader>) =>
+  Effect.forEach(readers, listed, { concurrency: "unbounded" }).pipe(
+    Effect.map((lists) => lists.flat()),
+  );
+
+/**
+ * The codes in the sources switched on (`on`) and ready, read at once; a source that fails or
+ * doesn't answer in time gives none.
+ */
 export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources")(function* (
   readers: ReadonlyArray<ConnectedCodeReader>,
   on: (sourceId: string) => boolean,
@@ -30,15 +42,21 @@ export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources
   const found = yield* Effect.forEach(
     readers,
     (reader) =>
-      reader.sources.pipe(
+      listed(reader).pipe(
         Effect.flatMap((sources) =>
           Effect.forEach(
             sources.filter((source) => source.state === "ready" && on(source.id)),
-            (source) => reader.read(source.id, look),
+            (source) =>
+              reader.read(source.id, look).pipe(
+                Effect.timeoutOrElse({
+                  duration: CONNECTED_READ_LIMIT,
+                  orElse: () => Effect.succeed([]),
+                }),
+                Effect.orElseSucceed(() => []),
+              ),
             { concurrency: "unbounded" },
           ),
         ),
-        Effect.orElseSucceed(() => []),
       ),
     { concurrency: "unbounded" },
   );

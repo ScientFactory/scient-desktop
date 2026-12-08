@@ -469,6 +469,62 @@ it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client sti
   }),
 );
 
+it.effect("a click on a code whose own source was turned off since puts nothing in", () =>
+  Effect.gen(function* () {
+    const mail: CodeCandidate = {
+      ...candidate("111111"),
+      key: "mailbox:con_outlook:1",
+      source: "mail",
+      sourceId: "mailbox:con_outlook",
+    };
+    const chat: CodeCandidate = {
+      ...candidate("222222"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let mailboxOn = true;
+    let looks = 0;
+    let clickStale: (() => void) | undefined;
+    const asked: string[] = [];
+    const { typed } = yield* run(
+      {
+        codes: {
+          // WhatsApp stays on: codes as a whole are still on.
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              // The person turns the mailbox off, then clicks its code on a card not yet redrawn.
+              if (looks++ === 1) {
+                mailboxOn = false;
+                clickStale?.();
+              }
+              return { automatic: undefined, offered: mailboxOn ? [mail, chat] : [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) =>
+            Effect.sync(() => {
+              asked.push(found.key);
+              return found.sourceId !== "mailbox:con_outlook" || mailboxOn;
+            }),
+        },
+      },
+      "111111",
+      undefined,
+      scope,
+      (kit) => {
+        clickStale = () => {
+          const [handoff] = kit.handoffs.values();
+          const offer = handoff?.codes?.find(({ source }) => source === "mail");
+          if (offer) kit.chosen.set(handoff!.handoffId, offer.codeId);
+        };
+      },
+    );
+    expect(asked).toContain("mailbox:con_outlook:1");
+    expect(typed).toEqual([]);
+  }),
+);
+
 it.effect("a backup code goes in only on the person's tap, the next one, taken off the list", () =>
   Effect.gen(function* () {
     let looks = 0;

@@ -631,10 +631,12 @@ export interface AccountsServiceShape {
     },
     AccountsError
   >;
-  /** Some code source is on now: this Mac's, a mailbox or WhatsApp. Cheap. */
+  /** Some code source is on and ready now: this Mac's, a mailbox or WhatsApp. */
   readonly codeSourcesOn: Effect.Effect<boolean>;
   /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
   readonly macCodesOn: Effect.Effect<boolean>;
+  /** Whether one source's switch is on now: a mailbox's or WhatsApp's id, or this Mac's (none). */
+  readonly codeSourceOn: (sourceId: string | undefined) => Effect.Effect<boolean>;
   /** Advances with every change to any code source switch, in this process. */
   readonly codeSourcesVersion: Effect.Effect<number>;
   /** A mailbox's or WhatsApp's owner offers its sources; read only once the person turns one on. */

@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type { AccountSummary, PreviewTabId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { SIGN_IN_CODE_REQUEST_PREFIX } from "@t3tools/shared/scientAccountSecretRequest";
 import { McpInvocationContext } from "../../../mcp/McpInvocationContext.ts";
@@ -44,7 +45,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
   const username = "username" in account.details ? account.details.username : undefined;
   // The words that name this service and no sibling; shared, its codes are the person's to tap.
   const { service, shared } = serviceIdentity({ name: account.name, sites });
-  // Read at every look and before every entry: turning the switch off stops an open wait at once.
+  // Read before every entry: turning the switches off stops an open wait at once.
   const enabled = accounts.codeSourcesOn;
   // By the login's own registrable sites: an attempt key names a login, not always its site.
   const own = codeSenderSites(sites).filter(Boolean);
@@ -72,11 +73,14 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         (sitesOf.get(kept.accountId) ?? own).some((site) => own.includes(site)),
     );
   let inserted: CodeCandidate | undefined;
+  /** The latest read of the mailboxes and WhatsApp: when it ended, and under which switches. */
   let connected: {
     readonly at: number;
     readonly version: number;
     readonly found: ReadonlyArray<CodeCandidate>;
   } = { at: -Infinity, version: -1, found: [] };
+  /** A read under way: the wait never waits on a connector, it uses the latest read's codes. */
+  let reading: { fiber?: Fiber.Fiber<void> } | undefined;
   return {
     askCode: (asked: string): Effect.Effect<string> => {
       const { projectId } = scope;
@@ -114,7 +118,6 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         /** The host of the page whose box takes the code. */
         readonly host?: string;
       }) {
-        if (!(yield* enabled)) return { automatic: undefined, offered: [] };
         const now = yield* Clock.currentTimeMillis;
         for (const [used, until] of attempts.usedCodes)
           if (until <= now) attempts.usedCodes.delete(used);
@@ -127,16 +130,35 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         };
         // Every code in Messages and Mail since then, read by a new process each look.
         const onMac = (yield* accounts.macCodesOn) ? yield* readCodesFresh(codeLook) : [];
-        // Mailboxes and WhatsApp are services: asked less often, and again at once after any
-        // switch changes, so a source turned off offers nothing more.
+        // Mailboxes and WhatsApp are services: asked in the background, less often, and again
+        // after any switch changes. A source turned off offers nothing more at once.
         const version = yield* accounts.codeSourcesVersion;
-        if (connected.version !== version || now - connected.at >= CONNECTED_LOOK_GAP_MS)
-          connected = {
-            at: now,
-            version,
-            found: yield* accounts.readConnectedCodes(codeLook),
-          };
-        const found = [...onMac, ...connected.found];
+        if (
+          reading === undefined &&
+          (connected.version !== version || now - connected.at >= CONNECTED_LOOK_GAP_MS)
+        ) {
+          const run: { fiber?: Fiber.Fiber<void> } = {};
+          reading = run;
+          run.fiber = yield* accounts.readConnectedCodes(codeLook).pipe(
+            Effect.flatMap((found) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((at) => {
+                  connected = { at, version, found };
+                }),
+              ),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (reading === run) reading = undefined;
+              }),
+            ),
+            Effect.forkDetach,
+          );
+        }
+        const stillOn = yield* Effect.filter(connected.found, (candidate) =>
+          accounts.codeSourceOn(candidate.sourceId),
+        );
+        const found = [...onMac, ...stillOn];
         return chooseCodeFor(found, {
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),
@@ -157,12 +179,19 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
       worked: Effect.suspend(() =>
         inserted?.sender ? accounts.noteCodeSender(own, inserted.sender) : Effect.void,
       ),
-      release: Effect.sync(() => {
+      /** Ends once the mailbox and WhatsApp read under way has, at once when none is. */
+      settled: Effect.suspend(() =>
+        reading?.fiber === undefined ? Effect.void : Fiber.await(reading.fiber).pipe(Effect.asVoid),
+      ),
+      /** Whether the source a code came from is still on, read right before it would go in. */
+      sourceOn: (candidate: CodeCandidate) => accounts.codeSourceOn(candidate.sourceId),
+      release: Effect.suspend(() => {
         for (const site of own) {
           const waiting = attempts.codeWaits.get(site);
           waiting?.delete(waiter);
           if (waiting?.size === 0) attempts.codeWaits.delete(site);
         }
+        return reading?.fiber === undefined ? Effect.void : Fiber.interrupt(reading.fiber);
       }),
     },
   };
