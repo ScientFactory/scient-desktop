@@ -147,7 +147,16 @@ function McpServerForm({
     const moved =
       previous?.type === "http" &&
       (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
+    const signedOut = moved
+      ? await signOut({
+          environmentId,
+          input: {
+            server: name,
+            // SCIENT-FORK — the server refuses a sign-out from a form read before a newer edit.
+            ...(refusesStaleChanges && mode.kind === "edit" ? { expected: mode.config } : {}),
+          },
+        })
+      : undefined;
     const result =
       signedOut?._tag === "Failure"
         ? signedOut

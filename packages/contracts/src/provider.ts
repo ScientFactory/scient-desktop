@@ -10,6 +10,8 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { SignInUrl } from "./providerSetup.ts";
+// SCIENT-FORK
+import { McpServerConfig } from "./agentTools.ts";
 
 // SCIENT-FORK:START — conversation context handed to a provider session that
 // does not hold it natively (a fork, or a session that lost its history). It is
@@ -145,6 +147,15 @@ export type McpServerIcons = typeof McpServerIcons.Type;
 
 export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
+
+// SCIENT-FORK:START — an edit form signs out only while the server is as the form read it.
+export const McpGatewaySignOutInput = Schema.Struct({
+  server: McpServerName,
+  /** The server as the client read it, secrets redacted; any other config refuses the sign-out. */
+  expected: Schema.optionalKey(McpServerConfig),
+});
+export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
+// SCIENT-FORK:END
 
 export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
