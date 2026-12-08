@@ -92,6 +92,7 @@ export async function loadMcpBridge(
     /** The settings servers passed to Pi, and fixture servers answering at their URLs. */
     readonly settingsServers?: ReadonlyArray<unknown>;
     readonly servers?: ReadonlyArray<FixtureConnector>;
+    readonly childProcess?: typeof NodeChildProcess;
     /** Encodes a JSON-RPC response; undefined keeps the plain `application/json` reply. */
     readonly respond?: (
       message: { readonly jsonrpc: "2.0"; readonly id: number; readonly result: unknown },
@@ -173,7 +174,7 @@ export async function loadMcpBridge(
       }),
     },
     // SCIENT-FORK
-    NodeChildProcess,
+    NodeChildProcess: options.childProcess ?? NodeChildProcess,
     AbortSignal,
     // SCIENT-FORK: Scient Extensions connectors: streamed responses.
     TextDecoder,

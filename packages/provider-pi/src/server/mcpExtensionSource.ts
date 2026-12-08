@@ -552,8 +552,10 @@ function createStdioMcpClient(
   const stop = () => {
     const running = child;
     child = undefined;
+    // A program that never started has no pid, and killing it signals Pi's whole process group.
+    if (running?.pid === undefined) return;
     try {
-      running?.kill();
+      running.kill();
     } catch {}
   };
   const write = (message: unknown) => {

@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -475,6 +477,67 @@ describe("Pi settings servers", () => {
         .find((tool) => tool.name === "papers__whoami")!
         .execute("settings-call", {});
       assert.deepEqual(output.content, [{ type: "text", text: "lab-secret my lab" }]);
+    } finally {
+      bridge.exit();
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a server's keys out of Pi's environment, notices and log streams, even when it fails", async () => {
+    const key = "lab-secret-" + NodeCrypto.randomUUID();
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-keys-"));
+    const script = NodePath.join(directory, "leaky.mjs");
+    // A server that prints its key to stderr and exits before answering.
+    NodeFS.writeFileSync(
+      script,
+      "process.stderr.write(process.env.LAB_KEY + '\\n'); process.exit(1);",
+    );
+    const spawned: Array<{ readonly stdio: unknown; readonly env: Record<string, string> }> = [];
+    const childProcess = {
+      ...NodeChildProcess,
+      spawn: (
+        command: string,
+        args: ReadonlyArray<string>,
+        options: NodeChildProcess.SpawnOptions,
+      ) => {
+        spawned.push({ stdio: options.stdio, env: options.env as Record<string, string> });
+        return NodeChildProcess.spawn(command, args, options);
+      },
+    } as typeof NodeChildProcess;
+    const notices: string[] = [];
+    const stdio = (serverName: string, command: string, args: ReadonlyArray<string>) => ({
+      type: "stdio",
+      serverName,
+      command,
+      args,
+      env: { LAB_KEY: key },
+    });
+    const bridge = await loadMcpBridge({
+      modern: true,
+      childProcess,
+      settingsServers: [
+        stdio("leaky", process.execPath, [script]),
+        // Never starts, so it has no pid: stopping it must not signal Pi's process group.
+        stdio("missing", NodePath.join(directory, "no-such-program"), []),
+      ],
+    });
+    try {
+      await bridge.handlers.get("session_start")!(
+        { systemPrompt: "" },
+        {
+          model: { api: "openai-completions" },
+          ui: { notify: (message: string) => notices.push(message) },
+        },
+      );
+      assert.isAtLeast(spawned.length, 2);
+      for (const entry of spawned) {
+        assert.deepEqual(entry.stdio, ["pipe", "pipe", "ignore"]);
+        assert.equal(entry.env.LAB_KEY, key);
+        assert.notProperty(entry.env, "T3_MCP_SETTINGS_SERVERS");
+      }
+      assert.notInclude(JSON.stringify(bridge.env()), key);
+      assert.notInclude(JSON.stringify(notices), key);
+      assert.notInclude(JSON.stringify(bridge.tools.map((tool) => tool.name)), key);
     } finally {
       bridge.exit();
       NodeFS.rmSync(directory, { recursive: true, force: true });
