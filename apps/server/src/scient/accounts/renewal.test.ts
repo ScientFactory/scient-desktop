@@ -1,7 +1,8 @@
 import { AccountId, type AccountSummary } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { dueRenewals, renewalTurn } from "./renewal.ts";
+import type { TaskPin } from "./AccountPersistence.ts";
+import { dueRenewals, pinWaitsOf, renewalTurn } from "./renewal.ts";
 
 const now = Date.UTC(2026, 10, 26, 10);
 const daysAgo = (days: number) =>
@@ -151,5 +152,43 @@ describe("which sign-in Scient renews next", () => {
         renewAutomatically: true,
       }),
     ).toEqual([{ account: orbit, lookOnly: true, defers: false }]);
+  });
+
+  it("looks first at a row a task waits on to reach its site, then about hourly", () => {
+    // Seen signed in an hour ago, so not due its daily look; a pinned task began waiting since.
+    const lab = row("lab", { signIn: { state: "signed-in", at: daysAgo(1 / 24) } });
+    const old = row("old", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    const pin = (waitingFor: TaskPin["waitingFor"], waiting: string): TaskPin => ({
+      scheduledTaskId: `task:${waitingFor}`,
+      accountId: lab.accountId,
+      profileId: "default" as TaskPin["profileId"],
+      environmentId: "env-here",
+      username: "someone",
+      waiting,
+      waitingFor,
+    });
+    // A sign-in wait is the person's to answer; the latest computer or check wait counts.
+    const pinWaits = pinWaitsOf([
+      pin("sign-in", daysAgo(0.001)),
+      pin("computer", daysAgo(0.02)),
+      pin("check", daysAgo(0.01)),
+    ]);
+    expect(pinWaits).toEqual({ [lab.accountId]: daysAgo(0.01) });
+    const turn = (renewedAt: Record<string, string>) =>
+      renewalTurn({
+        accounts: [old, lab],
+        now,
+        renewedAt,
+        deferred: new Set<string>(),
+        personActive: false,
+        factors: {},
+        renewAutomatically: true,
+        pinWaits,
+      }).map(({ account }) => account.name);
+    // regression: the row waited its daily look, so a task waiting on it resumed up to a day late.
+    expect(turn({})).toEqual(["lab", "old"]);
+    // Looked at since the wait began: next after an hour, the overdue row first meanwhile.
+    expect(turn({ [lab.accountId]: daysAgo(0.005) })).toEqual(["old"]);
+    expect(turn({ [lab.accountId]: daysAgo(0.05) })).toEqual(["lab", "old"]);
   });
 });

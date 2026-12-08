@@ -9,10 +9,12 @@ import * as Stream from "effect/Stream";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { forkParked } from "../../serverActivation.ts";
+import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
+import { waitReason } from "./taskPinRules.ts";
 
 /** One row a turn, so the sites never see a burst of visits from this computer. */
 const TURN = "10 minutes";
@@ -20,6 +22,31 @@ const TURN = "10 minutes";
 const DUE_MS = 24 * 60 * 60 * 1000;
 /** Turns in a row the browser couldn't be reached for a row before it waits its day. */
 const MOST_MISSES = 3;
+/** A row a scheduled task waits on for this computer or a check is looked at again this often. */
+const PIN_WAIT_LOOK_MS = 60 * 60 * 1000;
+
+/** Google answers for its own sessions, and refuses sign-ins it didn't see a person make. */
+const googleRow = (account: AccountSummary) =>
+  account.details.kind === "website" &&
+  account.details.sites.some((site) => siteUnder(site, GOOGLE_SITE));
+const renewedOf = (account: AccountSummary, renewedAt: Readonly<Record<string, string>>) =>
+  Date.parse(renewedAt[account.accountId] ?? "") || Number.NEGATIVE_INFINITY;
+
+/**
+ * For each row a pinned task waits on to reach its site or for a check, when the latest such wait
+ * began: the look that finds the row signed in is what resumes the task (`taskResume.ts`).
+ */
+export function pinWaitsOf(pins: ReadonlyArray<TaskPin>) {
+  const since: Record<string, string> = {};
+  for (const pin of pins) {
+    const reason = waitReason(pin);
+    if (reason !== "computer" && reason !== "check") continue;
+    const kept = since[pin.accountId];
+    if (kept === undefined || Date.parse(pin.waiting!) > Date.parse(kept))
+      since[pin.accountId] = pin.waiting!;
+  }
+  return since;
+}
 
 /**
  * The rows due a turn, most overdue first. A row whose stop has lifted is due at once, by the
@@ -33,7 +60,7 @@ export function dueRenewals(
   renewedAt: Readonly<Record<string, string>>,
 ) {
   const due = (account: AccountSummary) => {
-    const renewed = Date.parse(renewedAt[account.accountId] ?? "") || Number.NEGATIVE_INFINITY;
+    const renewed = renewedOf(account, renewedAt);
     const { signIn } = account;
     if (signIn === undefined) return account.lastUsedAt !== undefined && now - renewed >= DUE_MS;
     if (signInHeld(account, now)) return false;
@@ -44,8 +71,7 @@ export function dueRenewals(
     .filter(
       (account) =>
         account.details.kind === "website" &&
-        // Google answers for its own sessions, and refuses sign-ins it didn't see a person make.
-        !account.details.sites.some((site) => siteUnder(site, GOOGLE_SITE)) &&
+        !googleRow(account) &&
         worthChecking(account) &&
         due(account),
     )
@@ -59,7 +85,8 @@ export function dueRenewals(
 /**
  * This turn's rows, each with whether it may only be looked at: with nobody at a window, a row that
  * may send a code (`mayAskCode`); the rest sign in silently. A row looked at and found signed out
- * goes first once someone is back (`deferred`). "Renew sign-ins automatically" off: only looks.
+ * goes first once someone is back (`deferred`), then a row a pinned task waits on (`pinWaits`), a
+ * turn after its wait began and about hourly after. "Renew sign-ins automatically" off: only looks.
  */
 export function renewalTurn(input: {
   readonly accounts: ReadonlyArray<AccountSummary>;
@@ -70,6 +97,8 @@ export function renewalTurn(input: {
   /** The second step each row's last sign-in met (`signInFactors`). */
   readonly factors: Readonly<Record<string, SignInFactor>>;
   readonly renewAutomatically: boolean;
+  /** `pinWaitsOf` the task pins. */
+  readonly pinWaits?: Readonly<Record<string, string>>;
 }) {
   // A login that keeps one session is only looked at: signing in would end the person's own.
   const keyOf = attemptKeys(input.accounts);
@@ -91,7 +120,25 @@ export function renewalTurn(input: {
             !oneSession(account),
         )
       : [];
-  return [...waiting, ...dueRenewals(input.accounts, input.now, input.renewedAt)].map((account) => {
+  const pinWaited = input.accounts.filter((account) => {
+    const since = input.pinWaits?.[account.accountId];
+    if (since === undefined) return false;
+    const renewed = renewedOf(account, input.renewedAt);
+    return (
+      account.details.kind === "website" &&
+      !googleRow(account) &&
+      worthChecking(account) &&
+      !signInHeld(account, input.now) &&
+      (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
+    );
+  });
+  const listed = new Set<string>();
+  const rows = [
+    ...waiting,
+    ...pinWaited,
+    ...dueRenewals(input.accounts, input.now, input.renewedAt),
+  ].filter((account) => !listed.has(account.accountId) && listed.add(account.accountId));
+  return rows.map((account) => {
     const kept = oneSession(account);
     const away = !input.personActive && mayAskCode(input.factors[account.accountId]);
     return {
@@ -129,6 +176,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         personActive: yield* personActive,
         factors: yield* accounts.signInFactors,
         renewAutomatically: yield* accounts.renewAutomatically,
+        pinWaits: pinWaitsOf(yield* accounts.taskPins),
       });
       for (const { account, lookOnly, defers } of rows) {
         if (yield* signedOutHere(account)) continue;
