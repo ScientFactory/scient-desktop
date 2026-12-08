@@ -26,7 +26,8 @@ of the selected theme.
 On web and desktop, choose the app language under **Settings → General → Display → Language**:
 English, Chinese, French, German, Hebrew, Japanese, Korean, Polish, Portuguese (Brazil), Russian,
 Spanish or Swedish. **System default** follows your computer's language. The desktop menus and dialogs
-follow the same choice.
+follow the same choice. Getting started offers the same choice; the app starts in English until you
+pick another language.
 
 In Hebrew the interface reads right to left: the sidebar moves to the right and the side panel to
 the left. Code, terminals, file paths and formulas stay left to right, and English text inside the
@@ -35,8 +36,9 @@ interface keeps its own order.
 On mobile, choose it under **Settings → General → Language**. The phone saves its own choice,
 separately from your computer. Hebrew is not yet available on mobile.
 
-Scient's own panels, such as the Library, Compute, documents, Overleaf and Accounts, follow it
-too. Your messages, agent replies, code, LaTeX and file names are never translated.
+Scient's own panels, such as the Library, documents, Overleaf and Accounts, follow it too. The LaTeX
+editor and Scientific Computing stay in English, left to right, in every language. Your messages,
+agent replies, code, LaTeX and file names are never translated.
 
 ## Composer context
 
