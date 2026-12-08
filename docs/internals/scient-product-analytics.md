@@ -814,7 +814,9 @@ events above. The contract closes every field: `credentialOwner` comes from a li
 driver, generator or speech engine kind, forge) or, for a connector, the shape of a public MCP
 Registry or Scient catalog name; a website's owner is its site. Sites follow
 [`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts), the browser events' rule,
-so a host with no public suffix is `local` and a public numeric address `ip`.
+so a host with no public suffix is `local` and a public numeric address `ip`. The contract applies
+the same rule again (DNS shape, then the public-suffix list), to credential events and to a
+`feature.used` that names a `site`, so no producer can send a private host name.
 
 - Nothing a holder stores says when a credential last signed in or since when it is broken, so a
   local ledger (`analytics/credentials.json` in the state directory, keyed by a hash of the local
@@ -829,6 +831,28 @@ so a host with no public suffix is `local` and a public numeric address `ip`.
   names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it ends, so a
   transition says whether a renewal, a check, an agent or the person caused it; a snapshot alone
   cannot.
+- Recording never waits: the ledger changes in memory, and one background fiber sends the events
+  and saves the file, in order.
+- `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream
+  keeps only the latest), so an entry raised and cleared between two is never seen. Entries already
+  listed when the server starts report neither their raise nor their end. The code that clears an
+  entry says how it ended (`withNeedEnded`): `answered` (the sign-in, approval or secret it asked
+  for), `dismissed` (the person dismissed it or cancelled the sign-in) or `expired` (Scient withdrew
+  it). An entry that leaves without one is `answered` when its sign-in is seen working, else
+  `abandoned`.
+- `credential.transfer` (sign-ins sent to or received from another computer) is sent with
+  `credentialKind: "website"` and no site: the copies of one profile travel as a site count. Count
+  transfers by event name, not by kind, and leave them out of per-kind website counts.
+- `credential.check` before a scheduled run carries the pinned sign-in's kind and site once its row
+  is read; a check that ended before that (Accounts locked or unreadable, or an internal error)
+  carries `credentialKind: "unknown"`.
+- `credential.renewal` with `blocked_by_policy` ("Sign in only when I ask") is sent once per
+  signed-out spell; it and a stop during a site's limit sent nothing, so `attemptsBucket` does not
+  count them.
+- `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
+  instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
+  turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
+  403 is not one, since it also refuses a model, a region or a request.
 
 ## Whose failure, and what agents run outside Scient
 
