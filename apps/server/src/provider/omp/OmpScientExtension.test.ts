@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeURL from "node:url";
 
+import { SETTINGS_SERVER_EXTENSION_HELPERS } from "@t3tools/shared/settingsServerDelivery";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 /** Replaces the extension's spawn while set; real spawn otherwise. */
@@ -953,6 +954,8 @@ describe("Scient's Oh My Pi extension", () => {
           ],
         },
       );
+      // The helpers arrive as written, whatever the server's own build does to its code.
+      expect(extension.source).toContain(SETTINGS_SERVER_EXTENSION_HELPERS);
       const registered: Array<Record<string, unknown>> = [];
       const host = makeApi();
       await (

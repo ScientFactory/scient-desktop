@@ -6,11 +6,33 @@ import { describe, expect, it } from "vite-plus/test";
 import * as HostProcess from "./HostProcess.ts";
 import {
   extensionSettingsServers,
-  maskSettingsServerSecrets,
   resolveExtensionSettingsServers,
-  settingsServerChildSlot,
+  SETTINGS_SERVER_EXTENSION_HELPERS,
 } from "./settingsServerDelivery.ts";
 import { CommandResolutionCache, SpawnExecutableResolution } from "./shell.ts";
+
+interface ChildProcessLike {
+  readonly pid?: number | undefined;
+  kill(): unknown;
+}
+
+// The helpers run as the extensions run them: from their text alone, with no import or outer name.
+const { maskSettingsServerSecrets, settingsServerChildEnvironment, settingsServerChildSlot } =
+  new Function(
+    `${SETTINGS_SERVER_EXTENSION_HELPERS}\nreturn { maskSettingsServerSecrets, settingsServerChildEnvironment, settingsServerChildSlot };`,
+  )() as {
+    readonly maskSettingsServerSecrets: <A>(value: A, secrets: ReadonlyArray<string>) => A;
+    readonly settingsServerChildEnvironment: (
+      host: Readonly<Record<string, string | undefined>>,
+      own: Readonly<Record<string, string>>,
+    ) => Record<string, string>;
+    readonly settingsServerChildSlot: () => {
+      readonly current: () => ChildProcessLike | undefined;
+      readonly set: (child: ChildProcessLike) => void;
+      readonly release: (child: ChildProcessLike) => void;
+      readonly stop: () => void;
+    };
+  };
 
 describe("extensionSettingsServers", () => {
   it("lists only sensitive values as secrets, with a header's token without its scheme", () => {
@@ -119,6 +141,17 @@ describe("resolveExtensionSettingsServers", () => {
   );
 });
 
+describe("settingsServerChildEnvironment", () => {
+  it("drops Scient's internals and adds the server's own values", () => {
+    expect(
+      settingsServerChildEnvironment(
+        { PATH: "/usr/bin", T3CODE_HOME: "/h", scient_x: "1", Port: "9", HOME: undefined },
+        { LAB_KEY: "k" },
+      ),
+    ).toEqual({ PATH: "/usr/bin", LAB_KEY: "k" });
+  });
+});
+
 describe("settingsServerChildSlot", () => {
   const child = (pid: number | undefined) => {
     const kills = { count: 0 };
@@ -137,7 +170,7 @@ describe("settingsServerChildSlot", () => {
   it("never signals a child that has no pid", () => {
     for (const pid of [undefined, 0, -1]) {
       const ghost = child(pid);
-      const slot = settingsServerChildSlot<typeof ghost.process>();
+      const slot = settingsServerChildSlot();
       slot.set(ghost.process);
       slot.stop();
       expect(ghost.kills.count).toBe(0);
@@ -147,7 +180,7 @@ describe("settingsServerChildSlot", () => {
 
   it("stops a live child once, however often it is asked", () => {
     const live = child(4242);
-    const slot = settingsServerChildSlot<typeof live.process>();
+    const slot = settingsServerChildSlot();
     slot.set(live.process);
     slot.stop();
     slot.stop();
@@ -157,7 +190,7 @@ describe("settingsServerChildSlot", () => {
   it("forgets a child that exited, but not its successor", () => {
     const first = child(1001);
     const second = child(1002);
-    const slot = settingsServerChildSlot<typeof first.process>();
+    const slot = settingsServerChildSlot();
     slot.set(first.process);
     slot.release(first.process);
     slot.stop();

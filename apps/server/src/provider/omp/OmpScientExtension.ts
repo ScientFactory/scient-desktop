@@ -1,7 +1,5 @@
 import {
-  maskSettingsServerSecrets,
-  settingsServerChildEnvironment,
-  settingsServerChildSlot,
+  SETTINGS_SERVER_EXTENSION_HELPERS,
   type ExtensionSettingsServer,
 } from "@t3tools/shared/settingsServerDelivery";
 
@@ -227,10 +225,7 @@ const scientHandshake = async (request, label, connectSignal, version) => {
   return { tools, request, description };
 };
 
-${settingsServerChildEnvironment.toString()}
-
-${settingsServerChildSlot.toString()}
-
+${SETTINGS_SERVER_EXTENSION_HELPERS}
 // A settings server run as a command: newline-delimited JSON-RPC on its stdin and stdout, with
 // its saved variables added to this process's environment without Scient's own, as Claude and
 // Codex start one. It ends with this OMP process.
@@ -419,8 +414,6 @@ const scientSettingsServers = (value) =>
         return [];
       })
     : [];
-
-${maskSettingsServerSecrets.toString()}
 
 // A settings server's keys stay with it: its catalog, results and errors reach the agent masked.
 const scientMaskedConnection = async (secrets, connect) => {

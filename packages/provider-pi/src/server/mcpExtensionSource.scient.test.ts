@@ -16,6 +16,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
+import { SETTINGS_SERVER_EXTENSION_HELPERS } from "@t3tools/shared/settingsServerDelivery";
+
 import { piContextExtension } from "./contextExtension.ts";
 import { makePiMcpExtensionSource, PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
 import { buildPiRpcLaunch, materializePiT3McpExtension } from "./mcpInjection.ts";
@@ -547,6 +549,8 @@ describe("Pi settings servers", () => {
 
   it("masks a server's keys, however short, in its catalog, results and errors", async () => {
     const key = "k9";
+    // The helpers arrive as written, whatever the server's own build does to its code.
+    assert.include(PI_T3_MCP_EXTENSION_SOURCE, SETTINGS_SERVER_EXTENSION_HELPERS);
     const echo = {
       serverName: "lab",
       url: lab.url,

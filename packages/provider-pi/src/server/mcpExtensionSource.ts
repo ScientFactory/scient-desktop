@@ -2,12 +2,8 @@
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
-// SCIENT-FORK:START — Scient Extensions: settings servers' environment, shared with Scient Agent.
-import {
-  maskSettingsServerSecrets,
-  settingsServerChildEnvironment,
-  settingsServerChildSlot,
-} from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:START — Scient Extensions: settings servers' helpers, shared with Scient Agent.
+import { SETTINGS_SERVER_EXTENSION_HELPERS } from "@t3tools/shared/settingsServerDelivery";
 // SCIENT-FORK:END
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
@@ -508,12 +504,7 @@ function stringRecord(value: unknown): Record<string, string> {
 
 const SETTINGS_SERVERS_KEY = Symbol.for("scient.pi.settingsServers");
 
-${settingsServerChildEnvironment.toString()}
-
-${maskSettingsServerSecrets.toString()}
-
-${settingsServerChildSlot.toString()}
-
+${SETTINGS_SERVER_EXTENSION_HELPERS}
 // Read once per process, then deleted; a reloaded extension finds the list here.
 function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
   const store = globalThis as unknown as Record<symbol, ReadonlyArray<SettingsServer> | undefined>;
@@ -570,7 +561,7 @@ function createStdioMcpClient(
     readonly resolve: (value: JsonValue | undefined) => void;
     readonly reject: (error: Error) => void;
   };
-  const child = settingsServerChildSlot<ReturnType<typeof NodeChildProcess.spawn>>();
+  const child = settingsServerChildSlot();
   let failure: Error | undefined;
   let nextId = 1;
   let buffer = "";

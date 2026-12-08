@@ -143,25 +143,24 @@ export const resolveExtensionSettingsServers = Effect.fn(
   );
 });
 
-// The functions below run inside the agents' extensions, which embed their source: each is
-// self-contained, with no import or outer name.
-
 /**
- * `value` with each secret, however short, replaced wherever it appears: in strings, object keys,
- * and numbers (which become the marker string).
+ * Settings-server helpers the Pi and Scient Agent extensions embed: plain JavaScript with no import
+ * or outer name, kept as text so no bundler can rename or rewrite it.
  */
-export function maskSettingsServerSecrets<A>(value: A, secrets: ReadonlyArray<string>): A {
+export const SETTINGS_SERVER_EXTENSION_HELPERS = `
+// Each secret, however short, replaced in strings, object keys, and numbers.
+function maskSettingsServerSecrets(value, secrets) {
   const marker = "[REDACTED]";
   const ordered = [
     ...new Set(secrets.filter((secret) => typeof secret === "string" && secret.length > 0)),
   ].sort((left, right) => right.length - left.length);
   if (ordered.length === 0) return value;
-  const text = (input: string) => {
+  const text = (input) => {
     let next = input;
     for (const secret of ordered) if (next.includes(secret)) next = next.split(secret).join(marker);
     return next;
   };
-  const visit = (current: unknown, depth: number): unknown => {
+  const visit = (current, depth) => {
     if (typeof current === "string") return text(current);
     if (typeof current === "number" || typeof current === "bigint") {
       const digits = String(current);
@@ -174,43 +173,32 @@ export function maskSettingsServerSecrets<A>(value: A, secrets: ReadonlyArray<st
       Object.entries(current).map(([key, item]) => [text(key), visit(item, depth + 1)]),
     );
   };
-  return visit(value, 0) as A;
+  return visit(value, 0);
 }
 
-/**
- * A command server's environment: the agent's without Scient's internals (T3, Scient and Vite
- * variables, among them the session's bearer), then the server's own. The same names
- * `agentProcessEnvironment` keeps from agents.
- */
-export function settingsServerChildEnvironment(
-  host: Readonly<Record<string, string | undefined>>,
-  own: Readonly<Record<string, string>>,
-): Record<string, string> {
+// The agent's environment without Scient's internals, among them the session's bearer, then the
+// server's own: the names agentProcessEnvironment keeps from agents.
+function settingsServerChildEnvironment(host, own) {
   const internal = /^(?:T3CODE_|T3_|SCIENT_|VITE_)/iu;
   const names = new Set(["ELECTRON_RUN_AS_NODE", "ELECTRON_RENDERER_PORT", "PORT"]);
-  const env: Record<string, string> = {};
+  const env = {};
   for (const [name, value] of Object.entries(host))
     if (typeof value === "string" && !internal.test(name) && !names.has(name.toUpperCase()))
       env[name] = value;
   return { ...env, ...own };
 }
 
-/**
- * Holds one command server's process. `stop` clears it first, so a second stop does nothing, and
- * signals only a process with a pid: one that never started has none, and signalling that would
- * reach the agent's whole process group.
- */
-export function settingsServerChildSlot<
-  Child extends { readonly pid?: number | undefined; kill(): unknown },
->() {
-  let child: Child | undefined;
+// stop clears the slot first and signals only a process with a pid: one that never started has
+// none, and signalling that would reach the agent's whole process group.
+function settingsServerChildSlot() {
+  let child;
   return {
     current: () => child,
-    set: (next: Child) => {
+    set: (next) => {
       child = next;
     },
-    /** Forgets `exited` if it is still the one held. */
-    release: (exited: Child) => {
+    // Forgets exited if it is still the one held.
+    release: (exited) => {
       if (child === exited) child = undefined;
     },
     stop: () => {
@@ -223,3 +211,4 @@ export function settingsServerChildSlot<
     },
   };
 }
+`;
