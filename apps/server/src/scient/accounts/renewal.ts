@@ -146,6 +146,8 @@ export function renewalTurn(input: {
         (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
       );
     })
+    // A browser that can't be reached records no turn, so the same row wins again, but only until
+    // `MOST_MISSES` records one.
     .toSorted((a, b) => {
       const [left, right] = [renewedOf(a, input.renewedAt), renewedOf(b, input.renewedAt)];
       return left === right ? 0 : left < right ? -1 : 1;

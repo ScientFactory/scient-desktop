@@ -1503,14 +1503,17 @@ records one), makes `taskResumeLayer` run the task once (`runNow`). Before the r
 sign-in used on the pin (`replayedFor`, written only if the pin is still as read), and a pin
 replays only on a sign-in newer than both its wait and `replayedFor`: a replay that waits again, a
 restart, or the resume's own and unrelated Accounts changes never replay it on the same sign-in.
-Earlier builds drop `replayedFor` on read. The replay passes the gate like any run, and only the
+Earlier builds drop `replayedFor` when they rewrite that pin. The replay passes the gate like any run, and only the
 gate settles the wait, `replayedFor` with it: a run that goes through settles it, one that waits
 again keeps it (and its start), so the resume never clears a wait itself. A paused task, or one its
 pin no longer binds, isn't run and keeps the wait with its sign-in unused (`runNow` skips the
 paused check); every scheduler change wakes the resume too, so turning it back on replays it. A
-run the scheduler can't start yet because it is running is tried again on the same sign-in when
-the scheduler's list changes, such as when the running occurrence ends; any other refusal waits
-for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
+run the scheduler refuses as already running (which may be a run still in its gate, deciding on
+what it read before the sign-in) gets its claim undone, compare-and-set, so the sign-in stays
+unused through a restart or a pause; it is retried only when the scheduler's list changes, such as
+when that run ends, never on Accounts changes. The gate counts a run as the replay only when the
+pin it read already carried the claim, so that earlier run never takes the sign-in for an answer.
+Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
 the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
 pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
 can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
