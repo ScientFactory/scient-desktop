@@ -1203,6 +1203,19 @@ run inside an agent's call), then stop with the tab kept as the pending attempt.
 a code carries `codeSince`; the agent tool turns it into `code: { from, sentAfter }`. The agent's
 result never contains a code Scient found.
 
+A text the person's Android phone read is the person's own code, like a backup code: from Accounts
+protocol 5 (`ACCOUNTS_PROTOCOL_5`), `accounts.handoffs.insertCode` takes `code` (4–8 digits,
+redacted) instead of `codeId`, for any `code` hand-off until its `expiresAt`, under the same one
+claim, whatever the codes switches say or whether any Mac reads codes. The engine types it on
+its next look as the person's code (`textedCode`). The phone (`apps/mobile`, module
+`scient-sms-codes`) uses Android's SMS User Consent (`SmsRetriever.startSmsUserConsent`, Play
+services): no SMS permission, one prompt per text, five minutes per listen, and only texts that
+arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`); it starts unasked
+only when exactly one `code` hand-off waits on that server (`soleCodeHandoff`), otherwise on the
+person's tap for one hand-off. The phone takes the text's one code with the server's own parser
+(`@t3tools/shared/scientSignInCode` `codeInText`) and sends only the digits; the consent prompt is
+started only when it resolves to Play services and grants no URI permission.
+
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
 only when the server is a Mac, so the codes row follows the server, not the viewer, and
 `connectedCodeSources` (each mailbox and WhatsApp, on or off, and ready, needs sign-in, not linked

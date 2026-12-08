@@ -1,0 +1,124 @@
+package expo.modules.scientsmscodes
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
+import android.os.Looper
+import com.google.android.gms.auth.api.phone.SmsRetriever
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 36], manifest = Config.NONE)
+class SmsConsentSessionTest {
+  private val context = RuntimeEnvironment.getApplication()
+  private val outcomes = mutableListOf<Pair<String, String?>>()
+  private val shown = mutableListOf<Intent>()
+  private var foreground = true
+
+  // Play services holds this permission when it sends; the test stands in for it.
+  init {
+    shadowOf(context).grantPermissions(SmsRetriever.SEND_PERMISSION)
+  }
+
+  private fun session(startFails: Boolean = false) = SmsConsentSession(
+    context,
+    startConsent = { onFailure -> if (startFails) onFailure() },
+    launch = { prompt -> foreground.also { if (it) shown += prompt } },
+    done = { outcome, text -> outcomes += outcome to text }
+  ).also { it.start() }
+
+  private fun prompt(packageName: String): Intent {
+    val intent = Intent("com.google.android.gms.auth.api.phone.CONSENT").setComponent(
+      ComponentName(packageName, "Consent")
+    )
+    val info = ResolveInfo().apply {
+      activityInfo = ActivityInfo().apply {
+        this.packageName = packageName
+        name = "Consent"
+      }
+    }
+    shadowOf(context.packageManager).addResolveInfoForIntent(intent, info)
+    return intent
+  }
+
+  private fun deliver(status: Int, consent: Intent? = null) {
+    val intent = Intent(SmsRetriever.SMS_RETRIEVED_ACTION)
+      .putExtra(SmsRetriever.EXTRA_STATUS, Status(status))
+    if (consent != null) intent.putExtra(SmsRetriever.EXTRA_CONSENT_INTENT, consent)
+    context.sendBroadcast(intent)
+    shadowOf(Looper.getMainLooper()).idle()
+  }
+
+  private fun allowed(text: String) =
+    Intent().putExtra(SmsRetriever.EXTRA_SMS_MESSAGE, text)
+
+  @Test
+  fun hands_over_the_text_the_person_allows_once() {
+    val session = session()
+    val consent = prompt(SmsConsentSession.PLAY_SERVICES)
+    deliver(CommonStatusCodes.SUCCESS, consent)
+    assertEquals(listOf(consent), shown)
+
+    session.consented(Activity.RESULT_OK, allowed("Your Example code is 482913"))
+    session.consented(Activity.RESULT_OK, allowed("Your Example code is 111111"))
+
+    assertEquals(listOf("read" to "Your Example code is 482913"), outcomes)
+    // The listen is over: a later text reaches nothing.
+    deliver(CommonStatusCodes.SUCCESS, consent)
+    assertEquals(1, shown.size)
+  }
+
+  @Test
+  fun a_declined_prompt_gives_no_text() {
+    val session = session()
+    deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
+    session.consented(Activity.RESULT_CANCELED, allowed("Your Example code is 482913"))
+    assertEquals(listOf<Pair<String, String?>>("declined" to null), outcomes)
+  }
+
+  @Test
+  fun ends_when_play_services_stops_listening() {
+    session()
+    deliver(CommonStatusCodes.TIMEOUT)
+    assertEquals(listOf<Pair<String, String?>>("timeout" to null), outcomes)
+  }
+
+  @Test
+  fun starts_only_play_services_own_prompt() {
+    session()
+    deliver(CommonStatusCodes.SUCCESS, prompt("com.example.other"))
+    assertTrue(shown.isEmpty())
+    assertEquals(listOf<Pair<String, String?>>("unavailable" to null), outcomes)
+  }
+
+  @Test
+  fun asks_when_the_app_is_back_if_the_text_came_in_the_background() {
+    foreground = false
+    val session = session()
+    val consent = prompt(SmsConsentSession.PLAY_SERVICES)
+    deliver(CommonStatusCodes.SUCCESS, consent)
+    assertTrue(shown.isEmpty())
+
+    foreground = true
+    session.showPrompt()
+    session.showPrompt()
+    assertEquals(listOf(consent), shown)
+  }
+
+  @Test
+  fun reports_a_phone_without_play_services() {
+    session(startFails = true)
+    assertEquals(listOf<Pair<String, String?>>("unavailable" to null), outcomes)
+  }
+}

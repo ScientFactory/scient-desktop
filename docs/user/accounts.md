@@ -315,6 +315,14 @@ it again with the code in the box, so the tab is out of agents' reach again unti
 cleared the code there or sees the page doesn't show it. A code a site shows only as a picture
 (an image, a video or a drawing on the page) isn't covered.
 
+On an Android phone, the Scient app reads a texted code for you, whatever computer Scient's server
+runs on, Windows and Linux included. While a sign-in waits for a code and the app is open, Android
+shows the next text that holds a code and asks whether Scient may read that one message; **Allow**
+sends its code to that sign-in, and the text stays on the phone. The app needs no permission to
+read your texts. It listens unasked only when one sign-in waits for a code; with more, tap **Read
+code from text** on the one the text is for. A text that arrived before the app started listening
+isn't offered: send a new code from the site.
+
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,
 **Enter the code sent to your phone**. While a phone approval waits, Scient keeps watching the page,
