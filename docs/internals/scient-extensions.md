@@ -525,6 +525,24 @@ Adapters map the list into their native formats:
 | Pi                                                  | JSON list in the extension bootstrap; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                         |
 | OMP                                                 | bootstrap list; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                                               |
 
+Settings servers reach agents through the same per-thread resolution as the
+others (`resolveAgentTools`: project settings, then the thread's own switches,
+switched-off servers dropped, `${NAME}` values filled in).
+`settingsServerReachesDriver` (`packages/shared/src/settingsServerDelivery.ts`)
+decides which servers a driver takes; Installed's Works with filter and the
+connector planner both read it, and the planner reserves those servers' names
+(a same-name connector is skipped as `name-collision`) and connection identities
+only for a driver that takes them. Claude, Codex, Cursor and OpenCode take every
+server natively; ACP agents take stdio servers, and HTTP ones only once the agent
+negotiates HTTP MCP. Scient Agent and OMP get theirs in the private bootstrap
+beside the connectors. The extension reaches an HTTP server directly with that
+server's own headers, never the session bearer, and starts a stdio server itself
+(its arguments as given, its variables added to OMP's environment, JSON-RPC one
+message per line), ending it with the OMP process. It cannot sign in, so a server
+with OAuth settings is not sent. Its tools are named like a connector's. The
+bootstrap is read once per OMP process, so a settings change reaches a running
+Scient Agent session only when that session starts again.
+
 Pi and OMP register connector tools under names every supported model API
 accepts (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`): the tool name's other characters
 become `_`, a leading digit gains a `_` prefix, and a name that is too long or

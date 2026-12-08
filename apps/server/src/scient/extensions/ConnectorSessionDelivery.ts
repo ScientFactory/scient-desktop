@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import { settingsServerIdentity } from "./ConnectorIdentity.ts";
+import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import {
   connectorTransportSupport,
   type ConnectorTransportSupport,
@@ -103,7 +104,7 @@ export const planConnectorDelivery = (input: {
  * How each driver receives settings MCP servers. `literal`: under their own names, beside the
  * connectors. `prefixed`: OpenCode registers them under its own prefix, so only their service can
  * overlap. `negotiated`: ACP agents get HTTP servers only once they accept HTTP MCP, so the runtime
- * settles overlaps. Other agents (Scient Agent, Pi, Muse) don't receive them.
+ * settles overlaps. `settingsServerReachesDriver` decides which servers each driver takes.
  */
 const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | "negotiated">> = {
   claudeAgent: "literal",
@@ -116,6 +117,8 @@ const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | 
   fx: "negotiated",
   grok: "negotiated",
   kiro: "negotiated",
+  omp: "literal",
+  scient: "literal",
 };
 
 /**
@@ -199,7 +202,12 @@ export const make = Effect.gen(function* () {
         : (yield* input.provider)?.mcpServers;
     const replaced = new Set(Object.values(input.pluginKeyHttp?.serverNames ?? {}));
     const settingsDelivery = SETTINGS_SERVER_DELIVERY[input.driver];
-    const settingsServers = settingsDelivery === undefined ? [] : (input.settingsServers ?? []);
+    const settingsServers =
+      settingsDelivery === undefined
+        ? []
+        : (input.settingsServers ?? []).filter((server) =>
+            settingsServerReachesDriver(input.driver, server.transport, { acpSupportsHttp: true }),
+          );
     const settingsIdentities = new Set(
       settingsServers.flatMap((server) => settingsServerIdentity(server) ?? []),
     );

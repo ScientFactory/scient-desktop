@@ -36,6 +36,7 @@ import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUt
 import { m, type MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
+import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
 /** Shown after a row's name; healthy entries show nothing. `msg()` strings. */
@@ -899,23 +900,11 @@ export function splitCommandLine(text: string): ReadonlyArray<string> | null {
 }
 
 /**
- * The agents sent the environment's settings servers; the rest take connectors only. Some take
- * URL servers only in certain sessions, like an agent whose connector support is conditional.
+ * Whether an agent is sent this settings server. Some take URL servers only in certain sessions,
+ * like an agent whose connector support is conditional; those are listed for it.
  */
-const SETTINGS_SERVER_DRIVERS: ReadonlySet<string> = new Set([
-  "acpRegistry",
-  "antigravity",
-  "claudeAgent",
-  "codex",
-  "cursor",
-  "droid",
-  "fx",
-  "grok",
-  "kiro",
-  "opencode",
-]);
-
-export const takesSettingsServers = (driver: string) => SETTINGS_SERVER_DRIVERS.has(driver);
+export const takesSettingsServer = (driver: string, server: McpServerConfig) =>
+  settingsServerReachesDriver(driver, server.transport, { acpSupportsHttp: true });
 
 /** Whether removing a settings server also deletes a key Scient stores for it. */
 export function settingsServerHasStoredKey({ transport }: McpServerConfig): boolean {

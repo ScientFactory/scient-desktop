@@ -348,6 +348,10 @@
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
     },
+    "./settingsServerDelivery": {
+      "types": "./src/settingsServerDelivery.ts",
+      "import": "./src/settingsServerDelivery.ts"
+    },
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"

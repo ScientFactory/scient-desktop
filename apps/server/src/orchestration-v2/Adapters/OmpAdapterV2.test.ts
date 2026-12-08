@@ -12,6 +12,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  McpServerName,
   ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
@@ -21,6 +22,7 @@ import {
   type ChatAttachment,
   type OrchestrationV2AppThread,
   type OrchestrationV2TurnItem,
+  type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompProcessEnvironment } from "../../provider/omp/OmpEnvironment.ts";
@@ -562,6 +564,7 @@ const decodeNativeBootstrap = Schema.decodeUnknownSync(
           }),
         ),
       ),
+      settingsServers: Schema.optional(Schema.Array(Schema.Unknown)),
     }),
   ),
 );
@@ -2693,79 +2696,141 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
-  it.effect("delivers every connector in the private OMP bootstrap under the session bearer", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const threadId = ThreadId.make("native-bootstrap-connectors");
-        const token = "Bearer synthetic-scient-omp-connector-token";
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const peer = scriptedOmpRpc({
-          models: [],
-          initial: { provider: "test", id: "selected" },
-        });
-        const connectors = [
-          {
-            connectorId: "connector-github",
-            serverName: "github",
-            displayName: "GitHub",
-            url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
-          },
-          {
-            connectorId: "connector-linear",
-            serverName: "linear_work",
-            displayName: "Linear",
-            url: "http://127.0.0.1:43123/mcp/connectors/connector-linear",
-          },
-        ];
-        let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
-        let source: string | undefined;
-        let bootstrap: ReturnType<typeof decodeNativeBootstrap> | undefined;
-        yield* harness(false, {
-          threadId,
-          prepareOpen: (input) =>
-            mcpSessions.set({
-              environmentId: EnvironmentId.make("connector-bootstrap-environment"),
-              threadId,
-              providerSessionId: "connector-bootstrap-session",
-              providerInstanceId: input.modelSelection.instanceId,
-              endpoint: "http://127.0.0.1:43123/mcp",
-              authorizationHeader: token,
-              capabilities: new Set(["preview"]),
-              connectors,
-            }),
-          makeProcess: (options) =>
-            Effect.gen(function* () {
-              launch = options;
-              const args = options.extraArgs ?? [];
-              const extension = args[args.indexOf("--extension") + 1];
-              if (!extension) return yield* Effect.die("Missing native Scient extension");
-              source = NodeFS.readFileSync(extension, "utf8");
-              const embedded = /\bSCIENT_BOOTSTRAP_PATH = ("(?:[^"\\]|\\.)*");/u.exec(source)?.[1];
-              if (!embedded) return yield* Effect.die("Missing native private bootstrap path");
-              const bootstrapPath = decodeImagePath(embedded);
-              assert.equal(NodeFS.statSync(bootstrapPath).mode & 0o777, 0o600);
-              bootstrap = decodeNativeBootstrap(NodeFS.readFileSync(bootstrapPath, "utf8"));
-              NodeFS.unlinkSync(bootstrapPath);
-              return yield* peer.makeProcess(options);
-            }),
-        });
-        if (!launch || !source || !bootstrap)
-          return yield* Effect.die("Native bootstrap was not observed");
-        assert.equal(bootstrap.authorization, token);
-        assert.deepEqual(
-          bootstrap.connectors,
-          connectors.map(({ serverName, displayName, url }) => ({ serverName, displayName, url })),
-        );
-        // The connectors share the session bearer; no secret reaches argv, env or the source.
-        assert.notInclude(encodeDiagnostic(bootstrap.connectors), "synthetic-scient-omp");
-        assert.notInclude(encodeDiagnostic(launch.extraArgs), "synthetic-scient-omp");
-        assert.notInclude(encodeDiagnostic(launch.env), "synthetic-scient-omp");
-        assert.notInclude(source, "synthetic-scient-omp");
-        assert.notInclude(source, "/mcp/connectors/");
-        assert.include(launch.secrets ?? [], token);
-      }),
-    ),
+  it.effect(
+    "delivers every connector under the session bearer, and settings servers with their own keys, in the private bootstrap",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("native-bootstrap-connectors");
+          const token = "Bearer synthetic-scient-omp-connector-token";
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const peer = scriptedOmpRpc({
+            models: [],
+            initial: { provider: "test", id: "selected" },
+          });
+          const connectors = [
+            {
+              connectorId: "connector-github",
+              serverName: "github",
+              displayName: "GitHub",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
+            },
+            {
+              connectorId: "connector-linear",
+              serverName: "linear_work",
+              displayName: "Linear",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-linear",
+            },
+          ];
+          const labKey = "synthetic-lab-header-secret";
+          const papersKey = "synthetic-papers-env-secret";
+          const servers: ReadonlyArray<ResolvedMcpServer> = [
+            {
+              name: McpServerName.make("lab"),
+              transport: {
+                type: "http",
+                url: "http://10.0.4.20:8000/mcp",
+                headers: [{ name: "X-Lab-Key", value: labKey, sensitive: true }],
+              },
+            },
+            {
+              // Scient Agent's extension cannot sign in, so this one stays with the agents that can.
+              name: McpServerName.make("mail"),
+              transport: {
+                type: "http",
+                url: "https://mail.example/mcp",
+                headers: [],
+                oauth: { clientId: "client" },
+              },
+            },
+            {
+              name: McpServerName.make("papers"),
+              transport: {
+                type: "stdio",
+                command: "uvx",
+                args: ["papers"],
+                env: [{ name: "PAPERS_KEY", value: papersKey, sensitive: true }],
+              },
+            },
+          ];
+          let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
+          let source: string | undefined;
+          let bootstrap: ReturnType<typeof decodeNativeBootstrap> | undefined;
+          yield* harness(false, {
+            threadId,
+            target: scientAgentTarget,
+            prepareOpen: (input) =>
+              mcpSessions.set({
+                environmentId: EnvironmentId.make("connector-bootstrap-environment"),
+                threadId,
+                providerSessionId: "connector-bootstrap-session",
+                providerInstanceId: input.modelSelection.instanceId,
+                endpoint: "http://127.0.0.1:43123/mcp",
+                authorizationHeader: token,
+                capabilities: new Set(["preview"]),
+                connectors,
+                tools: { servers, disabledSkills: [], fingerprint: "settings" },
+              }),
+            makeProcess: (options) =>
+              Effect.gen(function* () {
+                launch = options;
+                const args = options.extraArgs ?? [];
+                const extension = args[args.indexOf("--extension") + 1];
+                if (!extension) return yield* Effect.die("Missing native Scient extension");
+                source = NodeFS.readFileSync(extension, "utf8");
+                const embedded = /\bSCIENT_BOOTSTRAP_PATH = ("(?:[^"\\]|\\.)*");/u.exec(
+                  source,
+                )?.[1];
+                if (!embedded) return yield* Effect.die("Missing native private bootstrap path");
+                const bootstrapPath = decodeImagePath(embedded);
+                assert.equal(NodeFS.statSync(bootstrapPath).mode & 0o777, 0o600);
+                bootstrap = decodeNativeBootstrap(NodeFS.readFileSync(bootstrapPath, "utf8"));
+                NodeFS.unlinkSync(bootstrapPath);
+                return yield* peer.makeProcess(options);
+              }),
+          });
+          if (!launch || !source || !bootstrap)
+            return yield* Effect.die("Native bootstrap was not observed");
+          assert.equal(bootstrap.authorization, token);
+          assert.deepEqual(
+            bootstrap.connectors,
+            connectors.map(({ serverName, displayName, url }) => ({
+              serverName,
+              displayName,
+              url,
+            })),
+          );
+          // The connectors share the session bearer; no secret reaches argv, env or the source.
+          assert.notInclude(encodeDiagnostic(bootstrap.connectors), "synthetic-scient-omp");
+          assert.notInclude(encodeDiagnostic(launch.extraArgs), "synthetic-scient-omp");
+          assert.notInclude(encodeDiagnostic(launch.env), "synthetic-scient-omp");
+          assert.notInclude(source, "synthetic-scient-omp");
+          assert.notInclude(source, "/mcp/connectors/");
+          assert.deepEqual(bootstrap.settingsServers, [
+            {
+              type: "http",
+              serverName: "lab",
+              url: "http://10.0.4.20:8000/mcp",
+              headers: { "X-Lab-Key": labKey },
+            },
+            {
+              type: "stdio",
+              serverName: "papers",
+              command: "uvx",
+              args: ["papers"],
+              env: { PAPERS_KEY: papersKey },
+            },
+          ]);
+          for (const secret of [labKey, papersKey]) {
+            assert.notInclude(encodeDiagnostic(launch.extraArgs), secret);
+            assert.notInclude(encodeDiagnostic(launch.env), secret);
+            assert.notInclude(source, secret);
+            assert.include(launch.secrets ?? [], secret);
+          }
+          assert.include(launch.secrets ?? [], token);
+        }),
+      ),
   );
 
   it.effect(
