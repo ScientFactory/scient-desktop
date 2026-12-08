@@ -286,7 +286,9 @@ then the site's hour (`AccountsService.signInBudget`, not for `attended`): a fai
 sign-in on a registrable domain of the login's sites (`site-failed`), or a tab's submit by itself
 there not settled (`site-busy`). A tab's submit also waits while `guardedSignIn` holds the login's
 attempt lock. `guardedSignIn` keeps its own messages and Needs you per reason; its fallback and a
-resumed step skip the site's answer and hour, never the person's choices.
+resumed step skip the site's answer and hour, never the person's choices. The Accounts row of a
+signed-out or stopped login with a saved password names the first reason the client can see
+(`automaticSignInReason`, as `unattended`, without the site's hour) beside its Sign in.
 
 `accounts.matchSignIn` requires settings-write permission. It resolves candidate passwords and
 compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `new`,

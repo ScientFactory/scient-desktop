@@ -26,6 +26,7 @@ import {
   type AccountStoresStatus,
   type AccountsSnapshot,
   type AccountSummary,
+  type AutomaticSignInBlock,
   type ConnectorSummary,
   type AccountUseAction,
   type AccountSaveInput,
@@ -40,7 +41,12 @@ import {
 } from "@t3tools/contracts";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { authorizationDecision } from "@t3tools/shared/scientAccountAuthorization";
-import { matchingSignIns } from "@t3tools/shared/scientAccountSignIn";
+import {
+  automaticSignInBlocks,
+  loginSignIn,
+  matchingSignIns,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
 import { loginValueFits, type LoginBox } from "@t3tools/shared/scientLoginFields";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import ACCOUNT_ICONS from "./accountIcons.json";
@@ -1094,6 +1100,43 @@ export const signInInterrupted = (
   ![...(snapshot.attempts ?? []), ...(snapshot.handoffs ?? []), ...(snapshot.needsYou ?? [])].some(
     (waiting) => waiting.accountId === account.accountId,
   );
+
+const AUTOMATIC_SIGN_IN_REASONS: Readonly<
+  Record<Exclude<AutomaticSignInBlock, "site-failed" | "site-busy">, string>
+> = {
+  limited: msg("Scient waits an hour, as the site asked"),
+  "password-rejected": msg("Scient waits for a password that works"),
+  "code-rejected": msg("Scient waits for a 2FA key that works"),
+  "needs-you": msg("Scient waits for you to finish signing in"),
+  failed: msg("Scient waits a while before trying again"),
+  "one-session": msg("Scient signs in here only when you ask"),
+  "signed-out": msg("You signed out, so Scient signs in only when you ask"),
+  "renewal-off": msg("Renew sign-ins automatically is off"),
+};
+
+/**
+ * Why Scient won't sign a row that needs it back in by itself (`automaticSignInBlocks`), in a few
+ * words; the row's Sign in gets past each. Nothing for a row Scient can sign in itself.
+ */
+export function automaticSignInReason(
+  account: AccountSummary,
+  snapshot: Pick<AccountsSnapshot, "accounts" | "renewAutomatically">,
+  nowMs: number,
+  resolve: MessageResolver = m,
+) {
+  if (account.details.kind !== "website" || account.secrets.password === undefined) return;
+  if (account.signIn?.state !== "signed-out" && !signInStopped(account.signIn)) return;
+  const [block] = automaticSignInBlocks({
+    account,
+    ...loginSignIn(snapshot.accounts, account),
+    renewAutomatically: snapshot.renewAutomatically ?? true,
+    caller: "unattended",
+    nowMs,
+  });
+  return block === undefined || block === "site-failed" || block === "site-busy"
+    ? undefined
+    : resolve(AUTOMATIC_SIGN_IN_REASONS[block]);
+}
 
 /** The account's sign-in state in a few words, or nothing when there is nothing to say. */
 export function accountStatusLabel(

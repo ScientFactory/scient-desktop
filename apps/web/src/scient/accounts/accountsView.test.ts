@@ -20,6 +20,7 @@ import {
   activityWithChanges,
   captureFollowUp,
   accountStatusLabel,
+  automaticSignInReason,
   signInInterrupted,
   fillableAccounts,
   isBrowserSignIn,
@@ -793,6 +794,45 @@ describe("account status", () => {
     expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
       "Ready · Sign-in failed · 2h ago",
     );
+  });
+});
+
+describe("why Scient won't sign a row in by itself", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
+  const login = (patch: Partial<AccountSummary> = {}) =>
+    ({
+      accountId: AccountId.make("acc_portal01"),
+      name: "Portal",
+      details: { kind: "website", sites: ["https://portal.example.com"], username: "ada" },
+      secrets: { password: { source: { type: "scient" } } },
+      signIn: { state: "signed-out", at: "2026-12-08T11:00:00.000Z" },
+      ...patch,
+    }) as never as AccountSummary;
+  const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
+    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs);
+
+  it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
+    expect(reason(login())).toBeUndefined();
+    expect(reason(login(), false)).toBe("Renew sign-ins automatically is off");
+    const one = login({
+      details: {
+        kind: "website",
+        sites: ["https://portal.example.com"],
+        username: "ada",
+        oneSession: true,
+      },
+    });
+    expect(reason(one)).toBe("Scient signs in here only when you ask");
+    // What the site said comes first: the switch can't sign in a refused password.
+    const refused = login({
+      signIn: { state: "password-rejected", at: "2026-12-08T11:00:00.000Z" },
+    });
+    expect(reason(refused, false)).toBe("Scient waits for a password that works");
+    // Signed in, or with no saved password, there is nothing to wait for.
+    expect(
+      reason(login({ signIn: { state: "signed-in", at: "2026-12-08T11:00:00.000Z" } }), false),
+    ).toBeUndefined();
+    expect(reason(login({ secrets: {} }), false)).toBeUndefined();
   });
 });
 

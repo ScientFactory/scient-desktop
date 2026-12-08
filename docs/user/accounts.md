@@ -181,6 +181,10 @@ there by itself: when its session ends, it asks you in **Needs you** instead of 
 your own browser. A sign-in page for it in a Scient tab, in any profile, is filled but not
 submitted, so a session in another profile keeps going until you press the button.
 
+A row that's signed out, or whose last sign-in didn't go through, shows **Sign in** whenever
+Scient won't sign it back in by itself; point at its status to see why, such as "Scient waits for
+a password that works".
+
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
 when it can. A run it can't make says why in the task: signed out, not allowed, or couldn't reach
