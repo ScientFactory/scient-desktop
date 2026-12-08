@@ -1469,7 +1469,8 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
         yield* git(healthyRepo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const healthy = descriptorOf("environment-healthy", "Healthy box");
+        // SCIENT-FORK: Scient moves a thread only to a peer that advertises thread import.
+        const healthy = descriptorOf("environment-healthy", "Healthy box", { threadImport: true });
         const secondServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
         const c = yield* serveBox(
           healthyRepo,

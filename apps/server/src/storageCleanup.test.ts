@@ -1260,8 +1260,15 @@ if (operation === "create") {
         expect(yield* fs.exists(`${projectCheckout}/nested`)).toBe(false);
 
         yield* command(projectCheckout, ["restore", "tracked.txt"]);
-        yield* service.runNow;
-        expect(yield* fs.exists(root)).toBe(false);
+        const report = yield* service.runNow;
+        // SCIENT-FORK:START — Scient never forces a checkout's removal, so the gone nested
+        // checkout's gitlink keeps it. The reverted edit no longer counts as an uncommitted change.
+        expect(report.entries.find((entry) => entry.path === projectCheckout)).toMatchObject({
+          outcome: "kept",
+          reason: "A nested checkout needs a forced removal",
+        });
+        expect(yield* fs.readFileString(`${projectCheckout}/tracked.txt`)).toBe("original\n");
+        // SCIENT-FORK:END
         return;
       }
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");

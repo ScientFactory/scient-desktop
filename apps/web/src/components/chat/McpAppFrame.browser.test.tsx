@@ -1,6 +1,10 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+// SCIENT-FORK:START — hosted thread links use Scient's hosted app address.
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+// SCIENT-FORK:END
+
 import {
   injectMcpAppDocumentBootstrap,
   MCP_APP_DOCUMENT_MESSAGE,
@@ -191,7 +195,7 @@ describe("McpAppFrame", () => {
   });
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
-    const target = "https://app.t3.codes/threads/environment/other-thread";
+    const target = `${DEFAULT_HOSTED_APP_URL}/threads/environment/other-thread`; // SCIENT-FORK
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>

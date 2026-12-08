@@ -2278,6 +2278,19 @@ it.effect.each([
         );
 
         // The first run's provider never confirms the stop; the follow-up's turn ends normally.
+        // Its run settles on its own ingestion fiber, after the stopped run's stream ends.
+        const followUpRunId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
+        const followUpCompleted = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === followUpRunId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
         yield* Queue.offer(eventQueues.get(providerSessionId)!, {
           type: "turn.terminal",
           driver,
@@ -2289,6 +2302,7 @@ it.effect.each([
           threadDisposition: "reusable",
         });
         yield* worker.drain();
+        yield* Fiber.join(followUpCompleted);
         yield* TestClock.adjust("31 minutes");
         assert.equal(
           (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.status,

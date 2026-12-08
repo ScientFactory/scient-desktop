@@ -7340,6 +7340,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           mapDispatchError,
           emit,
           refuseAboveDispatchModeLimit,
+          threadGroupsEnabled: serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.threadGroupsEnabled),
+            Effect.orDie,
+          ),
           reject: (cause) =>
             new OrchestratorCommandRejectedError({
               commandId: command.commandId,
