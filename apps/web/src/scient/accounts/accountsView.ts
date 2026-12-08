@@ -43,7 +43,7 @@ import { previewBridge } from "~/components/preview/previewBridge";
 import { authorizationDecision } from "@t3tools/shared/scientAccountAuthorization";
 import {
   automaticSignInBlocks,
-  loginSignIn,
+  loginIndex,
   matchingSignIns,
   signInStopped,
 } from "@t3tools/shared/scientAccountSignIn";
@@ -1114,6 +1114,16 @@ const AUTOMATIC_SIGN_IN_REASONS: Readonly<
   "renewal-off": msg("Renew sign-ins automatically is off"),
 };
 
+// A snapshot's rows never change in place: one pass over them serves every row on the page.
+const snapshotLogins = new WeakMap<AccountsSnapshot["accounts"], ReturnType<typeof loginIndex>>();
+const loginsOf = (rows: AccountsSnapshot["accounts"]) => {
+  const known = snapshotLogins.get(rows);
+  if (known) return known;
+  const index = loginIndex(rows);
+  snapshotLogins.set(rows, index);
+  return index;
+};
+
 /**
  * Why Scient won't sign a row that needs it back in by itself (`automaticSignInBlocks`), in a few
  * words; the row's Sign in gets past each. Nothing for a row Scient can sign in itself. `clock`
@@ -1133,7 +1143,7 @@ export function automaticSignInReason(
   );
   const [block] = automaticSignInBlocks({
     account,
-    ...loginSignIn(snapshot.accounts, account),
+    ...loginsOf(snapshot.accounts).of(account),
     renewAutomatically: snapshot.renewAutomatically ?? true,
     caller: "unattended",
     nowMs,

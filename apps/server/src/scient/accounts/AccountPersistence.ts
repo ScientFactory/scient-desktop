@@ -282,7 +282,11 @@ const AutoSubmit = Schema.Struct({
 const SignInFailure = Schema.Struct({
   site: Schema.String,
   at: IsoDateTime,
-  /** The login it was (`attemptKeys`) and what the site said; absent from older entries. */
+  /**
+   * The row and login it was (`attemptKeys`, as keyed then) and what the site said; absent from
+   * older entries.
+   */
+  accountId: Schema.optional(AccountId),
   key: Schema.optional(Schema.String),
   outcome: Schema.optional(
     Schema.Literals(["password-rejected", "code-rejected", "limited", "failed"]),

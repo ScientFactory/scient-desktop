@@ -2,7 +2,6 @@ import type { SignInFactor } from "./signInCodes.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Equal from "effect/Equal";
-import { getDomain } from "tldts";
 import {
   type AccountCodeNotice,
   ACCOUNTS_PROTOCOL,
@@ -184,7 +183,6 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { sharedSignInHost } from "@t3tools/shared/scientUniversityGroups";
 import {
   attemptKeys,
   automaticSignInBlocks,
@@ -192,6 +190,13 @@ import {
   refusalCounts,
   signInStopped,
 } from "@t3tools/shared/scientAccountSignIn";
+import {
+  ATTEMPT_FOR_MS,
+  FAILURE_WINDOW_MS,
+  loginHours,
+  sharedSite,
+  tabHour,
+} from "./signInHours.ts";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -590,74 +595,8 @@ const SETTLE_FOR_MS = 5 * 60_000;
 const RESERVE_FOR_MS = 15 * 60_000;
 const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
-/** A site with a failed or limited sign-in within this long gets no submit by itself. */
-const FAILURE_WINDOW_MS = 60 * 60_000;
-/** The site a lockout is shared across: its registrable domain (an IP or bare host: itself). */
-const sharedSite = (site: string) => {
-  const host = URL.parse(site.includes("://") ? site : `https://${site}`)?.hostname ?? site;
-  return getDomain(host) ?? host;
-};
-/** A sign-in attempt in the person's tab answers once, within this long. */
-const ATTEMPT_FOR_MS = 30 * 60_000;
 const ATTEMPTS_KEPT = 500;
-/**
- * Tab autofill's hour on `origin`'s registrable domain: a failed or limited sign-in of any login
- * there, else a submit by itself there not proven signed in.
- */
-const tabHour = (state: AccountsState, origin: string, atMs: number) => {
-  const site = sharedSite(origin);
-  const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
-  if ((state.signInFailures ?? []).some((entry) => entry.site === site && recent(entry.at)))
-    return "site-failed" as const;
-  if (
-    (state.autoSubmits ?? []).some(
-      (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
-    )
-  )
-    return "site-busy" as const;
-  return undefined;
-};
-/**
- * The hour that holds each login's sign-ins by itself, and when it ends: a failed sign-in of the
- * login since its newest success, or a network-level limit any login met on its sites' registrable
- * domains, never on a sign-in host many organizations share; else the login's own submit by itself
- * in a tab not settled, for ATTEMPT_FOR_MS.
- */
-const loginHours = (state: AccountsState, atMs: number) => {
-  const failures = (state.signInFailures ?? []).flatMap((entry) => {
-    const until = Date.parse(entry.at) + FAILURE_WINDOW_MS;
-    return until > atMs ? [{ ...entry, until }] : [];
-  });
-  const submits = (state.autoSubmits ?? []).flatMap((entry) => {
-    const until = Date.parse(entry.at) + ATTEMPT_FOR_MS;
-    return until > atMs && entry.outcome !== "signed-in" ? [{ ...entry, until }] : [];
-  });
-  const none = () => undefined;
-  if (failures.length === 0 && submits.length === 0) return none;
-  const rows = state.accounts.map((row) => row.summary);
-  const keyOf = attemptKeys(rows);
-  const owner = new Map(rows.map((row) => [row.accountId, keyOf(row)]));
-  return (accountId: AccountId) => {
-    const account = rows.find((row) => row.accountId === accountId);
-    if (account?.details.kind !== "website") return undefined;
-    const key = keyOf(account);
-    const { newest } = loginSignIn(rows, account);
-    const since = newest?.state === "signed-in" ? Date.parse(newest.at) : Number.NEGATIVE_INFINITY;
-    const domains = new Set(account.details.sites.map(sharedSite));
-    const failed = failures
-      .filter((entry) =>
-        entry.key === key
-          ? Date.parse(entry.at) >= since
-          : entry.outcome === "limited" && domains.has(entry.site) && !sharedSignInHost(entry.site),
-      )
-      .map((entry) => entry.until);
-    if (failed.length) return { block: "site-failed" as const, until: Math.max(...failed) };
-    const busy = submits
-      .filter((entry) => owner.get(entry.accountId) === key && Date.parse(entry.at) >= since)
-      .map((entry) => entry.until);
-    return busy.length ? { block: "site-busy" as const, until: Math.max(...busy) } : undefined;
-  };
-};
+
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
   kind: "website" as const,
@@ -9300,6 +9239,7 @@ export const layer = Layer.effect(
                           ...sites.map((site) => ({
                             site,
                             at: DateTime.formatIso(DateTime.makeUnsafe(atMs)),
+                            accountId,
                             ...(failedKey === undefined ? {} : { key: failedKey }),
                             outcome: failedOutcome,
                           })),

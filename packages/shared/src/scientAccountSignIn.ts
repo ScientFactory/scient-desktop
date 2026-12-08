@@ -212,17 +212,33 @@ export function automaticSignInBlocks(input: {
   return blocks;
 }
 
+type LoginSignIn = { newest: AccountSignIn | undefined; oneSession: boolean };
+
+/**
+ * One pass over `rows`: each login's key (`attemptKeys`), and `of` an account gives its copies'
+ * newest sign-in and whether any keeps one session.
+ */
+export function loginIndex(rows: ReadonlyArray<AccountSummary>) {
+  const keyOf = attemptKeys(rows);
+  const logins = new Map<string, LoginSignIn>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const login = logins.get(key) ?? { newest: undefined, oneSession: false };
+    if (row.signIn && (login.newest === undefined || row.signIn.at > login.newest.at))
+      login.newest = row.signIn;
+    if (row.details.kind === "website" && row.details.oneSession) login.oneSession = true;
+    logins.set(key, login);
+  }
+  const of = (account: Pick<AccountSummary, "accountId" | "details">): LoginSignIn => {
+    const login = logins.get(keyOf(account));
+    return { newest: login?.newest, oneSession: login?.oneSession ?? false };
+  };
+  return { keyOf, of };
+}
+
 /** The newest sign-in among `account`'s copies, and whether any keeps one session. */
 export function loginSignIn(rows: ReadonlyArray<AccountSummary>, account: AccountSummary) {
-  const keyOf = attemptKeys(rows);
-  const key = keyOf(account);
-  const copies = rows.filter((row) => keyOf(row) === key);
-  return {
-    newest: copies
-      .flatMap((row) => (row.signIn ? [row.signIn] : []))
-      .sort((a, b) => b.at.localeCompare(a.at))[0],
-    oneSession: copies.some((row) => row.details.kind === "website" && row.details.oneSession),
-  };
+  return loginIndex(rows).of(account);
 }
 
 type SignInRow = Pick<AccountSummary, "accountId" | "details" | "secrets" | "lastUsedAt">;
