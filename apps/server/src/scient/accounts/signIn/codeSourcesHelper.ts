@@ -60,7 +60,7 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
       readers.readMailCodes(look.sinceMs, look.service, account, undefined, look.shared === true),
     ),
     // Whether it names the service travels with it: the engine decides by it.
-  ].map(({ key, code, source, at, sender, toAccount, named, bound }) => ({
+  ].map(({ key, code, source, at, sender, toAccount, named, bound, embedded }) => ({
     key,
     code,
     source,
@@ -69,6 +69,7 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
     ...(toAccount === undefined ? {} : { toAccount }),
     ...(named === undefined ? {} : { named }),
     ...(bound === undefined ? {} : { bound }),
+    ...(embedded === undefined ? {} : { embedded }),
   }));
 }
 

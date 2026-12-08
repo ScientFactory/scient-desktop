@@ -205,3 +205,19 @@ describe("a code is this service's only when the message says so, and holds one 
     ]);
   });
 });
+
+it("keeps a frame's code a frame's through the reader process, so no sign-in gets it", () => {
+  const bank = { name: "Bank", sites: ["acs.bank.test"] };
+  // Bound to the bank's own page, the code goes in by itself.
+  const own = messages([{ from: "Bank", text: "Bank code: 123456\n\n@acs.bank.test #123456" }]);
+  expect(chosen({ messages: own }, look(bank), []).automatic?.code).toBe("123456");
+  // A card's 3-D Secure text: the bank's box inside the shop's checkout. regression: the reader
+  // dropped `embedded`, so the bank's sign-in typed it.
+  const secure = messages([
+    { from: "Bank", text: "Bank code: 123456\n\n@shop.test #123456 @acs.bank.test" },
+  ]);
+  expect(chosen({ messages: secure }, look(bank), [])).toEqual({
+    automatic: undefined,
+    offered: [],
+  });
+});
