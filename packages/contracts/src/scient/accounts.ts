@@ -1373,11 +1373,19 @@ export const AccountNeedsYouDismissInput = Schema.Struct({ needId: TrimmedNonEmp
 export const BACKUP_CODE_ID = "backup";
 /** The code id that asks for the saved authenticator key's code. */
 export const SAVED_KEY_CODE_ID = "saved-key";
-export const AccountHandoffInsertCodeInput = Schema.Struct({
-  handoffId: TrimmedNonEmptyString,
-  /** A found code's id, `BACKUP_CODE_ID` or `SAVED_KEY_CODE_ID`. */
-  codeId: TrimmedNonEmptyString,
-});
+export const AccountHandoffInsertCodeInput = Schema.Union([
+  Schema.Struct({
+    handoffId: TrimmedNonEmptyString,
+    /** A found code's id, `BACKUP_CODE_ID` or `SAVED_KEY_CODE_ID`. */
+    codeId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    handoffId: TrimmedNonEmptyString,
+    /** A code the person's phone read from a text they let it read (`ACCOUNTS_PROTOCOL_5`). */
+    code: Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^\d{4,8}$/))),
+  }),
+]);
+export type AccountHandoffInsertCodeInput = typeof AccountHandoffInsertCodeInput.Type;
 
 /**
  * Which browser profile a tab opens in, as the user chose it: per project, and per conversation
@@ -1838,7 +1846,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
  */
-export const ACCOUNTS_PROTOCOL = 4;
+export const ACCOUNTS_PROTOCOL = 5;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1857,6 +1865,8 @@ export const ACCOUNTS_PROTOCOL_2 = 2;
  * client sends `tabCode` only to a server at 4 or above.
  */
 export const ACCOUNTS_PROTOCOL_4 = 4;
+/** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
+export const ACCOUNTS_PROTOCOL_5 = 5;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

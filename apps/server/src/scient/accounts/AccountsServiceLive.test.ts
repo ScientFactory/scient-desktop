@@ -6298,6 +6298,46 @@ it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", 
   }),
 );
 
+it.effect("takes a code the phone read from a text on a server that reads no codes, once", () =>
+  Effect.gen(function* () {
+    // No Mac reads codes here, as on Windows and Linux.
+    const { service } = yield* makeHarness({ storage: memoryStore() });
+    const { accountId } = yield* service.save(website());
+    const handoff = (handoffId: string, kind: "code" | "push") =>
+      service.setHandoff({
+        handoffId,
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind,
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      });
+    yield* handoff("texted", "code");
+    yield* service.insertHandoffCode("texted", Redacted.make("482913"));
+    expect(
+      (yield* service.insertHandoffCode("texted", Redacted.make("111111")).pipe(Effect.flip))
+        .reason,
+    ).toBe("conflict");
+    expect(yield* service.claimHandoffCode("texted")).toBe(false);
+    const chosen = yield* service.chosenHandoffCode("texted");
+    expect(Redacted.isRedacted(chosen) && Redacted.value(chosen)).toBe("482913");
+    // Only a step that asks for a code takes one.
+    yield* handoff("approve", "push");
+    expect(
+      (yield* service.insertHandoffCode("approve", Redacted.make("482913")).pipe(Effect.flip))
+        .reason,
+    ).toBe("not-found");
+    // Nor once its wait is over.
+    yield* handoff("late", "code");
+    yield* TestClock.adjust("3 minutes");
+    expect(
+      (yield* service.insertHandoffCode("late", Redacted.make("482913")).pipe(Effect.flip)).reason,
+    ).toBe("not-found");
+  }),
+);
+
 it.effect("settles a sign-in's outcome by version, inside the write that records it", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
