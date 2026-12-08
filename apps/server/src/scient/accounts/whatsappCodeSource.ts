@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import { WhatsAppService } from "../whatsapp/WhatsAppService.ts";
 import { AccountsService } from "./AccountsService.ts";
 import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
-import type { ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
+import { connectedCodeKey, type ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
 import { namedCodeInText, type CodeCandidate } from "./signIn/messageCodes.ts";
 
 /** Chats with something new since the sign-in asked, and messages in each, looked at per read. */
@@ -32,7 +32,7 @@ function whatsappCandidates(
     if (named === undefined) return [];
     return [
       {
-        key: `whatsapp:${message.id}`,
+        key: connectedCodeKey("whatsapp", message.id),
         code: named.code,
         source: "whatsapp" as const,
         sourceId: "whatsapp",

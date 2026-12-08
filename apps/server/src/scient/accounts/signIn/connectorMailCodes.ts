@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { codeSenderSites, mailCandidate } from "./mailCodes.ts";
+import { connectedCodeKey } from "./connectedCodeSources.ts";
 import type { CodeLook } from "./codeSourcesHelper.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 
@@ -140,7 +141,7 @@ export function connectorMailCodes(
     const recipients = addressesOf(message["toRecipients"] ?? message["to"]);
     const candidate = mailCandidate(
       {
-        key: `mailbox:${connectorId}:${id}`,
+        key: connectedCodeKey(sourceId, id),
         receivedMs: received,
         subject: text(message["subject"]),
         summary:

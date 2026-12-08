@@ -56,11 +56,11 @@ const outlookMcpAnswer = (received: string, fromEmail = "no-reply@accounts.examp
 
 describe("codes from a connected mailbox", () => {
   it("reads outlook-mcp's own answer: its sender, its time, and no recipients", () => {
-    expect(
-      connectorMailCodes(outlookMcpAnswer("2026-12-08 10:00:00+00:00"), "con_outlook", look),
-    ).toEqual([
+    const answer = outlookMcpAnswer("2026-12-08 10:00:00+00:00");
+    const found = connectorMailCodes(answer, "con_outlook", look);
+    expect(found).toEqual([
       {
-        key: "mailbox:con_outlook:AAMkAGI2TG93AAA=",
+        key: expect.stringMatching(/^mailbox:con_outlook:[\w-]{43}$/u),
         code: "482913",
         source: "mail",
         sourceId: "mailbox:con_outlook",
@@ -70,6 +70,12 @@ describe("codes from a connected mailbox", () => {
         toAccount: undefined,
       },
     ]);
+    // Only the code leaves the reader: no message id, subject or mail text.
+    const left = JSON.stringify(found);
+    for (const kept of ["AAMkAGI2TG93", "AAQkAGI2TG93", "sign-in code", "to sign in", "expires"])
+      expect(left).not.toContain(kept);
+    // The same mail keeps its key within a run, so its code is claimed once.
+    expect(connectorMailCodes(answer, "con_outlook", look)[0]?.key).toBe(found[0]?.key);
     // Microseconds, and a time with no zone, which Graph's are in UTC.
     expect(
       connectorMailCodes(outlookMcpAnswer("2026-12-08 10:00:00.250000+00:00"), "c", look)[0]?.at,
@@ -100,17 +106,16 @@ describe("codes from a connected mailbox", () => {
         mail("e", "no-reply@mail.example.com", ["me@example.org"], now, "Your receipt"),
       ],
     });
-    expect(
-      connectorMailCodes(answer, "con_outlook", look).map(({ key, code, sender, toAccount }) => [
-        key,
-        code,
-        sender,
-        toAccount,
-      ]),
-    ).toEqual([
-      ["mailbox:con_outlook:a", "482913", "no-reply@mail.example.com", true],
-      ["mailbox:con_outlook:b", "482913", "no-reply@mail.example.com", false],
+    const found = connectorMailCodes(answer, "con_outlook", look);
+    expect(found.map(({ code, sender, toAccount }) => [code, sender, toAccount])).toEqual([
+      ["482913", "no-reply@mail.example.com", true],
+      ["482913", "no-reply@mail.example.com", false],
     ]);
+    // Two mails, two keys, neither of them a mail's id.
+    const [first, second] = found.map(({ key }) => key);
+    expect(first).toMatch(/^mailbox:con_outlook:[\w-]{43}$/u);
+    expect(second).toMatch(/^mailbox:con_outlook:[\w-]{43}$/u);
+    expect(first).not.toBe(second);
   });
 
   it("offers a code whose recipients the answer doesn't show, and reads nothing from what it can't parse", () => {

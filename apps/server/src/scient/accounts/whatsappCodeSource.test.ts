@@ -87,7 +87,12 @@ describe("sign-in codes from WhatsApp", () => {
           ],
           messages: {
             "example@s.whatsapp.net": [
-              message("1", "example@s.whatsapp.net", "Example", "Your verification code is 482913"),
+              message(
+                "3EB0C431D2A8F0AB01",
+                "example@s.whatsapp.net",
+                "Example",
+                "Your verification code is 482913",
+              ),
               message(
                 "2",
                 "example@s.whatsapp.net",
@@ -116,9 +121,23 @@ describe("sign-in codes from WhatsApp", () => {
             sender,
             toAccount,
           ]),
-        ).toEqual([["whatsapp:1", "482913", "whatsapp", "example@s.whatsapp.net", undefined]]);
+        ).toEqual([
+          [
+            expect.stringMatching(/^whatsapp:[\w-]{43}$/u),
+            "482913",
+            "whatsapp",
+            "example@s.whatsapp.net",
+            undefined,
+          ],
+        ]);
+        // Only the code and who sent it leave the reader: no message id or message text.
+        const left = JSON.stringify(found);
+        expect(left).not.toContain("3EB0C431D2A8F0AB01");
+        expect(left).not.toContain("verification");
         // Groups and chats quiet since the sign-in asked are never opened.
         expect(opened).toEqual(["example@s.whatsapp.net", "mom@s.whatsapp.net"]);
+        // The same message keeps its key within a run, so its code is claimed once.
+        expect((yield* reader.read("whatsapp", look))?.[0]?.key).toBe(found[0]?.key);
       }),
   );
 

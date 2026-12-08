@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import type { AccountConnectedCodeSource } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { CodeLook } from "./codeSourcesHelper.ts";
@@ -17,6 +18,15 @@ export interface ConnectedCodeReader {
     look: CodeLook,
   ) => Effect.Effect<ReadonlyArray<CodeCandidate> | undefined>;
 }
+
+const KEY_SECRET = NodeCrypto.randomBytes(32);
+
+/**
+ * A candidate's key for a message in a connected source: the same within this run, so a code is
+ * claimed once, but no message id leaves the reader.
+ */
+export const connectedCodeKey = (sourceId: string, messageId: string) =>
+  `${sourceId}:${NodeCrypto.createHmac("sha256", KEY_SECRET).update(`${sourceId}\0${messageId}`).digest("base64url")}`;
 
 /** A connector or wacli that doesn't answer in this long gives nothing this time. */
 const CONNECTED_READ_LIMIT = "5 seconds";
