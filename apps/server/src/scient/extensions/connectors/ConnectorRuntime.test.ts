@@ -335,6 +335,12 @@ const handleMcp = async (
           response.write(text.slice(0, middle), () => response.end(text.slice(middle)));
           return;
         }
+        case "long-answer":
+          return json(
+            response,
+            200,
+            result({ content: [{ type: "text", text: "m".repeat(6000) }] }),
+          );
         default:
           return json(response, 200, result({ content: [{ type: "text", text: "found" }] }));
       }
@@ -3906,6 +3912,41 @@ describe("kept removals", () => {
         id: 2,
         result: {},
       });
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connectors read for sign-in codes", () => {
+  it.live("reads a mailbox the person allowed for codes, though agents may not use it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.update({
+        connectorId,
+        enabled: false,
+        availability: { type: "projects", projectIds: [PROJECT] },
+      });
+      // An agent's call is refused: the connector is off for agents.
+      const agentCall = yield* harness.runtime.test({
+        connectorId,
+        calls: [{ tool: "long-answer" }],
+      });
+      expect(agentCall).toMatchObject({ outcome: "error" });
+      expect(agentCall.calls).toBeUndefined();
+      // Scient's own read gets the whole answer: a search cut short can't be parsed.
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(read).toBe("m".repeat(6000));
+      // A connector that no longer exists reads nothing, and fails nothing.
+      const gone = yield* harness.runtime.callForCodes!({
+        connectorId: "con_missing" as typeof connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(gone).toBeUndefined();
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -198,6 +198,9 @@ const FORBIDDEN_CREDENTIAL_HEADERS: Readonly<Record<string, true>> = {
   "transfer-encoding": true,
 };
 
+/** A mailbox's search answer is read whole: cut short, it can't be parsed. */
+const CODES_RESULT_CHARS = 64_000;
+
 export interface ConnectorRuntimeOptions {
   readonly stateDir: string;
   /** Owner-only files: a signed-in connector's session. */
@@ -3201,7 +3204,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     rejectedCredentialFingerprints.delete(connectorId);
   });
 
-  const test: ConnectorRuntimeShape["test"] = Effect.fn("ConnectorRuntime.test")(function* (input) {
+  const runTest = Effect.fn("ConnectorRuntime.test")(function* (
+    input: Parameters<ConnectorRuntimeShape["test"]>[0],
+    /** Scient's own read for sign-in codes: the person's consent, not an agent's access, allows it. */
+    forCodes = false,
+  ) {
     const record = yield* requireRecord(input.connectorId);
     const checkedAt = yield* isoNow;
     const localLocation =
@@ -3224,7 +3231,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return result("error", NOT_FOR_THIS_AGENT);
     if (record.status === "needs-auth") return result("needs-auth", "Sign in to use this service.");
     // Calling its tools is using it: only where a chat would get it (on, eligible, this project).
-    if ((input.calls?.length ?? 0) > 0) {
+    if (forCodes && !(yield* isPluginEligible(record)))
+      return result(
+        "error",
+        `${record.displayName} belongs to a plugin that is off or not verified.`,
+      );
+    if ((input.calls?.length ?? 0) > 0 && !forCodes) {
       const unusable = yield* unusableIn(
         record,
         input.location?.projectId,
@@ -3339,7 +3351,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             calls:
               input.calls === undefined
                 ? undefined
-                : await callTools(client, input.calls, credentialsNow),
+                : await callTools(
+                    client,
+                    input.calls,
+                    credentialsNow,
+                    forCodes ? CODES_RESULT_CHARS : undefined,
+                  ),
           };
         } finally {
           await transport.terminateSession().catch(() => undefined);
@@ -3430,6 +3447,21 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     };
   });
+  const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
+  const callForCodes: NonNullable<ConnectorRuntimeShape["callForCodes"]> = (input) =>
+    runTest(
+      {
+        connectorId: input.connectorId,
+        calls: [{ tool: input.tool, arguments: input.arguments }],
+      },
+      true,
+    ).pipe(
+      Effect.map((checked: Effect.Success<ReturnType<ConnectorRuntimeShape["test"]>>) => {
+        const call = checked.outcome === "ok" ? checked.calls?.[0] : undefined;
+        return call === undefined || call.isError ? undefined : call.text;
+      }),
+      Effect.catch(() => Effect.undefined),
+    );
 
   /**
    * Follows Source Control: connects GitHub with its account unless GitHub is there or the user
@@ -4294,6 +4326,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return yield* observed("connectors.export")(authoring.exportBundle(input.connectorId));
     }),
     test,
+    callForCodes,
     inspectLocal: localConnectors.inspect,
     importables: Effect.fn("ConnectorRuntime.importables")(function* () {
       return { servers: yield* localConnectors.importables((yield* store.read).connectors) };
