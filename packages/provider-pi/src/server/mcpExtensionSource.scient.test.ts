@@ -413,7 +413,7 @@ describe("Pi settings servers", () => {
     tools: [{ name: "search", description: "Search the lab." }],
   };
 
-  it("reaches a URL server with its own headers, never the session bearer, and clears the list", async () => {
+  it("reaches a URL server with its own headers, never the session bearer, and deletes its file", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
       settingsServers: [
@@ -434,8 +434,9 @@ describe("Pi settings servers", () => {
         [headers.authorization, headers["X-Lab-Key"]],
         url === lab.url ? [undefined, "lab-secret"] : ["Bearer fixture-token", undefined],
       );
-    // Read once, then gone: nothing Pi runs inherits the list or its keys.
-    assert.notProperty(bridge.env(), "T3_MCP_SETTINGS_SERVERS");
+    // Read once, then gone: nothing Pi runs inherits the path, and the keys leave the disk.
+    assert.notProperty(bridge.env(), "T3_MCP_SETTINGS_SERVERS_FILE");
+    assert.isFalse(NodeFS.existsSync(bridge.settingsServersPath!));
   });
 
   it("starts a command server with its arguments and variables, and calls its tools", async () => {
@@ -533,7 +534,10 @@ describe("Pi settings servers", () => {
       for (const entry of spawned) {
         assert.deepEqual(entry.stdio, ["pipe", "pipe", "ignore"]);
         assert.equal(entry.env.LAB_KEY, key);
-        assert.notProperty(entry.env, "T3_MCP_SETTINGS_SERVERS");
+        // Pi holds the session's bearer; a settings server never sees it or Scient's other values.
+        for (const name of ["T3_MCP_BEARER_TOKEN", "T3_MCP_URL", "T3_PI_RUNTIME_MODE"])
+          assert.notProperty(entry.env, name);
+        assert.notInclude(JSON.stringify(entry.env), "fixture-token");
       }
       assert.notInclude(JSON.stringify(bridge.env()), key);
       assert.notInclude(JSON.stringify(notices), key);

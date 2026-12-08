@@ -3,7 +3,11 @@
 import * as NodeChildProcess from "node:child_process";
 // SCIENT-FORK:END
 import * as NodeCrypto from "node:crypto";
+// SCIENT-FORK
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+// SCIENT-FORK
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
@@ -89,7 +93,7 @@ export async function loadMcpBridge(
     readonly connectors?: ReadonlyArray<FixtureConnector>;
     /** Pi's process arguments, read by the project trust notice. */
     readonly argv?: ReadonlyArray<string>;
-    /** The settings servers passed to Pi, and fixture servers answering at their URLs. */
+    /** The settings servers passed to Pi in its bootstrap file, and fixture servers answering at their URLs. */
     readonly settingsServers?: ReadonlyArray<unknown>;
     readonly servers?: ReadonlyArray<FixtureConnector>;
     readonly childProcess?: typeof NodeChildProcess;
@@ -137,6 +141,19 @@ export async function loadMcpBridge(
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
+  // SCIENT-FORK:START — Scient Extensions: settings servers arrive in a private file, as Scient writes it.
+  const settingsServersPath =
+    options.settingsServers === undefined
+      ? undefined
+      : NodePath.join(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-bootstrap-")),
+          "settings-servers.json",
+        );
+  if (settingsServersPath !== undefined)
+    NodeFS.writeFileSync(settingsServersPath, JSON.stringify(options.settingsServers), {
+      mode: 0o600,
+    });
+  // SCIENT-FORK:END
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -164,9 +181,9 @@ export async function loadMcpBridge(
                 options.connectors.map(({ serverName, url }) => ({ serverName, url })),
               ),
             }),
-        ...(options.settingsServers === undefined
+        ...(settingsServersPath === undefined
           ? {}
-          : { T3_MCP_SETTINGS_SERVERS: JSON.stringify(options.settingsServers) }),
+          : { T3_MCP_SETTINGS_SERVERS_FILE: settingsServersPath }),
         // SCIENT-FORK:END
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
@@ -175,6 +192,7 @@ export async function loadMcpBridge(
     },
     // SCIENT-FORK
     NodeChildProcess: options.childProcess ?? NodeChildProcess,
+    NodeFS,
     AbortSignal,
     // SCIENT-FORK: Scient Extensions connectors: streamed responses.
     TextDecoder,
@@ -333,6 +351,7 @@ export async function loadMcpBridge(
     transports,
     // SCIENT-FORK:START — Scient Extensions: Pi's environment, and Pi exiting.
     env: () => piEnv,
+    settingsServersPath,
     exit: () => exitHooks.forEach((hook) => hook()),
     // SCIENT-FORK:END
     getActiveTools: () => activeTools,

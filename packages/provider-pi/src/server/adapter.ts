@@ -115,6 +115,8 @@ import {
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
+  // SCIENT-FORK
+  writePiSettingsServersBootstrap,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import {
@@ -719,12 +721,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const startConnection = Effect.fnUntraced(function* (sessionPath: string) {
         const launchScope = yield* Scope.fork(transportScope, "sequential");
         return yield* Effect.gen(function* () {
+          // SCIENT-FORK:START — Scient Extensions: each launch reads its own settings servers file.
+          const settingsServersPath = yield* writePiSettingsServersBootstrap(mcpSession).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+          // SCIENT-FORK:END
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: { ...launchEnvironment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
+            // SCIENT-FORK
+            settingsServersPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });

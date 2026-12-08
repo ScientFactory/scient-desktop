@@ -1,4 +1,7 @@
-import type { ExtensionSettingsServer } from "@t3tools/shared/settingsServerDelivery";
+import {
+  settingsServerChildEnvironment,
+  type ExtensionSettingsServer,
+} from "@t3tools/shared/settingsServerDelivery";
 
 import { ompExtensionBootstrapPrelude } from "./OmpExtensionBootstrap.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
@@ -222,12 +225,14 @@ const scientHandshake = async (request, label, connectSignal, version) => {
   return { tools, request, description };
 };
 
+${settingsServerChildEnvironment.toString()}
+
 // A settings server run as a command: newline-delimited JSON-RPC on its stdin and stdout, with
-// its saved variables added to this process's environment, as Claude and Codex start one. It
-// ends with this OMP process.
+// its saved variables added to this process's environment without Scient's own, as Claude and
+// Codex start one. It ends with this OMP process.
 const scientConnectStdio = async (server, label, connectSignal) => {
   const child = scientSpawn(server.command, server.args, {
-    env: { ...process.env, ...server.env },
+    env: settingsServerChildEnvironment(process.env, server.env),
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });

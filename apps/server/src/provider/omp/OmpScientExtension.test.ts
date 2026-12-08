@@ -65,6 +65,7 @@ const roots: Array<string> = [];
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
@@ -925,6 +926,68 @@ describe("Scient's Oh My Pi extension", () => {
       expect((await host.tools.get("papers__whoami")!.execute("call-1", {})).content).toEqual([
         { type: "text", text: "lab-secret my lab" },
       ]);
+    });
+
+    it("gives a command server none of Scient's own variables, the bearer among them", async () => {
+      stubMcp();
+      vi.stubEnv("T3_MCP_BEARER_TOKEN", "synthetic-bearer");
+      vi.stubEnv("SCIENT_FIXTURE_SECRET", "synthetic-scient");
+      vi.stubEnv("T3CODE_AUTH_TOKEN", "synthetic-t3code");
+      vi.stubEnv("SCIENT_PLAIN_HOME", "/home/fixture");
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-omp-stdio-env-"));
+      roots.push(root);
+      const script = NodePath.join(root, "server.mjs");
+      NodeFS.writeFileSync(
+        script,
+        [
+          'import { createInterface } from "node:readline";',
+          "const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');",
+          "createInterface({ input: process.stdin }).on('line', (line) => {",
+          "  const { id, method } = JSON.parse(line);",
+          "  if (id === undefined) return;",
+          "  if (method === 'tools/list')",
+          "    return send({ jsonrpc: '2.0', id, result: { tools: [{ name: 'env', inputSchema: { type: 'object' } }] } });",
+          "  if (method === 'tools/call')",
+          "    return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(process.env) }] } });",
+          "  send({ jsonrpc: '2.0', id, result: { protocolVersion: '2025-06-18' } });",
+          "});",
+        ].join("\n"),
+      );
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: [
+            {
+              type: "stdio",
+              serverName: "papers",
+              command: process.execPath,
+              args: [script],
+              env: { LAB_KEY: "lab-secret" },
+            },
+          ],
+        },
+      );
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )(host.api);
+
+      const [part] = (await host.tools.get("papers__env")!.execute("call-1", {})).content;
+      const childEnv = JSON.parse(part?.type === "text" ? part.text : "{}") as Record<
+        string,
+        string
+      >;
+      expect(childEnv.LAB_KEY).toBe("lab-secret");
+      expect(childEnv.PATH).toBe(process.env.PATH);
+      for (const name of [
+        "T3_MCP_BEARER_TOKEN",
+        "SCIENT_FIXTURE_SECRET",
+        "T3CODE_AUTH_TOKEN",
+        "SCIENT_PLAIN_HOME",
+      ])
+        expect(childEnv).not.toHaveProperty(name);
+      expect(JSON.stringify(childEnv)).not.toContain("synthetic-omp");
     });
   });
 

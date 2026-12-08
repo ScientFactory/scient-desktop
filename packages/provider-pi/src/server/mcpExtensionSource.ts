@@ -2,6 +2,9 @@
 import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
+// SCIENT-FORK:START — Scient Extensions: settings servers' environment, shared with Scient Agent.
+import { settingsServerChildEnvironment } from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -13,10 +16,11 @@ export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 /** JSON array of `{ serverName, url }`; set only when the session delivers connectors. */
 export const T3_MCP_CONNECTORS_ENV = "T3_MCP_CONNECTORS";
 /**
- * JSON array of settings servers with their own headers or command and variables; set only
- * when the session gets some. The extension removes it from its environment once read.
+ * Path of a private file holding the session's settings servers, with their own headers or
+ * command and variables; set only when the session gets some. The extension reads it once and
+ * deletes it, so no key is ever in Pi's environment.
  */
-export const T3_MCP_SETTINGS_SERVERS_ENV = "T3_MCP_SETTINGS_SERVERS";
+export const T3_MCP_SETTINGS_SERVERS_FILE_ENV = "T3_MCP_SETTINGS_SERVERS_FILE";
 // SCIENT-FORK:END
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
@@ -31,6 +35,7 @@ export const makePiMcpExtensionSource = (
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 // SCIENT-FORK:START: Scient Extensions: settings servers run as commands.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 // SCIENT-FORK:END
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -46,7 +51,7 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 // SCIENT-FORK:START: Scient Extensions: connector list; authenticated with TOKEN_ENV.
 const CONNECTORS_ENV = ${JSON.stringify(T3_MCP_CONNECTORS_ENV)};
 // Settings servers, each with its own credentials; never TOKEN_ENV.
-const SETTINGS_SERVERS_ENV = ${JSON.stringify(T3_MCP_SETTINGS_SERVERS_ENV)};
+const SETTINGS_SERVERS_FILE_ENV = ${JSON.stringify(T3_MCP_SETTINGS_SERVERS_FILE_ENV)};
 // SCIENT-FORK:END
 const RUNTIME_GUIDANCE_ENV = "PI_RUNTIME_GUIDANCE";
 const TOOL_NAME_MAP_ENV = "PI_TOOL_NAME_MAP";
@@ -491,18 +496,23 @@ function stringRecord(value: unknown): Record<string, string> {
 
 const SETTINGS_SERVERS_KEY = Symbol.for("scient.pi.settingsServers");
 
-// Read once per process: the variable leaves the environment so commands Pi runs never inherit
-// its keys, and a reloaded extension finds the list here.
-function settingsServersFromEnv(): ReadonlyArray<SettingsServer> {
+${settingsServerChildEnvironment.toString()}
+
+// Read once per process, then deleted; a reloaded extension finds the list here.
+function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
   const store = globalThis as unknown as Record<symbol, ReadonlyArray<SettingsServer> | undefined>;
-  const raw = env(SETTINGS_SERVERS_ENV);
-  delete process.env[SETTINGS_SERVERS_ENV];
-  if (raw === undefined) return store[SETTINGS_SERVERS_KEY] ?? [];
+  const path = env(SETTINGS_SERVERS_FILE_ENV);
+  delete process.env[SETTINGS_SERVERS_FILE_ENV];
+  if (path === undefined) return store[SETTINGS_SERVERS_KEY] ?? [];
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(NodeFS.readFileSync(path, "utf8"));
   } catch {
     parsed = [];
+  } finally {
+    try {
+      NodeFS.unlinkSync(path);
+    } catch {}
   }
   const servers = (Array.isArray(parsed) ? parsed : []).flatMap((entry): SettingsServer[] => {
     if (typeof entry !== "object" || entry === null) return [];
@@ -529,7 +539,7 @@ function settingsServersFromEnv(): ReadonlyArray<SettingsServer> {
 
 /**
  * A settings server run as a command, as Claude and Codex start one: its variables added to
- * Pi's environment, newline-delimited JSON-RPC on stdin and stdout. A failed start or handshake
+ * Pi's environment without Scient's own, newline-delimited JSON-RPC on stdin and stdout. A failed start or handshake
  * stops it, so a retry starts it again; it ends with Pi.
  */
 function createStdioMcpClient(
@@ -596,7 +606,7 @@ function createStdioMcpClient(
     failure = undefined;
     buffer = "";
     const started = NodeChildProcess.spawn(server.command, [...server.args], {
-      env: { ...process.env, ...server.env },
+      env: settingsServerChildEnvironment(process.env, server.env),
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
@@ -925,8 +935,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     toolNameMap = {};
   }
   delete process.env[TOOL_NAME_MAP_ENV];
-  // SCIENT-FORK:START: read even without Scient's endpoint, so the keys never stay in the environment.
-  const settingsServers = settingsServersFromEnv();
+  // SCIENT-FORK:START: read even without Scient's endpoint, so the keys never stay on disk.
+  const settingsServers = settingsServersFromBootstrap();
   // SCIENT-FORK:END
   const modelToolName = (canonicalName: string) => toolNameMap[canonicalName] ?? canonicalName;
   // SCIENT-FORK:START: Pi's search covers only tools not loaded yet; say so wherever it is offered.

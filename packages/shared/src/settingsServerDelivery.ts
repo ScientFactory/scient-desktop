@@ -97,3 +97,24 @@ export const settingsServerSecrets = (
       variable.sensitive && variable.value.length > 0 ? [variable.value] : [],
     ),
   );
+
+// The functions below run inside the agents' extensions, which embed their source: each is
+// self-contained, with no import or outer name.
+
+/**
+ * A command server's environment: the agent's without Scient's internals (T3, Scient and Vite
+ * variables, among them the session's bearer), then the server's own. The same names
+ * `agentProcessEnvironment` keeps from agents.
+ */
+export function settingsServerChildEnvironment(
+  host: Readonly<Record<string, string | undefined>>,
+  own: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const internal = /^(?:T3CODE_|T3_|SCIENT_|VITE_)/iu;
+  const names = new Set(["ELECTRON_RUN_AS_NODE", "ELECTRON_RENDERER_PORT", "PORT"]);
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(host))
+    if (typeof value === "string" && !internal.test(name) && !names.has(name.toUpperCase()))
+      env[name] = value;
+  return { ...env, ...own };
+}
