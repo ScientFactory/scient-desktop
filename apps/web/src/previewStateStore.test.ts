@@ -130,6 +130,7 @@ describe("previewStateStore (single-tab)", () => {
     expect(state.snapshot?.tabId).toBe(first.tabId);
   });
 
+  // SCIENT-FORK:START — a closed tab's sign-in form is forgotten (accounts autofill)
   it("tells of a tab's close once, and only of a tab it saw open", () => {
     const closed: string[] = [];
     const early = whenPreviewTabClosed(ref, "tab_b", () => closed.push("tab_b"));
@@ -143,6 +144,7 @@ describe("previewStateStore (single-tab)", () => {
     expect(closed).toEqual(["tab_a"]);
     early();
   });
+  // SCIENT-FORK:END
 
   it("does not resurrect an intentionally closed tab from a stale list snapshot", () => {
     const snapshot = makeSnapshot();
