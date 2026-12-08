@@ -73,14 +73,18 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         (sitesOf.get(kept.accountId) ?? own).some((site) => own.includes(site)),
     );
   let inserted: CodeCandidate | undefined;
-  /** The latest read of the mailboxes and WhatsApp: when it ended, and under which switches. */
+  /**
+   * The latest read of the mailboxes and WhatsApp: when it ended, under which switches, and for
+   * which code step (`sinceMs`); a later step never sees an earlier step's codes.
+   */
   let connected: {
     readonly at: number;
     readonly version: number;
+    readonly sinceMs: number;
     readonly found: ReadonlyArray<CodeCandidate>;
-  } = { at: -Infinity, version: -1, found: [] };
+  } = { at: -Infinity, version: -1, sinceMs: Number.NaN, found: [] };
   /** A read under way: the wait never waits on a connector, it uses the latest read's codes. */
-  let reading: { fiber?: Fiber.Fiber<void> } | undefined;
+  let reading: { readonly sinceMs: number; fiber?: Fiber.Fiber<void> } | undefined;
   return {
     askCode: (asked: string): Effect.Effect<string> => {
       const { projectId } = scope;
@@ -131,19 +135,38 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         // Every code in Messages and Mail since then, read by a new process each look.
         const onMac = (yield* accounts.macCodesOn) ? yield* readCodesFresh(codeLook) : [];
         // Mailboxes and WhatsApp are services: asked in the background, less often, and again
-        // after any switch changes. A source turned off offers nothing more at once.
+        // after any switch changes or a new code step. A source turned off offers nothing more.
         const version = yield* accounts.codeSourcesVersion;
+        const { sinceMs } = codeLook;
+        const sameStep = connected.sinceMs === sinceMs;
         if (
-          reading === undefined &&
-          (connected.version !== version || now - connected.at >= CONNECTED_LOOK_GAP_MS)
+          reading?.sinceMs !== sinceMs &&
+          (!sameStep ||
+            connected.version !== version ||
+            now - connected.at >= CONNECTED_LOOK_GAP_MS)
         ) {
-          const run: { fiber?: Fiber.Fiber<void> } = {};
+          const earlier = reading?.fiber;
+          if (earlier !== undefined) yield* Effect.forkDetach(Fiber.interrupt(earlier));
+          const run: { readonly sinceMs: number; fiber?: Fiber.Fiber<void> } = { sinceMs };
           reading = run;
           run.fiber = yield* accounts.readConnectedCodes(codeLook).pipe(
-            Effect.flatMap((found) =>
+            Effect.flatMap((answered) =>
               Clock.currentTimeMillis.pipe(
                 Effect.map((at) => {
-                  connected = { at, version, found };
+                  // A read a later one replaced is stale: an earlier step's, or older switches'.
+                  if (reading !== run) return;
+                  const read = new Set(answered.map(({ sourceId }) => sourceId));
+                  // A source that failed or didn't answer this time keeps what it found before.
+                  const kept =
+                    connected.sinceMs === sinceMs
+                      ? connected.found.filter((candidate) => !read.has(candidate.sourceId ?? ""))
+                      : [];
+                  connected = {
+                    at,
+                    version,
+                    sinceMs,
+                    found: [...kept, ...answered.flatMap(({ found }) => found)],
+                  };
                 }),
               ),
             ),
@@ -155,9 +178,13 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
             Effect.forkDetach,
           );
         }
-        const stillOn = yield* Effect.filter(connected.found, (candidate) =>
-          accounts.codeSourceOn(candidate.sourceId),
-        );
+        const stillOn = sameStep
+          ? yield* Effect.filter(connected.found, (candidate) =>
+              candidate.at > sinceMs
+                ? accounts.codeSourceOn(candidate.sourceId)
+                : Effect.succeed(false),
+            )
+          : [];
         const found = [...onMac, ...stillOn];
         return chooseCodeFor(found, {
           used: new Set(attempts.usedCodes.keys()),

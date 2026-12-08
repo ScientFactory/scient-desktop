@@ -1,4 +1,5 @@
-import type { ConnectorId } from "@t3tools/contracts";
+import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,10 +14,16 @@ import {
 
 const sourceId = (connectorId: ConnectorId) => `mailbox:${connectorId}`;
 
+/** A mailbox found without a mail search is asked again after this, in case it gained one. */
+const NO_SEARCH_RECHECK_MS = 10 * 60_000;
+
 /** Connected mail connectors as code sources: one search per look, only candidates kept. */
 export const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader => {
-  /** Mailboxes whose last read found no mail search: named like one, but Scient can't read it. */
-  const noSearch = new Set<ConnectorId>();
+  /**
+   * Mailboxes whose last read found no mail search, with the connector as it was then: named like
+   * one, but Scient can't read it until the connector changes or a while has passed.
+   */
+  const noSearch = new Map<ConnectorId, { readonly updatedAt: string; readonly at: number }>();
   const mailboxes = runtime.list().pipe(
     Effect.map(({ connectors }) =>
       connectors.flatMap((connector) => {
@@ -25,24 +32,32 @@ export const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCode
       }),
     ),
   );
+  const searchMissing = (connector: ConnectorSummary, now: number) => {
+    const missing = noSearch.get(connector.connectorId);
+    if (missing === undefined) return false;
+    if (missing.updatedAt === connector.updatedAt && now - missing.at < NO_SEARCH_RECHECK_MS)
+      return true;
+    noSearch.delete(connector.connectorId);
+    return false;
+  };
   return {
-    sources: mailboxes.pipe(
-      Effect.map((found) =>
-        found.map(({ connector, kind }) => ({
-          id: sourceId(connector.connectorId),
-          kind: "mailbox" as const,
-          name: connector.displayName,
-          state:
-            kind === "unsupported" ||
-            runtime.callForCodes === undefined ||
-            noSearch.has(connector.connectorId)
-              ? ("unsupported" as const)
-              : connector.status === "connected"
-                ? ("ready" as const)
-                : ("needs-sign-in" as const),
-        })),
-      ),
-    ),
+    sources: Effect.gen(function* () {
+      const found = yield* mailboxes;
+      const now = yield* Clock.currentTimeMillis;
+      return found.map(({ connector, kind }) => ({
+        id: sourceId(connector.connectorId),
+        kind: "mailbox" as const,
+        name: connector.displayName,
+        state:
+          kind === "unsupported" ||
+          runtime.callForCodes === undefined ||
+          searchMissing(connector, now)
+            ? ("unsupported" as const)
+            : connector.status === "connected"
+              ? ("ready" as const)
+              : ("needs-sign-in" as const),
+      }));
+    }),
     read: Effect.fn("Accounts.readMailboxCodes")(function* (id, look) {
       const mailbox = (yield* mailboxes).find(
         ({ connector }) => sourceId(connector.connectorId) === id,
@@ -51,11 +66,20 @@ export const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCode
       if (mailbox?.kind !== "outlook" || search === undefined || !runtime.callForCodes) return [];
       const { connectorId } = mailbox.connector;
       const answer = yield* runtime.callForCodes({ connectorId, ...search });
-      if (answer === "missing-tool") noSearch.add(connectorId);
-      else if (answer !== undefined) noSearch.delete(connectorId);
-      return answer === undefined || answer === "missing-tool"
-        ? []
-        : connectorMailCodes(answer.text, connectorId, look);
+      if (answer === undefined) return undefined;
+      if (answer !== "missing-tool") {
+        noSearch.delete(connectorId);
+        return connectorMailCodes(answer.text, connectorId, look);
+      }
+      // The connector as the read left it, so the read's own status change doesn't count as one.
+      const after = (yield* mailboxes).find(
+        ({ connector }) => connector.connectorId === connectorId,
+      );
+      noSearch.set(connectorId, {
+        updatedAt: (after ?? mailbox).connector.updatedAt,
+        at: yield* Clock.currentTimeMillis,
+      });
+      return [];
     }),
   };
 };

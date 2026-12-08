@@ -1,6 +1,7 @@
 import { ConnectorId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import type { ConnectorRuntimeShape } from "../extensions/ExtensionsServices.ts";
 import { mailboxCodeReader } from "./mailboxCodeSource.ts";
 
@@ -24,15 +25,21 @@ const answer = JSON.stringify({
 });
 
 /** A runtime with one connected connector named Outlook, whose tools are `listed`. */
-const runtimeWith = (listed: { search: boolean }) => {
+const runtimeWith = (listed: { search: boolean; updatedAt?: string }) => {
   const calls: Array<string> = [];
   const runtime = {
     list: () =>
-      Effect.succeed({
+      Effect.sync(() => ({
         connectors: [
-          { connectorId, serverName: "outlook-mcp", displayName: "Outlook", status: "connected" },
+          {
+            connectorId,
+            serverName: "outlook-mcp",
+            displayName: "Outlook",
+            status: "connected",
+            updatedAt: listed.updatedAt ?? "2026-12-08T09:00:00.000Z",
+          },
         ],
-      }),
+      })),
     callForCodes: (input: { readonly tool: string }) =>
       Effect.sync(() => {
         calls.push(input.tool);
@@ -48,17 +55,17 @@ describe("a connected mailbox as a code source", () => {
       const { runtime, calls } = runtimeWith({ search: true });
       const reader = mailboxCodeReader(runtime);
       expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
-      expect((yield* reader.read("mailbox:con_outlook01", look)).map(({ code }) => code)).toEqual([
-        "482913",
-      ]);
+      expect(
+        ((yield* reader.read("mailbox:con_outlook01", look)) ?? []).map(({ code }) => code),
+      ).toEqual(["482913"]);
       expect(calls).toEqual(["outlook_search_mail"]);
     }),
   );
 
   it.effect("calls an Outlook-named connector without the mail search unsupported", () =>
     Effect.gen(function* () {
-      const tools = { search: false };
-      const { runtime } = runtimeWith(tools);
+      const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };
+      const { runtime, calls } = runtimeWith(tools);
       const reader = mailboxCodeReader(runtime);
       expect(yield* reader.read("mailbox:con_outlook01", look)).toEqual([]);
       expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
@@ -66,6 +73,40 @@ describe("a connected mailbox as a code source", () => {
       tools.search = true;
       yield* reader.read("mailbox:con_outlook01", look);
       expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
+      expect(calls).toHaveLength(2);
+    }),
+  );
+
+  it.effect("offers the switch again once the connector changes or after a while", () =>
+    Effect.gen(function* () {
+      const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };
+      const { runtime } = runtimeWith(tools);
+      const reader = mailboxCodeReader(runtime);
+      yield* reader.read("mailbox:con_outlook01", look);
+      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
+      // The person turns the mail tool on in the connector: it is edited, and ready again.
+      tools.search = true;
+      tools.updatedAt = "2026-12-08T09:05:00.000Z";
+      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
+
+      // Unchanged connector (a program updated outside Scient): asked again after ten minutes.
+      tools.search = false;
+      yield* reader.read("mailbox:con_outlook01", look);
+      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
+      yield* TestClock.adjust("9 minutes");
+      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
+    }),
+  );
+
+  it.effect("reports a mailbox that didn't answer as unread, not as empty", () =>
+    Effect.gen(function* () {
+      const runtime = {
+        ...runtimeWith({ search: true }).runtime,
+        callForCodes: () => Effect.undefined,
+      } as unknown as ConnectorRuntimeShape;
+      expect(yield* mailboxCodeReader(runtime).read("mailbox:con_outlook01", look)).toBeUndefined();
     }),
   );
 });

@@ -107,7 +107,7 @@ describe("sign-in codes from WhatsApp", () => {
         expect(yield* reader.sources).toEqual([
           { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" },
         ]);
-        const found = yield* reader.read("whatsapp", look);
+        const found = (yield* reader.read("whatsapp", look)) ?? [];
         expect(
           found.map(({ key, code, source, sender, toAccount }) => [
             key,
@@ -127,7 +127,38 @@ describe("sign-in codes from WhatsApp", () => {
       const unlinked = whatsappCodeReader(fakeWhatsApp({ status: { _tag: "Unlinked" } }).service);
       expect((yield* unlinked.sources).map(({ state }) => state)).toEqual(["not-linked"]);
       const failing = whatsappCodeReader(fakeWhatsApp({ status: linked, fails: true }).service);
-      expect(yield* failing.read("whatsapp", look)).toEqual([]);
+      // Unknown this time, not empty: codes it found before stand.
+      expect(yield* failing.read("whatsapp", look)).toBeUndefined();
+    }),
+  );
+
+  it.effect("names the chat as the person saved it, not as its sender calls itself", () =>
+    Effect.gen(function* () {
+      const saved = "example@s.whatsapp.net";
+      const stranger = "15550101@s.whatsapp.net";
+      const { service } = fakeWhatsApp({
+        status: linked,
+        chats: [chat(saved, "Example", "dm"), chat(stranger, "+1 555 0101", "dm")],
+        messages: {
+          [saved]: [
+            {
+              ...message("5", saved, "Example", "Your verification code is 482913"),
+              senderName: "Promotions",
+            },
+          ],
+          // A stranger who calls itself the service names nothing the person saved.
+          [stranger]: [
+            {
+              ...message("6", stranger, "+1 555 0101", "Code 444444"),
+              senderName: "Example",
+            },
+          ],
+        },
+      });
+      const found = (yield* whatsappCodeReader(service).read("whatsapp", look)) ?? [];
+      expect(found.map(({ code, senderName }) => [code, senderName])).toEqual([
+        ["482913", "Example"],
+      ]);
     }),
   );
 });

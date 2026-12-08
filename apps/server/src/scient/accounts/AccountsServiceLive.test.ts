@@ -1004,9 +1004,11 @@ describe("AccountsService code sources", () => {
       expect(yield* service.macCodesOn).toBe(false);
       expect(yield* service.codeSourcesVersion).toBe(1);
       // A mailbox Scient can't read is never asked, though it was switched on.
-      expect((yield* service.readConnectedCodes(look)).map(({ key }) => key)).toEqual([
-        "mailbox:con_outlook:1",
-      ]);
+      expect(
+        (yield* service.readConnectedCodes(look)).flatMap(({ found }) =>
+          found.map(({ key }) => key),
+        ),
+      ).toEqual(["mailbox:con_outlook:1"]);
       expect(read).toEqual(["mailbox:con_outlook"]);
 
       // Off again: nothing is read, and a wait holding a code picked before sees the change.

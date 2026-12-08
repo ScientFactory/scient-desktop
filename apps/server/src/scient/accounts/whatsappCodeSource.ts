@@ -26,7 +26,8 @@ function whatsappCandidates(
   return messages.flatMap((message) => {
     const at = Date.parse(message.timestamp);
     if (message.fromMe || !Number.isFinite(at) || at <= look.sinceMs) return [];
-    const from = (message.senderName ?? message.chatName ?? "").trim();
+    // The chat's name is the person's own name for the contact; the sender's is one they chose.
+    const from = (message.chatName ?? message.senderName ?? "").trim();
     const named = namedCodeInText(message.text, look.service, from, look.shared === true);
     if (named === undefined) return [];
     return [
@@ -80,8 +81,8 @@ export const whatsappCodeReader = (whatsapp: WhatsAppService["Service"]): Connec
       );
       return whatsappCandidates(messages.flat(), look);
     },
-    // Not linked, not connected, or wacli failed: no codes this look.
-    Effect.orElseSucceed(() => []),
+    // Not linked, not connected, or wacli failed: unknown this look, earlier codes stand.
+    Effect.orElseSucceed(() => undefined),
   ),
 });
 

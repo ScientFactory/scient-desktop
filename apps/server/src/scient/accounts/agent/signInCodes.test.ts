@@ -1,6 +1,7 @@
 import { AccountId, ThreadId, type AccountSummary } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { AccountsService } from "../AccountsService.ts";
@@ -269,6 +270,125 @@ describe("sign-in codes from a connected mailbox", () => {
       expect(yield* codes.enabled).toBe(true);
       expect(yield* codes.sourceOn(mailbox)).toBe(false);
       expect(yield* codes.sourceOn(chatCode)).toBe(true);
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("a second code step in one sign-in never offers the first step's code", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      // A mailbox that answers by day, as Outlook's search does: older mail comes back too.
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (sourceId) => Effect.succeed(sourceId === "whatsapp" ? [] : [mailCode(sourceId)]),
+      });
+      yield* service.setCodeSources({ messages: true, mailboxes: ["mailbox:con_outlook"] });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const first = codes.look({ since: 1_000, requestedAt: 2_000 });
+      yield* first;
+      yield* codes.settled;
+      expect(codesOf(yield* first)).toEqual(["482913"]);
+      // The next step asks for a new code at 60 s, within the 10 s between reads.
+      const second = codes.look({ since: 60_000, requestedAt: 60_000 });
+      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.settled;
+      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("drops the first step's codes though they came within the clock's slack", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      let answers = true;
+      // Found at 55 s for a step that asked at 40 s; the next step asks at 60 s, and its reads fail.
+      const late = { ...mailCode("mailbox:con_outlook"), at: 55_000 };
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (sourceId) =>
+          Effect.succeed(sourceId === "whatsapp" ? [] : answers ? [late] : undefined),
+      });
+      yield* service.setCodeSources({ messages: true, mailboxes: ["mailbox:con_outlook"] });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const first = codes.look({ since: 40_000, requestedAt: 40_000 });
+      yield* first;
+      yield* codes.settled;
+      expect(codesOf(yield* first)).toEqual(["482913"]);
+      answers = false;
+      const second = codes.look({ since: 60_000, requestedAt: 60_000 });
+      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.settled;
+      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("reads again at once for a new code step, and a late earlier read never lands", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const earlier = yield* Deferred.make<void>();
+      const later = { ...chatCode, key: "whatsapp:2", code: "909090", at: 61_000 };
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (_sourceId, look) =>
+          look.sinceMs < 0
+            ? // The first step's read is slow, and finishes only after the second step's.
+              Deferred.await(earlier).pipe(
+                Effect.as([{ ...chatCode, at: 55_000 }]),
+                Effect.uninterruptible,
+              )
+            : Effect.succeed([later]),
+      });
+      yield* service.setCodeSources({ messages: true, whatsapp: true });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      yield* codes.look({ since: 1_000, requestedAt: 2_000 });
+      const second = codes.look({ since: 60_000, requestedAt: 60_000 });
+      yield* second;
+      yield* codes.settled;
+      expect(codesOf(yield* second)).toEqual(["909090"]);
+      yield* Deferred.succeed(earlier, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(codesOf(yield* second)).toEqual(["909090"]);
+      yield* codes.release;
+    }),
+  );
+
+  it.effect("keeps a source's codes when a later read of it fails or times out", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      let answers = true;
+      yield* service.registerCodeReader({
+        sources: bothReady,
+        read: (sourceId) =>
+          sourceId === "whatsapp"
+            ? Effect.succeed([])
+            : answers
+              ? Effect.succeed([mailCode(sourceId)])
+              : Effect.undefined,
+      });
+      yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook"],
+        whatsapp: true,
+      });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
+      yield* lookNow;
+      yield* codes.settled;
+      expect(codesOf(yield* lookNow)).toEqual(["482913"]);
+      answers = false;
+      yield* TestClock.adjust("10 seconds");
+      yield* lookNow;
+      yield* codes.settled;
+      expect(codesOf(yield* lookNow)).toEqual(["482913"]);
       yield* codes.release;
     }),
   );

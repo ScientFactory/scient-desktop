@@ -212,9 +212,8 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
-import type { ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
+import type { ConnectedCodeRead, ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
 import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
-import type { CodeCandidate } from "./signIn/messageCodes.ts";
 
 /**
  * Who uses a bound account key. A plugin key may have no site (local servers); then the
@@ -641,8 +640,8 @@ export interface AccountsServiceShape {
   readonly codeSourcesVersion: Effect.Effect<number>;
   /** A mailbox's or WhatsApp's owner offers its sources; read only once the person turns one on. */
   readonly registerCodeReader: (reader: ConnectedCodeReader) => Effect.Effect<void>;
-  /** The codes in the mailboxes and WhatsApp switched on now, for one look. */
-  readonly readConnectedCodes: (look: CodeLook) => Effect.Effect<ReadonlyArray<CodeCandidate>>;
+  /** The codes in the mailboxes and WhatsApp switched on now, for one look, by source that answered. */
+  readonly readConnectedCodes: (look: CodeLook) => Effect.Effect<ReadonlyArray<ConnectedCodeRead>>;
   /**
    * A row's sign-in was copied into Main: Main's row for it gains its sites and username, or a
    * passwordless one is made, saying "Copied from …" until Main is seen signed in.

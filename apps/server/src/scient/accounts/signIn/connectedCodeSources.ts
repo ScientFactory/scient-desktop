@@ -11,8 +11,11 @@ import type { CodeCandidate } from "./messageCodes.ts";
 export interface ConnectedCodeReader {
   /** This reader's sources now, with what each needs; whether each is on is Accounts'. */
   readonly sources: Effect.Effect<ReadonlyArray<Omit<AccountConnectedCodeSource, "on">>>;
-  /** The codes in one source for one look; none when it can't be read. */
-  readonly read: (sourceId: string, look: CodeLook) => Effect.Effect<ReadonlyArray<CodeCandidate>>;
+  /** The codes in one source for one look; undefined when it couldn't be read this time. */
+  readonly read: (
+    sourceId: string,
+    look: CodeLook,
+  ) => Effect.Effect<ReadonlyArray<CodeCandidate> | undefined>;
 }
 
 /** A connector or wacli that doesn't answer in this long gives nothing this time. */
@@ -30,16 +33,22 @@ export const listConnectedSources = (readers: ReadonlyArray<ConnectedCodeReader>
     Effect.map((lists) => lists.flat()),
   );
 
+/** What one source answered for one look; a source that failed or didn't answer isn't here. */
+export interface ConnectedCodeRead {
+  readonly sourceId: string;
+  readonly found: ReadonlyArray<CodeCandidate>;
+}
+
 /**
- * The codes in the sources switched on (`on`) and ready, read at once; a source that fails or
- * doesn't answer in time gives none.
+ * The codes in the sources switched on (`on`) and ready, read at once, by source; one that fails or
+ * doesn't answer in time is left out, so its earlier codes can stand.
  */
 export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources")(function* (
   readers: ReadonlyArray<ConnectedCodeReader>,
   on: (sourceId: string) => boolean,
   look: CodeLook,
 ) {
-  const found = yield* Effect.forEach(
+  const answered = yield* Effect.forEach(
     readers,
     (reader) =>
       listed(reader).pipe(
@@ -48,6 +57,9 @@ export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources
             sources.filter((source) => source.state === "ready" && on(source.id)),
             (source) =>
               reader.read(source.id, look).pipe(
+                Effect.map((found): ReadonlyArray<ConnectedCodeRead> =>
+                  found === undefined ? [] : [{ sourceId: source.id, found }],
+                ),
                 Effect.timeoutOrElse({
                   duration: CONNECTED_READ_LIMIT,
                   orElse: () => Effect.succeed([]),
@@ -60,5 +72,5 @@ export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources
       ),
     { concurrency: "unbounded" },
   );
-  return found.flat(2);
+  return answered.flat(2);
 });
