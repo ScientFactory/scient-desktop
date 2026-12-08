@@ -28,6 +28,7 @@ import { lookBeforeRun } from "./checkAccounts.ts";
 import {
   pinBinds,
   profileOf,
+  samePin,
   taskNeedId,
   UNREADABLE_PIN,
   usernameOf,
@@ -128,14 +129,6 @@ export const lookClass = (state: AccountSignInState, unreachable: boolean): PinC
       return unreachable ? "unreachable" : "worked";
   }
 };
-
-/** The same sign-in pinned the same way, whatever the pin last recorded about its runs. */
-const samePin = (a: TaskPin, b: TaskPin) =>
-  a.accountId === b.accountId &&
-  a.profileId === b.profileId &&
-  a.environmentId === b.environmentId &&
-  a.username === b.username &&
-  a.projectId === b.projectId;
 
 /** The same record field for field: a run that changes nothing writes, and publishes, nothing. */
 const sameRecord = (a: TaskPin, b: TaskPin) => {

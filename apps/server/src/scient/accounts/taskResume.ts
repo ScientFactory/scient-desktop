@@ -1,7 +1,8 @@
 /**
  * A pinned scheduled task whose run waited runs once more per sign-in seen working here after the
  * wait began, marked used on the pin (`replayedFor`) before the run. The gate settles the wait. A
- * paused task keeps it until turned back on. Pins whose task is gone are dropped.
+ * paused task, even one paused as its replay starts, keeps it until turned back on. Pins whose
+ * task is gone are dropped.
  */
 import { ScheduledTaskId, type AccountSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,7 @@ import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { pinBinds } from "./taskPinRules.ts";
+import { pinBinds, samePin } from "./taskPinRules.ts";
 
 /** The latest moment a waiting pin's evidence is used up to: its wait start, or a replay's sign-in. */
 const usedUpTo = (pin: TaskPin & { readonly waiting: string }) =>
@@ -93,24 +94,34 @@ export const taskResumeLayer = Layer.effectDiscard(
           })
           .pipe(Effect.catch(() => Effect.sync(() => void (claimed = false))));
         if (!claimed) continue;
+        // Compare-and-set, back as this pass read it: the claim, or, inside the replay's own run
+        // slot, the wait its gate settled for a run that then found the task paused.
+        const unclaim = (orSettled: boolean) =>
+          accounts
+            .updateTaskPin(pin.scheduledTaskId, (current) => {
+              if (current === undefined) return current;
+              const settled = orSettled && current.waiting === undefined && samePin(current, pin);
+              if (!settled && !stillAs(current, at)) return current;
+              const { waiting: _wait, waitingFor: _why, replayedFor: _claim, ...rest } = current;
+              const { waiting, waitingFor, replayedFor } = pin;
+              return {
+                ...rest,
+                ...(waiting === undefined ? {} : { waiting }),
+                ...(waitingFor === undefined ? {} : { waitingFor }),
+                ...(replayedFor === undefined ? {} : { replayedFor }),
+              };
+            })
+            .pipe(Effect.ignore);
         // A run it starts passes the gate, which settles the wait or keeps it when the run waits
-        // again. A refusal waits for the next sign-in; "already running" may be a run still in its
-        // gate, so the sign-in goes back unused for the scheduler change that frees it.
-        const ran = yield* tasks.runNow({ id: ScheduledTaskId.make(pin.scheduledTaskId) }).pipe(
-          Effect.as("ran" as const),
-          Effect.catch((error) =>
-            Effect.succeed(/already running/iu.test(error.message) ? "busy" : "refused"),
-          ),
-        );
+        // again. A refusal waits for the next sign-in. Paused, even after this pass listed it, the
+        // sign-in goes back unused for the change that turns it back on; "busy" may be a run still
+        // in its gate, so it goes back for the scheduler change that frees it.
+        const ran = yield* tasks
+          .replay(ScheduledTaskId.make(pin.scheduledTaskId), unclaim(true))
+          .pipe(Effect.orElseSucceed(() => "refused" as const));
         if (ran !== "busy") continue;
         busy.add(pin.scheduledTaskId);
-        yield* accounts
-          .updateTaskPin(pin.scheduledTaskId, (current) => {
-            if (!stillAs(current, at)) return current;
-            const { replayedFor: _claim, ...rest } = current;
-            return pin.replayedFor === undefined ? rest : { ...rest, replayedFor: pin.replayedFor };
-          })
-          .pipe(Effect.ignore);
+        yield* unclaim(false);
       }
     });
     // A sign-in seen, or a scheduler change such as a run ending, which frees a replay it refused.

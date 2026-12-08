@@ -315,6 +315,17 @@ export class ScheduledTaskService extends Context.Service<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
     >;
+    // SCIENT-FORK:START — Scient Accounts: a waiting task's replay is not the person's Run now.
+    /**
+     * Replays a pinned task whose run waited. Unlike Run now it never starts a paused task: the
+     * pause is read again in the write that starts the run, and `whenPaused` runs while the task's
+     * run slot is still held. A run in progress refuses it as `"busy"`.
+     */
+    readonly replay: (
+      id: ScheduledTaskId,
+      whenPaused: Effect.Effect<void>,
+    ) => Effect.Effect<"ran" | "busy" | "paused", ScheduledTaskError>;
+    // SCIENT-FORK:END
     readonly rotateWebhookToken: (
       input: ScheduledTaskRotateWebhookTokenInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
@@ -831,7 +842,13 @@ export const layer = Layer.effect(
           ),
         );
 
-    const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
+    // SCIENT-FORK: `onlyEnabled` starts the run only while the task is on: false when it isn't.
+    const markRunning = (
+      id: ScheduledTaskId,
+      startedAtIso: string,
+      webhookDeliveryId?: string,
+      onlyEnabled = false,
+    ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
@@ -841,14 +858,16 @@ export const layer = Layer.effect(
             last_run_error = NULL,
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
-        WHERE task_id = ${id}
+        WHERE task_id = ${id}${onlyEnabled ? sql` AND enabled = 1` : sql``}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
+          rows.length > 0 || onlyEnabled
+            ? Effect.succeed(rows.length > 0)
+            : taskError("Schedule task not found.", { taskId: id }),
         ),
       );
 
@@ -1110,13 +1129,15 @@ export const layer = Layer.effect(
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
-      trigger: "scheduled" | "manual" | "webhook",
+      trigger: "scheduled" | "manual" | "webhook" | "replay",
       webhook?: {
         readonly deliveryId: string;
         readonly prompt: string;
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
+      // SCIENT-FORK: what a replay that finds the task paused undoes, before the slot frees.
+      whenPaused: Effect.Effect<void> = Effect.void,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1159,6 +1180,17 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        // SCIENT-FORK:START — Scient Accounts: a replay never starts a paused task.
+        const paused = whenPaused.pipe(
+          Effect.as({
+            task: active,
+            threadId: null,
+            dispatchFailed: false,
+            refused: "paused" as const,
+          }),
+        );
+        if (trigger === "replay" && !active.enabled) return yield* paused;
+        // SCIENT-FORK:END
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         if (
@@ -1217,8 +1249,11 @@ export const layer = Layer.effect(
           }
         }
         // SCIENT-FORK:END
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
-        else
+        if (webhook === undefined) {
+          // SCIENT-FORK: paused while its gate looked, a replay still doesn't start.
+          if (!(yield* markRunning(active.id, startedAtIso, undefined, trigger === "replay")))
+            return yield* paused;
+        } else
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1409,9 +1444,17 @@ export const layer = Layer.effect(
         (reserved) =>
           reserved
             ? run
-            : trigger !== "scheduled"
-              ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
-              : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
+            : trigger === "scheduled"
+              ? Effect.succeed({ task, threadId: null, dispatchFailed: false })
+              : // SCIENT-FORK: a replay refused as running is retried, not an error.
+                trigger === "replay"
+                ? Effect.succeed({
+                    task,
+                    threadId: null,
+                    dispatchFailed: false,
+                    refused: "busy" as const,
+                  })
+                : Effect.fail(taskError("Schedule task is already running.", { taskId: task.id })),
         (reserved) =>
           reserved
             ? Ref.update(activeRuns, (active) => {
@@ -2037,6 +2080,22 @@ export const layer = Layer.effect(
         ),
       );
     });
+
+    // SCIENT-FORK:START — Scient Accounts: a waiting task's replay, admitted apart from Run now.
+    const replay: ScheduledTaskService["Service"]["replay"] = Effect.fn(
+      "ScheduledTaskService.replay",
+    )(function* (id: ScheduledTaskId, whenPaused: Effect.Effect<void>) {
+      const task = yield* loadTask(id);
+      const result = yield* runTask(task, "replay", undefined, undefined, whenPaused).pipe(
+        Effect.mapError((cause) =>
+          isScheduledTaskError(cause)
+            ? cause
+            : taskError("Could not run schedule task.", { taskId: id, cause }),
+        ),
+      );
+      return "refused" in result ? result.refused : ("ran" as const);
+    });
+    // SCIENT-FORK:END
 
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
       "ScheduledTaskService.rotateWebhookToken",
@@ -2958,6 +3017,8 @@ export const layer = Layer.effect(
       deleteForThread,
       moveThreadTasks,
       runNow,
+      // SCIENT-FORK: Scient Accounts.
+      replay,
       rotateWebhookToken,
       listWebhookDeliveries,
       getWebhookDelivery,

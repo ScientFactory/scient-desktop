@@ -76,15 +76,14 @@ const resumeOnce = Effect.fn("resumeOnce")(function* (
           enabled: scheduler.enabled ?? true,
         })) as unknown as Array<ScheduledTask>,
       }),
-    runNow: (input) =>
-      Effect.suspend(() => {
-        ran.push(input.id);
-        if (scheduler.busy)
-          return Effect.fail(new ScheduledTaskError({ message: "This task is already running." }));
-        const current = pins.get(input.id);
+    replay: (id) =>
+      Effect.sync(() => {
+        ran.push(id);
+        if (scheduler.busy) return "busy" as const;
+        const current = pins.get(id);
         if (current !== undefined && scheduler.gate !== undefined)
-          pins.set(input.id, scheduler.gate(current));
-        return Effect.succeed({ threadId: null } as never);
+          pins.set(id, scheduler.gate(current));
+        return "ran" as const;
       }),
   });
   return yield* Effect.gen(function* () {
@@ -197,10 +196,10 @@ describe("taskResumeLayer", () => {
           })).pipe(
             Effect.tap(() => (enabled ? Effect.void : Deferred.succeed(listedPaused, undefined))),
           ),
-        runNow: (input) =>
-          Effect.sync(() => ran.push(input.id)).pipe(
+        replay: (id) =>
+          Effect.sync(() => ran.push(id)).pipe(
             Effect.andThen(Deferred.succeed(replayed, undefined)),
-            Effect.as({ threadId: null } as never),
+            Effect.as("ran" as const),
           ),
       });
       yield* Effect.gen(function* () {
@@ -254,19 +253,15 @@ describe("taskResumeLayer", () => {
           })).pipe(
             Effect.tap(() => (enabled ? Effect.void : Deferred.succeed(listedPaused, undefined))),
           ),
-        runNow: (input) =>
+        replay: (id) =>
           Effect.suspend(() => {
-            ran.push(input.id);
+            ran.push(id);
             if (!busy) {
-              pins.set(input.id, goesThrough(pins.get(input.id)!));
-              return Deferred.succeed(replayed, undefined).pipe(
-                Effect.as({ threadId: null } as never),
-              );
+              pins.set(id, goesThrough(pins.get(id)!));
+              return Deferred.succeed(replayed, undefined).pipe(Effect.as("ran" as const));
             }
             busy = false;
-            return Deferred.succeed(refused, undefined).pipe(
-              Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "Already running." }))),
-            );
+            return Deferred.succeed(refused, undefined).pipe(Effect.as("busy" as const));
           }),
       });
       yield* Effect.gen(function* () {
@@ -355,19 +350,15 @@ describe("taskResumeLayer", () => {
           Effect.succeed({
             tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
           }),
-        runNow: (input) =>
+        replay: (id) =>
           Effect.suspend(() => {
-            ran.push(input.id);
+            ran.push(id);
             if (!busy) {
-              pins.set(input.id, goesThrough(pins.get(input.id)!));
-              return Deferred.succeed(settled, undefined).pipe(
-                Effect.as({ threadId: null } as never),
-              );
+              pins.set(id, goesThrough(pins.get(id)!));
+              return Deferred.succeed(settled, undefined).pipe(Effect.as("ran" as const));
             }
             busy = false;
-            return Deferred.succeed(refused, undefined).pipe(
-              Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "Already running." }))),
-            );
+            return Deferred.succeed(refused, undefined).pipe(Effect.as("busy" as const));
           }),
       });
       yield* Effect.gen(function* () {
@@ -422,9 +413,9 @@ describe("taskResumeLayer", () => {
               tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
             }),
           // The run is reserved, then its record can't be written: a list change, every time.
-          runNow: (input) =>
+          replay: (id) =>
             Effect.suspend(() => {
-              ran.push(input.id);
+              ran.push(id);
               return Deferred.succeed(refused, undefined).pipe(
                 Effect.andThen(
                   Effect.fail(

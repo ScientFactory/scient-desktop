@@ -23,6 +23,14 @@ export const usernameOf = (account: AccountSummary) =>
 export const pinBinds = (pin: TaskPin, projectId: ProjectId | undefined) =>
   pin.projectId === undefined || pin.projectId === projectId;
 
+/** The same sign-in pinned the same way, whatever the pin last recorded about its runs. */
+export const samePin = (a: TaskPin, b: TaskPin) =>
+  a.accountId === b.accountId &&
+  a.profileId === b.profileId &&
+  a.environmentId === b.environmentId &&
+  a.username === b.username &&
+  a.projectId === b.projectId;
+
 /**
  * Why a pinned run may not use `target`: a website sign-in or browser profile other than its pin,
  * or the pinned row once it is no longer the same sign-in. API keys and other rows aren't bound.
