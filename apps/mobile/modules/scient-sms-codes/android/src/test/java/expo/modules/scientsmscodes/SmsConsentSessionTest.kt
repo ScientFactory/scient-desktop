@@ -24,18 +24,23 @@ class SmsConsentSessionTest {
   private val context = RuntimeEnvironment.getApplication()
   private val outcomes = mutableListOf<Pair<String, String?>>()
   private val shown = mutableListOf<Intent>()
-  private var foreground = true
+  private var launchFails = false
 
   // Play services holds this permission when it sends; the test stands in for it.
   init {
     shadowOf(context).grantPermissions(SmsRetriever.SEND_PERMISSION)
   }
 
-  private fun session(startFails: Boolean = false) = SmsConsentSession(
+  private fun session(startFails: Boolean = false, foreground: Boolean = true) = SmsConsentSession(
     context,
     startConsent = { onFailure -> if (startFails) onFailure() },
-    launch = { prompt -> foreground.also { if (it) shown += prompt } },
-    done = { outcome, text -> outcomes += outcome to text }
+    launch = { prompt ->
+      if (launchFails) error("Play services' prompt expired")
+      shown += prompt
+      true
+    },
+    done = { outcome, text -> outcomes += outcome to text },
+    foreground = foreground
   ).also { it.start() }
 
   private fun prompt(packageName: String): Intent {
@@ -104,16 +109,36 @@ class SmsConsentSessionTest {
 
   @Test
   fun asks_when_the_app_is_back_if_the_text_came_in_the_background() {
-    foreground = false
     val session = session()
+    session.enteredBackground()
     val consent = prompt(SmsConsentSession.PLAY_SERVICES)
     deliver(CommonStatusCodes.SUCCESS, consent)
     assertTrue(shown.isEmpty())
 
-    foreground = true
-    session.showPrompt()
-    session.showPrompt()
+    session.enteredForeground()
+    session.enteredBackground()
+    session.enteredForeground()
     assertEquals(listOf(consent), shown)
+    assertTrue(outcomes.isEmpty())
+  }
+
+  @Test
+  fun a_listen_started_in_the_background_waits_for_the_app() {
+    val session = session(foreground = false)
+    deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
+    assertTrue(shown.isEmpty())
+    session.enteredForeground()
+    assertEquals(1, shown.size)
+  }
+
+  @Test
+  fun ends_the_listen_when_the_kept_prompt_no_longer_starts() {
+    val session = session()
+    session.enteredBackground()
+    deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
+    launchFails = true
+    session.enteredForeground()
+    assertEquals(listOf<Pair<String, String?>>("unavailable" to null), outcomes)
   }
 
   @Test

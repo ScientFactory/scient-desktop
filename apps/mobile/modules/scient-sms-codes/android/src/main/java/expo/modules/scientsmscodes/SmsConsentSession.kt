@@ -20,7 +20,9 @@ internal class SmsConsentSession(
   private val startConsent: (onFailure: () -> Unit) -> Unit,
   /** Shows Play services' prompt; false when no activity can show it yet. */
   private val launch: (Intent) -> Boolean,
-  private val done: (outcome: String, text: String?) -> Unit
+  private val done: (outcome: String, text: String?) -> Unit,
+  /** Android 10+ silently drops an activity started from the background. */
+  private var foreground: Boolean = true
 ) {
   private var finished = false
   private var registered = false
@@ -56,11 +58,22 @@ internal class SmsConsentSession(
     startConsent { finish("unavailable") }
   }
 
-  /** A text arrived while the app was in the background: ask once it is back. */
-  fun showPrompt() {
+  /** A text that arrived while the app was in the background is asked about once it is back. */
+  fun enteredForeground() {
+    foreground = true
+    showPrompt()
+  }
+
+  fun enteredBackground() {
+    foreground = false
+  }
+
+  private fun showPrompt() {
     val prompt = pendingPrompt ?: return
-    if (finished || !launch(prompt)) return
-    pendingPrompt = null
+    if (finished || !foreground) return
+    // Play services' prompt no longer starts: the listen ends instead of waiting on nothing.
+    val shown = runCatching { launch(prompt) }.getOrElse { return finish("unavailable") }
+    if (shown) pendingPrompt = null
   }
 
   fun consented(resultCode: Int, data: Intent?) {
@@ -69,6 +82,7 @@ internal class SmsConsentSession(
     if (allowed) finish("read", text) else finish("declined")
   }
 
+  @Synchronized
   fun finish(outcome: String, text: String? = null) {
     if (finished) return
     finished = true
