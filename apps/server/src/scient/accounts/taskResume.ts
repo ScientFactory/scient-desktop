@@ -63,7 +63,7 @@ export const taskResumeLayer = Layer.effectDiscard(
       // A pin that can't be read names its task; once that task is gone, nothing it blocks is left.
       for (const taskId of new Set(unreadable))
         if (!tasksById.has(taskId))
-          yield* accounts.updateTaskPin(taskId, () => undefined, { dropUnreadable: true });
+          yield* accounts.updateTaskPin(taskId, (current) => current, { dropUnreadable: true });
       for (const taskId of busy)
         if (!pins.some((pin) => pin.scheduledTaskId === taskId && pin.waiting !== undefined))
           busy.delete(taskId);
