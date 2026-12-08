@@ -121,15 +121,18 @@ export function makeScientProviderReload(deps: {
     const remainingFailure =
       previousFailure === undefined
         ? undefined
-        : previousFailure.accounts !== undefined && change.account !== undefined
-          ? withoutAccountFailure(
-              previousFailure,
-              change.account,
-              canonicalProvider.connection?.accounts ?? [],
-            )
-          : change.onlyIfAuthenticated === true && canonicalProvider.auth.status !== "authenticated"
-            ? previousFailure
-            : undefined;
+        : change.changedAt !== undefined && change.changedAt <= previousFailure.failedAt
+          ? previousFailure
+          : previousFailure.accounts !== undefined && change.account !== undefined
+            ? withoutAccountFailure(
+                previousFailure,
+                change.account,
+                canonicalProvider.connection?.accounts ?? [],
+              )
+            : change.onlyIfAuthenticated === true &&
+                canonicalProvider.auth.status !== "authenticated"
+              ? previousFailure
+              : undefined;
     if (previousFailure && remainingFailure !== previousFailure) {
       yield* Ref.update(authenticationFailuresRef, (previous) => {
         if (previous.get(instanceId) !== previousFailure) {

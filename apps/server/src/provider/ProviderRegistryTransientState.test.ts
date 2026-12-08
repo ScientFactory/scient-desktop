@@ -493,6 +493,29 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
+  it.effect("keeps a failure recorded after the sign-in saved outside Scient", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef } = yield* makeHarness();
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+        yield* registry.refreshInstance(INSTANCE_ID);
+        // A newer failure landed after the check for a sign-in saved at 1_500 began.
+        yield* TestClock.setTime(2_000);
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Codex sign-in expired. Sign in again.",
+        });
+
+        const checked = yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID, {
+          onlyIfAuthenticated: true,
+          changedAt: 1_500,
+        });
+        assert.strictEqual(checked[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(checked[0]?.message, "Codex sign-in expired. Sign in again.");
+      }),
+    ),
+  );
+
   it.effect("keeps a failure when the sign-in saved outside Scient is still signed out", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -1698,9 +1698,10 @@ export const layer = Layer.effect(
         const failure = (yield* Ref.get(authenticationFailuresRef)).get(instanceId);
         if (failure === undefined || failure.accounts !== undefined) return;
         if (changedAt <= failure.failedAt) return;
-        yield* refreshInstanceAfterAccountChange(instanceId, { onlyIfAuthenticated: true }).pipe(
-          Effect.ignoreCause({ log: true }),
-        );
+        yield* refreshInstanceAfterAccountChange(instanceId, {
+          onlyIfAuthenticated: true,
+          changedAt,
+        }).pipe(Effect.ignoreCause({ log: true }));
       }),
     );
     // SCIENT-FORK:END

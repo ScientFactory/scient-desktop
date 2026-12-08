@@ -35,6 +35,8 @@ export interface AccountChange {
   readonly account?: string;
   /** A sign-in saved outside Scient: clear only when the fresh check finds the provider signed in. */
   readonly onlyIfAuthenticated?: boolean;
+  /** When that sign-in was saved: a failure recorded at or after it stays. */
+  readonly changedAt?: number;
 }
 
 /** The entries of `ids`, with every entry that shares one's stored sign-in (`sameAccountAs`). */
