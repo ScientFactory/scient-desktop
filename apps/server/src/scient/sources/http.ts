@@ -128,6 +128,13 @@ import {
   searchCitationStyles,
   setProjectCitationStyle,
 } from "./CitationStyles.ts";
+import {
+  changeLibraryLiteratureWatch,
+  createLibraryLiteratureWatch,
+  listLibraryLiteratureWatches,
+  probeLibraryLiteratureWatch,
+  readLibraryLiteratureWatch,
+} from "./literatureWatch/LiteratureWatchRoutes.ts";
 
 class ScientSourcesOperationError extends Schema.TaggedError<ScientSourcesOperationError>()(
   "ScientSourcesOperationError",
@@ -553,6 +560,110 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
               ? changeLibraryReview(library, args.payload)
               : changeSystematicReview({ ...args.payload, actor: "user" }),
           ),
+        )
+        .handle("literatureWatches", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+            const store = yield* libraryFor(args.payload.root, AuthOrchestrationReadScope);
+            if (!store) return { watches: [], unread: 0 };
+            return yield* listLibraryLiteratureWatches(store.library).pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("scient_sources_operation_failed", cause),
+              ),
+            );
+          }),
+        )
+        .handle("literatureWatch", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+            const store = yield* libraryFor(args.payload.root, AuthOrchestrationReadScope);
+            if (!store) {
+              return yield* failEnvironmentInternal(
+                "scient_sources_operation_failed",
+                new Error("Literature watches require the personal Library."),
+              );
+            }
+            return yield* readLibraryLiteratureWatch(
+              store.library,
+              args.payload.watchId,
+              args.payload.briefingId,
+            ).pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("scient_sources_operation_failed", cause),
+              ),
+            );
+          }),
+        )
+        .handle("literatureWatchProbe", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+            return yield* probeLibraryLiteratureWatch({
+              queries: args.payload.queries,
+              ...(args.payload.days !== undefined ? { days: args.payload.days } : {}),
+            }).pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("scient_sources_operation_failed", cause),
+              ),
+            );
+          }),
+        )
+        .handle("literatureWatchCreate", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+            const store = yield* libraryFor(args.payload.root, AuthOrchestrationOperateScope);
+            if (!store) {
+              return yield* failEnvironmentInternal(
+                "scient_sources_operation_failed",
+                new Error("Literature watches require the personal Library."),
+              );
+            }
+            return yield* createLibraryLiteratureWatch({
+              library: store.library,
+              root: args.payload.root,
+              definition: {
+                title: args.payload.title,
+                request: args.payload.request,
+                ...(args.payload.details ? { details: args.payload.details } : {}),
+                queries: args.payload.queries,
+                everyDays: args.payload.everyDays,
+              },
+              actor: "user",
+              ...(args.payload.paused !== undefined ? { paused: args.payload.paused } : {}),
+              ...(args.payload.runNow !== undefined ? { runNow: args.payload.runNow } : {}),
+            }).pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("scient_sources_operation_failed", cause),
+              ),
+            );
+          }),
+        )
+        .handle("literatureWatchChange", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+            const store = yield* libraryFor(args.payload.root, AuthOrchestrationOperateScope);
+            if (!store) {
+              return yield* failEnvironmentInternal(
+                "scient_sources_operation_failed",
+                new Error("Literature watches require the personal Library."),
+              );
+            }
+            return yield* changeLibraryLiteratureWatch(
+              store.library,
+              args.payload.watchId,
+              args.payload.change,
+              keyed.resolveIdentifiers,
+              "user",
+            ).pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("scient_sources_operation_failed", cause),
+              ),
+            );
+          }),
         )
         .handle("bulkUpdate", (args) =>
           route(args.endpoint.name, AuthOrchestrationOperateScope, args.payload.root, (library) =>

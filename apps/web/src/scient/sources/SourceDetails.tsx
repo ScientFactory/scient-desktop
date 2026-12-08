@@ -778,6 +778,7 @@ export function SourceDetails(props: {
   /** The project whose citation style the reference uses. */
   readonly citationProject?: CitationStyleProject;
   readonly onBack: () => void;
+  readonly backLabel?: string;
   readonly onEdit: () => void;
   readonly onSaveNote: (
     note: string | null,
@@ -936,9 +937,14 @@ export function SourceDetails(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border p-3">
-        <Button variant="ghost" size="xs" onClick={props.onBack} aria-label={gt`Back to Library`}>
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={props.onBack}
+          aria-label={props.backLabel ?? gt`Back to Library`}
+        >
           <ChevronLeft />
-          <T context="the personal Library of sources">Library</T>
+          {props.backLabel ?? <T context="the personal Library of sources">Library</T>}
         </Button>
         <div className="min-w-0 flex-1" />
         {library && !inProject ? (

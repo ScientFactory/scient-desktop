@@ -29,8 +29,9 @@ export function SourceErrorBanner(props: {
 export const SOURCES_COLUMN = "mx-auto w-full max-w-[64rem]";
 
 /**
- * The top row of a Sources page. The panel's tab already names the Library, so its list leads
- * with `start` (the scope switch) and no title; a page reached from it names itself beside Back.
+ * A Sources page's top row. Beside `start` (the Library's tabs), the actions fill an `@container`
+ * asking 13rem, the Library's actions without labels, so every tab wraps at one width; each label's
+ * `@max-[…]` is the room its row needs with it and the labels kept longer shown.
  */
 export function PanelHeader(props: {
   readonly title?: ReactNode;
@@ -40,6 +41,9 @@ export function PanelHeader(props: {
   readonly onBack?: () => void;
 }) {
   const gt = useGT();
+  const description = props.description ? (
+    <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{props.description}</div>
+  ) : null;
   return (
     <div className="@container flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2.5">
       {props.onBack ? (
@@ -47,15 +51,24 @@ export function PanelHeader(props: {
           <ChevronLeft />
         </Button>
       ) : null}
-      {props.start}
-      <div className="min-w-0 flex-1">
-        {props.title ? <div className="truncate text-sm font-medium">{props.title}</div> : null}
-        {props.description ? (
-          <div className="truncate text-xs text-muted-foreground">{props.description}</div>
-        ) : null}
-      </div>
-      {/* When the row cannot hold everything, the actions wrap to a line of their own. */}
-      {props.action ? <div className="ml-auto min-w-0 max-w-full">{props.action}</div> : null}
+      {props.start ? (
+        <>
+          {props.start}
+          <div className="@container flex min-w-0 flex-[1_1_13rem] items-center justify-end gap-x-3">
+            {description}
+            {props.action}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="min-w-0 flex-1">
+            {props.title ? <div className="truncate text-sm font-medium">{props.title}</div> : null}
+            {description}
+          </div>
+          {/* When the row cannot hold everything, the actions wrap to a line of their own. */}
+          {props.action ? <div className="ml-auto min-w-0 max-w-full">{props.action}</div> : null}
+        </>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { literatureWatchOfScheduledTask } from "@scientfactory/scient-sources";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
@@ -14,6 +15,7 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  RadarIcon,
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -36,6 +38,8 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { useOpenWholeLibrary } from "../../scient/sources/useOpenWholeLibrary";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -899,26 +903,44 @@ function ScheduledTaskRow({
               <MoreHorizontalIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={onEdit}>
-                <PencilIcon />
-                <T>Edit</T>
-              </MenuItem>
-              {isWebhook ? (
-                <MenuItem onClick={() => setDeliveriesOpen(true)}>
-                  <InboxIcon />
-                  <T>Deliveries</T>
-                </MenuItem>
-              ) : (
-                <MenuItem onClick={() => void act("run")}>
-                  <PlayIcon />
-                  <T>Run now</T>
-                </MenuItem>
-              )}
-              <MenuSeparator />
-              <MenuItem onClick={() => void act("delete")}>
-                <Trash2Icon />
-                <T context="verb, delete the scheduled task">Delete</T>
-              </MenuItem>
+              {(() => {
+                const watchId = literatureWatchOfScheduledTask(task.id);
+                if (watchId !== null) {
+                  return (
+                    <>
+                      <OpenWatchMenuItem environmentId={environmentId} watchId={watchId} />
+                      <MenuItem onClick={() => void act("run")}>
+                        <PlayIcon />
+                        <T>Run now</T>
+                      </MenuItem>
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    <MenuItem onClick={onEdit}>
+                      <PencilIcon />
+                      <T>Edit</T>
+                    </MenuItem>
+                    {isWebhook ? (
+                      <MenuItem onClick={() => setDeliveriesOpen(true)}>
+                        <InboxIcon />
+                        <T>Deliveries</T>
+                      </MenuItem>
+                    ) : (
+                      <MenuItem onClick={() => void act("run")}>
+                        <PlayIcon />
+                        <T>Run now</T>
+                      </MenuItem>
+                    )}
+                    <MenuSeparator />
+                    <MenuItem onClick={() => void act("delete")}>
+                      <Trash2Icon />
+                      <T context="verb, delete the scheduled task">Delete</T>
+                    </MenuItem>
+                  </>
+                );
+              })()}
             </MenuPopup>
           </Menu>
           {deliveriesOpen ? (
@@ -931,6 +953,21 @@ function ScheduledTaskRow({
         </div>
       }
     />
+  );
+}
+
+function OpenWatchMenuItem(props: {
+  readonly environmentId: EnvironmentId;
+  readonly watchId: string;
+}) {
+  const openLibrary = useOpenWholeLibrary();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  if (props.environmentId !== primaryEnvironmentId) return null;
+  return (
+    <MenuItem onClick={() => void openLibrary(props.watchId)}>
+      <RadarIcon />
+      <T>Open watch</T>
+    </MenuItem>
   );
 }
 

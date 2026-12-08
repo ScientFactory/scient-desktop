@@ -23,6 +23,7 @@ vi.mock("./client", async (original) => ({
   ...(await original<typeof import("./client")>()),
   readScientSources: mocks.read,
   readScientSource: mocks.detail,
+  readLiteratureWatches: vi.fn(async () => ({ watches: [], unread: 0 })),
   updateScientSourcePersonalNote: mocks.personalNote,
 }));
 vi.mock("../../localApi", async (original) => ({
@@ -106,6 +107,30 @@ function setup() {
       }) satisfies ScientSourcesOverviewResult,
   );
 }
+// The header keeps its height when the tab changes, so the list below never jumps.
+it.each([420, 580])("keeps the header's height on every tab in a %ipx panel", async (width) => {
+  setup();
+  await using screen = await render(
+    <div style={{ width, height: 600, display: "flex", flexDirection: "column" }}>
+      <ScientSourcesPanel
+        environmentId={"environment-1" as EnvironmentId}
+        threadId={"thread-1" as ThreadId}
+        projectTitle="Test project"
+        root="/project"
+        onOpenPdf={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const tabs = screen.getByRole("group", { name: "Source scope" });
+  await expect.element(tabs).toBeVisible();
+  const row = tabs.element().parentElement!;
+  const library = row.getBoundingClientRect().height;
+
+  await userEvent.click(screen.getByRole("button", { name: "Watches" }));
+  await expect.element(screen.getByRole("heading", { name: "No watches yet" })).toBeVisible();
+  expect(row.getBoundingClientRect().height).toBe(library);
+});
 
 it.each([false, true])(
   "saves My note across a deferred metadata revision (left editor: %s)",

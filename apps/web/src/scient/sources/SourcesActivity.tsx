@@ -203,7 +203,7 @@ export function SourcesActivityButton(props: {
       onClick={() => props.onOpenChange(true)}
     >
       <ActivityIcon />
-      <span className="@max-[28rem]:hidden">
+      <span className="@max-[22rem]:hidden">
         <T context="running and finished Library work">Activity</T>
       </span>
       {activity.count > 0 ? <span className="tabular-nums">{activity.count}</span> : null}

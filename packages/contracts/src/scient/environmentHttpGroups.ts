@@ -102,6 +102,16 @@ import {
   ScientSystematicReviewRequest,
   ScientSystematicReviewResult,
   ScientSystematicReviewsRequest,
+  ScientLiteratureWatchesRequest,
+  ScientLiteratureWatchesResult,
+  ScientLiteratureWatchRequest,
+  ScientLiteratureWatchResult,
+  ScientLiteratureWatchProbeRequest,
+  ScientLiteratureWatchProbeResult,
+  ScientLiteratureWatchCreateRequest,
+  ScientLiteratureWatchCreateResult,
+  ScientLiteratureWatchChangeRequest,
+  ScientLiteratureWatchChangeResult,
   ScientSourcesOrganizeRequest,
   ScientSourcesOrganizeResult,
   ScientSourcesBeginImportRequest,
@@ -532,6 +542,46 @@ export function makeScientEnvironmentHttpGroups({
           error: EnvironmentHttpCommonError,
         },
       ).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("literatureWatches", "/api/scient/sources/watches", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLiteratureWatchesRequest,
+        success: ScientLiteratureWatchesResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("literatureWatch", "/api/scient/sources/watches/detail", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLiteratureWatchRequest,
+        success: ScientLiteratureWatchResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("literatureWatchProbe", "/api/scient/sources/watches/probe", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLiteratureWatchProbeRequest,
+        success: ScientLiteratureWatchProbeResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("literatureWatchCreate", "/api/scient/sources/watches/create", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLiteratureWatchCreateRequest,
+        success: ScientLiteratureWatchCreateResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("literatureWatchChange", "/api/scient/sources/watches/change", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLiteratureWatchChangeRequest,
+        success: ScientLiteratureWatchChangeResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
     )
     .add(
       HttpApiEndpoint.post("duplicates", "/api/scient/sources/duplicates", {
