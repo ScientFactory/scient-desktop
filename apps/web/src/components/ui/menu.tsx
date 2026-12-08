@@ -10,6 +10,10 @@ import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+// SCIENT-FORK: the menu's switch item draws the switch's thumb.
+import { switchThumbTravel } from "./switch";
+// SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -61,7 +65,11 @@ function MenuPopup({
   const owner = explicitOwner ?? inheritedOwner;
   const scrollScope = useContext(OverlayScrollScope);
   return (
-    <MenuPrimitive.Portal keepMounted={keepMounted}>
+    <MenuPrimitive.Portal
+      keepMounted={keepMounted}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
       <MenuPrimitive.Positioner
@@ -282,9 +290,21 @@ function MenuCheckboxItem({
           <MenuPrimitive.CheckboxItemIndicator
             className="inset-shadow-[0_1px_--theme(--color-black/4%)] inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 items-center rounded-full p-px outline-none transition-[background-color,box-shadow] duration-200 [--thumb-size:--spacing(4)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-unchecked:bg-input data-disabled:opacity-64 sm:[--thumb-size:--spacing(3)]"
             keepMounted
-          >
-            <span className="pointer-events-none block aspect-square h-full in-[[data-slot=menu-checkbox-item][data-checked]]:origin-[var(--thumb-size)_50%] origin-left in-[[data-slot=menu-checkbox-item][data-checked]]:translate-x-[calc(var(--thumb-size)-4px)] in-[[data-slot=menu-checkbox-item]:active]:not-data-disabled:scale-x-110 in-[[data-slot=menu-checkbox-item]:active]:rounded-[var(--thumb-size)/calc(var(--thumb-size)*1.10)] rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]" />
-          </MenuPrimitive.CheckboxItemIndicator>
+            // SCIENT-FORK:START — the thumb carries data-checked itself, so it shares the switch's
+            // travel, which mirrors right to left.
+            render={(props, state) => (
+              <span {...props}>
+                <span
+                  className={cn(
+                    "pointer-events-none block aspect-square h-full in-[[data-slot=menu-checkbox-item]:active]:not-data-disabled:scale-x-110 in-[[data-slot=menu-checkbox-item]:active]:rounded-[var(--thumb-size)/calc(var(--thumb-size)*1.10)] rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]",
+                    switchThumbTravel,
+                  )}
+                  data-checked={state.checked ? "" : undefined}
+                />
+              </span>
+            )}
+            // SCIENT-FORK:END
+          />
         </>
       ) : (
         <>

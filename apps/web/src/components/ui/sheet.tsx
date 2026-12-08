@@ -5,6 +5,8 @@ import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
+// SCIENT-FORK: a sheet opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
@@ -80,7 +82,11 @@ function SheetPopup({
   const instant = transitionDurationMs === 0;
 
   return (
-    <SheetPortal keepMounted={keepMounted}>
+    <SheetPortal
+      keepMounted={keepMounted}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <SheetBackdrop
         className={
           instant

@@ -29,6 +29,9 @@
 @custom-variant wco (&:is(.wco, .wco *));
 /* The window's own buttons stand at the end edge of the reading direction (see scient-interface-direction.css). */
 @custom-variant window-controls-end (&:is(:root:not([dir="rtl"])[data-window-controls-side="right"] *, :root[dir="rtl"][data-window-controls-side="left"] *));
+/* SCIENT-FORK: Tailwind's default `rtl:`/`ltr:` also match every descendant of a `[dir]` element, so `rtl:` fired inside a `dir="ltr"` surface under `<html dir="rtl">`; `:dir()` follows the nearest `dir`. */
+@custom-variant rtl (&:where(:dir(rtl)));
+@custom-variant ltr (&:where(:dir(ltr)));
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {

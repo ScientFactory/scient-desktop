@@ -7,6 +7,8 @@ import { OverlayScrollScope } from "./overlay-scroll-scope";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+// SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -160,7 +162,10 @@ function ComboboxPopup({
   const anchor = anchorProp ?? (multiple ? chipsRef : undefined);
 
   return (
-    <ComboboxPrimitive.Portal>
+    <ComboboxPrimitive.Portal
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <OpenPopupRegistration />
       <ComboboxPrimitive.Positioner
         align={align}

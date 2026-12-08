@@ -1,5 +1,5 @@
 import { LatexResultFileDigests } from "./latexResultFileDigests";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { LatexSelect } from "./LatexSelect";
 import { LatexResultsStatus } from "../results/LatexResultsStatus";
@@ -83,6 +83,7 @@ import { WordFileExportDialog } from "~/scient/wordExport/WordFileExportDialog";
 import { ReferenceCheckDialog } from "~/scient/references/ReferenceCheckDialog";
 
 import { documentBindingChanges } from "./bindingChanges";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 import { DockCommandItem } from "../writing/dockChrome";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/components/ui/menu";
 import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowItem";
@@ -664,7 +665,17 @@ function VisualOpeningAnalytics({
   return null;
 }
 
+// The LaTeX editor's interface is English, left to right, in every app language; the document
+// keeps its own language and direction.
 export const ScientLatexSurface = memo(function ScientLatexSurface(props: ScientLatexSurfaceProps) {
+  return (
+    <EnglishInterfaceScope>
+      <LatexSurface {...props} />
+    </EnglishInterfaceScope>
+  );
+});
+
+function LatexSurface(props: ScientLatexSurfaceProps) {
   const gt = useGT();
   const messages = useMessages();
   const savePdfCopy = usePdfSaveCopy(props.environmentId);
@@ -2671,4 +2682,4 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       ) : null}
     </div>
   );
-});
+}

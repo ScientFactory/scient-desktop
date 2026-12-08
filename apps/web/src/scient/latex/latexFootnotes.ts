@@ -11,7 +11,7 @@ import {
   navigateToFootnote,
 } from "./latexEquationReferences";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 
 /** The notes of one top-level block, shown beneath it. */
 interface FootnoteBand {

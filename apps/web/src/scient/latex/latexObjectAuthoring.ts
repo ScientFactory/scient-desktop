@@ -3,7 +3,7 @@ import { Selection } from "@tiptap/pm/state";
 import { createContext, createElement, useContext, type ContextType, type ReactNode } from "react";
 import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVisualDocument";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 
 export const LatexAuthoringContext = createContext<{
   source: string;

@@ -9,6 +9,8 @@ import { useContext } from "react";
 import { cn } from "~/lib/utils";
 import { OverlayScrollScope } from "./overlay-scroll-scope";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+// SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
@@ -167,7 +169,11 @@ function SelectPopup({
 }) {
   const scrollScope = useContext(OverlayScrollScope);
   return (
-    <SelectPrimitive.Portal container={portalContainer}>
+    <SelectPrimitive.Portal
+      container={portalContainer}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}

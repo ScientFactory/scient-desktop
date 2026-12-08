@@ -19,6 +19,8 @@ const EXEMPT_FILES = new Set([
   "components/settings/ShortcutRow.tsx",
   // Style changes go to the agent as context; the interface shows only their count.
   "lib/composerContextRecords.ts",
+  // The LaTeX editor reads left to right in every language, and this error also reaches logs.
+  "scient/latex/latexProjectVisual.ts",
 ]);
 
 // Values joined by an arrow in a template or a join; catalog messages are checked on their own

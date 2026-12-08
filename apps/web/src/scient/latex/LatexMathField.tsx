@@ -96,7 +96,7 @@ import {
   type MathSelectionPoint,
 } from "./mathLiveSelection";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 
 // Vite packages fonts alongside the renderer; no CDN or network math service.
 MathfieldElement.fontsDirectory = null;

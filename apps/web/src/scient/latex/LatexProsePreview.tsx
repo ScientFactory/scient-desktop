@@ -14,7 +14,7 @@ import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { installMathReadingPreview, mathReadingPreview } from "./mathReadingPreview";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 
 /** Small read-only prose projections share the source parser and never inject HTML. */
 export function appendLatexProsePreview(

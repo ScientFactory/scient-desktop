@@ -39,7 +39,7 @@ import { toastManager } from "~/components/ui/toast";
 import { beginScientUiOperation } from "~/scient/analytics/client";
 import { createVisualEditAnalytics } from "./visualEditAnalytics";
 import { msg, T, useGT } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 
 interface FileState {
   data: VisualProjectFile | null;

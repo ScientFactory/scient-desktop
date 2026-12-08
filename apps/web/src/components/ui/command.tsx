@@ -18,6 +18,8 @@ import {
 import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
 import { closeOpenPopups } from "~/components/ui/open-popups";
+// SCIENT-FORK: a dialog opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
@@ -109,7 +111,10 @@ function CommandDialogPopup({
     return canFocus(trigger) ? trigger : (target ?? true);
   };
   return (
-    <CommandDialogPortal>
+    <CommandDialogPortal
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <CloseOpenPopups triggerRef={triggerRef} />
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
       <CommandDialogViewport>

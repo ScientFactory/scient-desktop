@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "./latexInterfaceMessages";
 import {
   latexSourceArgument as arg,
   latexSourceCommands,

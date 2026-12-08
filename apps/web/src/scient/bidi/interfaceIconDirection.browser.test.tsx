@@ -62,7 +62,8 @@ it.each([
   expect(getComputedStyle(document.querySelector('[data-testid="fork"]')!).rotate).toBe(turn);
 });
 
-// A disclosure chevron points back along the line when closed and down when open.
+// A disclosure chevron points back along the line when closed and down when open. Inside a
+// left-to-right surface (the LaTeX and Compute editors) it follows that surface, not `<html>`.
 it("turns a closed disclosure chevron around and lets the open one point down", async () => {
   using _direction = interfaceDirection("rtl");
   const chevron = (open: boolean, testId: string) => (
@@ -77,11 +78,13 @@ it("turns a closed disclosure chevron around and lets the open one point down", 
     <>
       {chevron(false, "closed")}
       {chevron(true, "open")}
+      <div dir="ltr">{chevron(false, "closed-in-ltr-surface")}</div>
     </>,
   );
   const open = getComputedStyle(document.querySelector('[data-testid="open"]')!);
   expect(scaleOf("closed")).toBe("-1 1");
   expect([open.scale, open.rotate]).toEqual(["1", "90deg"]);
+  expect(scaleOf("closed-in-ltr-surface")).toBe("none");
 });
 
 // A down chevron turned a quarter turn to mark a closed section points along the line: to the right

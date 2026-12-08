@@ -53,6 +53,7 @@ import {
 } from "./ComputeBatchResults";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
 import { computeActiveCell, computeCellQuote } from "./computeSourceSlices";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 import {
   DEFAULT_COMPUTE_FILE_SPLIT,
   MIN_COMPUTE_FILE_SPLIT,
@@ -133,6 +134,7 @@ function persist<T, E>(key: string, value: T, schema: Schema.Codec<T, E>): void 
   }
 }
 
+/** A code file with its Compute results. Its interface is English, left to right, in every app language. */
 export function ScientComputeFileSurface(props: ScientComputeFileSurfaceProps) {
   const { languageId, runOnly } = props.language;
   const inspection = useEnvironmentQuery(
@@ -154,10 +156,14 @@ export function ScientComputeFileSurface(props: ScientComputeFileSurfaceProps) {
         ? null
         : inspection.runtimes.find((runtime) => runtime.kind === id)?.availability === "available",
   });
-  return language.languageId === "matlab" || language.runOnly === true ? (
-    <BatchComputeFileSurface {...props} language={language} />
-  ) : (
-    <ComputeFileSurfaceContent {...props} language={language} />
+  return (
+    <EnglishInterfaceScope>
+      {language.languageId === "matlab" || language.runOnly === true ? (
+        <BatchComputeFileSurface {...props} language={language} />
+      ) : (
+        <ComputeFileSurfaceContent {...props} language={language} />
+      )}
+    </EnglishInterfaceScope>
   );
 }
 
