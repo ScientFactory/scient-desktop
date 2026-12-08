@@ -10,7 +10,7 @@ import {
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
-import { Clock, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
+import { Clock, DateTime, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
@@ -3450,6 +3450,12 @@ describe("AccountsService profiles and evidence", () => {
           });
         const fill = (accountId: AccountId, origin: string) =>
           service.fillValues(accountId, origin, undefined, undefined, true);
+        const hourOf = (accountId: AccountId) =>
+          service.snapshot.pipe(
+            Effect.map((snapshot) =>
+              snapshot.signInHours?.find((entry) => entry.accountId === accountId),
+            ),
+          );
         // While Scient signs in to the login, its tab waits for that sign-in's result.
         const shopOrigin = "https://shop.example.com";
         const shop = yield* login(shopOrigin);
@@ -3464,9 +3470,15 @@ describe("AccountsService profiles and evidence", () => {
         // most; another login on the domain doesn't, though its tab keeps the site's rule.
         const mailOrigin = "https://mail.example.com";
         const mail = yield* login(mailOrigin, "bob");
+        const sentAt = yield* Clock.currentTimeMillis;
         const sent = yield* fill(shop, shopOrigin);
         expect(sent.submit).toBe(true);
         expect(yield* service.signInBudget(shop)).toBe("site-busy");
+        expect(yield* hourOf(shop)).toEqual({
+          accountId: shop,
+          block: "site-busy",
+          until: DateTime.formatIso(DateTime.makeUnsafe(sentAt + 30 * 60_000)),
+        });
         expect(yield* service.signInBudget(mail)).toBeUndefined();
         expect((yield* fill(mail, mailOrigin)).submit).toBeUndefined();
         yield* TestClock.adjust("31 minutes");
@@ -3485,8 +3497,10 @@ describe("AccountsService profiles and evidence", () => {
         // A network-level limit holds every login on the domain, for the hour.
         yield* result(mail, "limited");
         expect(yield* service.signInBudget(shop)).toBe("site-failed");
+        expect((yield* hourOf(shop))?.block).toBe("site-failed");
         yield* TestClock.adjust("61 minutes");
         expect(yield* service.signInBudget(shop)).toBeUndefined();
+        expect(yield* hourOf(shop)).toBeUndefined();
         // A sign-in host many universities share carries no other login's hold, a limit included.
         const tenant = "https://login.microsoftonline.com";
         const ours = yield* login(tenant);

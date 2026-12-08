@@ -21383,6 +21383,8 @@
   "c0d88930dd1bfd88": "O Scient entra aqui só quando você pede",
   "edc193a2b0e1fb06": "Você saiu, então o Scient só entra quando você pede",
   "c50a986131a091a6": "Renovar logins automaticamente está desativado",
+  "50125d745bfc329a": ["O Scient tentará de novo sozinho depois das ", ["time"]],
+  "ad09ba013d0abe28": ["O Scient aguarda o login na sua aba até ", ["time"]],
   "df69813ebc6eff46": "Ainda não conectado",
   "941d072aa41debae": "Pronto",
   "5a6e22285c25085f": ["Conectado como ", ["who"], " · ", ["time"]],

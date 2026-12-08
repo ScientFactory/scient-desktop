@@ -21747,6 +21747,8 @@
   "c0d88930dd1bfd88": "Scient meldet sich hier nur an, wenn du es möchtest",
   "edc193a2b0e1fb06": "Du hast dich abgemeldet, daher meldet sich Scient nur an, wenn du es möchtest",
   "c50a986131a091a6": "Anmeldungen automatisch erneuern ist aus",
+  "50125d745bfc329a": ["Scient versucht es ab ", ["time"], " von selbst erneut"],
+  "ad09ba013d0abe28": ["Scient wartet bis ", ["time"], " auf die Anmeldung in deinem Tab"],
   "df69813ebc6eff46": "Noch nicht angemeldet",
   "941d072aa41debae": "Bereit",
   "5a6e22285c25085f": ["Angemeldet als ", ["who"], " · ", ["time"]],

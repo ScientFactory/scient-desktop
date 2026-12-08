@@ -21396,6 +21396,8 @@
   "c0d88930dd1bfd88": "Scient se connecte ici uniquement quand vous le demandez",
   "edc193a2b0e1fb06": "Vous vous êtes déconnecté, Scient se connecte donc uniquement quand vous le demandez",
   "c50a986131a091a6": "Renouveler les connexions automatiquement est désactivé",
+  "50125d745bfc329a": ["Scient réessaiera de lui-même après ", ["time"]],
+  "ad09ba013d0abe28": ["Scient attend la connexion dans ton onglet jusqu’à ", ["time"]],
   "df69813ebc6eff46": "Pas encore connecté",
   "941d072aa41debae": "Prêt",
   "5a6e22285c25085f": ["Connecté en tant que ", ["who"], " · ", ["time"]],

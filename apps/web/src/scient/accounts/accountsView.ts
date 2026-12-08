@@ -1116,26 +1116,37 @@ const AUTOMATIC_SIGN_IN_REASONS: Readonly<
 
 /**
  * Why Scient won't sign a row that needs it back in by itself (`automaticSignInBlocks`), in a few
- * words; the row's Sign in gets past each. Nothing for a row Scient can sign in itself.
+ * words; the row's Sign in gets past each. Nothing for a row Scient can sign in itself. `clock`
+ * names the time the login's hour ends.
  */
 export function automaticSignInReason(
   account: AccountSummary,
-  snapshot: Pick<AccountsSnapshot, "accounts" | "renewAutomatically">,
+  snapshot: Pick<AccountsSnapshot, "accounts" | "renewAutomatically" | "signInHours">,
   nowMs: number,
   resolve: MessageResolver = m,
+  clock: (iso: string) => string = (iso) => iso,
 ) {
   if (account.details.kind !== "website" || account.secrets.password === undefined) return;
   if (account.signIn?.state !== "signed-out" && !signInStopped(account.signIn)) return;
+  const hour = snapshot.signInHours?.find(
+    (entry) => entry.accountId === account.accountId && Date.parse(entry.until) > nowMs,
+  );
   const [block] = automaticSignInBlocks({
     account,
     ...loginSignIn(snapshot.accounts, account),
     renewAutomatically: snapshot.renewAutomatically ?? true,
     caller: "unattended",
     nowMs,
+    siteBudget: hour?.block,
   });
-  return block === undefined || block === "site-failed" || block === "site-busy"
-    ? undefined
-    : resolve(AUTOMATIC_SIGN_IN_REASONS[block]);
+  if (block === undefined) return;
+  if (block !== "site-failed" && block !== "site-busy")
+    return resolve(AUTOMATIC_SIGN_IN_REASONS[block]);
+  if (!hour) return;
+  const time = clock(hour.until);
+  return block === "site-failed"
+    ? resolve(msg`Scient tries again by itself after ${{ time }}`)
+    : resolve(msg`Scient waits for the sign-in in your tab until ${{ time }}`);
 }
 
 /** The account's sign-in state in a few words, or nothing when there is nothing to say. */

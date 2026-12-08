@@ -20840,6 +20840,8 @@
   "c0d88930dd1bfd88": "Scient loggar in här bara när du ber om det",
   "edc193a2b0e1fb06": "Du loggade ut, så Scient loggar in bara när du ber om det",
   "c50a986131a091a6": "Förnya inloggningar automatiskt är av",
+  "50125d745bfc329a": ["Scient försöker igen av sig själv efter ", ["time"]],
+  "ad09ba013d0abe28": ["Scient väntar på inloggningen i din flik till ", ["time"]],
   "df69813ebc6eff46": "Inte inloggad än",
   "941d072aa41debae": "Redo",
   "5a6e22285c25085f": ["Inloggad som ", ["who"], " · ", ["time"]],

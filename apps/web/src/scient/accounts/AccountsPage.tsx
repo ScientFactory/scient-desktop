@@ -71,7 +71,7 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { useEnvironmentQuery } from "~/state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -236,8 +236,13 @@ function AccountRow({
   const held = signInStopped(account.signIn) || interrupted;
   const minuteMs = Date.parse(`${useNowMinute()}:00Z`);
   // Why Scient won't sign this row back in by itself; Sign in sits beside it.
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const waiting =
-    snapshot && !university ? automaticSignInReason(account, snapshot, minuteMs, messages) : undefined;
+    snapshot && !university
+      ? automaticSignInReason(account, snapshot, minuteMs, messages, (iso) =>
+          formatShortTimestamp(iso, timestampFormat),
+        )
+      : undefined;
   const signInAgain = held || account.signIn?.state === "signed-out";
   const openSite = async () => {
     if (!site) return;

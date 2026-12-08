@@ -1888,6 +1888,19 @@ export const AccountsSnapshot = Schema.Struct({
   signInFactors: Schema.optional(
     Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
   ),
+  /**
+   * Logins whose sign-ins by itself wait out the hour (`AccountsService.signInBudget`), until
+   * `until`: a failed sign-in of the login, a limit on its site, or its tab's submit not settled.
+   */
+  signInHours: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        accountId: AccountId,
+        block: Schema.Literals(["site-failed", "site-busy"]),
+        until: IsoDateTime,
+      }),
+    ),
+  ),
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(

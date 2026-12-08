@@ -21344,6 +21344,8 @@
   "c0d88930dd1bfd88": "Scient inicia sesión aquí solo cuando tú lo pides",
   "edc193a2b0e1fb06": "Cerraste sesión, así que Scient inicia sesión solo cuando tú lo pides",
   "c50a986131a091a6": "Renovar inicios de sesión automáticamente está desactivado",
+  "50125d745bfc329a": ["Scient lo intentará de nuevo por sí solo después de las ", ["time"]],
+  "ad09ba013d0abe28": ["Scient espera el inicio de sesión en tu pestaña hasta las ", ["time"]],
   "df69813ebc6eff46": "Aún sin iniciar sesión",
   "941d072aa41debae": "Listo",
   "5a6e22285c25085f": ["Sesión iniciada como ", ["who"], " · ", ["time"]],

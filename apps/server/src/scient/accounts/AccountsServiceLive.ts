@@ -1136,6 +1136,19 @@ export const layer = Layer.effect(
         connections._tag === "Failure" || transcription._tag === "Failure";
       const migratedIds = new Set(modelConsumers.map(({ id }) => id));
       const host = yield* codesHost;
+      const hourOf = loginHours(state, yield* Clock.currentTimeMillis);
+      const signInHours = state.accounts.flatMap(({ summary: { accountId } }) => {
+        const hour = hourOf(accountId);
+        return hour
+          ? [
+              {
+                accountId,
+                block: hour.block,
+                until: DateTime.formatIso(DateTime.makeUnsafe(hour.until)),
+              },
+            ]
+          : [];
+      });
       const managedElsewhere: NonNullable<AccountsSnapshot["managedElsewhere"]> = customModelKeys
         .filter(({ connectionId }) => !migratedIds.has(connectionId))
         .map((connection) => ({
@@ -1206,6 +1219,7 @@ export const layer = Layer.effect(
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
+        ...(signInHours.length ? { signInHours } : {}),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),

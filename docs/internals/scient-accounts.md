@@ -282,13 +282,21 @@ connectors, unattended agents, agent pages) ask it; the person's own Sign in and
 It returns every closed reason (`AutomaticSignInBlock`) in order: what the site said last
 (`signInHeld` on the newest sign-in among the login's copies; `needs-you` holds only `unattended`),
 the person's choices (`one-session`, not for `attended`; `signed-out` on purpose; `renewal-off`),
-then the site's hour (`AccountsService.signInBudget`, not for `attended`): a failed or limited
-sign-in on a registrable domain of the login's sites (`site-failed`), or a tab's submit by itself
-there not settled (`site-busy`). A tab's submit also waits while `guardedSignIn` holds the login's
-attempt lock. `guardedSignIn` keeps its own messages and Needs you per reason; its fallback and a
-resumed step skip the site's answer and hour, never the person's choices. The Accounts row of a
-signed-out or stopped login with a saved password names the first reason the client can see
-(`automaticSignInReason`, as `unattended`, without the site's hour) beside its Sign in.
+then the hour (not for `attended`). For the tab it is the site's, as above: any failed, limited
+or unsettled sign-in on the origin's registrable domain. For the engine it is the login's
+(`AccountsService.signInBudget`, `loginHours`): a failed sign-in of the same login
+(`signInFailures` entries carry its `attemptKeys` key and outcome) since its newest success, or a
+`limited` one any login met on a registrable domain of its sites (`site-failed`), for the hour;
+else its own tab submit by itself not settled (`site-busy`), for `ATTEMPT_FOR_MS`. A domain of
+`sharedSignInHost` (`microsoftonline.com`, `google.com`, `openathens.net`…) carries no other
+login's hold, a limit included, and a store that can't be read holds nothing. A tab's submit also
+waits while `guardedSignIn` holds the login's attempt lock. `guardedSignIn` checks the reasons in
+that order, the person's own sign-out of the site (`signedOutHere`) and the row's access
+(`mayType`) before the hour, keeps its own messages and Needs you per reason, and names the reason
+on each attempt it stops (`SignInAttempt.block`). Its fallback and a resumed step skip the site's
+answer and the hour, never the person's choices. The Accounts row of a signed-out or stopped login
+with a saved password names the first reason beside its Sign in (`automaticSignInReason`, as
+`unattended`), the hour with when it ends (`AccountsSnapshot.signInHours`).
 
 `accounts.matchSignIn` requires settings-write permission. It resolves candidate passwords and
 compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `new`,

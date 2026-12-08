@@ -834,6 +834,26 @@ describe("why Scient won't sign a row in by itself", () => {
     ).toBeUndefined();
     expect(reason(login({ secrets: {} }), false)).toBeUndefined();
   });
+
+  it("names when the login's hour ends", () => {
+    const account = login({ signIn: { state: "failed", at: "2026-12-08T11:20:00.000Z" } });
+    const hour = (block: "site-failed" | "site-busy", until: string) =>
+      automaticSignInReason(
+        account,
+        { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
+        nowMs,
+        undefined,
+        (iso) => `clock(${iso})`,
+      );
+    expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
+      "Scient tries again by itself after clock(2026-12-08T12:20:00.000Z)",
+    );
+    expect(hour("site-busy", "2026-12-08T12:10:00.000Z")).toBe(
+      "Scient waits for the sign-in in your tab until clock(2026-12-08T12:10:00.000Z)",
+    );
+    // Over, though the snapshot hasn't changed since.
+    expect(hour("site-failed", "2026-12-08T11:59:00.000Z")).toBeUndefined();
+  });
 });
 
 describe("API keys", () => {

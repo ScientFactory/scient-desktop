@@ -23686,6 +23686,8 @@
   "c0d88930dd1bfd88": "Scient loguje się tutaj tylko na Twoje polecenie",
   "edc193a2b0e1fb06": "Wylogowano Cię, więc Scient loguje się tylko na Twoje polecenie",
   "c50a986131a091a6": "„Automatycznie odnawiaj logowania” jest wyłączone",
+  "50125d745bfc329a": ["Scient spróbuje ponownie sam po ", ["time"]],
+  "ad09ba013d0abe28": ["Scient czeka na logowanie w Twojej karcie do ", ["time"]],
   "df69813ebc6eff46": "Nie zalogowano jeszcze",
   "941d072aa41debae": "Gotowe",
   "5a6e22285c25085f": ["Zalogowano jako ", ["who"], " · ", ["time"]],
