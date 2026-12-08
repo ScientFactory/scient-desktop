@@ -1457,7 +1457,8 @@ function ConnectedCodeSourceRow({
       title={source.name}
       description={description}
       control={
-        source.state === "unsupported" ? null : (
+        // A mailbox Scient can't read offers no switch, unless it is on: then only to turn it off.
+        source.state === "unsupported" && !on ? null : (
           <Switch
             aria-label={source.name}
             checked={on}

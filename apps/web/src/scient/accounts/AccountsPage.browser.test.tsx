@@ -581,6 +581,39 @@ it("turns a mailbox on for sign-in codes by itself, on a server that isn't a Mac
   ]);
 });
 
+it("keeps the Off switch for a mailbox that is on though Scient can no longer read it", async () => {
+  using _fixture = fixture();
+  state.calls = [];
+  state.results["accounts:setCodeSources"] = { messagesNeedAccess: false };
+  await using _screen = await render(
+    <SignInCodesDialog
+      sources={{ messages: false, mailboxes: ["mailbox:con_outlook"] }}
+      host={undefined}
+      connected={[
+        {
+          id: "mailbox:con_outlook",
+          kind: "mailbox",
+          name: "Outlook",
+          on: true,
+          state: "unsupported",
+        },
+      ]}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  await expect
+    .element(page.getByText("Scient can't read codes from this mailbox yet"))
+    .toBeVisible();
+  const outlook = page.getByRole("switch", { name: "Outlook" });
+  await expect.element(outlook).toBeChecked();
+  await outlook.click();
+  expect(state.calls).toContainEqual(["record", { messages: false, mailboxes: [] }]);
+  // Off now: nothing left to switch for a mailbox Scient can't read.
+  await expect.element(outlook).not.toBeInTheDocument();
+});
+
 const savedLogin = (accountId: string, username: string, extra: Partial<AccountSummary> = {}) =>
   ({
     ...account,
