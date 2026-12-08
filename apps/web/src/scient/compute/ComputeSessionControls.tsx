@@ -3,7 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { LoaderCircle, MoreHorizontal, Power, RotateCcw, Square } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -11,7 +11,7 @@ import { Button } from "~/components/ui/button";
 import { ContextualConfirmation } from "~/components/ui/contextual-confirmation";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m } from "~/scient/bidi/englishInterfaceMessages";
+import type { MessageResolver } from "~/i18n/messages";
 import { computeEnvironment } from "~/state/compute";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
@@ -27,16 +27,19 @@ import {
 
 type SessionCommand = "interrupt" | "restart" | "stop";
 
+/** `resolve` is the reporting surface's resolver, so the fallback reads in the title's language. */
 export function reportComputeFailure(
   title: string,
   result: { readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"] },
+  resolve: MessageResolver,
 ) {
   const error = squashAtomCommandFailure(result);
   toastManager.add(
     stackedThreadToast({
       type: "error",
       title,
-      description: error instanceof Error ? error.message : m(msg("The compute operation failed.")),
+      description:
+        error instanceof Error ? error.message : resolve(msg("The compute operation failed.")),
     }),
   );
 }
@@ -55,6 +58,7 @@ export function ComputeSessionControls(props: {
   readonly embedded?: boolean | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [operation, setOperation] = useState<SessionCommand | null>(null);
   const [confirmation, setConfirmation] = useState<{
     readonly kind: "restart" | "stop";
@@ -86,7 +90,12 @@ export function ComputeSessionControls(props: {
     setOperation(kind);
     // Stopping a tab's session lets a script on loan go, which is closing it, not this.
     if (kind === "stop" && props.contextId !== undefined && props.binding?.borrowed !== true) {
-      await stopComputeContext({ contextId: props.contextId, stopSession, getSession });
+      await stopComputeContext({
+        contextId: props.contextId,
+        resolve: messages,
+        stopSession,
+        getSession,
+      });
       setOperation((current) => (current === kind ? null : current));
       props.onSettled();
       return;
@@ -115,6 +124,7 @@ export function ComputeSessionControls(props: {
             ? gt`Unable to restart compute`
             : gt`Unable to stop compute`,
         result,
+        messages,
       );
     }
     props.onSettled();

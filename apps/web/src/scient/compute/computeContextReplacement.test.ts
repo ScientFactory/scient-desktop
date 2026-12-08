@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
+import { mFallback } from "gt-react";
 import { AsyncResult } from "effect/reactivity";
 import {
   ComputeLanguageId,
@@ -69,6 +70,7 @@ function commands() {
   const prepareRuntime = vi.fn(async () => ({ languageId, executable: "/managed/python" }));
   const startSession = vi.fn(async () => success(managedSession));
   return {
+    resolve: mFallback,
     contextId,
     expectedSession,
     replacementSessionId,

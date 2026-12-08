@@ -76,7 +76,7 @@ export function useComputeConsoleRun(input: {
       return true;
     }
     if (!isAtomCommandInterrupted(result))
-      reportComputeFailure(m(msg("Unable to run this code")), result);
+      reportComputeFailure(m(msg("Unable to run this code")), result, m);
     return false;
   };
 }

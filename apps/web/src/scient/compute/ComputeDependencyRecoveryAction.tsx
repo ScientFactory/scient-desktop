@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 import { LoaderCircle, Play } from "lucide-react";
 import {
@@ -31,6 +31,7 @@ export function useComputeRunAgain(input: {
   readonly onSubmitted: (executionId: ComputeExecutionId) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const submit = useAtomCommand(computeEnvironment.submitExecution, { reportFailure: false });
   return async (session: ComputeSessionRecord, execution: ComputeExecutionRecord) => {
     const executionId = ComputeExecutionId.make(randomUUID());
@@ -45,7 +46,8 @@ export function useComputeRunAgain(input: {
         source: execution.request.source,
       },
     });
-    if (result._tag === "Failure") return reportComputeFailure(gt`Unable to run again`, result);
+    if (result._tag === "Failure")
+      return reportComputeFailure(gt`Unable to run again`, result, messages);
     input.onSubmitted(executionId);
   };
 }
@@ -133,6 +135,7 @@ export function ComputeDependencyRecoveryAction(props: {
   readonly onSettled: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const binding = useComputeContextStore((state) => state.bindings[props.contextId]);
@@ -155,6 +158,7 @@ export function ComputeDependencyRecoveryAction(props: {
     return await (async () => {
       const result = await replaceComputeContextSession({
         contextId: props.contextId,
+        resolve: messages,
         expectedSession: props.session,
         replacementSessionId: ComputeSessionId.make(randomUUID()),
         getSession,

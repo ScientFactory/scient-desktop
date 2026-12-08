@@ -185,6 +185,7 @@ function ComputePanelContent(props: {
   readonly resultPicker?: ReactNode;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [localPanelView, setLocalPanelView] = useState<ComputePanelView>("results");
   const panelView = props.panelView ?? localPanelView;
   const setPanelView = props.onPanelViewChange ?? setLocalPanelView;
@@ -312,7 +313,7 @@ function ComputePanelContent(props: {
     if (saved._tag === "Success") {
       useRightPanelStore.getState().openFile(props.threadRef, saved.value.relativePath);
     } else if (!isAtomCommandInterrupted(saved)) {
-      reportComputeFailure(gt`Unable to save as notebook`, saved);
+      reportComputeFailure(gt`Unable to save as notebook`, saved, messages);
     }
   };
   const emptyResults = (
