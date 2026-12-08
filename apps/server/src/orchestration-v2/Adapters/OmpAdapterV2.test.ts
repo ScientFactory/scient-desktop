@@ -2614,6 +2614,51 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  it.effect.each(
+    ([["capture@openai-curated-remote"], []] as const).map((plugins) => ({
+      caseTitle: `hands the agent this session's ${plugins.length} online-catalog Codex plugins`,
+      plugins,
+    })),
+  )("$caseTitle", ({ plugins }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`codex-remote-plugins-${plugins.length}`);
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
+        yield* harness(false, {
+          threadId,
+          // A list Scient itself was started with never reaches the agent in place of the session's.
+          environment: {
+            PATH: "/usr/bin",
+            SCIENT_AGENT_CODEX_REMOTE_PLUGINS: '["stale@openai-curated-remote"]',
+          },
+          prepareOpen: (input) =>
+            mcpSessions.set({
+              environmentId: EnvironmentId.make("codex-plugins-environment"),
+              threadId,
+              providerSessionId: "codex-plugins-session",
+              providerInstanceId: input.modelSelection.instanceId,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer synthetic-codex-plugins-token",
+              capabilities: new Set(["orchestration"]),
+              connectors: [],
+              ...(plugins.length ? { codexRemotePlugins: plugins } : {}),
+            }),
+          makeProcess: (options) => {
+            launch = options;
+            return peer.makeProcess(options);
+          },
+        });
+        assert.equal(
+          launch?.env?.SCIENT_AGENT_CODEX_REMOTE_PLUGINS,
+          plugins.length ? '["capture@openai-curated-remote"]' : undefined,
+        );
+      }),
+    ),
+  );
+
   it.effect("lists the thread's folders in OMP's prompt and refreshes them on a later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {

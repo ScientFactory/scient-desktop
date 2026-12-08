@@ -8,10 +8,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type {
-  ServerProviderMcpServer,
-  ServerProviderMcpServerStatus,
-  ServerProviderPlugin,
+import {
+  isCodexRemoteCatalogPlugin,
+  type ServerProviderMcpServer,
+  type ServerProviderMcpServerStatus,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -692,7 +693,26 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       ),
     uninstall: ({ pluginId, cwd }) =>
       open(cwd).pipe(
-        Effect.flatMap((client) => client.request("plugin/uninstall", { pluginId })),
+        Effect.flatMap((client) =>
+          requestCodexInstalled(client, cwd === undefined ? undefined : [cwd]).pipe(
+            // A remote marketplace's plugin leaves by its catalog id; `name@marketplace` would
+            // drop only Codex's local copy and Codex would report it installed again.
+            Effect.flatMap((installed) => {
+              const remoteId = installed.marketplaces
+                .flatMap((marketplace) => marketplace.plugins)
+                .find((plugin) => plugin.id === pluginId)?.remotePluginId;
+              if (remoteId) return Effect.succeed(remoteId);
+              return isCodexRemoteCatalogPlugin(pluginId)
+                ? Effect.fail(
+                    new CodexInventoryIncomplete({
+                      message: `Codex did not list the catalog id of '${pluginId}'.`,
+                    }),
+                  )
+                : Effect.succeed(pluginId);
+            }),
+            Effect.flatMap((id) => client.request("plugin/uninstall", { pluginId: id })),
+          ),
+        ),
         Effect.timeout(CODEX_ACTION_TIMEOUT),
         Effect.scoped,
         Effect.ensuring(forgetPluginRoots),

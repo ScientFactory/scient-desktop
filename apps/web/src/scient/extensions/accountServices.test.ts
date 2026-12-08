@@ -350,6 +350,14 @@ describe("account services", () => {
       ["scient", "codex-store"],
     ]);
     expect(accountServiceRoutes(noClaudeStore, [codexAt("/u/other"), agent])).toHaveLength(1);
+    // Capture comes from Codex's online catalog: only a build that reads Scient's list of those
+    // gets a route to it.
+    const routes = (scientAgent: ServerProvider) =>
+      accountServiceRoutes(service("capture"), [codexAt("/u/.codex"), scientAgent]).map(
+        (route) => route.driver,
+      );
+    expect(routes(agent)).toEqual(["codex"]);
+    expect(routes({ ...agent, usesCodexRemotePlugins: true })).toEqual(["codex", "scient"]);
   });
 
   it("treats store entries as one service only on the same site", () => {

@@ -15,6 +15,7 @@ import {
   providerAvailable,
   providerLabel,
   providerStoreAudience,
+  scientAgentLoadsCodexPlugin,
   storeInstallTarget,
 } from "./extensionsView";
 
@@ -176,7 +177,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
-    categories: ["most-used", "communication"],
+    categories: ["communication"],
     websiteUrl: "https://teams.microsoft.com",
     chatgptAppId: "connector_246af0940da3457da0e751171dc1ce60",
     claude: claudeConnectorFor("Microsoft Teams"),
@@ -249,6 +250,18 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     websiteUrl: "https://www.figma.com",
     chatgptAppId: "connector_68df038e0ba48191908c8434991bbac2",
     claude: claudeConnectorFor("Figma"),
+  },
+  {
+    id: "capture",
+    name: "Capture",
+    tagline: msg("Record videos and screenshots of what you built"),
+    description: msg(
+      "Codex and Scient Agent reach Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
+    ),
+    categories: ["most-used", "code"],
+    websiteUrl:
+      "https://help.openai.com/en/articles/20001731-capturing-screenshots-and-videos-in-codex",
+    stores: { codex: "capture@openai-curated-remote" },
   },
   {
     id: "zotero",
@@ -722,10 +735,10 @@ function accountServiceRoutesFromInventory(
       if (appId === undefined) {
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
-        // installed through that home's Codex; OpenAI's host-coupled ones never do.
+        // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
         const codex =
-          codexId && provider.usesCodexPlugins && !codexId.endsWith("@openai-bundled")
+          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
             ? storeInstallTarget(provider, "codex", providers)
             : undefined;
         return codex && codexId

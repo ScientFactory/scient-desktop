@@ -126,7 +126,15 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
           case "plugin/install": {
             return decodeInstall(params).pipe(
               Effect.mapError(() => ({ message: "Invalid install parameters" })),
-              Effect.tap(({ pluginName }) => Effect.sync(() => state.installed.add(pluginName))),
+              // A remote marketplace's plugin is installed by its catalog id, not its name.
+              Effect.tap(({ pluginName }) =>
+                Effect.sync(() =>
+                  state.installed.add(
+                    state.plugins.find((plugin) => plugin.remotePluginId === pluginName)?.id ??
+                      pluginName,
+                  ),
+                ),
+              ),
               Effect.as({
                 authPolicy: "ON_INSTALL",
                 appsNeedingAuth: [{ id: "app", name: "Sample", installUrl: state.app.installUrl }],
@@ -229,11 +237,11 @@ describe("Codex provider store", () => {
   );
 
   it.effect(
-    "installs by the owner's marketplace and re-reads app connection state on notifications",
+    "installs a remote plugin by its catalog id and re-reads app connection state on notifications",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const fixture = clientFixture([plugin("sample")]);
+          const fixture = clientFixture([plugin("sample", { remotePluginId: "plugin_sample" })]);
           const store = yield* makeCodexProviderStore(
             () => Effect.succeed(fixture.client),
             () => Effect.undefined,
@@ -245,7 +253,7 @@ describe("Codex provider store", () => {
             appsNeedingAuth: [{ name: "Sample", installUrl: fixture.state.app.installUrl }],
           });
           expect(fixture.calls.find((call) => call.method === "plugin/install")?.params).toEqual({
-            pluginName: "sample",
+            pluginName: "plugin_sample",
             remoteMarketplaceName: "remote",
           });
           expect((yield* store.entry("sample")).apps).toEqual([

@@ -45,6 +45,6 @@ function finishPreventedGesture() {
 
 describe("selection action gestures", () => {
   it("allows an explicitly trusted text surface to finish a prevented selection gesture", () => {
-    expect(finishPreventedGesture()).toHaveBeenCalledOnce();
+    expect(finishPreventedGesture()).toHaveBeenCalledExactlyOnceWith(240);
   });
 });
