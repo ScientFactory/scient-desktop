@@ -1214,8 +1214,9 @@ arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`)
 only when exactly one `code` hand-off waits across every server the phone knows and its `via` is
 `text` (`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no
 server, so with two waiting it could go to the wrong site. `TextedCodeSteps`, mounted once in the
-app root, reports each known server's code steps whatever Home's filter or the screen; a server that
-is away keeps its last report until it reports again. A prompt for a text that came while the app
+app root, reports each known server's code steps whatever Home's filter or the screen; a server not
+connected or not loaded yet reports them as unknown, and while any is unknown nothing is listened
+for unasked. A prompt for a text that came while the app
 was in the background is shown when the app is back (Android 10+ blocks background activity
 starts). Each listen starts its prompt with its own request code and closes it when the listen
 ends, so a prompt left on screen never answers a later listen. An end of the listen reaches every

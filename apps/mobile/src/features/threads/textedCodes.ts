@@ -63,25 +63,29 @@ export function textedCodeInput(handoffId: string, text: string) {
 export type TextedCodeListener = (read: TextedCodeRead, acts: boolean) => void;
 
 /**
- * Android listens for one text at a time. Listens for one code step share it, the newest step
- * replaces an older one's, and a text goes to one listener so it is inserted once. Each known
- * server's waiting code steps are reported here, so the unasked listen is decided across all of
- * them. `dropped` hears a text read after every listener had left.
+ * Android listens for one text at a time: one code step's listens share it, a newer step's replaces
+ * it, and a text goes to one listener. Every known server reports its code steps here; while any
+ * are unknown, nothing is listened for unasked. `dropped` hears a text read after every listener left.
  */
 export function makeTextedCodeReader(native: TextedCodeNative, dropped: () => void = () => {}) {
   let current: { readonly key: string; listeners: Array<TextedCodeListener> } | undefined;
-  const reports = new Map<string, ReadonlyArray<WaitingCodeStep>>();
+  const reports = new Map<string, ReadonlyArray<WaitingCodeStep> | undefined>();
   const watchers = new Set<() => void>();
   let automatic: string | undefined;
   const recount = () => {
-    const next = soleTextedCodeStep([...reports.values()].flat());
+    const known = [...reports.values()];
+    const next = known.every(
+      (steps): steps is ReadonlyArray<WaitingCodeStep> => steps !== undefined,
+    )
+      ? soleTextedCodeStep(known.flat())
+      : undefined;
     if (next === automatic) return;
     automatic = next;
     for (const watcher of watchers) watcher();
   };
   return {
-    /** A server's code steps, kept until it reports again or is forgotten. */
-    report(environmentId: string, steps: ReadonlyArray<WaitingCodeStep>) {
+    /** A server's code steps, or `undefined` while the phone can't see them. */
+    report(environmentId: string, steps: ReadonlyArray<WaitingCodeStep> | undefined) {
       reports.set(environmentId, steps);
       recount();
     },

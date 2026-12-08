@@ -31,13 +31,15 @@ function EnvironmentCodeSteps(props: {
   const { data } = useEnvironmentQuery(
     connected ? accountsEnvironment.snapshot({ environmentId, input: {} }) : null,
   );
-  // A server that is away keeps its last report: a text may still be for it.
+  // A server not connected, or not loaded yet, may have a sign-in waiting: its steps are unknown.
   const steps = connected && data ? JSON.stringify(waitingCodeSteps(environmentId, data)) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares this server's waiting code steps with the app-wide reader
   useEffect(() => {
-    if (steps === null) return;
-    textedCodeReader?.report(environmentId, JSON.parse(steps) as ReadonlyArray<WaitingCodeStep>);
+    textedCodeReader?.report(
+      environmentId,
+      steps === null ? undefined : (JSON.parse(steps) as ReadonlyArray<WaitingCodeStep>),
+    );
   }, [environmentId, steps]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a server the phone no longer knows from the app-wide reader

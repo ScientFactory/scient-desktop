@@ -320,7 +320,8 @@ runs on, Windows and Linux included. While a sign-in waits for a code and the ap
 shows the next text that holds a code and asks whether Scient may read that one message; **Allow**
 sends its code to that sign-in, and the text stays on the phone. The app needs no permission to
 read your texts. It listens unasked only when one sign-in, on any of your computers, waits for a code
-sent by text; otherwise tap **Read code from text** on the one the text is for. A text that arrived before the app started listening
+sent by text and the app can see every one of your computers; otherwise tap **Read code from text**
+on the one the text is for. A text that arrived before the app started listening
 isn't offered: send a new code from the site.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on

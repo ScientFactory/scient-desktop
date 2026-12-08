@@ -58,40 +58,83 @@ const waitingForText = (handoffId: string) =>
     handoffs: [{ handoffId, kind: "code", via: "text" }],
   }) as unknown as AccountsSnapshot;
 
+const nothingWaiting = () => ({ ...waitingForText("b"), handoffs: [] }) as AccountsSnapshot;
+
+interface Card {
+  readonly listeningFor: string | undefined;
+  readonly canRead: (handoffId: string) => boolean;
+  readonly read: (handoffId: string) => void;
+}
+let card: Card | undefined;
+const seen = (rendered: Card) => {
+  card = rendered;
+};
+
 /** Home filtered to one server: only that server's card is on screen. */
 function HomeCard(props: { readonly environmentId: string }) {
-  useTextedCode(props.environmentId, mocks.snapshots.get(props.environmentId), () => undefined);
+  seen(
+    useTextedCode(props.environmentId, mocks.snapshots.get(props.environmentId), () => undefined),
+  );
   return null;
 }
 
-it("listens unasked only when one texted code step waits across every known server", async () => {
+function mount() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mocks.reads.length = 0;
+  mocks.snapshots.clear();
   const root = createRoot(document.createElement("div"));
-  const render = () =>
-    act(async () =>
-      root.render(
-        <>
-          <TextedCodeSteps />
-          <HomeCard environmentId="mac" />
-        </>,
-      ),
-    );
-  mocks.environments = [environment("mac", "connected"), environment("linux", "connected")];
+  return {
+    // The mocked query isn't reactive: a fresh server list re-renders every server.
+    render: (linux: EnvironmentConnectionPhase = "connected") => {
+      mocks.environments = [environment("mac", "connected"), environment("linux", linux)];
+      return act(async () =>
+        root.render(
+          <>
+            <TextedCodeSteps />
+            <HomeCard environmentId="mac" />
+          </>,
+        ),
+      );
+    },
+    unmount: () => act(() => root.unmount()),
+  };
+}
+
+it("listens unasked only when one texted code step waits and every known server is seen", async () => {
+  const app = mount();
+  // At startup the other server's snapshot hasn't loaded: a text could be for it.
   mocks.snapshots.set("mac", waitingForText("a"));
-  mocks.snapshots.set("linux", waitingForText("b"));
-  await render();
-  // Each server waits for a texted code: a text could be for either, so the phone asks first.
+  await app.render();
   expect(mocks.reads).toHaveLength(0);
 
-  // The other server drops off: its last code step still counts until it reports again.
-  mocks.environments = [environment("mac", "connected"), environment("linux", "reconnecting")];
-  await render();
-  expect(mocks.reads).toHaveLength(0);
-
-  // It comes back with nothing waiting: the one texted code step left is listened for.
-  mocks.environments = [environment("mac", "connected"), environment("linux", "connected")];
-  mocks.snapshots.set("linux", { ...waitingForText("b"), handoffs: [] } as AccountsSnapshot);
-  await render();
+  // It loads with nothing waiting: the one texted code step is listened for.
+  mocks.snapshots.set("linux", nothingWaiting());
+  await app.render();
   expect(mocks.reads).toHaveLength(1);
-  act(() => root.unmount());
+
+  // Each server waits for a texted code: a text could be for either, so the phone asks first.
+  mocks.snapshots.set("linux", waitingForText("b"));
+  await app.render();
+  expect(card?.listeningFor).toBeUndefined();
+  // The other server drops off: its code steps are unknown until it reports again.
+  mocks.snapshots.set("linux", nothingWaiting());
+  await app.render("reconnecting");
+  expect(mocks.reads).toHaveLength(1);
+
+  // It comes back with nothing waiting: the listen starts again.
+  await app.render();
+  expect(mocks.reads).toHaveLength(2);
+  app.unmount();
+});
+
+it("still reads a text on a tap while another server is unknown", async () => {
+  const app = mount();
+  mocks.snapshots.set("mac", waitingForText("a"));
+  await app.render();
+  expect(mocks.reads).toHaveLength(0);
+  expect(card?.canRead("a")).toBe(true);
+  await act(async () => card?.read("a"));
+  expect(mocks.reads).toHaveLength(1);
+  expect(card?.listeningFor).toBe("a");
+  app.unmount();
 });

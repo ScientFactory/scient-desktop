@@ -50,6 +50,11 @@ it("decides the unasked listen across every known server", () => {
   // The same server reporting again is still one code step.
   reader.report("mac", waitingCodeSteps("mac", mac));
   expect(reader.automatic()).toBe(codeStepKey("mac", "a"));
+  // A known server whose code steps can't be seen yet may be the one the text is for.
+  reader.report("linux", undefined);
+  expect(reader.automatic()).toBeUndefined();
+  reader.report("linux", []);
+  expect(reader.automatic()).toBe(codeStepKey("mac", "a"));
   // A second server waits for a code too: neither listens unasked, so neither text goes to the
   // other's site.
   reader.report("linux", waitingCodeSteps("linux", linux));
@@ -66,7 +71,7 @@ it("decides the unasked listen across every known server", () => {
   reader.report("mac", []);
   expect(reader.automatic()).toBeUndefined();
   // Cards only re-render when the decision changes.
-  expect(changes).toBe(6);
+  expect(changes).toBe(8);
 });
 
 it("sends only the text's one code, and nothing for a text with none or two", () => {
