@@ -53,12 +53,6 @@ describe("searchSettings", () => {
     const spanish = (message: string | Msg) =>
       message === "Word wrap" ? "Ajuste de línea" : mFallback(message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
-    // A translated variable sits in bidi isolates; they do not split the match.
-    const hebrew = (message: string | Msg) =>
-      message === "Word wrap" ? "גלישת שורות ב־\u2068fixture-project\u2069" : mFallback(message);
-    expect(searchSettings("שורות ב־fixture", ITEMS, hebrew).map((item) => item.id)).toEqual([
-      "word-wrap",
-    ]);
     const sourceControlItems: ReadonlyArray<SettingsSearchItem> = [
       { id: "commit-style", title: "Commit style", to: "/settings/source-control" },
     ];

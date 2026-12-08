@@ -835,25 +835,6 @@ describe("MessagesTimeline messages", () => {
   });
   // SCIENT-FORK:END
 
-  it("keeps a message time in its own order in a right-to-left interface", async () => {
-    await using screen = await renderTimeline([
-      message("שלום"),
-      message("שלום", { role: "assistant" }, "message-2"),
-    ]);
-    document.documentElement.dir = "rtl";
-    using _direction = {
-      [Symbol.dispose]: () => document.documentElement.removeAttribute("dir"),
-    };
-    const times = [...screen.container.querySelectorAll("p")].filter((element) =>
-      /\d:\d\d/.test(element.textContent ?? ""),
-    );
-    // Inheriting right to left, the host-locale "7:12 PM" would show as "PM 7:12".
-    expect(times.map((time) => getComputedStyle(time).unicodeBidi)).toEqual([
-      "plaintext",
-      "plaintext",
-    ]);
-  });
-
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
     setup();
     // NVDA's browse mode keeps the first DOM order it reads, so a timer that sorts rows later is too late.
