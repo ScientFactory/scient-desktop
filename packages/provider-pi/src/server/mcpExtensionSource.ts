@@ -6,6 +6,7 @@ import { piContextExtension } from "./contextExtension.ts";
 import {
   maskSettingsServerSecrets,
   settingsServerChildEnvironment,
+  settingsServerChildSlot,
 } from "@t3tools/shared/settingsServerDelivery";
 // SCIENT-FORK:END
 
@@ -511,6 +512,8 @@ ${settingsServerChildEnvironment.toString()}
 
 ${maskSettingsServerSecrets.toString()}
 
+${settingsServerChildSlot.toString()}
+
 // Read once per process, then deleted; a reloaded extension finds the list here.
 function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
   const store = globalThis as unknown as Record<symbol, ReadonlyArray<SettingsServer> | undefined>;
@@ -557,8 +560,8 @@ function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
 
 /**
  * A settings server run as a command, as Claude and Codex start one: its variables added to
- * Pi's environment without Scient's own, newline-delimited JSON-RPC on stdin and stdout. A failed start or handshake
- * stops it, so a retry starts it again; it ends with Pi.
+ * Pi's environment without Scient's own, newline-delimited JSON-RPC on stdin and stdout. A
+ * failed start or handshake stops it, so a retry starts it again; it ends with Pi.
  */
 function createStdioMcpClient(
   server: Extract<SettingsServer, { readonly type: "stdio" }>,
@@ -567,7 +570,7 @@ function createStdioMcpClient(
     readonly resolve: (value: JsonValue | undefined) => void;
     readonly reject: (error: Error) => void;
   };
-  let child: ReturnType<typeof NodeChildProcess.spawn> | undefined;
+  const child = settingsServerChildSlot<ReturnType<typeof NodeChildProcess.spawn>>();
   let failure: Error | undefined;
   let nextId = 1;
   let buffer = "";
@@ -577,17 +580,9 @@ function createStdioMcpClient(
     for (const entry of pending.values()) entry.reject(failure);
     pending.clear();
   };
-  const stop = () => {
-    const running = child;
-    child = undefined;
-    // A program that never started has no pid, and killing it signals Pi's whole process group.
-    if (running?.pid === undefined) return;
-    try {
-      running.kill();
-    } catch {}
-  };
+  const stop = child.stop;
   const write = (message: unknown) => {
-    if (failure === undefined) child?.stdin?.write(JSON.stringify(message) + "\\n");
+    if (failure === undefined) child.current()?.stdin?.write(JSON.stringify(message) + "\\n");
   };
   const onLine = (line: string) => {
     let message: Record<string, unknown>;
@@ -620,7 +615,7 @@ function createStdioMcpClient(
     else entry.resolve(message.result as JsonValue | undefined);
   };
   const start = () => {
-    if (child !== undefined) return;
+    if (child.current() !== undefined) return;
     failure = undefined;
     buffer = "";
     const started = NodeChildProcess.spawn(server.command, [...server.args], {
@@ -629,13 +624,13 @@ function createStdioMcpClient(
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
-    child = started;
+    child.set(started);
     started.once("error", (error) => {
-      if (child === started) child = undefined;
+      child.release(started);
       fail(new Error("Could not start " + server.serverName + ": " + error.message));
     });
     started.once("exit", () => {
-      if (child === started) child = undefined;
+      child.release(started);
       fail(new Error(server.serverName + " stopped."));
     });
     started.stdin?.on("error", () => undefined);
@@ -656,7 +651,7 @@ function createStdioMcpClient(
   process.once("exit", stop);
   const request = (method: string, params: unknown, signal?: AbortSignal) =>
     new Promise<JsonValue | undefined>((resolve, reject) => {
-      if (failure !== undefined || child === undefined)
+      if (failure !== undefined || child.current() === undefined)
         return reject(failure ?? new Error(server.serverName + " is not running."));
       const id = nextId++;
       const onAbort = () => {

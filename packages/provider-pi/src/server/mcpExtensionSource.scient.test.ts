@@ -1,12 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -607,6 +609,68 @@ describe("Pi settings servers", () => {
         ({ url, headers }) => url !== lab.url || headers["X-Lab-Key"] === key,
       ),
     );
+  });
+
+  it("never signals a command server that has no pid, and stops a live one once", async () => {
+    const kills = { ghost: 0, live: 0 };
+    /** A child as spawn returns it; with a pid it answers the handshake with no tools. */
+    const syntheticChild = (name: keyof typeof kills, pid: number | undefined) => {
+      const stdout = new NodeStream.PassThrough();
+      const stdin = new NodeStream.Writable({
+        write(chunk: Buffer, _encoding, done) {
+          for (const line of chunk.toString().split("\n").filter(Boolean)) {
+            const { id, method } = JSON.parse(line) as { id?: number; method: string };
+            if (id !== undefined)
+              stdout.write(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id,
+                  result: method === "tools/list" ? { tools: [] } : {},
+                }) + "\n",
+              );
+          }
+          done();
+        },
+      });
+      const child = Object.assign(new NodeEvents.EventEmitter(), {
+        pid,
+        stdin,
+        stdout,
+        kill: () => {
+          kills[name] += 1;
+          return true;
+        },
+      });
+      // Like a missing program: no pid, then an error.
+      if (pid === undefined) setImmediate(() => child.emit("error", new Error("spawn ENOENT")));
+      return child;
+    };
+    const childProcess = {
+      ...NodeChildProcess,
+      spawn: (command: string) =>
+        command === "ghost" ? syntheticChild("ghost", undefined) : syntheticChild("live", 4242),
+    } as unknown as typeof NodeChildProcess;
+    const stdio = (serverName: string) => ({
+      type: "stdio",
+      serverName,
+      command: serverName,
+      args: [],
+      env: {},
+    });
+    const bridge = await loadMcpBridge({
+      modern: true,
+      childProcess,
+      settingsServers: [stdio("ghost"), stdio("live")],
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: () => undefined } },
+    );
+    assert.deepEqual(kills, { ghost: 0, live: 0 });
+    // Pi exiting runs every exit hook; a second stop finds nothing to stop.
+    bridge.exit();
+    bridge.exit();
+    assert.deepEqual(kills, { ghost: 0, live: 1 });
   });
 
   it("keeps a server's keys out of Pi's environment, notices and log streams, even when it fails", async () => {

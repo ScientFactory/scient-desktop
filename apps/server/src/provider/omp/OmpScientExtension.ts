@@ -1,6 +1,7 @@
 import {
   maskSettingsServerSecrets,
   settingsServerChildEnvironment,
+  settingsServerChildSlot,
   type ExtensionSettingsServer,
 } from "@t3tools/shared/settingsServerDelivery";
 
@@ -228,10 +229,13 @@ const scientHandshake = async (request, label, connectSignal, version) => {
 
 ${settingsServerChildEnvironment.toString()}
 
+${settingsServerChildSlot.toString()}
+
 // A settings server run as a command: newline-delimited JSON-RPC on its stdin and stdout, with
 // its saved variables added to this process's environment without Scient's own, as Claude and
 // Codex start one. It ends with this OMP process.
 const scientConnectStdio = async (server, label, connectSignal) => {
+  const slot = settingsServerChildSlot();
   const child = scientSpawn(server.command, server.args, {
     env: settingsServerChildEnvironment(process.env, server.env),
     shell: server.shell,
@@ -247,14 +251,17 @@ const scientConnectStdio = async (server, label, connectSignal) => {
     for (const entry of pending.values()) entry.reject(failure);
     pending.clear();
   };
-  const stop = () => {
-    try {
-      child.kill();
-    } catch {}
-  };
+  slot.set(child);
+  const stop = slot.stop;
   process.once("exit", stop);
-  child.once("error", (error) => fail(new Error(label + " could not start: " + error.message)));
-  child.once("exit", () => fail(new Error(label + " stopped.")));
+  child.once("error", (error) => {
+    slot.release(child);
+    fail(new Error(label + " could not start: " + error.message));
+  });
+  child.once("exit", () => {
+    slot.release(child);
+    fail(new Error(label + " stopped."));
+  });
   child.stdin.on("error", () => undefined);
   const write = (message) => {
     if (failure === undefined) child.stdin.write(JSON.stringify(message) + "\\n");

@@ -1,12 +1,29 @@
 // @effect-diagnostics nodeBuiltinImport:off
 // @effect-diagnostics preferSchemaOverJson:off
 // @effect-diagnostics globalFetch:off
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
 import * as NodeURL from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+/** Replaces the extension's spawn while set; real spawn otherwise. */
+const spawnOverride = vi.hoisted(() => ({
+  current: undefined as undefined | ((command: string, ...rest: Array<unknown>) => unknown),
+}));
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    spawn: (command: string, ...rest: Array<unknown>) =>
+      spawnOverride.current === undefined
+        ? (actual.spawn as (...args: Array<unknown>) => unknown)(command, ...rest)
+        : spawnOverride.current(command, ...rest),
+  };
+});
 
 import { ompCustomModelsExtensionSource } from "./OmpCustomModels.ts";
 import { ompScientExtensionSource } from "./OmpScientExtension.ts";
@@ -64,6 +81,7 @@ const makeApi = () => {
 const roots: Array<string> = [];
 
 afterEach(() => {
+  spawnOverride.current = undefined;
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   for (const root of roots.splice(0)) NodeFS.rmSync(root, { recursive: true, force: true });
@@ -966,6 +984,78 @@ describe("Scient's Oh My Pi extension", () => {
       // Delivered to the server all the same.
       expect(labKeys.length).toBeGreaterThan(0);
       expect(labKeys.every((value) => value === key)).toBe(true);
+    });
+
+    it("never signals a command server that has no pid, and stops a live one once", async () => {
+      stubMcp();
+      const kills = { ghost: 0, live: 0 };
+      const exitHooks: Array<() => void> = [];
+      const once = vi.spyOn(process, "once").mockImplementation(((
+        event: string,
+        hook: () => void,
+      ) => {
+        if (event === "exit") exitHooks.push(hook);
+        return process;
+      }) as typeof process.once);
+      spawnOverride.current = (command) => {
+        const name = command as keyof typeof kills;
+        const pid = name === "ghost" ? undefined : 4242;
+        const stdout = new NodeStream.PassThrough();
+        const stdin = new NodeStream.Writable({
+          write(chunk: Buffer, _encoding, done) {
+            for (const line of chunk.toString().split("\n").filter(Boolean)) {
+              const { id, method } = JSON.parse(line) as { id?: number; method: string };
+              if (id === undefined) continue;
+              const result =
+                method === "tools/list"
+                  ? { tools: [] }
+                  : method === "initialize"
+                    ? { protocolVersion: "2025-06-18" }
+                    : {};
+              stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+            }
+            done();
+          },
+        });
+        const child = Object.assign(new NodeEvents.EventEmitter(), {
+          pid,
+          stdin,
+          stdout,
+          kill: () => {
+            kills[name] += 1;
+            return true;
+          },
+        });
+        // Like a missing program: no pid, then an error.
+        if (pid === undefined) setImmediate(() => child.emit("error", new Error("spawn ENOENT")));
+        return child;
+      };
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: ["ghost", "live"].map((name) => ({
+            type: "stdio",
+            serverName: name,
+            command: name,
+            args: [],
+            env: {},
+          })),
+        },
+      );
+      const host = makeApi();
+      try {
+        await (
+          await extension.importFresh()
+        )(host.api);
+        expect(kills).toEqual({ ghost: 0, live: 0 });
+        // The process exiting runs every exit hook; a second stop finds nothing to stop.
+        for (const hook of [...exitHooks, ...exitHooks]) hook();
+        expect(exitHooks.length).toBeGreaterThan(0);
+        expect(kills).toEqual({ ghost: 0, live: 1 });
+      } finally {
+        once.mockRestore();
+      }
     });
 
     it("starts a command server with its arguments and variables, and calls its tools", async () => {

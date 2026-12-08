@@ -8,6 +8,7 @@ import {
   extensionSettingsServers,
   maskSettingsServerSecrets,
   resolveExtensionSettingsServers,
+  settingsServerChildSlot,
 } from "./settingsServerDelivery.ts";
 import { CommandResolutionCache, SpawnExecutableResolution } from "./shell.ts";
 
@@ -116,4 +117,54 @@ describe("resolveExtensionSettingsServers", () => {
       });
     }),
   );
+});
+
+describe("settingsServerChildSlot", () => {
+  const child = (pid: number | undefined) => {
+    const kills = { count: 0 };
+    return {
+      kills,
+      process: {
+        pid,
+        kill: () => {
+          kills.count += 1;
+          return true;
+        },
+      },
+    };
+  };
+
+  it("never signals a child that has no pid", () => {
+    for (const pid of [undefined, 0, -1]) {
+      const ghost = child(pid);
+      const slot = settingsServerChildSlot<typeof ghost.process>();
+      slot.set(ghost.process);
+      slot.stop();
+      expect(ghost.kills.count).toBe(0);
+      expect(slot.current()).toBeUndefined();
+    }
+  });
+
+  it("stops a live child once, however often it is asked", () => {
+    const live = child(4242);
+    const slot = settingsServerChildSlot<typeof live.process>();
+    slot.set(live.process);
+    slot.stop();
+    slot.stop();
+    expect(live.kills.count).toBe(1);
+  });
+
+  it("forgets a child that exited, but not its successor", () => {
+    const first = child(1001);
+    const second = child(1002);
+    const slot = settingsServerChildSlot<typeof first.process>();
+    slot.set(first.process);
+    slot.release(first.process);
+    slot.stop();
+    expect(first.kills.count).toBe(0);
+    slot.set(second.process);
+    slot.release(first.process);
+    slot.stop();
+    expect(second.kills.count).toBe(1);
+  });
 });

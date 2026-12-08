@@ -194,3 +194,32 @@ export function settingsServerChildEnvironment(
       env[name] = value;
   return { ...env, ...own };
 }
+
+/**
+ * Holds one command server's process. `stop` clears it first, so a second stop does nothing, and
+ * signals only a process with a pid: one that never started has none, and signalling that would
+ * reach the agent's whole process group.
+ */
+export function settingsServerChildSlot<
+  Child extends { readonly pid?: number | undefined; kill(): unknown },
+>() {
+  let child: Child | undefined;
+  return {
+    current: () => child,
+    set: (next: Child) => {
+      child = next;
+    },
+    /** Forgets `exited` if it is still the one held. */
+    release: (exited: Child) => {
+      if (child === exited) child = undefined;
+    },
+    stop: () => {
+      const running = child;
+      child = undefined;
+      if (running === undefined || !(typeof running.pid === "number" && running.pid > 0)) return;
+      try {
+        running.kill();
+      } catch {}
+    },
+  };
+}
