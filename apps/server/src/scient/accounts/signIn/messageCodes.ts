@@ -218,6 +218,8 @@ export interface CodeCandidate {
   readonly at: number;
   /** Who sent it: a text's handle or a mail's From address, lowercased. */
   readonly sender: string;
+  /** The sender as the person knows it, where `sender` is no name (a WhatsApp chat's). */
+  readonly senderName?: string;
   /** Whether it was sent to this login; undefined where the recipient can't be known (texts). */
   readonly toAccount: boolean | undefined;
   /**

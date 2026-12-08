@@ -136,7 +136,7 @@ export function ThreadAccountRequests(props: {
               key={code.codeId}
               label={
                 codes.length === 1
-                  ? gt`Insert code from ${{ source: code.app === "whatsapp" ? "WhatsApp" : code.source === "mail" ? gt`Mail` : gt`Messages` }}`
+                  ? gt`Insert code from ${{ source: code.app === "whatsapp" ? (code.from ? `${code.from} · WhatsApp` : "WhatsApp") : code.source === "mail" ? gt`Mail` : gt`Messages` }}`
                   : gt`Insert code ${{ number: index + 1 }} of ${{ count: codes.length }}`
               }
               tone={codes.length === 1 ? "primary" : "secondary"}

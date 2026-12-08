@@ -32,10 +32,13 @@ export function HandoffCodeButtons({
   const protocol = useAccounts(environmentId).data?.accountsProtocol ?? 0;
   const codes = protocol >= ACCOUNTS_PROTOCOL_2 ? (handoff.codes ?? []) : [];
   const found = codes.map((code) => {
-    // Named by its sender when the code doesn't name the service itself.
+    // Named by its sender when the code doesn't name the service itself; a chat by both.
     const source =
-      code.from ??
-      (code.app === "whatsapp" ? "WhatsApp" : code.source === "mail" ? gt`Mail` : gt`Messages`);
+      code.app === "whatsapp"
+        ? code.from
+          ? `${code.from} · WhatsApp`
+          : "WhatsApp"
+        : (code.from ?? (code.source === "mail" ? gt`Mail` : gt`Messages`));
     return (
       <Button
         key={code.codeId}

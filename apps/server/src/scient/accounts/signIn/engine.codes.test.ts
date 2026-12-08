@@ -434,7 +434,13 @@ it.effect("two codes wait for the person's Insert, and only the chosen one goes 
 
 it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client still reads", () =>
   Effect.gen(function* () {
-    const chat: CodeCandidate = { ...candidate("333333"), key: "whatsapp:1", source: "whatsapp" };
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sender: "15550001111@s.whatsapp.net",
+      senderName: "Example",
+    };
     let shown: AccountHandoff | undefined;
     let handoffs: Map<string, AccountHandoff> | undefined;
     const { typed } = yield* run(
@@ -456,7 +462,8 @@ it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client sti
         handoffs = kit.handoffs;
       },
     );
-    expect(shown?.codes).toMatchObject([{ source: "messages", app: "whatsapp" }]);
+    // Named or not, a chat's code says who sent it: the chat's name, not its number.
+    expect(shown?.codes).toMatchObject([{ source: "messages", app: "whatsapp", from: "Example" }]);
     // Offered only: nothing went in without the person's Insert.
     expect(typed).toEqual([]);
   }),

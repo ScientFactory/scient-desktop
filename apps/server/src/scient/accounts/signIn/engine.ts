@@ -1004,9 +1004,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               source: candidate.source === "whatsapp" ? ("messages" as const) : candidate.source,
               ...(candidate.source === "whatsapp" ? { app: "whatsapp" as const } : {}),
               at: DateTime.formatIso(DateTime.makeUnsafe(candidate.at)),
-              // Not this service's by name: who sent it is how the person tells.
-              ...(candidate.named !== undefined && candidate.sender
-                ? { from: candidate.sender.slice(0, 120) }
+              // Not this service's by name, or a chat: who sent it is how the person tells.
+              ...((candidate.named !== undefined || candidate.source === "whatsapp") &&
+              candidate.sender
+                ? { from: (candidate.senderName ?? candidate.sender).slice(0, 120) }
                 : {}),
             }));
             // What the site said to the last password tried here, so the card says it, not the step.
