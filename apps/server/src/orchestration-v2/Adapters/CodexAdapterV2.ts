@@ -1919,6 +1919,12 @@ export function codexThreadRuntimeParams(input: {
           http_headers: { Authorization: mcpSession.authorizationHeader },
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+  // SCIENT-FORK:START Scient Extensions connectors.
+  const connectorServers =
+    mcpSession === undefined
+      ? []
+      : McpProviderSession.connectorMcpServers(mcpSession, (name) => JSON.stringify(name));
+  // SCIENT-FORK:END
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1967,9 +1973,9 @@ export function codexThreadRuntimeParams(input: {
             // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL).
             // Each connector is its own `mcp_servers.<name>` override, like the owned server
             // above, so the user's MCP configuration stays in place beside them.
-            ...codexUserMcpServers(
-              McpProviderSession.connectorMcpServers(mcpSession, (name) => JSON.stringify(name)),
-            ),
+            ...codexUserMcpServers(connectorServers),
+            // A local connector still starting is announced once ready (LocalConnectorProcesses).
+            ...(connectorServers.length === 0 ? {} : { "features.mcp_tool_list_changed": true }),
             ...Object.fromEntries(
               (mcpSession.pluginKeyStdioServers ?? []).map(({ serverName, ...config }) => [
                 `mcp_servers.${JSON.stringify(serverName)}`,

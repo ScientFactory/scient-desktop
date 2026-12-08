@@ -439,6 +439,7 @@ const gated = Effect.fn("gated")(function* (
     readonly discoveryAnswerMs?: number;
     readonly environment?: Record<string, string>;
     readonly key?: string;
+    readonly version?: string;
   } = {},
 ) {
   const root = yield* scratch;
@@ -481,7 +482,11 @@ const gated = Effect.fn("gated")(function* (
     jsonrpc: "2.0",
     id: 1,
     method: "initialize",
-    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: client } },
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: client, version: options.version ?? "1.0.0" },
+    },
   });
   /** Reads an answer that is JSON or a stream of events. */
   const answers = (response: Response) =>
@@ -620,14 +625,25 @@ describe("agents that list their tools again when told they changed", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.live("Codex, which does not list again, waits for the program's own handshake", () =>
+  it.live("Codex before 0.174, which does not list again, waits for the program's handshake", () =>
     Effect.gen(function* () {
-      // Scient would answer at once if it answered for Codex; the program answers only later.
-      const { open, initialize } = yield* gated("codex-mcp-client", { discoveryAnswerMs: 0 });
+      // Scient would answer at once if it answered for this Codex; the program answers only later.
+      const { open, initialize } = yield* gated("codex-mcp-client", {
+        discoveryAnswerMs: 0,
+        version: "0.173.2",
+      });
       const opened = yield* initialize;
       yield* open("init-open");
       const [handshake] = yield* readEvents(opened);
       expect(handshake?.result).toMatchObject({ serverInfo: { name: "gated-program" } });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("Codex 0.174 and later gets an answer while the program starts", () =>
+    Effect.gen(function* () {
+      const { initialize } = yield* gated("codex-mcp-client", { version: "0.174.0" });
+      const [handshake] = yield* initialize.pipe(Effect.flatMap(readEvents));
+      expect(handshake?.result).toMatchObject({ serverInfo: { name: "Gated" } });
     }).pipe(Effect.provide(layer)),
   );
 });
