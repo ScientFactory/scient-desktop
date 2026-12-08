@@ -40,15 +40,39 @@ it.effect(
               account: "signed-out",
               active: false,
               authenticated: false,
+              state: "error",
               error: "The token in keyring is invalid.",
             },
             {
               host: "github.example.test",
-              account: "unreachable",
+              account: "bad-credentials",
               active: false,
               authenticated: false,
-              error: "timeout trying to log in to github.example.test account unreachable",
+              state: "error",
+              error: "HTTP 401: Bad credentials (https://api.github.example.test/)",
             },
+            // GitHub could not be reached: these say nothing about the sign-in.
+            ...[
+              ["timeout", "timeout trying to log in to github.example.test account offline-0"],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp: lookup api.github.example.test: no such host',
+              ],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp 127.0.0.1:443: connect: connection refused',
+              ],
+              ["error", 'Get "https://api.github.example.test/": EOF'],
+              ["error", "HTTP 502: Bad Gateway (https://api.github.example.test/)"],
+              ["error", "HTTP 503: Service Unavailable (https://api.github.example.test/)"],
+            ].map(([state, error], index) => ({
+              host: "github.example.test",
+              account: `offline-${index}`,
+              active: false,
+              authenticated: false,
+              state: state!,
+              error: error!,
+            })),
           ],
         },
       };
@@ -113,16 +137,16 @@ it.effect(
             href: "/settings/source-control",
             via: "gh",
           },
-          // GitHub refused this login's token; one that only timed out is left out.
-          {
+          // GitHub refused these logins' tokens; ones it could not reach are left out.
+          ...["signed-out", "bad-credentials"].map((name) => ({
             kind: "github",
-            id: "github.example.test:signed-out",
-            name: "signed-out",
+            id: `github.example.test:${name}`,
+            name,
             detail: "github.example.test",
             href: "/settings/source-control",
             via: "gh",
             signedOut: true,
-          },
+          })),
         ],
       });
       yield* service.externalIdentities;

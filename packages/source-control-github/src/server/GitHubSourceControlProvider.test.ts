@@ -908,7 +908,15 @@ it("reports every gh login and leads with the account Settings pin", () => {
   assert.deepStrictEqual(auth.accounts, [
     { host: "github.com", account: "personal", active: true, authenticated: true },
     { host: "github.com", account: "work", active: false, authenticated: true },
-    { host: "ghe.acme.test", account: "jm", active: true, authenticated: false, error: "expired" },
+    // SCIENT-FORK: gh's result for a login it could not use.
+    {
+      host: "ghe.acme.test",
+      account: "jm",
+      active: true,
+      authenticated: false,
+      state: "error",
+      error: "expired",
+    },
   ]);
 });
 

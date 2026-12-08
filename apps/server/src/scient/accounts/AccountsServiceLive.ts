@@ -204,6 +204,9 @@ const missing = () => fail("not-found", "The account no longer exists.");
 const unopened = () => fail("unavailable", "Scient Accounts has not been opened yet.");
 /** Offline, Accounts still opens: GitHub's own answer is left out after this long. */
 const GITHUB_IDENTITY_TIMEOUT = Duration.seconds(12);
+/** gh's wording when GitHub refused a login's token, as opposed to not answering. */
+const GH_SIGN_IN_REFUSED =
+  /\b401\b|bad credentials|\btoken\b[^.]*\binvalid\b|\binvalid\b[^.]*\btoken\b/i;
 /** How often the leak check looks for passwords it hasn't asked about, and how long an answer holds. */
 const LEAK_CHECK_GAP = Duration.minutes(1);
 const LEAK_RECHECK_MS = 24 * 60 * 60_000;
@@ -843,12 +846,13 @@ export const layer = Layer.effect(
           const githubAccounts =
             github?.auth.accounts?.filter((account) => account.authenticated) ?? [];
           // gh still lists a login whose token GitHub refused; it is shown as needing a sign-in.
-          // A check that timed out says nothing about the sign-in, so it is left out.
+          // gh also reports `error` when GitHub can't be reached, which says nothing about it.
           const refusedAccounts =
             github?.auth.accounts?.filter(
               (account) =>
                 !account.authenticated &&
-                !/time(?:d)? ?out/i.test(account.error ?? "") &&
+                account.state === "error" &&
+                GH_SIGN_IN_REFUSED.test(account.error ?? "") &&
                 !githubAccounts.some(
                   (signedIn) =>
                     signedIn.host.toLowerCase() === account.host.toLowerCase() &&
