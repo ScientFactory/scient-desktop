@@ -710,8 +710,9 @@ Calls to an agent's own MCP servers do not pass through Scient, so their use is 
 
 Browser events report a site as its host only
 ([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private, loopback,
-link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts are `local`, any other IP
-address `ip`, file pages `file`, other schemes `internal`), never the path,
+link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts, and names with no public
+suffix (`server.corp`, `john.smith`, checked with `tldts`), are `local`, any other IP address `ip`,
+file pages `file`, other schemes `internal`), never the path,
 query, title, page text, form values or user names. Each browser event has a closed normalizer in
 `contract.ts` that drops any other field and any site that is not a host name; its enum fields,
 `errorCodes` and `actActions` keep listed values only, never another code-shaped string. Tab-level
@@ -774,7 +775,8 @@ elements (`stale_ref`, `bad_locator`, `bad_selector`).
 The desktop renderer records what Accounts and the browser observe about sign-ins, as
 `feature.used` through [`accountBrowserAnalytics.ts`](../../apps/web/src/scient/analytics/accountBrowserAnalytics.ts),
 whose closed field types are the full list. Every event carries `browserPlatform`, the desktop
-app's own platform (`getClientPlatform`), not the server's, which can be another computer.
+app's own platform (`getClientPlatform`), not the server's, which can be another computer, and
+`site` where it knows one (`accountSite`; Google's own events name Google's sign-in host).
 
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
@@ -801,6 +803,32 @@ copy's lifetime is followed only when the copy was made under the consent still 
 local record of copies (versioned, per environment and profile, in the window that owns Accounts)
 keeps that context, forgets a copy once it differs, and holds times and source kinds only, never
 addresses or cookies.
+
+### Credential lifecycles
+
+`credential.*` events give every holder of a sign-in or secret one shape (agent sign-ins,
+connectors, website and university sign-ins, API keys, Source Control, dictation), recorded on the
+server through [`CredentialAnalytics.ts`](../../apps/server/src/telemetry/CredentialAnalytics.ts),
+except `credential.repair`, which the renderer records and `AnalyticsUiAdapter` fences like the
+events above. The contract closes every field: `credentialOwner` comes from a list per kind (agent
+driver, generator or speech engine kind, forge) or, for a connector, the shape of a public MCP
+Registry or Scient catalog name; a website's owner is its site. Sites follow
+[`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts), the browser events' rule,
+so a host with no public suffix is `local` and a public numeric address `ip`.
+
+- Nothing a holder stores says when a credential last signed in or since when it is broken, so a
+  local ledger (`analytics/credentials.json` in the state directory, keyed by a hash of the local
+  id) keeps those times. With analytics off it is neither read nor written. A broken spell sends
+  `credential.broke` once and only its end sends `credential.restored`; a person's own sign-out
+  removes the credential instead of breaking it.
+- `credential.inventory` (at most one per 20 hours, by kind, status and age bucket) is the survival
+  denominator. A source that cannot list yet (Source Control before its first discovery this run)
+  keeps its kinds' ledger entries rather than dropping them. Ages are intervals seen while Scient
+  ran, not exact lifetimes.
+- Website and university transitions are read from Accounts snapshots. The code acting on a row
+  names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it ends, so a
+  transition says whether a renewal, a check, an agent or the person caused it; a snapshot alone
+  cannot.
 
 ## Whose failure, and what agents run outside Scient
 
