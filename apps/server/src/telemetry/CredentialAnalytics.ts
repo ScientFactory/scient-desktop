@@ -99,7 +99,15 @@ export interface CredentialEvents {
       | "limited"
       | "unreachable"
       | "failed";
-    readonly twoFactor?: "totp" | "messages" | "mail" | "push" | "passkey" | "code" | "none";
+    readonly twoFactor?:
+      | "totp"
+      | "messages"
+      | "whatsapp"
+      | "mail"
+      | "push"
+      | "passkey"
+      | "code"
+      | "none";
     readonly codeWaitMs?: number;
     readonly attemptsLastHour?: number;
   };

@@ -369,10 +369,7 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "workKinds": [
-          "scientific",
-          "code"
-        ],
+        "workKinds": ["scientific", "code"],
         "field": "biology",
         "role": "researcher",
         "otherWork": "Teaching",
@@ -4666,60 +4663,20 @@
         "accountNotes": 0,
         "openCalls": 1,
         "openMs": 2000,
-        "openMsBuckets": [
-          0,
-          0,
-          1,
-          0,
-          0,
-          0,
-          0
-        ],
+        "openMsBuckets": [0, 0, 1, 0, 0, 0, 0],
         "actCalls": 4,
         "actFailures": 1,
         "actMs": 7300,
-        "actMsBuckets": [
-          1,
-          2,
-          0,
-          1,
-          0,
-          0,
-          0
-        ],
-        "sites": [
-          "journals.example.org",
-          "local"
-        ],
-        "siteCalls": [
-          4,
-          1
-        ],
-        "siteFailures": [
-          1,
-          0
-        ],
-        "actActions": [
-          "click",
-          "type"
-        ],
-        "actActionCalls": [
-          3,
-          1
-        ],
-        "actActionFailures": [
-          1,
-          0
-        ],
-        "failedSites": [
-          "journals.example.org"
-        ],
-        "errorCodes": [
-          "timeout"
-        ],
-        "loadErrorCodes": [
-          -102
-        ],
+        "actMsBuckets": [1, 2, 0, 1, 0, 0, 0],
+        "sites": ["journals.example.org", "local"],
+        "siteCalls": [4, 1],
+        "siteFailures": [1, 0],
+        "actActions": ["click", "type"],
+        "actActionCalls": [3, 1],
+        "actActionFailures": [1, 0],
+        "failedSites": ["journals.example.org"],
+        "errorCodes": ["timeout"],
+        "loadErrorCodes": [-102],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -4734,32 +4691,14 @@
         "provider": "claudeAgent",
         "modelKey": "claude-opus-5",
         "calls": 3,
-        "sites": [
-          "journals.example.org",
-          "local"
-        ],
-        "siteCalls": [
-          1,
-          1
-        ],
-        "actActions": [
-          "click"
-        ],
-        "actActionCalls": [
-          1
-        ],
-        "actActionFailures": [
-          0
-        ],
-        "failedSites": [
-          "journals.example.org"
-        ],
-        "errorCodes": [
-          "timeout"
-        ],
-        "loadErrorCodes": [
-          -105
-        ],
+        "sites": ["journals.example.org", "local"],
+        "siteCalls": [1, 1],
+        "actActions": ["click"],
+        "actActionCalls": [1],
+        "actActionFailures": [0],
+        "failedSites": ["journals.example.org"],
+        "errorCodes": ["timeout"],
+        "loadErrorCodes": [-105],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -4774,21 +4713,11 @@
         "provider": "codex",
         "modelKey": "gpt-5",
         "calls": 2,
-        "sites": [
-          "journals.example.org"
-        ],
-        "siteCalls": [
-          1
-        ],
-        "actActions": [
-          "click"
-        ],
-        "actActionCalls": [
-          1
-        ],
-        "errorCodes": [
-          "timeout"
-        ],
+        "sites": ["journals.example.org"],
+        "siteCalls": [1],
+        "actActions": ["click"],
+        "actActionCalls": [1],
+        "errorCodes": ["timeout"],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

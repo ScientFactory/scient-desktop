@@ -5,12 +5,18 @@
  * task is gone are dropped.
  */
 import { ScheduledTaskId, type AccountSummary } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { accountCredential } from "../../telemetry/AccountCredentialAnalytics.ts";
+import {
+  withCredentialAnalytics,
+  type CredentialEvents,
+} from "../../telemetry/CredentialAnalytics.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { pinBinds } from "./taskPinRules.ts";
@@ -46,6 +52,33 @@ export const taskResumeLayer = Layer.effectDiscard(
      * them: the claim and undo's own Accounts changes don't.
      */
     const busy = new Set<string>();
+    /** Each wait's last reported outcome: a replay refused or busy again says nothing new. */
+    const reported = new Map<string, string>();
+    /** The waiting work a sign-in's return tried, and how long it had waited. */
+    const resumed = Effect.fn("TaskResume.resumed")(
+      function* (
+        pin: TaskPin,
+        rows: ReadonlyArray<AccountSummary>,
+        outcome: CredentialEvents["credential.resumed"]["outcome"],
+      ) {
+        const key = `${outcome}:${pin.waiting}`;
+        if (reported.get(pin.scheduledTaskId) === key) return;
+        if (outcome === "ran" || outcome === "dropped") reported.delete(pin.scheduledTaskId);
+        else reported.set(pin.scheduledTaskId, key);
+        const row = rows.find((account) => account.accountId === pin.accountId);
+        const credential = row === undefined ? undefined : accountCredential(row);
+        if (credential === undefined) return;
+        const since = Date.parse(pin.waiting ?? "");
+        const now = yield* Clock.currentTimeMillis;
+        yield* withCredentialAnalytics((credentials) =>
+          credentials.record("credential.resumed", credential, {
+            outcome,
+            ...(Number.isFinite(since) ? { waitMs: Math.max(0, now - since) } : {}),
+          }),
+        );
+      },
+      Effect.catchCause(() => Effect.void),
+    );
     const resume = Effect.fn("TaskResume.resume")(function* (
       rows: ReadonlyArray<AccountSummary>,
       woken: "sign-in" | "scheduler",
@@ -75,7 +108,11 @@ export const taskResumeLayer = Layer.effectDiscard(
         const task = tasksById.get(pin.scheduledTaskId);
         // Paused, or no longer bound by this pin: its gate settles nothing, so it keeps the wait
         // and the sign-in stays unused for when it is turned back on.
-        if (task === undefined || !task.enabled || !pinBinds(pin, task.projectId)) continue;
+        if (task === undefined) {
+          yield* resumed(pin, rows, "dropped");
+          continue;
+        }
+        if (!task.enabled || !pinBinds(pin, task.projectId)) continue;
         // The sign-in is marked used before the run, only if the pin is still as read: a replay
         // that waits again, a restart or an unrelated change never replays on it again.
         const stillAs = (
@@ -116,6 +153,7 @@ export const taskResumeLayer = Layer.effectDiscard(
         const ran = yield* tasks
           .replay(ScheduledTaskId.make(pin.scheduledTaskId), unclaim)
           .pipe(Effect.orElseSucceed(() => "refused" as const));
+        if (ran !== "paused") yield* resumed(pin, rows, ran);
         if (ran !== "busy") continue;
         busy.add(pin.scheduledTaskId);
         yield* unclaim;

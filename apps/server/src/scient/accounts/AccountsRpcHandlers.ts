@@ -3,6 +3,8 @@ import {
   WS_METHODS,
   WsAccountsRpcGroup,
   type AccountLinkKeyInput,
+  type AccountSaveInput,
+  type ProfileSharedWith,
   type AccountSpeechConsumer,
   type AccountsSnapshot,
   type AccountRestoreKeptKeysInput,
@@ -53,6 +55,22 @@ import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts
 import { checkKey } from "./keyCheck.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
+import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { withNeedDismissed } from "../../telemetry/AccountCredentialAnalytics.ts";
+import { withCredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
+import { observeFeature } from "../extensions/connectors/observedFeature.ts";
+import {
+  deliveredCopies,
+  keyConsumers,
+  keyCredential,
+  transferCredential,
+} from "./accountCredentialAnalytics.ts";
+
+/**
+ * The applied revision each computer last confirmed, by profile, for this server's life: a
+ * confirmation counts only the copies it newly applied.
+ */
+const confirmedRevisions = new Map<string, number>();
 
 const isAccountsError = Schema.is(AccountsError);
 
@@ -124,6 +142,7 @@ const accountAgent = Effect.serviceOption(AccountAgentService);
 
 export const makeAccountsRpcHandlers = ({
   accounts,
+  analytics,
   caller,
   observeRpcEffect,
   observeRpcStream,
@@ -135,8 +154,13 @@ export const makeAccountsRpcHandlers = ({
   plainKeys,
   restoreKeptKeys,
   speechConsumers,
+  surface,
   tabShows,
 }: Pick<ScientRpcObservers, "observeRpcEffect" | "observeRpcStream"> & {
+  /** Records each Accounts action's outcome; absent in tests and servers without analytics. */
+  readonly analytics?: AnalyticsService["Service"] | undefined;
+  /** The connecting client's surface, credited with the actions it starts. */
+  readonly surface?: string | undefined;
   /** Reads a tab's page through the browser host; absent where the server has no browser. */
   readonly tabShows?: (
     tab: { readonly threadId: ThreadId; readonly tabId: PreviewTabId },
@@ -214,6 +238,55 @@ export const makeAccountsRpcHandlers = ({
   /** For the methods that answer `{}` once they succeed. */
   const observeEmpty = <E, R>(method: string, effect: Effect.Effect<unknown, E, R>) =>
     observe(method, Effect.as(effect, {}));
+  const observed = observeFeature(analytics);
+  const feature = (name: string, variant?: string) =>
+    observed(name, {
+      ...(variant === undefined ? {} : { variant }),
+      ...(surface === undefined ? {} : { surface }),
+    });
+  /** A key saved over while custom models, transcription or agents still use it. */
+  const keyReplaced = (input: AccountSaveInput) => {
+    const accountId = input.accountId;
+    if (accountId === undefined || input.details.kind !== "api-key" || !input.secrets.token)
+      return Effect.void;
+    const details = input.details;
+    return withCredentialAnalytics((credentials) =>
+      accounts.snapshot.pipe(
+        Effect.flatMap((snapshot) => {
+          const use = keyConsumers(snapshot, accountId);
+          return use.consumers === 0
+            ? Effect.void
+            : credentials.record(
+                "credential.key",
+                keyCredential(accountId, { details }, { dictation: use.transcriptionOnly }),
+                { action: "replaced_in_use", consumers: use.consumers },
+              );
+        }),
+        Effect.ignore,
+      ),
+    ).pipe(Effect.forkDetach, Effect.asVoid);
+  };
+  /** The sender's side: another computer confirmed applying copies this computer sent. */
+  const copiesSent = (profileId: BrowserProfileId, share: ProfileSharedWith) =>
+    withCredentialAnalytics((credentials) =>
+      Effect.gen(function* () {
+        const key = `${profileId}\u0000${share.environmentId}`;
+        const from = confirmedRevisions.get(key) ?? 0;
+        if (share.applied <= from) return;
+        const delivered = deliveredCopies(
+          yield* accounts.profileSendLog(profileId),
+          from,
+          share.applied,
+        );
+        confirmedRevisions.set(key, share.applied);
+        if (delivered === undefined) return;
+        yield* credentials.record(
+          "credential.transfer",
+          transferCredential(profileId, share.environmentId),
+          { stage: "sent", ...delivered },
+        );
+      }).pipe(Effect.ignore),
+    );
   return WsAccountsRpcGroup.of({
     [WS_METHODS.accountsPasswordStore]: (input) =>
       observe(WS_METHODS.accountsPasswordStore, accounts.passwordStore(input)),
@@ -274,7 +347,11 @@ export const makeAccountsRpcHandlers = ({
         accounts.changes.pipe(Stream.mapEffect(withSpeechConsumers)),
         attributes,
       ),
-    [WS_METHODS.accountsSave]: (input) => observe(WS_METHODS.accountsSave, accounts.save(input)),
+    [WS_METHODS.accountsSave]: (input) =>
+      observe(
+        WS_METHODS.accountsSave,
+        feature("accounts.save")(accounts.save(input)).pipe(Effect.tap(() => keyReplaced(input))),
+      ),
     [WS_METHODS.accountsRemove]: (input) =>
       observe(
         WS_METHODS.accountsRemove,
@@ -285,9 +362,11 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsTest]: (input) =>
       observe(
         WS_METHODS.accountsTest,
-        checkKey(input.accountId).pipe(
-          Effect.map((result) => ({ result })),
-          Effect.provideService(AccountsService, accounts),
+        feature("accounts.test")(
+          checkKey(input.accountId).pipe(
+            Effect.map((result) => ({ result })),
+            Effect.provideService(AccountsService, accounts),
+          ),
         ),
       ),
     [WS_METHODS.accountsCheck]: (input) => observe(WS_METHODS.accountsCheck, check(input)),
@@ -355,15 +434,24 @@ export const makeAccountsRpcHandlers = ({
         ),
       ),
     [WS_METHODS.accountsPaperForSource]: (input) =>
-      observe(WS_METHODS.accountsPaperForSource, paperForSource(input)),
+      observe(
+        WS_METHODS.accountsPaperForSource,
+        feature("papers.get", "source")(paperForSource(input)),
+      ),
     [WS_METHODS.accountsPapersRequest]: (input) =>
-      observeEmpty(WS_METHODS.accountsPapersRequest, papers.request(input)),
+      observeEmpty(
+        WS_METHODS.accountsPapersRequest,
+        feature("papers.get", "request")(papers.request(input)),
+      ),
     [WS_METHODS.accountsPapersContinue]: (input) =>
       observeEmpty(WS_METHODS.accountsPapersContinue, papers.continue(input)),
     [WS_METHODS.accountsPapersList]: (input) =>
       observe(WS_METHODS.accountsPapersList, papers.list(input)),
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
-      observe(WS_METHODS.accountsSignInAsPerson, papers.signInAsPerson(input)),
+      observe(
+        WS_METHODS.accountsSignInAsPerson,
+        feature("university.sign_in", "as_person")(papers.signInAsPerson(input)),
+      ),
     [WS_METHODS.accountsTabCode]: (input) =>
       observe(WS_METHODS.accountsTabCode, papers.tabCode(input)),
     [WS_METHODS.accountsPageKeep]: (input) =>
@@ -374,7 +462,10 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsPending]: (input) =>
       observe(WS_METHODS.accountsPending, accounts.pending(input)),
     [WS_METHODS.accountsUniversitySignIn]: (input) =>
-      observe(WS_METHODS.accountsUniversitySignIn, papers.signInAsPerson(input)),
+      observe(
+        WS_METHODS.accountsUniversitySignIn,
+        feature("university.sign_in", "legacy_rpc")(papers.signInAsPerson(input)),
+      ),
     [WS_METHODS.accountsUniversitySignOut]: (input) =>
       observe(WS_METHODS.accountsUniversitySignOut, papers.universitySignOut(input)),
     [WS_METHODS.accountsUniversityBrowse]: (input) =>
@@ -385,7 +476,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsKeepPlainKey]: (input) =>
       observeEmpty(WS_METHODS.accountsKeepPlainKey, plainKeys.keep(input)),
     [WS_METHODS.accountsLinkKey]: (input) =>
-      observeEmpty(WS_METHODS.accountsLinkKey, linkKey(input)),
+      observeEmpty(WS_METHODS.accountsLinkKey, feature("accounts.key.link")(linkKey(input))),
     [WS_METHODS.accountsRestoreKeptKeys]: (input) =>
       observeEmpty(WS_METHODS.accountsRestoreKeptKeys, restoreKeptKeys(input)),
     [WS_METHODS.accountsUnlinkKey]: (input) =>
@@ -453,7 +544,9 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsProfileShared]: (input) =>
       observeEmpty(
         WS_METHODS.accountsProfileShared,
-        accounts.profileShared(input.profileId, input.share),
+        accounts
+          .profileShared(input.profileId, input.share)
+          .pipe(Effect.tap(() => copiesSent(input.profileId, input.share))),
       ),
     [WS_METHODS.accountsProfilesUnshared]: (input) =>
       observeEmpty(
@@ -528,7 +621,10 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsHandoffCancel]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffCancel, accounts.cancelHandoff(input.handoffId)),
     [WS_METHODS.accountsNeedsYouDismiss]: (input) =>
-      observeEmpty(WS_METHODS.accountsNeedsYouDismiss, accounts.clearNeedsYou(input.needId)),
+      observeEmpty(
+        WS_METHODS.accountsNeedsYouDismiss,
+        accounts.clearNeedsYou(input.needId).pipe(withNeedDismissed(input.needId)),
+      ),
     [WS_METHODS.accountsHandoffInsertCode]: (input) =>
       observeEmpty(
         WS_METHODS.accountsHandoffInsertCode,
@@ -559,7 +655,10 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsOnePasswordDisconnect]: () =>
       observe(WS_METHODS.accountsOnePasswordDisconnect, accounts.disconnectOnePassword),
     [WS_METHODS.accountsImportPasswords]: (input) =>
-      observe(WS_METHODS.accountsImportPasswords, accounts.importPasswords(input)),
+      observe(
+        WS_METHODS.accountsImportPasswords,
+        feature("accounts.passwords.import")(accounts.importPasswords(input)),
+      ),
     [WS_METHODS.accountsMatchSignIn]: (input) =>
       observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
@@ -587,18 +686,20 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsFillValues]: (input) =>
       observe(
         WS_METHODS.accountsFillValues,
-        (input.tab && tabShows
-          ? tabShows(input.tab, input.origin)
-          : Effect.succeed<TabShows>("unknown")
-        ).pipe(
-          Effect.flatMap((shows) => fillDecision(caller, shows)),
-          Effect.flatMap(({ recordAs }) =>
-            accounts.fillValues(
-              input.accountId,
-              input.origin,
-              input.tab,
-              recordAs,
-              input.autoSubmit === true,
+        feature("accounts.fill")(
+          (input.tab && tabShows
+            ? tabShows(input.tab, input.origin)
+            : Effect.succeed<TabShows>("unknown")
+          ).pipe(
+            Effect.flatMap((shows) => fillDecision(caller, shows)),
+            Effect.flatMap(({ recordAs }) =>
+              accounts.fillValues(
+                input.accountId,
+                input.origin,
+                input.tab,
+                recordAs,
+                input.autoSubmit === true,
+              ),
             ),
           ),
         ),

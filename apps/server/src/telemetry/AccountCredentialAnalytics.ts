@@ -183,7 +183,7 @@ export function renewalOutcome(
 
 /** The second factor an attempt met, the source of the code that answered it first. */
 export function renewalTwoFactor(seen: {
-  readonly delivered: "messages" | "mail" | "code" | undefined;
+  readonly delivered: "messages" | "whatsapp" | "mail" | "code" | undefined;
   readonly typedKey: boolean;
   readonly factor: Pick<AccountHandoff, "kind" | "via"> | undefined;
   readonly metCode: boolean;

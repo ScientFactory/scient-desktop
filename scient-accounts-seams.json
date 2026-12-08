@@ -31,7 +31,9 @@
     "scripts/dev-identity.mjs",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.ts",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.test.ts",
-    "apps/server/src/sign-in-codes-worker.ts"
+    "apps/server/src/sign-in-codes-worker.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -586,7 +588,7 @@
     },
     {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
-      "anchor": "[WS_METHODS.accountsSave]: () => use(\"accounts.save\")",
+      "anchor": "[WS_METHODS.accountsRemove]: () => use(\"accounts.remove\")",
       "purpose": "Count Accounts and paper actions as Scient feature use in analytics, with no account details."
     },
     {

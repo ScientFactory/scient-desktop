@@ -16,7 +16,9 @@ import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
+import { signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
+import { recordRenewal } from "./agent/guardedSignIn.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
@@ -195,6 +197,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         yield* accounts.changes.pipe(Stream.take(1), Stream.runDrain, Effect.timeoutOption(TURN));
       const snapshot = yield* accounts.snapshot;
       const now = yield* Clock.currentTimeMillis;
+      const renewAutomatically = yield* accounts.renewAutomatically;
       const pins = yield* accounts.taskPins;
       const pinWaits = pins.some((pin) => pin.waiting !== undefined)
         ? pinWaitsOf(pins, (yield* (yield* ScheduledTaskService).list()).tasks)
@@ -206,7 +209,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         deferred: new Set(yield* accounts.deferredRenewals),
         personActive: yield* personActive,
         factors: yield* accounts.signInFactors,
-        renewAutomatically: yield* accounts.renewAutomatically,
+        renewAutomatically,
         pinWaits,
         pinWaitedLast,
       });
@@ -214,6 +217,14 @@ export const accountRenewalLayer = Layer.effectDiscard(
         if (yield* signedOutHere(account)) continue;
         pinWaitedLast = pinWait === true;
         const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
+        // Found signed out with a password it would have typed: the person's setting stopped it.
+        if (
+          !renewAutomatically &&
+          seen === "signed-out" &&
+          account.secrets.password !== undefined &&
+          !signedOutOnPurpose(account.signIn)
+        )
+          yield* recordRenewal(account, { trigger: "background", outcome: "blocked_by_policy" });
         const looked = seen !== undefined;
         const after = (yield* accounts.snapshot).accounts.find(
           (row) => row.accountId === account.accountId,

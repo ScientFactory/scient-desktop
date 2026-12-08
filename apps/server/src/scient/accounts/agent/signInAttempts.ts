@@ -135,6 +135,8 @@ export class SignInAttempts extends Context.Service<
     >;
     /** By tab: the person's tabs whose history may still show a code Scient typed. */
     readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** By account: when its sign-in attempts of the last hour began. */
+    readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
     readonly exclusive: <A, E, R>(
       key: string,
@@ -155,6 +157,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     string,
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
+  const attemptTimes = new Map<string, Array<number>>();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   return SignInAttempts.of({
     pending,
@@ -163,6 +166,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     usedCodes,
     keptFailures,
     privateHistory: new Map(),
+    attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
@@ -184,6 +188,22 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     }),
     lockedKeys: () => [...locks.keys()],
   });
+}
+
+const HOUR_MS = 3_600_000;
+
+/** Counts an attempt on `accountId` at `now`: its attempts in the last hour, this one included. */
+export function noteAttempt(
+  attempts: Pick<SignInAttempts["Service"], "attemptTimes">,
+  accountId: string,
+  now: number,
+): number {
+  for (const [id, times] of attempts.attemptTimes)
+    if (times.every((at) => now - at >= HOUR_MS)) attempts.attemptTimes.delete(id);
+  const recent = (attempts.attemptTimes.get(accountId) ?? []).filter((at) => now - at < HOUR_MS);
+  recent.push(now);
+  attempts.attemptTimes.set(accountId, recent);
+  return recent.length;
 }
 
 export const layer = Layer.effect(

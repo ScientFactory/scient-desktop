@@ -41,6 +41,7 @@ import { guardedSignIn } from "./agent/guardedSignIn.ts";
 import { mayAskCode, personActive } from "./signInCodes.ts";
 import { nameAfterInstitution } from "./universityNames.ts";
 import { glanceKey } from "@t3tools/shared/scientUniversityGroups";
+import { signInSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
 
 const MAX_CHECKED = 40;
 const PAUSE_MS = 1_500;
@@ -220,7 +221,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   /** Renewal's look with nobody there: its profile and evidence, never a sign-in. */
   lookOnly = false,
   /** This visit's own reach, apart from what the row keeps: a stale university row stays signed in. */
-  visit: { unreachable: boolean } = { unreachable: false },
+  visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false },
   /** The pinned scheduled task a `task` look is for. */
   taskId?: string,
 ) {
@@ -293,6 +294,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       Effect.orElseSucceed(() => false),
     );
     if (!loaded) return yield* notReached;
+    visit.loaded = true;
     const look = invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId).pipe(
       Effect.flatMap(decodePage),
     );
@@ -398,10 +400,19 @@ const checkOne = (
   after: AfterLook = "check",
   forSignIn = false,
   lookOnly = false,
-  visit?: { unreachable: boolean },
+  visit?: { unreachable: boolean; loaded?: boolean },
   taskId?: string,
 ) =>
   lookOnce(account, url, after, forSignIn, lookOnly, visit, taskId).pipe(
+    // What this look, or the sign-in it starts, changes on the row is this caller's.
+    withAccountSignal(
+      account.accountId,
+      after === "look"
+        ? { detectedBy: "account_check" }
+        : signInSignal(
+            after === "task" ? { kind: "renewal", task: taskId ?? UNKNOWN_RUN } : { kind: after },
+          ),
+    ),
     Effect.tap((state) =>
       state === "unknown"
         ? Effect.void
@@ -536,6 +547,8 @@ export const renewAccount = (
 export interface RunLook {
   readonly state: AccountSignInState;
   readonly unreachable: boolean;
+  /** The site's page loaded: a visit happened. */
+  readonly looked: boolean;
 }
 
 /**
@@ -554,12 +567,18 @@ export const lookBeforeRun = (
     return Effect.succeed<RunLook>({
       state: account.signIn?.state ?? "unknown",
       unreachable: false,
+      looked: false,
     });
-  if (url === undefined) return Effect.succeed<RunLook>({ state: "unknown", unreachable: false });
-  const visit = { unreachable: false };
+  if (url === undefined)
+    return Effect.succeed<RunLook>({ state: "unknown", unreachable: false, looked: false });
+  const visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false };
   return checkOne(account, url, "task", false, false, visit, taskId).pipe(
-    Effect.map((state): RunLook => ({ state, unreachable: visit.unreachable })),
-    Effect.orElseSucceed((): RunLook => ({ state: "unknown", unreachable: true })),
+    Effect.map((state): RunLook => ({
+      state,
+      unreachable: visit.unreachable,
+      looked: visit.loaded === true && !visit.unreachable,
+    })),
+    Effect.orElseSucceed((): RunLook => ({ state: "unknown", unreachable: true, looked: false })),
     Effect.provideService(AgentInvocationContext, userRunInvocation(RENEWAL_THREAD, environmentId)),
     run.withPermits(1),
   );

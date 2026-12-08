@@ -5,8 +5,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
+import { CredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { fakeAccounts } from "./Accounts.testkit.ts";
 import { AccountsService } from "./AccountsService.ts";
@@ -476,6 +478,58 @@ describe("taskResumeLayer", () => {
         Effect.provide(tasks),
         Effect.scoped,
       );
+    }),
+  );
+
+  it.effect("counts the replay a sign-in's return ran, and how long its task waited", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-26T13:00:00.000Z"));
+      const pins = new Map([["task:hours", pin("task:hours")]]);
+      const recorded: Array<readonly [string, unknown, unknown]> = [];
+      const settled = yield* Deferred.make<void>();
+      const accounts = AccountsService.of({
+        ...fakeAccounts({}).service,
+        changes: Stream.make({
+          accounts: [
+            {
+              accountId: "acc_hours0001",
+              details: { kind: "website", sites: ["https://hours.example.org"] },
+              signIn: { state: "signed-in", at: "2026-11-26T12:00:00.000Z" },
+            },
+          ],
+        } as unknown as AccountsSnapshot),
+        taskPins: Effect.sync(() => [...pins.values()]),
+        updateTaskPin: (id, update) => Effect.sync(() => void pins.set(id, update(pins.get(id))!)),
+      });
+      const tasks = Layer.mock(ScheduledTaskService)({
+        subscribeList: () => Stream.empty,
+        list: () =>
+          Effect.succeed({
+            tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
+          }),
+        replay: () => Effect.succeed("ran" as const),
+      });
+      const credentials = Layer.mock(CredentialAnalytics)({
+        record: (name, credential, fields) =>
+          Effect.sync(() => void recorded.push([name, credential, fields])).pipe(
+            Effect.andThen(Deferred.succeed(settled, undefined)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        yield* Layer.build(taskResumeLayer);
+        yield* Deferred.await(settled);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(Layer.merge(tasks, credentials)),
+        Effect.scoped,
+      );
+      expect(recorded).toEqual([
+        [
+          "credential.resumed",
+          { kind: "website", id: "acc_hours0001", site: "https://hours.example.org" },
+          { outcome: "ran", waitMs: 2 * 3_600_000 },
+        ],
+      ]);
     }),
   );
 });

@@ -129,6 +129,7 @@ import {
   UNREADABLE_PIN,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
+import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
 import { AccountVault } from "./AccountVault.ts";
 import {
   AccountPersistence,
@@ -689,6 +690,7 @@ export const layer = Layer.effect(
     const serviceScope = yield* Scope.Scope;
     const sourceControl = yield* Effect.serviceOption(SourceControlProviderRegistry);
     const githubCredential = yield* Effect.serviceOption(GitHubSourceControlCredential);
+    const credentialAnalytics = yield* capturedCredentialAnalytics;
     const writes = yield* Semaphore.make(1);
     const events = yield* PubSub.sliding<AccountsSnapshot>({ capacity: 1, replay: 1 });
     /** Cards this process opened and hasn't recorded; none survive a restart, nor need to. */
@@ -9087,7 +9089,7 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const account = findAccount(accountId);
             const version = account?.values.token;
-            if (!account || !version) return;
+            if (!account || !version) return undefined;
             const refused = account.summary.signIn?.state === "failed";
             // Nearly every use works; only one following a refusal changes anything.
             if (
@@ -9095,10 +9097,10 @@ export const layer = Layer.effect(
               !refused &&
               !state.keyRefusals?.some((entry) => entry.accountId === accountId)
             )
-              return;
+              return undefined;
             // An answer about the value it replaced says nothing about this one.
             const { token } = yield* resolve(accountId, ["token"]);
-            if (!token || typedDigest(Redacted.value(token)) !== sent) return;
+            if (!token || typedDigest(Redacted.value(token)) !== sent) return undefined;
             const at = yield* now;
             const next = withKeyUse(state.keyRefusals ?? [], {
               accountId,
@@ -9125,8 +9127,23 @@ export const layer = Layer.effect(
               },
               true,
             );
+            // The service's refusal reported once, when the key turns refused.
+            return next.key === "refused" && !refused ? summary : undefined;
           }),
-        ).pipe(Effect.ignore),
+        ).pipe(
+          Effect.tap((refusedKey) =>
+            refusedKey === undefined
+              ? Effect.void
+              : credentialAnalytics((analytics) =>
+                  analytics.record(
+                    "credential.key",
+                    keyCredential(accountId, refusedKey, { dictation: use.kind === "voice" }),
+                    { action: "refused", reason: "service_refused" },
+                  ),
+                ),
+          ),
+          Effect.ignore,
+        ),
       ),
       keepPrivateKey: Effect.fn("AccountsService.keepPrivateKey")(({ use, sites, auth, value }) =>
         locked(

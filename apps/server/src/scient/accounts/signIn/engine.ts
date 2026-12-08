@@ -188,7 +188,7 @@ export interface SignInOptions {
 /** A key goes in only once two reads this far apart agree, within a few reads. */
 const STEADY_GAP_MS = 500;
 const STEADY_READS = 4;
-const PROMPT_MOVED =
+export const PROMPT_MOVED =
   "The code box changed while Scient was signing in, so it typed nothing there. Finish signing in on the site's page.";
 const KEY_SEND_MS = 50_000;
 const POST_SUBMIT_LOOKS = 8;

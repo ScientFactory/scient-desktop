@@ -1675,7 +1675,16 @@ const CREDENTIAL_RENEWAL_OUTCOMES = [
   "unreachable",
   "failed",
 ];
-const CREDENTIAL_TWO_FACTOR = ["totp", "messages", "mail", "push", "passkey", "code", "none"];
+const CREDENTIAL_TWO_FACTOR = [
+  "totp",
+  "messages",
+  "whatsapp",
+  "mail",
+  "push",
+  "passkey",
+  "code",
+  "none",
+];
 const CREDENTIAL_NEEDS_YOU_REASONS = [
   "sign_in",
   "code",

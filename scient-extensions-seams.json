@@ -358,6 +358,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/scient/accounts/AccountsRpcHandlers.ts",
+      "anchor": "import { observeFeature } from \"../extensions/connectors/observedFeature.ts\";",
+      "purpose": "Record each Accounts action's outcome and duration the way connector actions record theirs."
+    },
+    {
       "path": ".github/workflows/managed-provider-runtime-update-provider.yml",
       "anchor": "apps/server/src/scient/extensions/mcpServersPrecondition.ts",
       "purpose": "Void provider runtime publications when the MCP server edit check their qualifications load changes."
