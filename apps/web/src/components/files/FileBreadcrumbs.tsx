@@ -31,6 +31,9 @@ import {
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { TooltipPath } from "~/components/ui/tooltip";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 interface FileBreadcrumbsProps {
   readonly cwd: string;
@@ -60,7 +63,8 @@ function BreadcrumbLabel(props: {
       render={
         <span
           className={cn(
-            "block max-w-40 truncate rounded-sm px-0.5",
+            // SCIENT-FORK: a name wider than the crumb strip (`@container` in FilePreviewPanel) ends in an ellipsis.
+            "block max-w-[min(10rem,calc(100cqw-3rem))] truncate rounded-sm px-0.5",
             props.current ? "font-medium text-foreground" : "text-muted-foreground",
           )}
         />
@@ -111,7 +115,9 @@ function BreadcrumbMenuContent(props: {
       align="start"
       side="bottom"
       onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" || !canGoBack || parentPath === null) return;
+        // SCIENT-FORK: the parent folder is toward the start.
+        if (readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft") return;
+        if (!canGoBack || parentPath === null) return;
         event.preventDefault();
         event.stopPropagation();
         props.onDirectoryChange(parentPath);

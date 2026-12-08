@@ -77,6 +77,11 @@ function ScrollArea({
             chainVerticalScroll && "overscroll-y-auto",
             scrollFade &&
               "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-bottom-size),var(--scroll-area-overflow-y-end)))] mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))] focus-visible:mask-none [--fade-size:1.5rem]",
+            // SCIENT-FORK:START — Base UI measures the x overflow from the start edge, the right
+            // one right to left, so the left fade follows the end overflow there.
+            scrollFade &&
+              "rtl:mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))] rtl:mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))]",
+            // SCIENT-FORK:END
             scrollFade && "[--fade-bottom-size:1.5rem]",
             scrollFade && scrollFadePadding && "scroll-p-[var(--fade-size)]",
             scrollFade && !scrollFadePadding && "has-focus-visible:mask-none",
