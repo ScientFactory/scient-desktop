@@ -12,6 +12,7 @@ import {
 import { Clock, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
+import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
@@ -3416,6 +3417,67 @@ describe("AccountsService profiles and evidence", () => {
       expect(off.submit).toBeUndefined();
       yield* service.setRenewAutomatically(true);
       expect((yield* fill(other, plain)).submit).toBe(true);
+    }),
+  );
+
+  it.effect("tab autofill and Scient's own sign-ins spend one budget per site", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const login = (origin: string) =>
+        Effect.gen(function* () {
+          const accountId = (yield* service.save({
+            name: "Site",
+            details: { kind: "website", sites: [origin], username: "ada" },
+            secrets: { password: { type: "scient", value: "working-A" } },
+          })).accountId;
+          yield* service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              signInOutcome: "signed-in",
+              outcome: "ok",
+              savedPasswordUsed: true,
+            },
+            undefined,
+            true,
+          );
+          return accountId;
+        });
+      const fill = (accountId: AccountId, origin: string) =>
+        service.fillValues(accountId, origin, undefined, undefined, true);
+      // While Scient signs in to the login, its tab waits for that sign-in's result.
+      const shopOrigin = "https://shop.example.com";
+      const shop = yield* login(shopOrigin);
+      const rows = (yield* service.snapshot).accounts;
+      const attempts = yield* service.signInAttempts;
+      const during = yield* attempts.exclusive(
+        attemptKeys(rows)(rows.find((row) => row.accountId === shop)!),
+        fill(shop, shopOrigin),
+      );
+      expect(during.submit).toBeUndefined();
+      // A tab's submit by itself, not settled yet: renewal and agents wait on its whole site.
+      const mailOrigin = "https://mail.example.com";
+      const mail = yield* login(mailOrigin);
+      const sent = yield* fill(shop, shopOrigin);
+      expect(sent.submit).toBe(true);
+      expect(yield* service.signInBudget(mail)).toBe("site-busy");
+      yield* personSaw(service, shop)("signed-in", sent.attempt);
+      expect(yield* service.signInBudget(mail)).toBeUndefined();
+      // Scient's own sign-in fails there: tabs and Scient alike wait out the hour.
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId: mail },
+          action: "sign-in",
+          signInOutcome: "failed",
+          outcome: "error",
+        },
+        undefined,
+        true,
+      );
+      expect(yield* service.signInBudget(shop)).toBe("site-failed");
+      expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
+      yield* TestClock.adjust("61 minutes");
+      expect(yield* service.signInBudget(shop)).toBeUndefined();
     }),
   );
 

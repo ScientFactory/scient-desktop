@@ -275,6 +275,19 @@ for the result; a redraw with fresh boxes is reported again) is filled for the p
 no submit even requested; in the same document, over a filled box only where Scient's own refused
 typing is left untouched (`passwordExpected`), a fresh empty box as usual.
 
+**One rule for automatic sign-ins** (`automaticSignInBlocks` in
+`@t3tools/shared/scientAccountSignIn`). Tab autofill's submit (`tab`), agents in an open chat
+(`attended`) and everything nobody watches (`unattended`: renewal, scheduled runs, papers,
+connectors, unattended agents, agent pages) ask it; the person's own Sign in and Check never do.
+It returns every closed reason (`AutomaticSignInBlock`) in order: what the site said last
+(`signInHeld` on the newest sign-in among the login's copies; `needs-you` holds only `unattended`),
+the person's choices (`one-session`, not for `attended`; `signed-out` on purpose; `renewal-off`),
+then the site's hour (`AccountsService.signInBudget`, not for `attended`): a failed or limited
+sign-in on a registrable domain of the login's sites (`site-failed`), or a tab's submit by itself
+there not settled (`site-busy`). A tab's submit also waits while `guardedSignIn` holds the login's
+attempt lock. `guardedSignIn` keeps its own messages and Needs you per reason; its fallback and a
+resumed step skip the site's answer and hour, never the person's choices.
+
 `accounts.matchSignIn` requires settings-write permission. It resolves candidate passwords and
 compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `new`,
 `password-changed` or `same` and the matching account id. Optional `profileId` separates accounts
@@ -1497,7 +1510,7 @@ thread id, so its hand-off (push number, codes, the computer's tab) shows on the
 other session, the person's own browser included. While any copy of the login carries the mark,
 `guardedSignIn` refuses every sign-in Scient would make by itself (`byItself`: renewal, papers,
 connectors, unattended agents) with `needs-user`, and sets the one `sign-in:` entry when nobody is
-there to ask. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
+there to ask. Tab autofill fills such a login's page in any profile and never submits it. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
 it with `scient_account_manage edit {oneSession}`, the person with the row's **Sign in only when
 I ask** switch. Renewal only looks at such a login, with or without someone there, and never keeps it waiting,
 so upkeep asks nothing; a task that needs it asks once. Write-back (connectors'

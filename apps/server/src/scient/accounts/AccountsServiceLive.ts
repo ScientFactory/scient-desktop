@@ -4605,6 +4605,23 @@ export const layer = Layer.effect(
     const versionIdOf = (ref: string) =>
       NodeCrypto.createHash("sha256").update(ref).digest("hex").slice(0, 16);
     /**
+     * The hour every sign-in by itself shares on the registrable domains of `sites`: a failed or
+     * limited sign-in there (`signInFailures`), else a submit by itself not proven signed in.
+     */
+    const siteBudget = (sites: ReadonlyArray<string>, atMs: number) => {
+      const shared = new Set(sites.map(sharedSite));
+      const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
+      if ((state.signInFailures ?? []).some((entry) => shared.has(entry.site) && recent(entry.at)))
+        return "site-failed" as const;
+      if (
+        (state.autoSubmits ?? []).some(
+          (entry) => shared.has(entry.site) && recent(entry.at) && entry.outcome !== "signed-in",
+        )
+      )
+        return "site-busy" as const;
+      return undefined;
+    };
+    /**
      * Whether a fill of `ref` on `origin` may be submitted by itself, counted in the same write if
      * so: a password that worked or was saved on a site's word, not refused, and nothing that
      * stops a sign-in by itself (`automaticSignInBlocks`). After any refusal the person submits.
@@ -4624,22 +4641,16 @@ export const layer = Layer.effect(
         (account.summary.secrets["password"]?.verifiedAt !== undefined ||
           version?.provenAt !== undefined ||
           version?.auto === true);
-      const failed = (state.signInFailures ?? []).some(
-        (entry) => entry.site === site && recent(entry.at),
-      );
-      const unsettled = (state.autoSubmits ?? []).some(
-        (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
-      );
+      const rows = state.accounts.map((row) => row.summary);
+      // A sign-in Scient runs on this login now settles first: two at once can't tell whose it is.
+      const running = signInAttempts.lockedKeys().includes(attemptKeys(rows)(account.summary));
       const blocks = automaticSignInBlocks({
         account: account.summary,
-        ...loginSignIn(
-          state.accounts.map((row) => row.summary),
-          account.summary,
-        ),
+        ...loginSignIn(rows, account.summary),
         renewAutomatically: state.renewAutomatically ?? true,
         caller: "tab",
         nowMs: atMs,
-        siteBudget: failed ? "site-failed" : unsettled ? "site-busy" : undefined,
+        siteBudget: siteBudget([origin], atMs) ?? (running ? "site-busy" : undefined),
       });
       if (!tryable || blocks.length > 0) return false;
       yield* commit(
@@ -7319,6 +7330,15 @@ export const layer = Layer.effect(
             }),
           ),
         ),
+      ),
+      signInBudget: Effect.fn("AccountsService.signInBudget")((accountId) =>
+        locked(
+          Effect.gen(function* () {
+            const details = findAccount(accountId)?.summary.details;
+            if (details?.kind !== "website") return undefined;
+            return siteBudget(details.sites, yield* Clock.currentTimeMillis);
+          }),
+        ).pipe(Effect.orElseSucceed(() => undefined)),
       ),
       takeFallback: Effect.fn("AccountsService.takeFallback")((key) =>
         locked(

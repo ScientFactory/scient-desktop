@@ -360,6 +360,43 @@ it.effect("never ends the person's own session on a one-session site; asks them 
   }),
 );
 
+it.effect("shares the site's hour with tab autofill: no caller nobody watches signs in", () =>
+  Effect.gen(function* () {
+    for (const budget of ["site-failed", "site-busy"] as const) {
+      const spent = (service: AccountsService["Service"]) =>
+        AccountsService.of({ ...service, signInBudget: () => Effect.succeed(budget) });
+      // Renewal, a scheduled task's run, an unattended agent and a paper: none types anything.
+      for (const caller of [
+        { kind: "renewal" },
+        { kind: "renewal", task: "task:hours" },
+        { kind: "agent", scope: { ...scope, unattended: true, scheduledTaskId: "task:agent" } },
+        paper("user"),
+      ] as const) {
+        const rows = [row("portal", at("signed-out"))];
+        const asked = world(rows);
+        const result = yield* asked.run(rows[0]!, caller, spent(asked.service));
+        expect(result).toMatchObject({
+          outcome: "failed",
+          message: expect.stringContaining(
+            budget === "site-failed" ? "failed within the hour" : "still finishing",
+          ),
+        });
+        expect(asked.operations).not.toContain("accountType");
+      }
+      // An agent in a chat the person has open goes on to its own access check; the person's own
+      // press signs in.
+      const attended = [row("portal", at("signed-out"))];
+      const agent = world(attended);
+      yield* agent.run(attended[0]!, { kind: "agent", scope }, spent(agent.service));
+      expect(agent.calls).toContain("authorize:account:sign-in");
+      const pressed = [row("portal", at("signed-out"))];
+      const person = world(pressed);
+      yield* person.run(pressed[0]!, check, spent(person.service));
+      expect(person.operations).toContain("accountType");
+    }
+  }),
+);
+
 it.effect("says a code is coming before a sign-in it starts by itself may send one", () =>
   Effect.gen(function* () {
     const rows = [row("gov", { signIn: { state: "signed-out", at: iso(0) } })];
