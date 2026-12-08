@@ -36,6 +36,10 @@ Choose **Set up** next to Codex on the Welcome page, or choose Codex in **Settin
 Scient never asks for or receives the provider password. Codex continues to own its credentials,
 refresh, expiry, and revocation.
 
+When a message fails because the Codex sign-in expired, the message box offers **Reconnect Codex**.
+Your draft and the conversation stay. Signing in again from there, or with `codex login` in a
+terminal, clears it once Scient has checked the new sign-in.
+
 **Sign out** logs out the configured Codex credential home. It can therefore affect the Codex CLI or
 another app using those same account files; Scient explains that scope beside the action.
 

@@ -14,6 +14,8 @@ provider.
   threads, Codex's own command, which sends the thread to OpenAI instead, is `/feedback-openai`.
 - **Report** on the notice of a failed turn, and **Report problem** on the error page. The error
   is attached for you, so you can send it with one click and add words if you like.
+- **Report** beside a failed or expired provider sign-in, in the provider's notice and in its
+  sign-in window. The message you saw and a short code for the kind of failure are attached.
 
 ## What is sent
 

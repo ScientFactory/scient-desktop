@@ -1651,6 +1651,36 @@ from a Keys row with its declared environment name and allowed origins, then
 Extensions binds the saved account id. There is no copy into plugin config or a
 provider environment. The existing proxy redacts reflected values in responses.
 
+### Provider reconnect
+
+A turn that proves an agent's sign-in no longer works publishes `authentication.invalidated`.
+`ProviderSessionManager` hands it to `ProviderRegistry.setProviderAuthenticationFailure`, whose
+transient overlay (`ScientProviderTransientState.ts`) marks the instance unauthenticated, so the
+composer's onboarding picker shows **Reconnect <provider>** and keeps the draft. The overlay
+survives passive refreshes and clears only in `refreshInstanceAfterAccountChange`, after a sign-in
+Scient ran or a verified outside one.
+
+- **Codex.** `CodexAdapterV2` invalidates when a failed root turn has code or error info
+  `unauthorized`, HTTP 401, or Codex's refresh-token refusal text. `CodexDriver`'s `auth.json`
+  watcher publishes `credentialChanges`; the registry re-verifies an instance on that signal only
+  while it has a failure, so `codex login` in a terminal clears it. No new token coordinator.
+- **Scient Agent.** `OmpAdapterV2` maps the failure kinds `auth-failed`, `oauth-expiry` and
+  `account-policy` to an `account-signed-out` native update carrying the model's account. The event's
+  optional `account` makes the overlay per account: that entry of `connection.accounts` (and entries
+  it is the same account as) turns `connected: false`, while the provider stays ready for other
+  accounts. An account the agent doesn't list is ignored.
+- **New chat.** `composerNamesProviderToReconnect` names the provider only when the draft, sticky
+  or project choice requested it, or the thread is locked to it; a provider Scient picked on its
+  own keeps **Choose your AI**.
+- **Accounts.** Signed-out agents open `ProviderConnectionDialog` in place. Signed-out ChatGPT
+  dictation exposes `signInNeeded` from `resolveChatGptConnection`. External GitHub identities
+  include gh logins GitHub refused (not timeouts) with `signedOut: true`, shown as **Sign in again**.
+- **Report.** `providerSignInFailure` derives a closed reason (`sign-in-failed`,
+  `sign-in-failed-after-sign-in`, `sign-in-expired`, `signed-out`) and attaches
+  `<driver>/<reason>` as the feedback error code, source `sign-in-failure`. The feedback worker
+  decodes sources with the shared contract, so it must be deployed with this source before a
+  release that sends it; until then such reports land in the outbox's `rejected` folder.
+
 ### Assisted adding
 
 - **Search** covers the bundled catalogue, sites the user's Scient browser profiles are signed in to
