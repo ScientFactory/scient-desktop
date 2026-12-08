@@ -1396,6 +1396,13 @@ that may send a code once nobody is at a window. Agents read the switch in `scie
 changes it.
 A password the site refused holds renewal until it changes (`signInHeld`: `refusedAt`,
 `password-rejected`).
+A failed attempt's Activity entry keeps where it ended: `detail` is the origin of the last page the
+engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`refused`: the form said
+it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
+and error boxes, else the line that says it refused, at most 200 characters). A password form back
+with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+`scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
+never `lastPage`.
 
 Accounts' Sign out is recorded per profile and site (`signedOut`, persisted, `signOuts.ts`): on the
 desktop for any profile, on a remote computer for its own, and on a remote computer for a delete the

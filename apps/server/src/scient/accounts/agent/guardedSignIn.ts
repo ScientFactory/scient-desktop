@@ -782,6 +782,8 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let typedKey = false;
   /** Every code box of the run and who filled it, apart from the one-shot notice. */
   const boxes = codeBoxes();
+  /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
+  let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
   const options: SignInOptions = {
     askCode: codes.askCode,
     // During a limit the person's sign-in is by hand: no code goes in without them.
@@ -856,6 +858,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       );
     },
     onPage: (page) => {
+      lastPage = page;
       const typed = typedIn.get(attemptId);
       if (!typed) return;
       if (page.fields) typed.fieldsSeen.set(page.origin, typed.seen);
@@ -1019,6 +1022,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
+              ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
@@ -1235,6 +1239,20 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     ? ran
     : ({ ...ran, outcome: "needs-user", message: "Couldn't confirm the sign-in." } as A);
 });
+
+/** Where a failed sign-in ended, for Activity: the page's origin, its verdict and its words. */
+const endedOn = (
+  page: { origin: string; refused: boolean; notice?: string | undefined } | undefined,
+) =>
+  page === undefined || !URL.canParse(page.origin)
+    ? {}
+    : {
+        detail: new URL(page.origin).origin,
+        lastPage: {
+          refused: page.refused,
+          ...(page.notice ? { said: page.notice.slice(0, 200) } : {}),
+        },
+      };
 
 /** Which way a sign-in went, for traces: OpenAthens, the directory's, a library link, or the site. */
 const routeKind = (account: AccountSummary) => {

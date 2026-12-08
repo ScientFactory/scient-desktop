@@ -1104,4 +1104,24 @@ describe("an account's Activity with agents' changes", () => {
     ]);
     expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
   });
+
+  it("names the page a failed sign-in ended on and what it said", () => {
+    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
+    const failed = {
+      at: "2026-12-08T08:00:14.000Z",
+      target,
+      action: "sign-in",
+      decision: "allowed",
+      outcome: "error",
+      signInOutcome: "password-rejected",
+      detail: "https://idp.example.edu",
+      lastPage: { refused: false, said: "Your session expired." },
+    } as const;
+    expect(activityItemLine(failed, undefined)).toBe(
+      "Password rejected · idp.example.edu · “Your session expired.”",
+    );
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+      "Password rejected · idp.example.edu · Lab chat",
+    );
+  });
 });

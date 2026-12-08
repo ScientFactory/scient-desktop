@@ -1686,3 +1686,28 @@ it.effect("with the switch off, no agent's request counts as the person's own", 
     expect(added.operations).not.toContain("press");
   }),
 );
+
+it.effect("a failed sign-in keeps the page it ended on and what it said", () =>
+  Effect.gen(function* () {
+    const rows = [row("evidence")];
+    const said = { refused: true, notice: "Incorrect username or password." };
+    const { run, service } = world(rows, undefined, new Set(), undefined, "default", () => ({
+      ...signInPage("https://login.example.com"),
+      ...said,
+    }));
+    const recorded: Array<Parameters<AccountsService["Service"]["recordUse"]>[0]> = [];
+    const keeping = AccountsService.of({
+      ...service,
+      recordUse: (entry, message, wait) =>
+        Effect.sync(() => void recorded.push(entry)).pipe(
+          Effect.andThen(service.recordUse(entry, message, wait)),
+        ),
+    });
+    expect((yield* run(rows[0]!, check, keeping)).outcome).toBe("password-rejected");
+    expect(recorded.at(-1)).toMatchObject({
+      signInOutcome: "password-rejected",
+      detail: "https://login.example.com",
+      lastPage: { refused: true, said: "Incorrect username or password." },
+    });
+  }),
+);

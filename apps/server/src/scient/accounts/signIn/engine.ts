@@ -133,6 +133,8 @@ export interface SignInOptions {
     readonly captcha: boolean;
     /** The form says it refused the password submitted from it. */
     readonly refused: boolean;
+    /** What the page says beside its form (`SignInDetection.notice`): for this computer only. */
+    readonly notice?: string | undefined;
     /** Which page load it is, told apart from the one before. */
     readonly document?: number | undefined;
   }) => void;
@@ -542,6 +544,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         password: Boolean(page.password),
         captcha: page.challenge === "captcha",
         refused: page.refused === true,
+        notice: page.notice,
         document: page.document,
       });
       const otpSecret = totp;

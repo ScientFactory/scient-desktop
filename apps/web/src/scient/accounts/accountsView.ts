@@ -1199,7 +1199,12 @@ function activityLine(
               ? FAILED_LABELS[entry.action]
               : ACTIVITY_LABELS[entry.action],
   );
-  return where ? `${what} · ${where}` : what;
+  // A failed sign-in names the page it ended on and what that page said.
+  const ended =
+    entry.lastPage && entry.detail && URL.canParse(entry.detail)
+      ? [new URL(entry.detail).host, ...(entry.lastPage.said ? [`“${entry.lastPage.said}”`] : [])]
+      : [];
+  return [what, ...ended, ...(where ? [where] : [])].join(" · ");
 }
 
 /** Keys Scient kept from removed agents of this kind: the latest for each setting. */

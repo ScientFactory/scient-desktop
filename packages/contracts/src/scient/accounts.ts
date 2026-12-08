@@ -883,6 +883,16 @@ export const AccountActivityEntry = Schema.Struct({
   detail: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
   /** A password the user typed while Scient signed them in: kept, or left for its linked store. */
   keptTyped: Schema.optional(Schema.Literals(["kept", "linked"])),
+  /**
+   * A failed sign-in's last page, whose origin is `detail`: whether its form said it refused the
+   * password, and what it said on screen. Kept on this computer; agents never read it.
+   */
+  lastPage: Schema.optional(
+    Schema.Struct({
+      refused: Schema.Boolean,
+      said: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    }),
+  ),
 });
 export type AccountActivityEntry = typeof AccountActivityEntry.Type;
 

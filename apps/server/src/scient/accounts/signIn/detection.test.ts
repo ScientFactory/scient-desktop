@@ -44,6 +44,48 @@ it("calls a failed page broken, but not a sign-in form that answers with an erro
   }
 });
 
+it("reads what a sign-in form says on screen, and nothing from a page without a form", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const answer = { body: "" };
+    await page.route("https://**/*", (route) =>
+      route.fulfill({ contentType: "text/html", status: 200, body: answer.body }),
+    );
+    const seen = async (body: string) => {
+      answer.body = body;
+      await page.goto("https://idp.example.edu/login");
+      return decodeDetection(await page.evaluate(signInDetectionScript));
+    };
+    // An alert box, its inner box counted once, a hidden one left out.
+    const alerted = await seen(
+      `<div role="alert"><p class="error">Your session expired. Sign in again.</p></div>
+       <div class="error" style="display:none">Hidden</div>
+       <form><input name="user"><input type="password"><button>Sign in</button></form>`,
+    );
+    expect(alerted.notice).toBe("Your session expired. Sign in again.");
+    expect(alerted.refused).toBeUndefined();
+    // No alert box: the line that says the password was refused.
+    const refused = await seen(
+      `<form><p>Welcome back</p><p>Incorrect username or password.</p><input type="password"><button>Sign in</button></form>`,
+    );
+    expect(refused).toMatchObject({ refused: true, notice: "Incorrect username or password." });
+    // The form back saying nothing: no notice.
+    expect(
+      (await seen(`<form><input type="password"><button>Sign in</button></form>`)).notice,
+    ).toBeUndefined();
+    expect(
+      (await seen(`<div role="alert">Signed in</div><p>Your library</p>`)).notice,
+    ).toBeUndefined();
+    const long = await seen(
+      `<div role="alert">${"x".repeat(400)}</div><form><input type="password"></form>`,
+    );
+    expect(long.notice).toHaveLength(200);
+  } finally {
+    await browser.close();
+  }
+});
+
 it("says a page that never painted didn't load, even with an empty CAPTCHA box on it", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
