@@ -11,6 +11,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -26,6 +27,8 @@ import {
   makeV2AnalyticsObservers,
 } from "./AnalyticsEventObserversV2.ts";
 import { BrowserToolCallLedger } from "./ScientMcpAnalytics.ts";
+import { CredentialAnalytics, createCredentialLedger } from "./CredentialAnalytics.ts";
+import { ProviderSignOuts, recordProviderSignOut } from "./ProviderCredentialAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -122,6 +125,62 @@ function analyticsFixture() {
       availability.available = next;
     });
   return { service, availability, events, setAvailable };
+}
+/** The credential ledger on a clock the test moves, recording what it reports. */
+function credentialFixture() {
+  const events: unknown[] = [];
+  const ledger = createCredentialLedger();
+  let at = 0;
+  const report = (event: unknown) =>
+    Effect.sync(() => {
+      if (event !== undefined) events.push(event);
+    });
+  const service = CredentialAnalytics.of({
+    signedIn: (credential, via) =>
+      Effect.suspend(() => report(ledger.signedIn(credential, via, at))),
+    working: (credential) => Effect.suspend(() => report(ledger.working(credential, at))),
+    broke: (credential, facts) => Effect.suspend(() => report(ledger.broke(credential, facts, at))),
+    forget: (credential) => Effect.sync(() => ledger.forget(credential)),
+    sinceBroke: (credential) => Effect.sync(() => ledger.sinceBroke(credential, at)),
+    record: () => Effect.void,
+    inventorySource: () => Effect.void,
+  });
+  return { service, events, advance: (ms: number) => (at += ms) };
+}
+
+const claude = ProviderDriverKind.make("claudeAgent");
+function claudeProvider(
+  auth: "authenticated" | "unauthenticated",
+  operation?: { readonly id: string; readonly status: "starting" | "connected" },
+): ServerProvider {
+  return {
+    instanceId,
+    driver: claude,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: auth === "authenticated" ? "ready" : "warning",
+    auth: { status: auth, email: "private@example.invalid" },
+    checkedAt: "2026-10-04T10:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    connection: {
+      methods: ["claude_subscription"],
+      canDisconnect: true,
+      operation:
+        operation === undefined
+          ? null
+          : {
+              operationId: operation.id,
+              method: "claude_subscription",
+              status: operation.status,
+              startedAt: "2026-10-04T10:00:00.000Z",
+              finishedAt: null,
+              message: "private provider text",
+            },
+    },
+  };
 }
 
 describe("native V2 analytics", () => {
@@ -345,6 +404,7 @@ describe("native V2 analytics", () => {
         class: "provider_error" | "usage_limit" | "transport_error";
         code: string | null;
         httpStatus?: number;
+        authFailure?: "expired" | "wrong_account";
       },
       options: { attempt?: number; nodeId?: string; ordinal?: number; at?: number } = {},
     ): OrchestrationV2DomainEvent => ({
@@ -410,11 +470,150 @@ describe("native V2 analytics", () => {
             started: true,
             // Codex never sets "auth-failed", so that code is dropped; its status is still a status.
             httpStatus: 401,
+            authFailure: "invalid",
             retryAttempts: 2,
           },
         },
       ]);
       expect(JSON.stringify(output)).not.toContain("private");
+    });
+
+    it.each([
+      // The adapter's own reading wins over the one the 403 gives.
+      {
+        provider: "claudeAgent",
+        failure: { code: "api_error_403", authFailure: "wrong_account" as const },
+        expected: "wrong_account",
+      },
+      {
+        provider: "codex",
+        failure: { code: "responseStreamConnectionFailed", httpStatus: 401 },
+        expected: "invalid",
+      },
+      { provider: "scient", failure: { code: "oauth-expiry" }, expected: "expired" },
+      { provider: "scient", failure: { code: "http_401", httpStatus: 401 }, expected: "invalid" },
+      { provider: "codex", failure: { code: "serverOverloaded" }, expected: undefined },
+    ])("says what a $provider failure ($failure.code) meant for the account", (input) => {
+      const mapper = createV2AnalyticsEventMapper();
+      const providerDriver = ProviderDriverKind.make(input.provider);
+      mapper.event({ ...runAt("running"), driver: providerDriver });
+      mapper.event(errorItem("terminal", "failed", { class: "provider_error", ...input.failure }));
+      const [failed] = mapper.event({ ...runAt("failed"), driver: providerDriver });
+      expect(failed?.properties.authFailure).toBe(input.expected);
+    });
+
+    describe("agent sign-ins as credentials", () => {
+      const HOUR = 3_600_000;
+      const withCredentials = <A, E>(
+        service: CredentialAnalytics["Service"],
+        effect: Effect.Effect<A, E, AnalyticsService | CredentialAnalytics>,
+      ) =>
+        effect.pipe(
+          Effect.provideService(AnalyticsService, analyticsFixture().service),
+          Effect.provideService(ScientAnalytics.ScientAnalyticsAvailability, { available: true }),
+          Effect.provideService(CredentialAnalytics, service),
+          Effect.provideService(ProviderSignOuts, new Map()),
+        );
+
+      it.effect("a failed turn breaks the sign-in once; signing in again restores it", () => {
+        const credentials = credentialFixture();
+        return withCredentials(
+          credentials.service,
+          Effect.gen(function* () {
+            const observer = yield* makeV2AnalyticsObservers;
+            yield* observer.providers([claudeProvider("unauthenticated")]);
+            const first = { id: "private-sign-in", status: "starting" } as const;
+            yield* observer.providers([claudeProvider("unauthenticated", first)]);
+            yield* observer.providers([
+              claudeProvider("authenticated", { ...first, status: "connected" }),
+            ]);
+            credentials.advance(3 * HOUR);
+            yield* observer.event({ ...runAt("running"), driver: claude });
+            yield* observer.event(
+              errorItem("terminal", "failed", {
+                class: "provider_error",
+                code: "api_error_403",
+                authFailure: "wrong_account",
+              }),
+            );
+            yield* observer.event({ ...runAt("failed"), driver: claude });
+            // The status check that follows finds the same broken spell.
+            yield* observer.providers([
+              claudeProvider("unauthenticated", { ...first, status: "connected" }),
+            ]);
+            credentials.advance(10 * 60_000);
+            const again = { id: "private-sign-in-again", status: "starting" } as const;
+            yield* observer.providers([claudeProvider("unauthenticated", again)]);
+            yield* observer.providers([
+              claudeProvider("authenticated", { ...again, status: "connected" }),
+            ]);
+            expect(credentials.events).toEqual([
+              {
+                name: "credential.broke",
+                properties: {
+                  credentialKind: "provider",
+                  credentialOwner: "claudeAgent",
+                  detectedBy: "turn_failure",
+                  state: "wrong_account",
+                  sinceSignInMs: 3 * HOUR,
+                },
+              },
+              {
+                name: "credential.restored",
+                properties: {
+                  credentialKind: "provider",
+                  credentialOwner: "claudeAgent",
+                  via: "person",
+                  sinceBrokeMs: 10 * 60_000,
+                },
+              },
+            ]);
+            expect(JSON.stringify(credentials.events)).not.toContain("private");
+          }),
+        );
+      });
+
+      it.effect("a person's sign-out is not a break; a signed-out status check is", () => {
+        const credentials = credentialFixture();
+        return withCredentials(
+          credentials.service,
+          Effect.gen(function* () {
+            const observer = yield* makeV2AnalyticsObservers;
+            yield* observer.providers([claudeProvider("authenticated")]);
+            yield* recordProviderSignOut(instanceId, claude);
+            yield* observer.providers([claudeProvider("unauthenticated")]);
+            expect(credentials.events).toEqual([]);
+            expect(yield* observer.credentialStates).toEqual([]);
+
+            // Signed in again outside Scient, then found signed out an hour later.
+            yield* observer.providers([claudeProvider("authenticated")]);
+            credentials.advance(HOUR);
+            yield* observer.providers([claudeProvider("unauthenticated")]);
+            credentials.advance(5 * 60_000);
+            yield* observer.providers([claudeProvider("authenticated")]);
+            expect(credentials.events).toMatchObject([
+              {
+                name: "credential.broke",
+                properties: {
+                  detectedBy: "status_probe",
+                  state: "signed_out",
+                  sinceSignInMs: HOUR,
+                },
+              },
+              {
+                name: "credential.restored",
+                properties: { via: "provider", sinceBrokeMs: 5 * 60_000 },
+              },
+            ]);
+            expect(yield* observer.credentialStates).toEqual([
+              {
+                credential: { kind: "provider", id: instanceId, owner: "claudeAgent" },
+                working: true,
+              },
+            ]);
+          }),
+        );
+      });
     });
   });
   it("tallies an agent's own terminal commands by category once each, never their text", () => {
