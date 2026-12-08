@@ -892,7 +892,8 @@ export const AccountActivityEntry = Schema.Struct({
   keptTyped: Schema.optional(Schema.Literals(["kept", "linked"])),
   /**
    * A failed sign-in's last page, whose origin is `detail`: whether its form said it refused the
-   * password, and what it said on screen. Kept on this computer; agents never read it.
+   * password, and what it said on screen, redacted. Kept by the computer that ran the sign-in and
+   * shown only in the person's own Scient windows; never to agents or telemetry.
    */
   lastPage: Schema.optional(
     Schema.Struct({
@@ -1300,7 +1301,11 @@ export const AccountSignInEnd = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
-  /** A failure's last page and what it said on screen, its tab closed: kept on this computer. */
+  /**
+   * A failure's last page and what it said on screen, redacted, its tab closed: kept by the
+   * computer that ran the sign-in, shown only in the person's own Scient windows; never to agents
+   * or telemetry.
+   */
   siteSaid: Schema.optional(
     Schema.Struct({
       host: TrimmedNonEmptyString,

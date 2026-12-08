@@ -1721,15 +1721,16 @@ it.effect("the person's failed university sign-in shows what the site said, or k
       ];
     };
     const idp = signInPage("https://idp.cc.huji.ac.il");
-    // The site said why: its words go with the failure, and the tab closes.
+    // The site said why: its words go with the failure, and the tab closes. The person's
+    // username, email addresses and long numbers are blanked out first.
     const explained = huji();
     const told = world(explained, undefined, new Set(), undefined, "default", () => ({
       ...idp,
-      notice: "Incorrect username or password.",
+      notice: "No account FIXTURE-USER (fixture.user@mail.example.edu), case 20261208, code 123.",
     }));
     expect(yield* told.run(explained[0]!, { kind: "person" })).toMatchObject({
       outcome: "password-rejected",
-      siteSaid: { host: "idp.cc.huji.ac.il", text: "Incorrect username or password." },
+      siteSaid: { host: "idp.cc.huji.ac.il", text: "No account … (…), case ••••, code 123." },
     });
     expect(told.operations).toContain("close");
     // The form came back saying nothing: the tab stays for the person to read.

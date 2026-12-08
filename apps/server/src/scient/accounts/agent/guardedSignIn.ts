@@ -555,6 +555,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
   const keyOf = attemptKeys(rows);
   const key = keyOf(account);
+  const username = account.details.kind === "website" ? account.details.username : undefined;
   const newest = rows
     .filter((row) => keyOf(row) === key)
     .flatMap((row) => (row.signIn ? [row.signIn] : []))
@@ -1024,7 +1025,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
-              ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage)),
+              ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
@@ -1113,7 +1114,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   });
   // A failure the site explained shows those words with it; one it didn't keeps its tab open.
   const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
-  const said = failure && personAction(caller) ? siteSaid(lastPage) : undefined;
+  const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"
@@ -1247,23 +1248,41 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     : ({ ...ran, outcome: "needs-user", message: "Couldn't confirm the sign-in." } as A);
 });
 
+/**
+ * A page's words as kept: the person's own username, email addresses and runs of four or more
+ * digits (codes, phone or card numbers) blanked out, at most 200 characters.
+ */
+const redactedSaid = (text: string, username: string | undefined) => {
+  const name = username?.trim();
+  const named = name
+    ? text.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "…")
+    : text;
+  return named
+    .replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g, "…")
+    .replace(/\d{4,}/g, "••••")
+    .trim()
+    .slice(0, 200);
+};
+
 /** Where a failed sign-in ended, for Activity: the page's origin, its verdict and its words. */
 const endedOn = (
   page: { origin: string; refused: boolean; notice?: string | undefined } | undefined,
-) =>
-  page === undefined || !URL.canParse(page.origin)
-    ? {}
-    : {
-        detail: new URL(page.origin).origin,
-        lastPage: {
-          refused: page.refused,
-          ...(page.notice ? { said: page.notice.slice(0, 200) } : {}),
-        },
-      };
+  username: string | undefined,
+) => {
+  if (page === undefined || !URL.canParse(page.origin)) return {};
+  const said = page.notice ? redactedSaid(page.notice, username) : "";
+  return {
+    detail: new URL(page.origin).origin,
+    lastPage: { refused: page.refused, ...(said ? { said } : {}) },
+  };
+};
 
 /** What a failed sign-in's last page said on screen, and where, when it said anything. */
-const siteSaid = (page: { origin: string; notice?: string | undefined } | undefined) => {
-  const text = page?.notice?.trim().slice(0, 200);
+const siteSaid = (
+  page: { origin: string; notice?: string | undefined } | undefined,
+  username: string | undefined,
+) => {
+  const text = page?.notice ? redactedSaid(page.notice, username) : "";
   return page && text && URL.canParse(page.origin)
     ? { host: new URL(page.origin).host, text }
     : undefined;

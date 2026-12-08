@@ -209,8 +209,9 @@ reach the site from this computer (the network, a VPN, the site down): it says n
 sign-in, and Scient doesn't sign in again because of it. Papers waiting on it show "N papers
 wait for you to sign in to …" in the Library. Your own **Sign in** or **Check my accounts** always runs, and
 saving a new password lets Scient try again. Each failed sign-in in the row's Activity names the
-page it ended on and what that page said on screen. Those words stay on this computer: agents see
-only the site.
+page it ended on and what that page said on screen, with long numbers, email addresses and your
+username blanked out. Those words are kept by the computer that ran the sign-in and shown only in
+your own Scient windows, never to agents or telemetry: agents see only the site.
 
 **Needs you** at the top of Accounts lists every approval and sign-in waiting for you, each with
 **Open chat**, and the Accounts & secrets item in Settings shows a dot. A sign-in waiting for you
