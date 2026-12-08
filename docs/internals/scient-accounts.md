@@ -1211,13 +1211,18 @@ its next look as the person's code (`textedCode`). The phone (`apps/mobile`, mod
 `scient-sms-codes`) uses Android's SMS User Consent (`SmsRetriever.startSmsUserConsent`, Play
 services): no SMS permission, one prompt per text, five minutes per listen, and only texts that
 arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`); it starts unasked
-only when exactly one `code` hand-off waits across every connected server and its `via` is `text`
-(`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no server, so
-with two waiting it could go to the wrong site. A prompt for a text that came while the app was in
-the background is shown when the app is back (Android 10+ blocks background activity starts); an
-end of the listen reaches every card, a text one. The phone takes the text's one code with the server's own parser
-(`@t3tools/shared/scientSignInCode` `codeInText`) and sends only the digits; the consent prompt is
-started only when it resolves to Play services and grants no URI permission.
+only when exactly one `code` hand-off waits across every server the phone knows and its `via` is
+`text` (`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no
+server, so with two waiting it could go to the wrong site. `TextedCodeSteps`, mounted once in the
+app root, reports each known server's code steps whatever Home's filter or the screen; a server that
+is away keeps its last report until it reports again. A prompt for a text that came while the app
+was in the background is shown when the app is back (Android 10+ blocks background activity
+starts). Each listen starts its prompt with its own request code and closes it when the listen
+ends, so a prompt left on screen never answers a later listen. An end of the listen reaches every
+card, a text one; a text read after every card left gets "Code not inserted". The phone takes the
+text's one code with the server's own parser (`@t3tools/shared/scientSignInCode` `codeInText`) and
+sends only the digits; the consent prompt is started only when it resolves to Play services and
+grants no URI permission.
 
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
 only when the server is a Mac, so the codes row follows the server, not the viewer, and

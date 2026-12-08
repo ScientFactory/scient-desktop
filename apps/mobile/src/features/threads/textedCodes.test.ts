@@ -110,6 +110,7 @@ it("shares one listen per sign-in and gives its text to one listener", async () 
   // The home band goes away and comes back: the same listen goes on.
   leaveHome();
   reader.listen("a", (read, acts) => void (acts ? home : ended).push(read));
+  await settle();
   expect(stops()).toBe(0);
   expect(reads).toHaveLength(1);
   reads[0]!({ outcome: "read", text: "Your code is 482913" });
@@ -147,4 +148,43 @@ it("ends the listen when nobody waits on it, and a newer sign-in's replaces it",
   expect(first).toEqual([{ outcome: "stopped" }]);
   stopFirst();
   expect(stops()).toBe(1);
+});
+
+it("keeps the listen and its prompt when the only card leaves and comes back at once", async () => {
+  const { native, reads, stops } = fakeNative();
+  const reader = makeTextedCodeReader(native);
+  // Home moves its band from the empty screen to the list: one unmount, one mount, one commit.
+  reader.listen("a", () => undefined)();
+  reader.listen("a", () => undefined);
+  await settle();
+  expect(stops()).toBe(0);
+  expect(reads).toHaveLength(1);
+});
+
+it("stops the listen once its last card has left", async () => {
+  const { native, stops } = fakeNative();
+  const reader = makeTextedCodeReader(native);
+  reader.listen("a", () => undefined)();
+  expect(stops()).toBe(0);
+  await settle();
+  expect(stops()).toBe(1);
+});
+
+it("tells the person once when a text is read after every card had left", async () => {
+  const reads: Array<(read: TextedCodeRead) => void> = [];
+  let dropped = 0;
+  const reader = makeTextedCodeReader(
+    {
+      read: () => new Promise<TextedCodeRead>((resolve) => void reads.push(resolve)),
+      // The person had already tapped Allow: the stop comes too late to change the outcome.
+      stop: () => undefined,
+    },
+    () => void (dropped += 1),
+  );
+  reader.listen("a", () => undefined)();
+  reader.listen("a", () => undefined)();
+  await settle();
+  reads[0]!({ outcome: "read", text: "Your code is 482913" });
+  await settle();
+  expect(dropped).toBe(1);
 });

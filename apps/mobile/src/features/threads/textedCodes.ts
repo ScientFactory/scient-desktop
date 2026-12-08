@@ -66,9 +66,9 @@ export type TextedCodeListener = (read: TextedCodeRead, acts: boolean) => void;
  * Android listens for one text at a time. Listens for one code step share it, the newest step
  * replaces an older one's, and a text goes to one listener so it is inserted once. Each known
  * server's waiting code steps are reported here, so the unasked listen is decided across all of
- * them.
+ * them. `dropped` hears a text read after every listener had left.
  */
-export function makeTextedCodeReader(native: TextedCodeNative) {
+export function makeTextedCodeReader(native: TextedCodeNative, dropped: () => void = () => {}) {
   let current: { readonly key: string; listeners: Array<TextedCodeListener> } | undefined;
   const reports = new Map<string, ReadonlyArray<WaitingCodeStep>>();
   const watchers = new Set<() => void>();
@@ -105,6 +105,7 @@ export function makeTextedCodeReader(native: TextedCodeNative) {
           .catch((): TextedCodeRead => ({ outcome: "unavailable" }))
           .then((read) => {
             if (current === started) current = undefined;
+            if (read.outcome === "read" && started.listeners.length === 0) return dropped();
             const actor = started.listeners.at(-1);
             for (const each of started.listeners)
               each(read, read.outcome !== "read" || each === actor);
@@ -115,9 +116,12 @@ export function makeTextedCodeReader(native: TextedCodeNative) {
       listening.listeners.push(own);
       return () => {
         listening.listeners = listening.listeners.filter((each) => each !== own);
-        if (listening.listeners.length > 0 || current !== listening) return;
-        current = undefined;
-        native.stop();
+        // A card moving on screen leaves and rejoins at once; that keeps the listen and its prompt.
+        queueMicrotask(() => {
+          if (listening.listeners.length > 0 || current !== listening) return;
+          current = undefined;
+          native.stop();
+        });
       };
     },
   };
