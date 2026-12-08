@@ -1111,7 +1111,9 @@ it uses the latest read's codes, so a hung connector holds up neither the person
 deadline. Each candidate carries its `sourceId` (`mailbox:<connectorId>`, `whatsapp`, none for this
 Mac): the look drops a source's codes as soon as it is off, and the engine's claim asks `sourceOn`
 for the chosen code, so turning one source off stops a code from it already on a card while other
-sources stay on. A mailbox is read by
+sources stay on. A connected candidate's `key` is `connectedCodeKey`: an HMAC of source and message
+id under a per-process random key, stable within a run for claims and used codes, so no message id,
+subject or text leaves the reader. A mailbox is read by
 `ConnectorRuntime.callForCodes`: Scient's own tool call, which skips the agent delivery rules (on,
 project, agent) but not plugin eligibility, calls only a tool the connector lists (else
 `missing-tool`, after which the mailbox shows `unsupported` until the connector changes or ten
