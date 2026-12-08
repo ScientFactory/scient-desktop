@@ -207,6 +207,10 @@ describe("SSE re-rendering", () => {
     );
     expect(await sse(["retry: 600001\nretry: x\nid: a\n\n"], digits)).toBe("id: a\n\n");
     expect(await sse(["retry: 600000\n\n"], digits)).toBe("retry: 600000\n\n");
+    const short = credentialSet(["4821"]);
+    expect(await sse(['retry: 4821\ndata: {"ok":true}\n\n'], short)).toBe('data: {"ok":true}\n\n');
+    expect(await sse(["retry: 04821\nid: a\n\n"], short)).toBe("id: a\n\n");
+    expect(await sse(["retry: 1000\n\n"], short)).toBe("retry: 1000\n\n");
   });
 
   it("drops credential-bearing ids and never echoes comments", async () => {

@@ -550,7 +550,7 @@ const SSE_KEEPALIVE_INTERVAL_MS = 1_000;
 /**
  * Re-renders one dispatched event. Data must be JSON (or empty, as in a
  * resumption priming event) and is redacted; a tainted event name or id is
- * dropped; `retry` passes only as an integer within `MAX_SSE_RETRY_MS`.
+ * dropped; `retry` passes only as an untainted integer within `MAX_SSE_RETRY_MS`.
  * Returns `undefined` when non-empty data is not verifiable JSON.
  */
 const renderEvent = (event: SseEvent, context: RedactionContext): string | undefined => {
@@ -561,8 +561,14 @@ const renderEvent = (event: SseEvent, context: RedactionContext): string | undef
   }
   if (event.id !== undefined && !isTainted(event.id, credentials)) lines.push(`id: ${event.id}`);
   if (event.retry !== undefined && /^\d{1,6}$/.test(event.retry)) {
-    const retry = Number(event.retry);
-    if (retry <= MAX_SSE_RETRY_MS) lines.push(`retry: ${retry}`);
+    const retry = String(Number(event.retry));
+    if (
+      Number(retry) <= MAX_SSE_RETRY_MS &&
+      !isTainted(event.retry, credentials) &&
+      !isTainted(retry, credentials)
+    ) {
+      lines.push(`retry: ${retry}`);
+    }
   }
   if (event.data !== undefined) {
     const data = event.data.join("\n");
