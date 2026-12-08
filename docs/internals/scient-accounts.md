@@ -1211,8 +1211,11 @@ its next look as the person's code (`textedCode`). The phone (`apps/mobile`, mod
 `scient-sms-codes`) uses Android's SMS User Consent (`SmsRetriever.startSmsUserConsent`, Play
 services): no SMS permission, one prompt per text, five minutes per listen, and only texts that
 arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`); it starts unasked
-only when exactly one `code` hand-off waits on that server (`soleCodeHandoff`), otherwise on the
-person's tap for one hand-off. The phone takes the text's one code with the server's own parser
+only when exactly one `code` hand-off waits across every connected server and its `via` is `text`
+(`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no server, so
+with two waiting it could go to the wrong site. A prompt for a text that came while the app was in
+the background is shown when the app is back (Android 10+ blocks background activity starts); an
+end of the listen reaches every card, a text one. The phone takes the text's one code with the server's own parser
 (`@t3tools/shared/scientSignInCode` `codeInText`) and sends only the digits; the consent prompt is
 started only when it resolves to Play services and grants no URI permission.
 

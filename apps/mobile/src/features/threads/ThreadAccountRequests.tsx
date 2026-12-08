@@ -51,7 +51,7 @@ export function ThreadAccountRequests(props: {
       if (message) Alert.alert(gt`Code not inserted`, message);
     });
   const insertCode = (handoffId: string, codeId: string) => insertInput({ handoffId, codeId });
-  const texted = useTextedCode(data, insertInput);
+  const texted = useTextedCode(environmentId, data, insertInput);
   const show = useAtomCommand(accountsEnvironment.showHandoff, "Open sign-in");
   const signInNow = useAtomCommand(accountsEnvironment.signInAsPerson, "Sign in");
   const signInBefore = useAtomCommand(accountsEnvironment.universitySignIn, "Sign in");

@@ -12,18 +12,45 @@ export interface TextedCodeNative {
   readonly stop: () => void;
 }
 
+/** A code step waiting on one server, as the phone names it across every connected server. */
+export interface WaitingCodeStep {
+  readonly key: string;
+  readonly handoffId: string;
+  /** Whether the phone may listen for it unasked: its code comes by text, to a server that takes it. */
+  readonly byText: boolean;
+}
+
 /** A server from protocol 5 takes a code the phone read; an older one refuses the field. */
 export const takesTextedCodes = (data: AccountsSnapshot | null | undefined) =>
   (data?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_5;
 
+export const codeStepKey = (environmentId: string, handoffId: string) =>
+  `${environmentId}\n${handoffId}`;
+
+/** Every code step waiting on one server, texted or not: each could be the one a text is for. */
+export function waitingCodeSteps(
+  environmentId: string,
+  data: AccountsSnapshot | null | undefined,
+): ReadonlyArray<WaitingCodeStep> {
+  const takes = takesTextedCodes(data);
+  return (data?.handoffs ?? [])
+    .filter((handoff) => handoff.kind === "code")
+    .map((handoff) => ({
+      key: codeStepKey(environmentId, handoff.handoffId),
+      handoffId: handoff.handoffId,
+      byText: takes && handoff.via === "text",
+    }));
+}
+
 /**
- * The sign-in the phone listens for unasked: the only code step waiting on the server. With two,
- * the person picks, so a text never goes to a sign-in that didn't ask for it.
+ * The code step the phone listens for unasked: the only one waiting on every connected server, and
+ * only when its code comes by text. With two, the person picks, so a text never goes to a sign-in
+ * that didn't ask for it.
  */
-export function soleCodeHandoff(data: AccountsSnapshot | null | undefined) {
-  if (!takesTextedCodes(data)) return undefined;
-  const waiting = data?.handoffs?.filter((handoff) => handoff.kind === "code") ?? [];
-  return waiting.length === 1 ? waiting[0]!.handoffId : undefined;
+export function soleTextedCodeStep(steps: ReadonlyArray<WaitingCodeStep>) {
+  const [first] = steps;
+  if (first === undefined || steps.some((step) => step.key !== first.key)) return undefined;
+  return first.byText ? first.key : undefined;
 }
 
 /** The Insert for a text the person allowed: its one code, or none when it holds no single code. */
@@ -32,34 +59,62 @@ export function textedCodeInput(handoffId: string, text: string) {
   return code === undefined ? undefined : { handoffId, code: Redacted.make(code) };
 }
 
+/** A listener's share of a listen's end: every one sees it end, one acts on a text. */
+export type TextedCodeListener = (read: TextedCodeRead, acts: boolean) => void;
+
 /**
- * Android listens for one text at a time. Listens for one sign-in share it, the newest sign-in
- * replaces an older one's, and the text goes to one listener so it is inserted once.
+ * Android listens for one text at a time. Listens for one code step share it, the newest step
+ * replaces an older one's, and a text goes to one listener so it is inserted once. Cards report the
+ * code steps their server waits on, so the unasked listen is decided across every server.
  */
 export function makeTextedCodeReader(native: TextedCodeNative) {
-  let current:
-    | { readonly handoffId: string; deliver: Array<(read: TextedCodeRead) => void> }
-    | undefined;
+  let current: { readonly key: string; listeners: Array<TextedCodeListener> } | undefined;
+  const reports = new Map<symbol, ReadonlyArray<WaitingCodeStep>>();
+  const watchers = new Set<() => void>();
+  let automatic: string | undefined;
+  const recount = () => {
+    const next = soleTextedCodeStep([...reports.values()].flat());
+    if (next === automatic) return;
+    automatic = next;
+    for (const watcher of watchers) watcher();
+  };
   return {
-    listen(handoffId: string, deliver: (read: TextedCodeRead) => void) {
-      if (current?.handoffId !== handoffId) {
+    /** A card's code steps, replaced on each report and dropped by the returned call. */
+    report(steps: ReadonlyArray<WaitingCodeStep>) {
+      const owner = Symbol("card");
+      reports.set(owner, steps);
+      recount();
+      return () => {
+        reports.delete(owner);
+        recount();
+      };
+    },
+    automatic: () => automatic,
+    subscribe(watcher: () => void) {
+      watchers.add(watcher);
+      return () => void watchers.delete(watcher);
+    },
+    listen(key: string, listener: TextedCodeListener) {
+      if (current?.key !== key) {
         if (current !== undefined) native.stop();
-        const started: NonNullable<typeof current> = { handoffId, deliver: [] };
+        const started: NonNullable<typeof current> = { key, listeners: [] };
         current = started;
         void native
           .read()
           .catch((): TextedCodeRead => ({ outcome: "unavailable" }))
           .then((read) => {
             if (current === started) current = undefined;
-            started.deliver.at(-1)?.(read);
+            const actor = started.listeners.at(-1);
+            for (const each of started.listeners)
+              each(read, read.outcome !== "read" || each === actor);
           });
       }
       const listening = current;
-      const own = (read: TextedCodeRead) => deliver(read);
-      listening.deliver.push(own);
+      const own: TextedCodeListener = (read, acts) => listener(read, acts);
+      listening.listeners.push(own);
       return () => {
-        listening.deliver = listening.deliver.filter((each) => each !== own);
-        if (listening.deliver.length > 0 || current !== listening) return;
+        listening.listeners = listening.listeners.filter((each) => each !== own);
+        if (listening.listeners.length > 0 || current !== listening) return;
         current = undefined;
         native.stop();
       };
