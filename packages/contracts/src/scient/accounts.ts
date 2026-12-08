@@ -1281,6 +1281,8 @@ export const AccountHandoff = Schema.Struct({
       Schema.Struct({
         codeId: TrimmedNonEmptyString,
         source: Schema.Literals(["messages", "mail"]),
+        /** Found in this app rather than Messages; `source` stays one an older client knows. */
+        app: Schema.optional(Schema.Literal("whatsapp")),
         at: IsoDateTime,
         /** Who sent a code that names no service, or one others share: the person tells. */
         from: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),

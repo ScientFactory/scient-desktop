@@ -1000,7 +1000,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : undefined;
             const codes = [...offered].map(([codeId, candidate]) => ({
               codeId,
-              source: candidate.source,
+              // A client that predates WhatsApp reads a chat message's code as a text's.
+              source: candidate.source === "whatsapp" ? ("messages" as const) : candidate.source,
+              ...(candidate.source === "whatsapp" ? { app: "whatsapp" as const } : {}),
               at: DateTime.formatIso(DateTime.makeUnsafe(candidate.at)),
               // Not this service's by name: who sent it is how the person tells.
               ...(candidate.named !== undefined && candidate.sender

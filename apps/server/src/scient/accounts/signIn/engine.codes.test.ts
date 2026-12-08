@@ -432,6 +432,36 @@ it.effect("two codes wait for the person's Insert, and only the chosen one goes 
   }),
 );
 
+it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client still reads", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = { ...candidate("333333"), key: "whatsapp:1", source: "whatsapp" };
+    let shown: AccountHandoff | undefined;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    const { typed } = yield* run(
+      {
+        codes: {
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              shown ??= handoffs && [...handoffs.values()].find(({ codes }) => codes?.length);
+              return { automatic: undefined, offered: [chat] };
+            }),
+          used: () => Effect.void,
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+      },
+    );
+    expect(shown?.codes).toMatchObject([{ source: "messages", app: "whatsapp" }]);
+    // Offered only: nothing went in without the person's Insert.
+    expect(typed).toEqual([]);
+  }),
+);
+
 it.effect("a backup code goes in only on the person's tap, the next one, taken off the list", () =>
   Effect.gen(function* () {
     let looks = 0;

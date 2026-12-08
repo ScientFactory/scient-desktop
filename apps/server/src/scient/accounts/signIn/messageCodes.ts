@@ -207,12 +207,12 @@ export function messagesReadable(database = messagesDatabase()) {
   }
 }
 
-/** A code found in Messages or Mail, by the message it came in. Digits never leave the server. */
+/** A code found in a message or mail, by the message it came in. Digits never leave the server. */
 export interface CodeCandidate {
   /** The message: one message gives one code, and is used once. */
   readonly key: string;
   readonly code: string;
-  readonly source: "messages" | "mail";
+  readonly source: "messages" | "mail" | "whatsapp";
   readonly at: number;
   /** Who sent it: a text's handle or a mail's From address, lowercased. */
   readonly sender: string;

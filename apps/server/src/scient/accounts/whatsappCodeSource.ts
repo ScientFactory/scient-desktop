@@ -1,0 +1,94 @@
+import type { WhatsAppMessage } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { WhatsAppService } from "../whatsapp/WhatsAppService.ts";
+import { AccountsService } from "./AccountsService.ts";
+import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
+import type { ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
+import { namedCodeInText, type CodeCandidate } from "./signIn/messageCodes.ts";
+
+/** Chats with something new since the sign-in asked, and messages in each, looked at per read. */
+const CHATS = 20;
+const CHATS_READ = 5;
+const MESSAGES = 10;
+
+/**
+ * The codes in WhatsApp messages for this login, under the texts' rules, stricter in one way: a
+ * message must name the service (its sender's name or its text). A code from a chat that names
+ * nothing is a person's, never offered. Only one-to-one chats count: a business writes there.
+ */
+function whatsappCandidates(
+  messages: ReadonlyArray<WhatsAppMessage>,
+  look: CodeLook,
+): ReadonlyArray<CodeCandidate> {
+  return messages.flatMap((message) => {
+    const at = Date.parse(message.timestamp);
+    if (message.fromMe || !Number.isFinite(at) || at <= look.sinceMs) return [];
+    const from = (message.senderName ?? message.chatName ?? "").trim();
+    const named = namedCodeInText(message.text, look.service, from, look.shared === true);
+    if (named === undefined) return [];
+    return [
+      {
+        key: `whatsapp:${message.id}`,
+        code: named.code,
+        source: "whatsapp" as const,
+        at,
+        sender: (message.senderJid || message.chatJid).toLowerCase(),
+        toAccount: undefined,
+        ...(named.shared ? { named: "shared" as const } : {}),
+      },
+    ];
+  });
+}
+
+/** Linked WhatsApp as a code source: recent one-to-one chats only, only candidates kept. */
+export const whatsappCodeReader = (whatsapp: WhatsAppService["Service"]): ConnectedCodeReader => ({
+  sources: whatsapp.status.pipe(
+    Effect.map((status) =>
+      status.platformSupported
+        ? [
+            {
+              id: "whatsapp",
+              kind: "whatsapp" as const,
+              name: "WhatsApp",
+              state: status.state._tag === "Linked" ? ("ready" as const) : ("not-linked" as const),
+            },
+          ]
+        : [],
+    ),
+  ),
+  read: Effect.fn("Accounts.readWhatsAppCodes")(
+    function* (sourceId, look) {
+      if (sourceId !== "whatsapp") return [];
+      const after = DateTime.formatIso(DateTime.makeUnsafe(look.sinceMs));
+      const chats = (yield* whatsapp.listChats({ limit: CHATS }))
+        .filter(
+          (chat) =>
+            chat.kind === "dm" &&
+            chat.lastMessageAt !== undefined &&
+            Date.parse(chat.lastMessageAt) > look.sinceMs,
+        )
+        .slice(0, CHATS_READ);
+      const messages = yield* Effect.forEach(
+        chats,
+        (chat) => whatsapp.listMessages({ chat: chat.jid, limit: MESSAGES, after }),
+        { concurrency: 2 },
+      );
+      return whatsappCandidates(messages.flat(), look);
+    },
+    // Not linked, not connected, or wacli failed: no codes this look.
+    Effect.orElseSucceed(() => []),
+  ),
+});
+
+/** Offers linked WhatsApp to Accounts, where the person turns it on for sign-in codes. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const accounts = yield* Effect.serviceOption(AccountsService);
+    const whatsapp = yield* Effect.serviceOption(WhatsAppService);
+    if (Option.isNone(accounts) || Option.isNone(whatsapp)) return;
+    yield* accounts.value.registerCodeReader(whatsappCodeReader(whatsapp.value));
+  }),
+);
