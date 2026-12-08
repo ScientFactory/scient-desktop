@@ -17,7 +17,7 @@ describe("browserSite", () => {
     expect(browserSite(address)).toBe(site);
   });
 
-  // Names shaped like a person, a file or a lab have no public suffix: never sent as a site.
+  // A name whose last label is no public suffix only resolves on the computer's own network.
   it.each([
     "https://john.smith/",
     "https://thesis-draft.pdf/",
@@ -25,6 +25,11 @@ describe("browserSite", () => {
     "https://server.corp/",
   ])("keeps %s on the computer as local", (address) => {
     expect(browserSite(address)).toBe("local");
+  });
+
+  // File-like names under a real top-level domain are public sites, and are sent as such.
+  it.each(["report.zip", "notes.md", "thesis.mov"])("names %s as a public site", (host) => {
+    expect(browserSite(`https://${host}/`)).toBe(host);
   });
 });
 

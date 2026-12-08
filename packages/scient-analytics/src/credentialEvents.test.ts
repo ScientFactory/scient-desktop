@@ -74,10 +74,23 @@ describe("credential events", () => {
     ["192.168.4.20", "local"],
     ["100.100.1.1", "local"],
     ["[fd00::1]", "local"],
+    // A name with no public suffix resolves only on the computer's own network.
+    ["john.smith", "local"],
+    ["server.corp", "local"],
+    ["printer.home.arpa", "local"],
+    ["idp.cc.huji.ac.il", "idp.cc.huji.ac.il"],
   ])("sends site %s as %s", (site, expected) => {
     expect(
       wire("credential.restored", { credentialKind: "website", site, via: "person" }).site,
     ).toBe(expected);
+  });
+
+  it.each([
+    ["idp.cc.huji.ac.il", "idp.cc.huji.ac.il"],
+    ["john.smith", "local"],
+    ["https://idp.example.ac.il/login?user=someone", undefined],
+  ])("names a sign-in feature's site %s as a credential event would: %s", (site, expected) => {
+    expect(wire("feature.used", { feature: "accounts.browser_window", site }).site).toBe(expected);
   });
 
   it("keeps a connector's catalog name as its owner beside the service's host", () => {

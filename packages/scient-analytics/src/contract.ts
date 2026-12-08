@@ -1,5 +1,7 @@
 export const ANALYTICS_SCHEMA_VERSION = 1 as const;
 export const ANALYTICS_SOURCE = "desktop" as const;
+import { parse as parseDomain } from "tldts";
+
 import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
   ANALYTICS_CONTRACT_REVISION,
@@ -1764,9 +1766,12 @@ const PRIVATE_IPV4_PATTERN =
   /^(?:0|10|127)\.|^192\.168\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u;
 const PRIVATE_IPV6_PATTERN = /^\[(?:::1?|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:)/u;
 
+const LOCAL_SITE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa"];
+
 /**
- * A site as account events send it: a host name, or `local`, `file`, `internal` or `ip`, with any
- * numeric address folded as `browserSite` folds it. Anything else is left out.
+ * A site as account events send it: a host name under a public suffix, or `local`, `file`,
+ * `internal` or `ip`, folded as `browserSite` folds them: a numeric address by its range, a name
+ * with no public suffix (`server.corp`, `john.smith`) as `local`. Anything else is left out.
  */
 function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
   const value = property(input, "site");
@@ -1777,7 +1782,11 @@ function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string
     return { site: PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip" };
   if (IPV6_HOST_PATTERN.test(host))
     return { site: PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip" };
-  return SITE_HOST_PATTERN.test(host) ? { site: host } : {};
+  if (!SITE_HOST_PATTERN.test(host)) return {};
+  return LOCAL_SITE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+    parseDomain(host).isIcann !== true
+    ? { site: "local" }
+    : { site: host };
 }
 
 /**
@@ -2306,6 +2315,8 @@ function normalizeEvent(
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
         ...optionalProperties(input, { variant: "identifier" }),
+        // Accounts' and the browser's sign-in events name a site, as credential events do.
+        ...siteProperty(input),
       });
     case "mcp.tool.invoked":
       return event(name, "product", "summary", {

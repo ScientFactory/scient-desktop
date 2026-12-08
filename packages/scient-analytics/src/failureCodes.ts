@@ -257,7 +257,8 @@ const AUTH_FAILURES: Readonly<Record<string, AuthFailure>> = {
 
 /**
  * The account problem a failed turn reports, from its validated code, or a 401 with no more
- * exact code; undefined when the failure is not about the sign-in.
+ * exact code; undefined when the failure is not about the sign-in. A bare 403 is left out: it
+ * also refuses a model, a region or a request, so only a code that names the account counts.
  */
 export function analyticsAuthFailure(
   provider: string,
@@ -267,6 +268,5 @@ export function analyticsAuthFailure(
   const code = analyticsFailureCode(provider, failureCode);
   if (code !== undefined && Object.hasOwn(AUTH_FAILURES, code)) return AUTH_FAILURES[code];
   if (code === "api_error_401" || code === "http_401") return "invalid";
-  if (code === "api_error_403" || code === "http_403") return "policy";
   return httpStatus === 401 ? "invalid" : undefined;
 }
