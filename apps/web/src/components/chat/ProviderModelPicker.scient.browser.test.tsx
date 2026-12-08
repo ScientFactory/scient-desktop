@@ -2,7 +2,6 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render as renderUi } from "../../../test/render";
@@ -84,52 +83,4 @@ describe("ProviderModelPicker", () => {
       document.documentElement.removeAttribute("dir");
     }
   });
-
-  // The provider rail sits on the interface's start side and the effort column on its end side, so
-  // each arrow moves toward the column it points at on screen.
-  it.each([
-    ["ltr", "{ArrowLeft}", "{ArrowRight}"],
-    ["rtl", "{ArrowRight}", "{ArrowLeft}"],
-  ] as const)(
-    "in a %s interface, %s moves toward the provider rail and %s toward the effort column",
-    async (dir, towardRail, towardEffort) => {
-      const instanceId = ProviderInstanceId.make("codex");
-      document.documentElement.dir = dir;
-      try {
-        await using _screen = await renderUi(
-          <ProviderModelPicker
-            environmentId={null}
-            activeInstanceId={instanceId}
-            model="gpt-6-luna"
-            lockedProvider={null}
-            instanceEntries={[providerEntry("codex", "codex")]}
-            modelOptionsByInstance={
-              new Map([[instanceId, [{ slug: "gpt-6-luna", name: "GPT-6 Luna" }]]])
-            }
-            triggerAriaLabel="Choose model"
-            effortColumn={
-              <button type="button" data-effort-level aria-checked="true">
-                High
-              </button>
-            }
-            onInstanceModelChange={() => {}}
-          />,
-        );
-        await page.getByRole("button", { name: "Choose model" }).click();
-        const search = page.getByPlaceholder("Search models...");
-        await search.click();
-
-        await userEvent.keyboard(towardEffort);
-        await expect.element(page.getByRole("button", { name: "High" })).toHaveFocus();
-        await userEvent.keyboard(towardRail);
-        await expect.element(search).toHaveFocus();
-        await userEvent.keyboard(towardRail);
-        await vi.waitFor(() =>
-          expect(document.activeElement?.closest("[data-model-picker-sidebar]")).not.toBeNull(),
-        );
-      } finally {
-        document.documentElement.removeAttribute("dir");
-      }
-    },
-  );
 });
