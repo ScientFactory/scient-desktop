@@ -415,20 +415,23 @@ const scientSettingsServers = (value) =>
       })
     : [];
 
-// A settings server's keys stay with it: its catalog, results and errors reach the agent masked.
+// A settings server's keys stay with it: its catalog, results and errors reach the agent masked,
+// after the protocol has read them.
 const scientMaskedConnection = async (secrets, connect) => {
+  const mask = settingsServerMasker(secrets);
   const guard = async (run) => {
     try {
-      return maskSettingsServerSecrets(await run(), secrets);
+      return await run();
     } catch (error) {
-      const message = error?.message;
-      if (typeof message !== "string") throw maskSettingsServerSecrets(error, secrets);
-      const masked = maskSettingsServerSecrets(message, secrets);
-      throw masked === message ? error : new Error(masked);
+      throw mask.error(error);
     }
   };
-  const connection = await guard(connect);
-  return { ...connection, request: (...args) => guard(() => connection.request(...args)) };
+  const { tools, request, description } = await guard(connect);
+  return {
+    tools: mask.tools(tools),
+    request: (...args) => guard(async () => mask.result(await request(...args))),
+    description: typeof description === "string" ? mask.text(description) : undefined,
+  };
 };
 
 const scientToolResult = (output, label) => {

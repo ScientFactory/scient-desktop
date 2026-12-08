@@ -148,32 +148,66 @@ export const resolveExtensionSettingsServers = Effect.fn(
  * or outer name, kept as text so no bundler can rename or rewrite it.
  */
 export const SETTINGS_SERVER_EXTENSION_HELPERS = `
-// Each secret, however short, replaced in strings, object keys, and numbers.
-function maskSettingsServerSecrets(value, secrets) {
+// Masks each secret, however short, in what a settings server shows the agent: string values and
+// numbers, never object keys or the protocol fields read before masking. A tool whose name holds
+// a secret is left out, so a call always goes out under the name the server listed.
+function settingsServerMasker(secrets) {
   const marker = "[REDACTED]";
   const ordered = [
     ...new Set(secrets.filter((secret) => typeof secret === "string" && secret.length > 0)),
   ].sort((left, right) => right.length - left.length);
-  if (ordered.length === 0) return value;
+  const record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  const holds = (input) => ordered.some((secret) => input.includes(secret));
   const text = (input) => {
     let next = input;
     for (const secret of ordered) if (next.includes(secret)) next = next.split(secret).join(marker);
     return next;
   };
-  const visit = (current, depth) => {
+  const value = (current, depth = 0) => {
+    if (ordered.length === 0) return current;
     if (typeof current === "string") return text(current);
-    if (typeof current === "number" || typeof current === "bigint") {
-      const digits = String(current);
-      return ordered.some((secret) => digits.includes(secret)) ? marker : current;
-    }
+    if (typeof current === "number" || typeof current === "bigint")
+      return holds(String(current)) ? marker : current;
     if (typeof current !== "object" || current === null) return current;
     if (depth > 256) return marker;
-    if (Array.isArray(current)) return current.map((item) => visit(item, depth + 1));
+    if (Array.isArray(current)) return current.map((item) => value(item, depth + 1));
+    // A schema's required entries name its property keys, which stay as they are.
+    const keys = record(current.properties) ? current.properties : {};
     return Object.fromEntries(
-      Object.entries(current).map(([key, item]) => [text(key), visit(item, depth + 1)]),
+      Object.entries(current).map(([key, item]) => [
+        key,
+        key === "required" && Array.isArray(item)
+          ? item.map((entry) => (Object.hasOwn(keys, entry) ? entry : value(entry, depth + 1)))
+          : value(item, depth + 1),
+      ]),
     );
   };
-  return visit(value, 0);
+  const part = (item) => {
+    if (!record(item)) return value(item);
+    const masked = value(item);
+    for (const field of ["type", "mimeType", "data"])
+      if (field in item) masked[field] = item[field];
+    return masked;
+  };
+  return {
+    text,
+    tools: (tools) =>
+      tools.flatMap((tool) => {
+        if (!record(tool)) return [tool];
+        if (typeof tool.name === "string" && holds(tool.name)) return [];
+        return [{ ...value(tool), name: tool.name }];
+      }),
+    result: (result) =>
+      record(result) && Array.isArray(result.content)
+        ? { ...value(result), content: result.content.map(part) }
+        : value(result),
+    error: (error) => {
+      const message = record(error) ? error.message : undefined;
+      if (typeof message !== "string") return value(error);
+      const masked = text(message);
+      return masked === message ? error : new Error(masked);
+    },
+  };
 }
 
 // The agent's environment without Scient's internals, among them the session's bearer, then the

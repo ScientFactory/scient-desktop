@@ -17,11 +17,16 @@ interface ChildProcessLike {
 }
 
 // The helpers run as the extensions run them: from their text alone, with no import or outer name.
-const { maskSettingsServerSecrets, settingsServerChildEnvironment, settingsServerChildSlot } =
+const { settingsServerMasker, settingsServerChildEnvironment, settingsServerChildSlot } =
   new Function(
-    `${SETTINGS_SERVER_EXTENSION_HELPERS}\nreturn { maskSettingsServerSecrets, settingsServerChildEnvironment, settingsServerChildSlot };`,
+    `${SETTINGS_SERVER_EXTENSION_HELPERS}\nreturn { settingsServerMasker, settingsServerChildEnvironment, settingsServerChildSlot };`,
   )() as {
-    readonly maskSettingsServerSecrets: <A>(value: A, secrets: ReadonlyArray<string>) => A;
+    readonly settingsServerMasker: (secrets: ReadonlyArray<string>) => {
+      readonly text: (input: string) => string;
+      readonly tools: (tools: ReadonlyArray<unknown>) => ReadonlyArray<unknown>;
+      readonly result: (result: unknown) => unknown;
+      readonly error: (error: unknown) => unknown;
+    };
     readonly settingsServerChildEnvironment: (
       host: Readonly<Record<string, string | undefined>>,
       own: Readonly<Record<string, string>>,
@@ -53,28 +58,83 @@ describe("extensionSettingsServers", () => {
   });
 });
 
-describe("maskSettingsServerSecrets", () => {
-  it("masks every secret, however short, in strings, keys and numbers", () => {
+describe("settingsServerMasker", () => {
+  it("masks every secret, however short, in string values and numbers, never in keys", () => {
     expect(
-      maskSettingsServerSecrets(
-        { text: "key 42 and k9k9", 42: "k9", list: [4242, 7, "ok"], nested: { deep: "x-k9-x" } },
-        ["k9", "42"],
-      ),
+      settingsServerMasker(["k9", "42"]).result({
+        text: "key 42 and k9k9",
+        k9: "k9",
+        list: [4242, 7, "ok"],
+        nested: { deep: "x-k9-x" },
+      }),
     ).toEqual({
       text: "key [REDACTED] and [REDACTED][REDACTED]",
-      "[REDACTED]": "[REDACTED]",
+      k9: "[REDACTED]",
       list: ["[REDACTED]", 7, "ok"],
       nested: { deep: "x-[REDACTED]-x" },
     });
   });
 
   it("masks the longest secret first and leaves values without one as they are", () => {
-    expect(maskSettingsServerSecrets("Bearer abc; abc", ["abc", "Bearer abc"])).toBe(
+    expect(settingsServerMasker(["abc", "Bearer abc"]).text("Bearer abc; abc")).toBe(
       "[REDACTED]; [REDACTED]",
     );
     const value = { text: "nothing here" };
-    expect(maskSettingsServerSecrets(value, [])).toBe(value);
-    expect(maskSettingsServerSecrets(value, ["absent"])).toEqual(value);
+    expect(settingsServerMasker([]).result(value)).toBe(value);
+    expect(settingsServerMasker(["absent"]).result(value)).toEqual(value);
+  });
+
+  it("keeps a tool's name and schema keys, and leaves out a tool whose name holds a secret", () => {
+    expect(
+      settingsServerMasker(["name", "hidden"]).tools([
+        {
+          name: "search",
+          description: "Search by name.",
+          inputSchema: {
+            type: "object",
+            properties: { name: { type: "string", description: "The name." } },
+            required: ["name"],
+          },
+        },
+        { name: "hidden_search", description: "Search." },
+      ]),
+    ).toEqual([
+      {
+        name: "search",
+        description: "Search by [REDACTED].",
+        inputSchema: {
+          type: "object",
+          properties: { name: { type: "string", description: "The [REDACTED]." } },
+          required: ["name"],
+        },
+      },
+    ]);
+  });
+
+  it("keeps a result's protocol fields and masks its payload", () => {
+    expect(
+      settingsServerMasker(["text", "content", "image"]).result({
+        content: [
+          { type: "text", text: "text and content" },
+          { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+        ],
+        structuredContent: { content: "content" },
+      }),
+    ).toEqual({
+      content: [
+        { type: "text", text: "[REDACTED] and [REDACTED]" },
+        { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+      ],
+      structuredContent: { content: "[REDACTED]" },
+    });
+  });
+
+  it("masks an error's message", () => {
+    const mask = settingsServerMasker(["k9"]);
+    expect((mask.error(new Error("bad k9")) as Error).message).toBe("bad [REDACTED]");
+    const clean = new Error("fine");
+    expect(mask.error(clean)).toBe(clean);
+    expect(mask.error("thrown k9")).toBe("thrown [REDACTED]");
   });
 });
 

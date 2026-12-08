@@ -700,23 +700,22 @@ function createStdioMcpClient(
   };
 }
 
-// The server's keys stay with the server: whatever it returns, catalog, results or errors, reaches
-// Pi with each of them masked.
+// The server's keys stay with the server: its catalog, results and errors reach Pi masked, after
+// the protocol has read them.
 function maskedClient(client: ConnectorClient, secrets: ReadonlyArray<string>): ConnectorClient {
+  const mask = settingsServerMasker(secrets);
   const guard = async <A,>(run: () => Promise<A>): Promise<A> => {
     try {
-      return maskSettingsServerSecrets(await run(), secrets);
+      return await run();
     } catch (error) {
-      const message = (error as { readonly message?: unknown } | undefined)?.message;
-      if (typeof message !== "string") throw maskSettingsServerSecrets(error, secrets);
-      const masked = maskSettingsServerSecrets(message, secrets);
-      throw masked === message ? error : new Error(masked);
+      throw mask.error(error);
     }
   };
   return {
     connect: (signal) => guard(() => client.connect(signal)),
-    listTools: (signal) => guard(() => client.listTools(signal)),
-    callTool: (name, args, signal) => guard(() => client.callTool(name, args, signal)),
+    listTools: (signal) => guard(async () => mask.tools(await client.listTools(signal))),
+    callTool: (name, args, signal) =>
+      guard(async () => mask.result(await client.callTool(name, args, signal))),
   };
 }
 

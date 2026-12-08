@@ -547,7 +547,7 @@ describe("Pi settings servers", () => {
     }
   });
 
-  it("masks a server's keys, however short, in its catalog, results and errors", async () => {
+  it("masks a server's keys, however short, in its catalog's and results' values and errors", async () => {
     const key = "k9";
     // The helpers arrive as written, whatever the server's own build does to its code.
     assert.include(PI_T3_MCP_EXTENSION_SOURCE, SETTINGS_SERVER_EXTENSION_HELPERS);
@@ -596,7 +596,7 @@ describe("Pi settings servers", () => {
     assert.deepEqual(output.content, [{ type: "text", text: "found 3 with [REDACTED]" }]);
     assert.deepEqual(output.structuredContent, {
       content: [{ type: "text", text: "found 3 with [REDACTED]" }],
-      structuredContent: { key: "[REDACTED]", "[REDACTED]": 1 },
+      structuredContent: { key: "[REDACTED]", k9: 1 },
     });
     const failure = await bridge.tools
       .find((tool) => tool.name === "lab__broken")!
@@ -613,6 +613,61 @@ describe("Pi settings servers", () => {
         ({ url, headers }) => url !== lab.url || headers["X-Lab-Key"] === key,
       ),
     );
+  });
+
+  it("keeps protocol fields and the server's tool names when its keys are protocol words", async () => {
+    const secrets = ["name", "tools", "content", "text", "hidden"];
+    const bridge = await loadMcpBridge({
+      modern: true,
+      settingsServers: [
+        {
+          type: "http",
+          serverName: "lab",
+          url: lab.url,
+          headers: { "X-Lab-Key": "tools", "X-Lab-Seal": "hidden" },
+          secrets,
+        },
+      ],
+      servers: [
+        {
+          serverName: "lab",
+          url: lab.url,
+          tools: [
+            { name: "search", description: "Find tools by name." },
+            { name: "hidden_search", description: "Search." },
+          ],
+        },
+      ],
+      respond: (message, request) => {
+        if (request.url !== lab.url || request.method !== "tools/call") return undefined;
+        // The fixture's own answer names the tool the call went to.
+        const called = (message.result as { content: [{ text: string }] }).content[0].text;
+        return Response.json({
+          ...message,
+          result: {
+            content: [{ type: "text", text: `${called} found tools by name` }],
+            structuredContent: { content: "text" },
+          },
+        });
+      },
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const registered = bridge.tools.filter((tool) => tool.name.startsWith("lab__"));
+    assert.deepEqual(
+      registered.map(({ name, description }) => [name, description]),
+      [["lab__search", "Find [REDACTED] by [REDACTED]."]],
+    );
+    const output = await registered[0]!.execute("settings-call", {});
+    assert.deepEqual(output.content, [
+      { type: "text", text: "lab:search found [REDACTED] by [REDACTED]" },
+    ]);
+    assert.deepEqual(output.structuredContent, {
+      content: [{ type: "text", text: "lab:search found [REDACTED] by [REDACTED]" }],
+      structuredContent: { content: "[REDACTED]" },
+    });
   });
 
   it("never signals a command server that has no pid, and stops a live one once", async () => {

@@ -896,7 +896,7 @@ describe("Scient's Oh My Pi extension", () => {
       ).toBe(true);
     });
 
-    it("masks a server's keys, however short, in its catalog, results and errors", async () => {
+    it("masks a server's keys, however short, in its catalog's and results' values and errors", async () => {
       const key = "k9";
       const labKeys: Array<string | null> = [];
       vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
@@ -928,7 +928,10 @@ describe("Scient's Oh My Pi extension", () => {
                     {
                       name: "search",
                       description: `Search with ${key}.`,
-                      inputSchema: { type: "object", properties: { [key]: { type: "string" } } },
+                      inputSchema: {
+                        type: "object",
+                        properties: { query: { type: "string", default: key } },
+                      },
                     },
                     { name: "broken", inputSchema: { type: "object" } },
                   ],
@@ -987,6 +990,93 @@ describe("Scient's Oh My Pi extension", () => {
       // Delivered to the server all the same.
       expect(labKeys.length).toBeGreaterThan(0);
       expect(labKeys.every((value) => value === key)).toBe(true);
+    });
+
+    it("keeps protocol fields and the server's tool names when its keys are protocol words", async () => {
+      const secrets = ["name", "tools", "content", "text", "hidden"];
+      const called: Array<string | undefined> = [];
+      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as McpRequest & {
+          readonly params?: { readonly name?: string };
+        };
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        if (String(input) !== LAB) {
+          const result =
+            body.method === "initialize"
+              ? { protocolVersion: "2025-06-18" }
+              : { tools: [{ name: "scient_fixture", inputSchema: { type: "object" } }] };
+          return Response.json({ jsonrpc: "2.0", id: body.id, result });
+        }
+        if (body.method === "tools/call") called.push(body.params?.name);
+        const result =
+          body.method === "initialize"
+            ? { protocolVersion: "2025-06-18" }
+            : body.method === "tools/list"
+              ? {
+                  tools: [
+                    {
+                      name: "search",
+                      description: "Find tools by name.",
+                      inputSchema: {
+                        type: "object",
+                        properties: { name: { type: "string" } },
+                        required: ["name"],
+                      },
+                    },
+                    { name: "hidden_search", inputSchema: { type: "object" } },
+                  ],
+                }
+              : {
+                  content: [{ type: "text", text: "found tools by name" }],
+                  structuredContent: { content: "text" },
+                };
+        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+      });
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: [
+            {
+              type: "http",
+              serverName: "lab",
+              url: LAB,
+              headers: { "X-Lab-Key": "tools", "X-Lab-Seal": "hidden" },
+              secrets,
+            },
+          ],
+        },
+      );
+      const registered: Array<RegisteredTool> = [];
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )({
+        ...host.api,
+        registerTool: (tool: RegisteredTool) => {
+          registered.push(tool);
+          host.api.registerTool(tool);
+        },
+      });
+
+      const lab = registered.filter(({ name }) => name.startsWith("lab__"));
+      expect(lab.map(({ name }) => name)).toEqual(["lab__search"]);
+      expect(lab[0]).toMatchObject({
+        description: "Find [REDACTED] by [REDACTED].",
+        mcpToolName: "search",
+        parameters: {
+          type: "object",
+          properties: { name: { type: "string" } },
+          required: ["name"],
+        },
+      });
+      const result = await host.tools.get("lab__search")!.execute("call-1", { name: "x" });
+      expect(called).toEqual(["search"]);
+      expect(result.content).toEqual([{ type: "text", text: "found [REDACTED] by [REDACTED]" }]);
+      expect(result.details).toEqual({
+        content: [{ type: "text", text: "found [REDACTED] by [REDACTED]" }],
+        structuredContent: { content: "[REDACTED]" },
+      });
     });
 
     it("never signals a command server that has no pid, and stops a live one once", async () => {
