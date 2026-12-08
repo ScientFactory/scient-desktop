@@ -1016,8 +1016,10 @@ agent's or a private window's, on the reported https origin, whose profile has l
 one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
 submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
 the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
-the site and asking nothing; the code is then cleared while its box still holds it, and one that
-won't clear goes to `keepPrivateUntil`, as anywhere). A code Scient found goes in by itself there
+the site and asking nothing; the code is then cleared while its box still holds it, a box gone
+from the document counts as cleared (`gone`) unless a box still in it holds the digits, and a box
+that is still there but won't clear, hidden or disabled, goes to `keepPrivateUntil`, as anywhere).
+A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page); otherwise it is offered for Insert. The tab is a `person`
 attempt while it waits (ten minutes), so no agent reads it; one watch per tab

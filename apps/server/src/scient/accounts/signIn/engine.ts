@@ -491,6 +491,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   /** Codes Scient typed: cleared before the tab goes back to anyone, unless the sign-in worked. */
   const typedCodes: Array<Typed> = [];
   let signedInAtEnd = false;
+  let codeTakenAtEnd = false;
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
   let lastChallenge: string | undefined;
   let agentCode = options.agentCode;
@@ -543,14 +544,22 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let clearFilled = true;
   let cleanupFailed = false;
   let codeHeld = false;
-  /** Empties each field that still holds what Scient typed; returns those it couldn't. */
+  /**
+   * Empties each field that still holds what Scient typed; returns those it couldn't. `gone`: past
+   * the code step, a field the page removed counts as cleared.
+   */
   const clearTyped = Effect.fn("accounts.signIn.clearTyped")(function* (
     fields: ReadonlyArray<Typed>,
+    gone = false,
   ) {
     const left: Typed[] = [];
     for (const field of fields)
       if (
-        !(yield* invoke("accountType", { ...field, text: "", clear: true }, target).pipe(
+        !(yield* invoke(
+          "accountType",
+          { ...field, text: "", clear: true, ...(gone ? { gone: true } : {}) },
+          target,
+        ).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ))
@@ -1429,7 +1438,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       message: "The browser sign-in could not be completed.",
       tabId: target,
     })),
-    Effect.tap((result) => Effect.sync(() => (signedInAtEnd = result.outcome === "signed-in"))),
+    Effect.tap((result) =>
+      Effect.sync(() => {
+        signedInAtEnd = result.outcome === "signed-in";
+        codeTakenAtEnd = "codeTaken" in result;
+      }),
+    ),
     Effect.ensuring(
       Effect.gen(function* () {
         if ((yield* clearTyped(clearFilled ? filled : [])).length > 0) cleanupFailed = true;
@@ -1445,7 +1459,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           site: new URL(codes[0]!.origin).host,
           reason: "Clear the code Scient typed in this tab.",
           waitMs: patience.waitMs,
-          settle: Effect.suspend(() => clearTyped(codes)).pipe(
+          settle: Effect.suspend(() => clearTyped(codes, codeTakenAtEnd)).pipe(
             Effect.map((left) => {
               codes = left;
               return left.length === 0;

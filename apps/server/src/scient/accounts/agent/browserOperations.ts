@@ -36,6 +36,11 @@ const TypeInput = Schema.Struct({
   passwordSent: Schema.optional(Schema.Literal(true)),
   /** Focus and check only, nothing typed: the server reads the page again before the value goes in. */
   focusOnly: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clearing past the code step: a field gone from the document counts as cleared, unless a box
+   * still in it holds the digits.
+   */
+  gone: Schema.optional(Schema.Literal(true)),
 });
 const WaitInput = Schema.Struct({
   settleMs: Schema.optional(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 5000 }))),
@@ -463,16 +468,24 @@ export async function typeAccountValue(
     const run = (values: typeof fill) =>
       evaluateInAccountsWorld(
         cdp,
-        `(async ({ origin, selector, text, expected, instance, document: load, container, mode, passwordSent, focusOnly }, unmasked) => {
+        `(async ({ origin, selector, text, expected, instance, document: load, container, mode, passwordSent, focusOnly, gone }, unmasked) => {
       if (location.origin !== origin || location.protocol !== "https:") return expected !== undefined;
       // The very element inspected, in the same page load; a replacement since is refused.
       let field;
       if (instance !== undefined) {
         // Another page load took what was typed with it. In this one, a clear finds the field by
-        // its instance, moved or not; a field gone or detached can't be shown clear, so it fails.
+        // its instance, moved or not; a field gone or detached can't be shown clear, so it fails,
+        // unless past the step the page dropped it and no box left holds the digits.
         if (performance.timeOrigin !== load) return expected !== undefined ? true : "replaced";
-        field = globalThis.__scientInstances?.elements.get(instance)?.deref();
-        if (!field || !field.isConnected) return expected !== undefined ? false : "replaced";
+        const entry = globalThis.__scientInstances?.elements.get(instance);
+        field = entry?.deref();
+        if (!field || !field.isConnected) {
+          if (expected === undefined) return "replaced";
+          const holds = (root) => [...root.querySelectorAll("*")].some((element) =>
+            ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value.includes(expected)) ||
+            (element.shadowRoot !== null && holds(element.shadowRoot)));
+          return gone === true && entry !== undefined && !holds(document);
+        }
       } else field = document.querySelector(selector);
       // Asked before focus and again at the setter, since focus may change any of it: a clear
       // leaves a value it didn't type; nothing goes into a field that can't take it, or into one

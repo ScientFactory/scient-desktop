@@ -787,7 +787,7 @@ it("types the key only if the field, its container and what it asks for still ho
   }
 });
 
-it("clears a typed code by its field's identity, moved or not, and fails when it can't", async () => {
+it("clears a typed code by its field's identity, moved or not, gone past the step, and fails when it can't", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext();
@@ -809,20 +809,43 @@ it("clears a typed code by its field's identity, moved or not, and fails when it
     };
     const type = () =>
       typeAccountValue(page, cdp, { ...record, text: "482913", clear: true, secret: true });
-    const clear = () =>
-      typeAccountValue(page, cdp, { ...record, text: "", clear: true, expected: "482913" });
+    const clear = (gone = false) =>
+      typeAccountValue(page, cdp, {
+        ...record,
+        text: "",
+        clear: true,
+        expected: "482913",
+        ...(gone ? { gone: true as const } : {}),
+      });
     await type();
     // regression: the clear followed the old selector, so a moved field kept its digits.
     await page.evaluate(`document.getElementById("row").before(document.createElement("div"))`);
     await clear();
     expect(await page.locator("#code").inputValue()).toBe("");
-    // Replaced by a copy that carries the digits: the clear can't show them gone, so it fails.
+    // Still in the document, disabled or hidden with the digits: not gone, so the clear fails.
     await type();
+    for (const [hold, release] of [
+      [`code.disabled = true`, `code.disabled = false`],
+      [`code.hidden = true`, `code.hidden = false`],
+    ]) {
+      await page.evaluate(`(() => { const code = document.getElementById("code"); ${hold}; })()`);
+      await expect(clear(true)).rejects.toThrow();
+      expect(await page.locator("#code").inputValue()).toBe("482913");
+      await page.evaluate(
+        `(() => { const code = document.getElementById("code"); ${release}; })()`,
+      );
+    }
+    // Replaced by a copy that carries the digits: the clear can't show them gone, so it fails.
     await page.evaluate(
       `(() => { const old = document.getElementById("code"); old.replaceWith(old.cloneNode(true)); })()`,
     );
     await expect(clear()).rejects.toThrow();
+    await expect(clear(true)).rejects.toThrow();
     expect(await page.locator("#code").inputValue()).toBe("482913");
+    // The page redraws with no box holding them: gone counts as cleared, and only when asked.
+    await page.evaluate(`document.getElementById("code").remove()`);
+    await expect(clear()).rejects.toThrow();
+    await expect(clear(true)).resolves.toEqual({});
   } finally {
     await browser.close();
   }

@@ -100,6 +100,8 @@ const run = (
     sendRefused?: boolean;
     /** The send ends with the site maybe still having the key: a request unanswered, or silence. */
     sendPending?: "in flight" | "silent";
+    /** The typed box is gone from the document: a clear works only where that counts (`gone`). */
+    removed?: boolean;
   } = {},
   /** The row's saved values, its authenticator key included. */
   values: Parameters<typeof signIn>[2] = {},
@@ -129,6 +131,10 @@ const run = (
             (request.input as { text: string }).text === "" &&
             (trouble.clearFails ?? 0) > 0) ||
           (request.operation === "accountType" && trouble.typeFails === true) ||
+          (request.operation === "accountType" &&
+            trouble.removed === true &&
+            (request.input as { text: string; gone?: true }).text === "" &&
+            (request.input as { gone?: true }).gone !== true) ||
           ((request.operation === "click" || request.operation === "press") &&
             trouble.sendRefused === true &&
             (request.input as { world?: string }).world === "accounts");
@@ -1492,6 +1498,60 @@ it.effect(
       yield* TestClock.adjust("2 seconds");
       expect(privateTab()).toBe(false);
       expect(kit!.handoffs.size).toBe(0);
+    }),
+);
+
+it.effect(
+  "in the person's own tab a code box the page removed past the step counts as cleared",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      // A single-page app redraws "Stay signed in?" with no reload; the code box left the document.
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const redrawn = yield* run(
+        { ...own, codes: finding(sure("111222")).codes },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+        { removed: true, closeFails: true },
+      );
+      expect(redrawn.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+      expect("message" in redrawn.result && redrawn.result.message).not.toContain(
+        "stays with the user",
+      );
+      expect(redrawn.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        gone: true,
+      });
+      expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(false);
+      expect(kit!.handoffs.size).toBe(0);
+      // Not past the step (the page left the site): a box gone is no proof, so the tab is held.
+      const elsewhere = yield* run(
+        { ...own, codes: finding(sure("111222")).codes },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) =>
+          typed.includes("111222")
+            ? { otp: null, signedIn: false, origin: "https://elsewhere.example.net" }
+            : {},
+        { removed: true, closeFails: true },
+      );
+      expect("codeTaken" in elsewhere.result).toBe(false);
+      expect("message" in elsewhere.result && elsewhere.result.message).toContain(
+        "stays with the user",
+      );
+      expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(true);
     }),
 );
 
