@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { ConnectorToolsSection } from "./ExtensionDetailPages";
 import { type ConnectorActionsState, useConnectorActions } from "./extensionActions";
 import { removeConnector, testConnector, undoConnector, updateConnector } from "./extensionsState";
 import { RecentlyRemoved } from "./InstalledPage";
@@ -131,14 +132,17 @@ it("leaves the stored address alone after Test finds a move, until Save new addr
   };
   state.test.mockResolvedValue({ _tag: "Success", value: moved });
   state.update.mockResolvedValue({ _tag: "Success", value: undefined });
-  const { screen, actions } = await renderActions();
-  await using _screen = screen;
-  await act(() => actions().test());
-  expect(actions().testResult?.movedTo).toBe(movedTo);
+  function Tools() {
+    return <ConnectorToolsSection canTest actions={useConnectorActions(linear)} />;
+  }
+  await using screen = await render(<Tools />);
+  await userEvent.click(screen.getByRole("button", { name: "See tools" }));
+  await expect.element(screen.getByText(`Moved to ${movedTo}.`)).toBeVisible();
+  expect(state.test).toHaveBeenCalledOnce();
   expect(state.update).not.toHaveBeenCalled();
 
-  await act(() => actions().saveAddress(movedTo));
-  expect(state.update).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Save new address" }));
+  await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
   expect(state.update.mock.calls[0]?.[0]).toMatchObject({
     input: { connectorId: linear.connectorId, url: movedTo },
   });
