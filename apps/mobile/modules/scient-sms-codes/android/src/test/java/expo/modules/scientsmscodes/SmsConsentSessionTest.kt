@@ -24,6 +24,7 @@ class SmsConsentSessionTest {
   private val context = RuntimeEnvironment.getApplication()
   private val outcomes = mutableListOf<Pair<String, String?>>()
   private val shown = mutableListOf<Intent>()
+  private val closed = mutableListOf<Int>()
   private var launchFails = false
 
   // Play services holds this permission when it sends; the test stands in for it.
@@ -31,14 +32,21 @@ class SmsConsentSessionTest {
     shadowOf(context).grantPermissions(SmsRetriever.SEND_PERMISSION)
   }
 
-  private fun session(startFails: Boolean = false, foreground: Boolean = true) = SmsConsentSession(
+  private fun session(
+    startFails: Boolean = false,
+    foreground: Boolean = true,
+    requestCode: Int = REQUEST,
+    outcomes: MutableList<Pair<String, String?>> = this.outcomes
+  ) = SmsConsentSession(
     context,
+    requestCode = requestCode,
     startConsent = { onFailure -> if (startFails) onFailure() },
-    launch = { prompt ->
+    launch = { prompt, _ ->
       if (launchFails) error("Play services' prompt expired")
       shown += prompt
       true
     },
+    close = { closed += it },
     done = { outcome, text -> outcomes += outcome to text },
     foreground = foreground
   ).also { it.start() }
@@ -75,8 +83,8 @@ class SmsConsentSessionTest {
     deliver(CommonStatusCodes.SUCCESS, consent)
     assertEquals(listOf(consent), shown)
 
-    session.consented(Activity.RESULT_OK, allowed("Your Example code is 482913"))
-    session.consented(Activity.RESULT_OK, allowed("Your Example code is 111111"))
+    session.activityResult(REQUEST, Activity.RESULT_OK, allowed("Your Example code is 482913"))
+    session.activityResult(REQUEST, Activity.RESULT_OK, allowed("Your Example code is 111111"))
 
     assertEquals(listOf("read" to "Your Example code is 482913"), outcomes)
     // The listen is over: a later text reaches nothing.
@@ -88,7 +96,7 @@ class SmsConsentSessionTest {
   fun a_declined_prompt_gives_no_text() {
     val session = session()
     deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
-    session.consented(Activity.RESULT_CANCELED, allowed("Your Example code is 482913"))
+    session.activityResult(REQUEST, Activity.RESULT_CANCELED, allowed("Your code is 482913"))
     assertEquals(listOf<Pair<String, String?>>("declined" to null), outcomes)
   }
 
@@ -142,8 +150,38 @@ class SmsConsentSessionTest {
   }
 
   @Test
+  fun a_prompt_left_from_an_ended_listen_answers_nothing() {
+    val first = session(requestCode = REQUEST)
+    deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
+    first.finish("stopped")
+    // The ended listen's prompt is closed, so it cannot be answered later.
+    assertEquals(listOf(REQUEST), closed)
+
+    val secondOutcomes = mutableListOf<Pair<String, String?>>()
+    val second = session(requestCode = REQUEST + 1, outcomes = secondOutcomes)
+    second.activityResult(REQUEST, Activity.RESULT_OK, allowed("Your Other code is 482913"))
+    assertTrue(secondOutcomes.isEmpty())
+
+    // Its own prompt still answers it.
+    deliver(CommonStatusCodes.SUCCESS, prompt(SmsConsentSession.PLAY_SERVICES))
+    second.activityResult(REQUEST + 1, Activity.RESULT_OK, allowed("Your Example code is 551234"))
+    assertEquals(listOf("read" to "Your Example code is 551234"), secondOutcomes)
+    assertEquals(listOf(REQUEST), closed)
+  }
+
+  @Test
+  fun a_listen_without_a_prompt_on_screen_closes_nothing() {
+    session().finish("stopped")
+    assertTrue(closed.isEmpty())
+  }
+
+  @Test
   fun reports_a_phone_without_play_services() {
     session(startFails = true)
     assertEquals(listOf<Pair<String, String?>>("unavailable" to null), outcomes)
+  }
+
+  private companion object {
+    const val REQUEST = 0x5C00
   }
 }
