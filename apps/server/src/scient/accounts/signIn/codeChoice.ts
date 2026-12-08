@@ -13,10 +13,17 @@ const boundHere = (candidate: CodeCandidate, sites: ReadonlySet<string>) =>
     ? undefined
     : sites.has(siteOf(candidate.bound.replace(/:\d+$/u, "")));
 
+/** Bound to the very host of the code's page (`URL.host`), not only to its registrable site. */
+const boundToPage = (candidate: CodeCandidate, host: string | undefined) =>
+  host !== undefined &&
+  candidate.embedded !== true &&
+  candidate.bound?.replace(/:443$/u, "") === host.toLowerCase();
+
 /**
  * Automatic only when certain: the one unused code, sent after the request, no rival on the site,
- * and bound to this site (`@site #code`) or named for it alone by a sender it accepted, mailed to
- * this login when mail. A text bound to another site, or mail to another address, is never offered.
+ * and bound to the code page's own host (`@host #code`), or, bound to none, named for the site
+ * alone by a sender it accepted, mailed to this login when mail. A text bound to another site, or
+ * mail to another address, is never offered; one bound to a sibling host is offered for a click.
  */
 export function chooseCode(
   candidates: ReadonlyArray<CodeCandidate>,
@@ -29,6 +36,8 @@ export function chooseCode(
     readonly confirmed: ReadonlySet<string>;
     /** The login's registrable sites. */
     readonly sites: ReadonlySet<string>;
+    /** The host of the page whose box takes the code; undefined when not yet known. */
+    readonly host: string | undefined;
   },
 ) {
   // Mail to another known address is another login's code, whichever copy of it was read.
@@ -50,12 +59,13 @@ export function chooseCode(
   const certain = (candidate: CodeCandidate) =>
     requestedAt !== undefined &&
     candidate.at > requestedAt &&
-    (boundHere(candidate, context.sites) === true ||
-      // Named only by a sender other services share: the person taps it.
-      (candidate.named === undefined &&
+    (candidate.bound !== undefined
+      ? boundToPage(candidate, context.host)
+      : // Named only by a sender other services share: the person taps it.
+        candidate.named === undefined &&
         context.confirmed.has(candidate.sender) &&
         // A text names no recipient: with no rival sign-in on the site, it is this one's.
-        (candidate.source === "messages" || candidate.toAccount === true)));
+        (candidate.source === "messages" || candidate.toAccount === true));
   const automatic =
     only !== undefined &&
     context.alone &&

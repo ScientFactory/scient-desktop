@@ -31,11 +31,16 @@ describe("sign-in codes in messages", () => {
   it("reads a code bound to its site by the text's last line", () => {
     const text = "Your Example code is 482913.\n\n@login.example.com #482913";
     expect(originBoundCode(text)).toEqual({ host: "login.example.com", code: "482913" });
-    // An embedded frame's site may follow; the port stays with the host.
-    expect(originBoundCode("Code 1234\n@Example.com:8443 #1234 @shop.test")).toEqual({
+    expect(originBoundCode("Code 1234\n@Example.com:8443 #1234")).toEqual({
       host: "example.com:8443",
       code: "1234",
     });
+    // A 3-D Secure text: the shop's checkout first, then the bank's frame the code belongs to.
+    expect(
+      originBoundCode(
+        "Your Bank code for 12.00 USD at Top: 123456\n\n@top.example #123456 @ACS.bank.example:8443",
+      ),
+    ).toEqual({ host: "acs.bank.example:8443", code: "123456", embedded: true });
     expect(
       originBoundCode("Your code is 482913 @login.example.com #482913 thanks"),
     ).toBeUndefined();

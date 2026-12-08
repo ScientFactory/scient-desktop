@@ -55,7 +55,7 @@ const withCodes = <A, E>(
     ),
   );
 };
-const look = { since: requestedAt, requestedAt };
+const look = { since: requestedAt, requestedAt, host: "login.example.com" };
 
 it.effect("a text bound to the site goes in alone, but not while another sign-in waits", () => {
   const one = login("acc_fixture1", ["https://login.example.com"]);
@@ -86,7 +86,9 @@ it.effect("logins on other sites don't hold each other's codes back", () => {
     Effect.gen(function* () {
       const first = yield* signInCodes(scope, one, "login|acc_fixture1");
       yield* signInCodes(scope, other, "login|acc_fixture2");
-      expect((yield* first.codes.look(look)).automatic?.code).toBe("482913");
+      expect((yield* first.codes.look({ ...look, host: "example.com" })).automatic?.code).toBe(
+        "482913",
+      );
     }),
   );
 });

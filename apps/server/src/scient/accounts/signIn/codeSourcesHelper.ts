@@ -120,7 +120,8 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
     (row.source === "messages" || row.source === "mail") &&
     typeof row.at === "number" &&
     typeof row.sender === "string" &&
-    (row.bound === undefined || typeof row.bound === "string")
+    (row.bound === undefined || typeof row.bound === "string") &&
+    (row.embedded === undefined || row.embedded === true)
   );
 };
 

@@ -18,6 +18,7 @@ const sure: Parameters<typeof chooseCode>[1] = {
   requestedAt,
   confirmed: new Set(["32665", "no-reply@example.com"]),
   sites: new Set(["example.com"]),
+  host: "login.example.com",
 };
 const automatic = (candidates: ReadonlyArray<CodeCandidate>, context = sure) =>
   chooseCode(candidates, context).automatic?.code;
@@ -58,11 +59,36 @@ describe("which found code goes in by itself", () => {
     expect(chooseCode([elsewhere], sure)).toEqual({ automatic: undefined, offered: [] });
     expect(chooseCodeFor([{ ...elsewhere, named: false }], sure).offered).toEqual([]);
     // Bound here wins over unnamed texts, as a named one does.
-    const here = code("messages:2", "222222", { bound: "example.com:443", named: false });
+    const here = code("messages:2", "222222", { bound: "login.example.com:443", named: false });
     expect(chooseCodeFor([code("messages:3", "333333", { named: false }), here], sure)).toEqual({
       automatic: here,
       offered: [here],
     });
+  });
+
+  it("types a bound text only on its own host; a sibling host on the site gets a click", () => {
+    const scholar = { ...sure, sites: new Set(["example.edu"]), host: "scholar.example.edu" };
+    const mail = code("messages:1", "111111", { bound: "mail.example.edu" });
+    expect(chooseCodeFor([mail], scholar)).toEqual({ automatic: undefined, offered: [mail] });
+    // Named for the site by a sender it accepted changes nothing: the binding names another host.
+    expect(chooseCodeFor([mail], { ...scholar, confirmed: new Set(["32665"]) }).automatic).toBe(
+      undefined,
+    );
+    expect(chooseCodeFor([mail], { ...scholar, host: "mail.example.edu" }).automatic).toBe(mail);
+    // Before the page is known, nothing bound goes in by itself.
+    expect(chooseCodeFor([mail], { ...scholar, host: undefined }).automatic).toBeUndefined();
+  });
+
+  it("offers a code for a frame inside another page for a click, and only to the frame's site", () => {
+    // A card's 3-D Secure text: `@shop #code @bank`, the bank's box inside the shop's checkout.
+    const secure = code("messages:1", "111111", {
+      bound: "acs.bank.test",
+      embedded: true,
+      named: false,
+    });
+    const bank = { ...sure, sites: new Set(["bank.test"]), host: "acs.bank.test" };
+    expect(chooseCodeFor([secure], bank)).toEqual({ automatic: undefined, offered: [secure] });
+    expect(chooseCodeFor([secure], { ...sure, sites: new Set(["shop.test"]) }).offered).toEqual([]);
   });
 
   it("offers instead whenever any of that is unclear", () => {
@@ -115,6 +141,7 @@ describe("codes that name no service (Step 7)", () => {
     requestedAt: 1,
     confirmed: new Set<string>(),
     sites: new Set(["example.com"]),
+    host: "example.com",
   };
 
   it("offers a single fresh unnamed code for the person's tap, and never types it", () => {

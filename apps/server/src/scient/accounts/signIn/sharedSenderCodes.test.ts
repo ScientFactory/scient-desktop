@@ -86,6 +86,7 @@ function chosen(
     requestedAt: now - 30_000,
     confirmed: new Set(confirmed),
     sites: new Set(codeSenderSites(lookAt.sites)),
+    host: lookAt.sites[0],
   });
 }
 

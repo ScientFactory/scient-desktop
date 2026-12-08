@@ -104,6 +104,8 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
       look: Effect.fn("AccountsAgent.lookForCodes")(function* (look: {
         readonly since: number;
         readonly requestedAt: number | undefined;
+        /** The host of the page whose box takes the code. */
+        readonly host?: string;
       }) {
         if (!(yield* enabled)) return { automatic: undefined, offered: [] };
         const now = yield* Clock.currentTimeMillis;
@@ -123,6 +125,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           requestedAt: look.requestedAt,
           confirmed: yield* accounts.codeSenders(own),
           sites: new Set(own),
+          host: look.host,
         });
       }),
       used: (candidate: CodeCandidate) =>

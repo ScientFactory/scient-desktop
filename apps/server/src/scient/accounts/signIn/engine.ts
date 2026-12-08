@@ -80,6 +80,8 @@ export interface SignInOptions {
     readonly look: (look: {
       readonly since: number;
       readonly requestedAt: number | undefined;
+      /** The host of the page whose box takes the code. */
+      readonly host?: string;
     }) => Effect.Effect<{
       readonly automatic: CodeCandidate | undefined;
       readonly offered: ReadonlyArray<CodeCandidate>;
@@ -1103,6 +1105,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const look = yield* sources.look({
                 since: Math.min(startedAt, submittedAt ?? startedAt),
                 requestedAt,
+                host: new URL(codeOrigin ?? page.origin).host,
               });
               const previous = offered;
               offered = new Map(

@@ -141,15 +141,20 @@ function anyCodeInText(text: string) {
 }
 
 /**
- * The host a text binds its code to by its last line, in the origin-bound format
- * (`@site.example #123456`, then any embedding page's `@host`): that code is that host's alone.
+ * The host a text binds its code to by its last line, in the origin-bound format: `@site #123456`,
+ * that site's alone; `@top #123456 @frame`, the frame's inside that page (a card's 3-D Secure box
+ * in a shop's checkout), marked `embedded`.
  */
 export function originBoundCode(text: string) {
   const last = text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
-  const bound = /^@([a-z0-9.-]+(?::\d{1,5})?) #(\d{4,8})(?: @[a-z0-9.-]+(?::\d{1,5})?)?$/iu.exec(
+  const bound = /^@([a-z0-9.-]+(?::\d{1,5})?) #(\d{4,8})(?: @([a-z0-9.-]+(?::\d{1,5})?))?$/iu.exec(
     last,
   );
-  return bound ? { host: bound[1]!.toLowerCase(), code: bound[2]! } : undefined;
+  if (!bound) return undefined;
+  const frame = bound[3]?.toLowerCase();
+  return frame === undefined
+    ? { host: bound[1]!.toLowerCase(), code: bound[2]! }
+    : { host: frame, code: bound[2]!, embedded: true as const };
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */
@@ -206,6 +211,8 @@ export interface CodeCandidate {
   readonly named?: false | "shared";
   /** The host a text binds its code to (`originBoundCode`): never another site's code. */
   readonly bound?: string;
+  /** Bound to a frame inside another site's page: never typed without the person's click. */
+  readonly embedded?: true;
 }
 
 /** Every code received since `sinceMs` that names the service, newest first. Throws without access. */
@@ -247,6 +254,7 @@ export function readMessageCodes(
               sender: (row.sender ?? "").toLowerCase(),
               toAccount: undefined,
               ...(bound ? { bound: bound.host } : {}),
+              ...(bound?.embedded ? { embedded: true as const } : {}),
               ...(named === undefined
                 ? { named: false as const }
                 : named.shared
