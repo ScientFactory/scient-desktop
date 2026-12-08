@@ -1818,37 +1818,25 @@ own terminal, can use the Library too; see
 
 ## Watch a topic for new papers
 
-Open **Watches** in the Library header to stay current on research topics
-across PubMed, OpenAlex, and arXiv.
+Open **Watches** in the Library header, then choose **New watch**. Describe what
+to look for, choose a schedule, and enter queries for PubMed, OpenAlex, or arXiv.
+Use **Test queries (30 days)** to preview counts and sample titles before saving.
+For help choosing queries, choose **Set up in chat** or ask in chat:
+_"Keep me posted weekly on new work about…"_
 
-- **Create a watch manually or in chat.** Choose **New watch** to set a title,
-  what to look for, details to extract per paper, cadence (daily, weekly,
-  biweekly, monthly, or every 1–31 days), and database queries. Use **Test
-  queries (30 days)** to preview live hit counts and sample titles before
-  saving. Or choose **Set up in chat** (or ask in any chat: _"Keep me posted
-  weekly on new work about…"_); the `literature-watch` skill calibrates the
-  queries with a dry-run probe and creates the watch for you.
-- **Honest scheduled briefings.** Each new watch scans the last 30 days on its
-  first run, then runs on its schedule while Scient is open. Scient tracks
-  covered and owed days per database, deduplicates across services and against
-  previously judged papers, and flags papers already in your personal Library.
-  A briefing reports what was actually searched and warns clearly if any
-  database failed, still owes days, or had a day too dense to read in one run.
-- **Read, note, triage, and export.** Each briefing leads with **What we
-  learned** (with clickable `[1]`, `[2]` citations linked to numbered rows) and
-  a **Paper details** inspector showing why each paper matters, extracted study
-  details, evidence basis (`Title only` or `Abstract`, enforced by the server),
-  and an abstract excerpt. You can **Keep in Library** (individually or **Keep
-  top N**), **Add to project**, **Dismiss** / **Undo**, write a **Watch note**,
-  **Ask** about the briefing in chat, or copy/export the briefing as standalone
-  Markdown. Opening a kept paper offers **Back to watch** to return to the same
-  briefing and paper.
-- **Full control in Watches and chat.** Use **Settings** on any watch to edit
-  its title, schedule, scope, extracted details, or database queries (or
-  **Refine in chat**). Updating the topic or queries rechecks about 30 days on
-  the next run while preserving previously shown papers and your decisions.
-  Deleting a watch removes its schedule and briefings while keeping papers you
-  saved in your Library.
+The first briefing searches the last 30 days. Later runs follow your schedule
+while Scient is open. Each briefing shows what was searched and warns about
+failed databases or papers still to be checked.
+
+Click a paper or a numbered citation to read its details and evidence basis.
+Choose **Keep in Library**, **Add to project**, or **Dismiss**; use **Undo** to
+clear a decision. You can add a **Watch note**, **Ask** about the briefing in
+chat, or copy or export it as Markdown from the watch actions menu.
+
+Use **Settings** or **Refine in chat** to change a watch. Changing the topic or
+queries rechecks about 30 days while preserving previously shown papers and
+your decisions. Deleting a watch removes its schedule and briefings; papers
+you kept stay in the Library.
 
 ## Current limits
 

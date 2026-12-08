@@ -706,7 +706,6 @@ export function LiteratureWatchesView(props: {
                       root={props.root}
                       mode={{
                         kind: "edit",
-                        watchId: watch.watchId,
                         settingsVersion: watch.settingsVersion,
                         initial: {
                           title: watch.title,

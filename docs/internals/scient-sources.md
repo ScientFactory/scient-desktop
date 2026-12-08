@@ -4593,29 +4593,16 @@ proof of every schedule and not a power-cut test.
 
 ## Literature watches
 
-Literature watches live in the personal Library under `watches/<watchId>/` in a
-split layout so list, briefing, and triage operations remain O(1) without
-loading the deduplication ledger:
+Literature watches belong to the personal Library. Scheduled rounds publish
+recommendations; changing watch settings or triaging papers requires a user
+request. The UI and agent tools share the same mutation operations and Library
+lock, so neither may bypass settings-version or concurrent-triage checks.
 
-- `watch.json` (`LiteratureWatchHeader`, format v2): definition, schedule
-  metadata, runner settings, per-service `covered` / `unread` day spans,
-  explicit `lastRun` state, and a compact `briefingIndex` (up to 52 summaries).
-- `briefings/<briefingId>.json`: immutable frozen briefing snapshot with item
-  triage and notes.
-- `seen.json`: compact JSON deduplication ledger (up to 60,000 works, keyed by
-  normalized DOI, PMID, arXiv ID, OpenAlex ID, and conflict-safe title key),
-  read only by run start, publish, and retune.
-- `run.json`: open run file holding candidates, full uncut abstracts (up to
-  20,000 chars), the `delivered` title watermark, and server-recorded
-  `abstractReadIds` so `publishLiteratureWatchRun` enforces that `evidence:
-  "abstract"` and `[cN]` synthesis citations are backed by what the server
-  actually delivered.
-
-Legacy v1 single-file `watches/<watchId>.json` records migrate automatically on
-write. The agent toolkit exposes four consolidated tools (`scient_watches`,
-`scient_watch_manage`, `scient_watch_run`, `scient_watch_publish`) with full
-UI parity (including live 30-day query probing via `probeWatchQueries`) and a
-server guard rejecting `scient_watch_manage` inside scheduled watch rounds.
+Search coverage and evidence must remain honest across search, screening, and
+publication: unread titles leave days owed, and abstract evidence requires an
+abstract delivered by the server. Published briefings keep the scope and queries
+used for that run, even after the watch changes. Listing watches and triaging
+papers must not load the deduplication ledger.
 
 ## Verification boundary
 

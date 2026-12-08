@@ -93,7 +93,6 @@ type DialogMode =
     }
   | {
       readonly kind: "edit";
-      readonly watchId: string;
       readonly settingsVersion: string;
       readonly initial: LiteratureWatchDefinition;
       readonly onSave: (

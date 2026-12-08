@@ -204,28 +204,6 @@ const manageWatch = Effect.fn("LiteratureWatchToolkit.manage")(function* (
       Effect.mapError((error) => fail("operation-failed", error.message)),
     );
   }
-  if (
-    change.action === "pause" ||
-    change.action === "resume" ||
-    change.action === "run-now" ||
-    change.action === "delete"
-  ) {
-    return yield* changeLibraryLiteratureWatch(
-      library,
-      watchId,
-      { action: change.action },
-      async () => [],
-      "agent",
-    ).pipe(
-      Effect.mapError((error) =>
-        fail(
-          "operation-failed",
-          isWatchOperationError(error) ? error.message : "The watch could not be changed.",
-        ),
-      ),
-    );
-  }
-
   const needsLookup = change.action === "keep" || change.action === "keep-many";
   const resolveIdentifiers = needsLookup
     ? yield* keyedBatchLookup(yield* SourceIdentifierBatchLookup)

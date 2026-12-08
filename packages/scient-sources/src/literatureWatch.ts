@@ -305,7 +305,6 @@ export const LegacyLiteratureWatchV1 = Schema.Struct({
 });
 export type LegacyLiteratureWatchV1 = typeof LegacyLiteratureWatchV1.Type;
 
-/** Query dry-run result for one service. */
 export const LiteratureWatchServiceProbe = Schema.Struct({
   service: LiteratureWatchService,
   status: Schema.Literals(["ok", "error"]),
@@ -323,7 +322,6 @@ const SCHEDULED_TASK_PREFIX = "scheduled-task:";
 export const literatureWatchScheduledTaskId = (watchId: string) =>
   `${SCHEDULED_TASK_PREFIX}${watchId}`;
 
-/** The watch a scheduled task runs, or null for any other task. */
 export function literatureWatchOfScheduledTask(taskId: string): string | null {
   return taskId.startsWith(`${SCHEDULED_TASK_PREFIX}watch-`)
     ? taskId.slice(SCHEDULED_TASK_PREFIX.length)
@@ -477,7 +475,6 @@ export interface LiteratureWatchPlannedSpan extends LiteratureWatchDaySpan {
   readonly lane: "regular" | "retry";
 }
 
-/** What a run searches for one service. */
 export interface LiteratureWatchRunPlan {
   readonly window: LiteratureWatchDaySpan;
   readonly spans: ReadonlyArray<LiteratureWatchPlannedSpan>;
@@ -528,7 +525,6 @@ function titleKey(title: string): string | null {
   return words.length >= 20 ? `title:${words.slice(0, 160).trim()}` : null;
 }
 
-/** Every key a work is known by: its identifiers, then its normalized title. */
 function literatureWatchKeys(found: Pick<LiteratureWatchFound, "ids" | "title">): string[] {
   const keys: string[] = [];
   const { ids } = found;
@@ -639,9 +635,6 @@ export function literatureWatchCandidates(
   };
 }
 
-/**
- * Extracts every candidate ID cited inside bracket groups like `[c1]`, `[c1, c2]`, or `[c1; c3]`.
- */
 export function parseSummaryCitationGroups(text: string): ReadonlyArray<{
   readonly at: number;
   readonly raw: string;
@@ -657,10 +650,7 @@ export function parseSummaryCitationGroups(text: string): ReadonlyArray<{
   for (const match of text.matchAll(groupPattern)) {
     const index = match.index;
     if (index > from) parts.push({ at: from, raw: text.slice(from, index) });
-    const ids = match[1]!
-      .split(/\s*[,;]\s*/u)
-      .map((id) => id.trim())
-      .filter(Boolean);
+    const ids = match[1]!.split(/\s*[,;]\s*/u);
     parts.push({ at: index, raw: match[0], ids });
     from = index + match[0].length;
   }
@@ -686,7 +676,6 @@ export interface PublishLiteratureWatchResult {
   readonly evictedBriefingIds: ReadonlyArray<string>;
 }
 
-/** Freezes a run into an immutable briefing with server-enforced evidence and citation checks. */
 export function publishLiteratureWatchRun(
   watch: LiteratureWatchHeader,
   seenBefore: ReadonlyArray<LiteratureWatchSeen>,
@@ -904,7 +893,6 @@ export function updateLiteratureWatchDefinition(
   };
 }
 
-/** Sets or clears what the person did with one item; the briefing itself does not change. */
 export function triageLiteratureWatchBriefingItem(
   briefing: LiteratureWatchBriefing,
   candidateId: string,
@@ -932,7 +920,6 @@ export function triageLiteratureWatchBriefingItem(
   return { ...briefing, items };
 }
 
-/** What the person kept, dismissed, or noted lately across recent briefings. */
 export function literatureWatchRecentTriage(
   briefings: ReadonlyArray<LiteratureWatchBriefing>,
   limit = 40,
@@ -966,7 +953,6 @@ const SERVICE_LABEL: Record<LiteratureWatchService, string> = {
   arxiv: "arXiv",
 };
 
-/** Standalone Markdown report for copying or exporting a briefing outside Scient. */
 export function formatLiteratureWatchBriefingMarkdown(
   watch: Pick<LiteratureWatchHeader, "title" | "everyDays">,
   briefing: LiteratureWatchBriefing,

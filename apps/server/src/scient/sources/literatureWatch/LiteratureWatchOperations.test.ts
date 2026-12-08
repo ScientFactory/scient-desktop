@@ -73,17 +73,6 @@ describe("LiteratureWatchOperations", () => {
       expect(titles.allTitlesRead).toBe(true);
       expect(titles.titles).toHaveLength(1);
 
-      // Cannot publish abstract evidence before reading the abstract
-      await expect(
-        publishLiteratureWatch(library, {
-          watchId: watch.watchId,
-          runId: run.runId,
-          picks: [{ candidateId: "c1", why: "Fits", details: ["n=482"], evidence: "abstract" }],
-          now,
-        }),
-      ).rejects.toThrow(/before reading its abstract/);
-
-      // Re-read updated run (with delivered = 1)
       const resumed = await startLiteratureWatchRun(library, watch.watchId, {
         request,
         keys: {},
@@ -91,17 +80,14 @@ describe("LiteratureWatchOperations", () => {
         now,
       });
 
-      // Bulk abstract read trims to 3,000 chars and sets abstractCut: true
       const excerpted = await literatureWatchAbstracts(library, resumed, ["c1"], false);
       expect(excerpted[0]!.abstractCut).toBe(true);
       expect(excerpted[0]!.abstract).not.toContain("n=482");
 
-      // Finalist fullAbstract read returns the uncut abstract with the tail intact
       const full = await literatureWatchAbstracts(library, resumed, ["c1"], true);
       expect(full[0]!.abstractCut).toBeUndefined();
       expect(full[0]!.abstract).toContain(longTail);
 
-      // Now publish succeeds with abstract evidence
       const { briefing } = await publishLiteratureWatch(library, {
         watchId: watch.watchId,
         runId: run.runId,

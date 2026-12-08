@@ -23,7 +23,6 @@ import {
   assertSafeIdentifier,
   atomicWriteJson,
   ensureDirectory,
-  isNodeError,
   readBoundedJson,
   replaceFileAtomically,
   snapshot,
@@ -154,7 +153,6 @@ function legacyToHeader(legacy: LegacyLiteratureWatchV1): LiteratureWatchHeader 
   });
 }
 
-/** Migrates a legacy v1 `watches/<id>.json` file into the split v2 directory under the Library lock. */
 async function migrateLegacyIfNeeded(
   library: ScientLibraryLocation,
   watchId: string,
@@ -176,7 +174,6 @@ async function migrateLegacyIfNeeded(
   return header;
 }
 
-/** Reads the compact watch header (~2–4 KB) without loading `seen.json` or briefing bodies. */
 export async function readLiteratureWatchHeader(
   library: ScientLibraryLocation,
   watchId: string,
@@ -193,7 +190,6 @@ export async function readLiteratureWatchHeader(
   throw new LiteratureWatchNotFoundError();
 }
 
-/** Reads one briefing by ID (O(1) file read; never touches other briefings or `seen.json`). */
 export async function readLiteratureWatchBriefing(
   library: ScientLibraryLocation,
   watchId: string,
@@ -212,7 +208,6 @@ export async function readLiteratureWatchBriefing(
   throw new LiteratureWatchBriefingNotFoundError();
 }
 
-/** Reads recent briefings (up to `limit`, newest first) for triage/context without loading all 52. */
 export async function readRecentLiteratureWatchBriefings(
   library: ScientLibraryLocation,
   header: LiteratureWatchHeader,
@@ -229,7 +224,6 @@ export async function readRecentLiteratureWatchBriefings(
   return results;
 }
 
-/** Reads the seen ledger (only needed by run, publish, and retune). */
 export async function readLiteratureWatchSeen(
   library: ScientLibraryLocation,
   watchId: string,
@@ -271,7 +265,6 @@ export async function listLiteratureWatches(library: ScientLibraryLocation): Pro
       }
     }
   }
-  // Support legacy v1 single-file watches alongside split directories.
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name.endsWith(".run.json")) {
       continue;
@@ -295,7 +288,6 @@ export async function listLiteratureWatches(library: ScientLibraryLocation): Pro
   };
 }
 
-/** Atomically creates a new watch with its runner and pause state in a single lock hold. */
 export async function createLiteratureWatch(
   library: ScientLibraryLocation,
   input: {
@@ -326,7 +318,6 @@ export async function createLiteratureWatch(
   return header;
 }
 
-/** Reads, transforms, and writes a watch header under the Library lock. */
 export async function changeLiteratureWatchHeader(
   library: ScientLibraryLocation,
   watchId: string,
@@ -363,7 +354,6 @@ export async function changeLiteratureWatchHeader(
   });
 }
 
-/** Updates one briefing file and refreshes its summary in `watch.json` without touching `seen.json`. */
 export async function changeLiteratureWatchBriefing(
   library: ScientLibraryLocation,
   watchId: string,
@@ -411,7 +401,6 @@ const isCurrentRun = (run: LiteratureWatchRun, header: LiteratureWatchHeader) =>
   run.basedOn === header.briefingIndex[0]?.briefingId &&
   run.services.every((service) => service.planned !== undefined);
 
-/** The open run if it is recent and planned from the watch as it stands, else null. */
 export async function resumableLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
@@ -425,7 +414,6 @@ export async function resumableLiteratureWatchRun(
   return isCurrentRun(open, header) ? open : null;
 }
 
-/** Saves a fetched run unless another start saved one first; marks `lastRun.status = "running"`. */
 export async function claimLiteratureWatchRun(
   library: ScientLibraryLocation,
   run: LiteratureWatchRun,
@@ -452,7 +440,6 @@ export async function claimLiteratureWatchRun(
   });
 }
 
-/** Reads, changes, and writes the watch's open run under the Library lock. */
 export async function changeLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
@@ -471,7 +458,6 @@ export async function changeLiteratureWatchRun(
   });
 }
 
-/** The watch's open run, or null when none exists or its file cannot be read. */
 export async function readLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
@@ -481,7 +467,6 @@ export async function readLiteratureWatchRun(
   return readBoundedJson(filePath, MAX_RUN_BYTES, LiteratureWatchRun).catch(() => null);
 }
 
-/** Publishes the open run into its briefing file, updates header & seen, and removes `run.json`. */
 export async function finishLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
@@ -512,9 +497,7 @@ export async function finishLiteratureWatchRun(
     await writeHeader(library, result.header);
     await NodeFSP.rm(runPath(library, watchId), { force: true });
     for (const evictedId of result.evictedBriefingIds) {
-      await NodeFSP.rm(briefingPath(library, watchId, evictedId), { force: true }).catch((err) => {
-        if (!isNodeError(err, "ENOENT")) throw err;
-      });
+      await NodeFSP.rm(briefingPath(library, watchId, evictedId), { force: true });
     }
     return { header: result.header, briefing: result.briefing };
   });
