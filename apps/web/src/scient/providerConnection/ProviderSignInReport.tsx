@@ -6,21 +6,31 @@ import { feedbackAvailable } from "../feedback/FeedbackDialog";
 import { requestFeedback } from "../feedback/feedbackStore";
 import { providerSignInFailure } from "./providerSignInFailure";
 
-/** "Report" beside a sign-in failure or a Reconnect reason. Desktop only, like Send feedback. */
+/**
+ * "Report" beside a sign-in failure or a Reconnect reason. Desktop only, like Send feedback; a
+ * provider that was never signed in has nothing to report.
+ */
 export function ProviderSignInReportButton(props: {
   readonly provider: ServerProvider;
   /** The sign-in on screen, when it is not yet in the provider's status. */
   readonly operation?: ProviderConnectionOperation | null;
+  /** A signed-out model account, with the words shown for it. */
+  readonly signedOutAccount?: { readonly message: string };
 }) {
-  const failure = providerSignInFailure(props.provider, props.operation ?? undefined);
-  if (failure === null || !feedbackAvailable()) return null;
+  const failure = providerSignInFailure(
+    props.provider,
+    props.operation ?? undefined,
+    props.signedOutAccount,
+  );
+  if (failure === null || failure.reason === "signed-out" || !feedbackAvailable()) return null;
   const { error } = failure;
   return (
     <Button
       type="button"
       size="xs"
       variant="outline"
-      onClick={() => requestFeedback({ source: "sign-in-failure", error })}
+      // The deployed feedback worker knows only the existing sources; the code says sign-in.
+      onClick={() => requestFeedback({ source: "turn-error", error })}
     >
       <T context="button that reports a failure to the Scient team">Report</T>
     </Button>

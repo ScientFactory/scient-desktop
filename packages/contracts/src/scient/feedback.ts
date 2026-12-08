@@ -38,8 +38,6 @@ export const FeedbackSource = Schema.Literals([
   "turn-error",
   "error-page",
   "slash-command",
-  /** Report on a provider's failed or expired sign-in. */
-  "sign-in-failure",
 ]);
 export type FeedbackSource = typeof FeedbackSource.Type;
 

@@ -29,6 +29,7 @@ import {
 } from "./AssistedProviderSetup";
 import { ModelPickerOverlayContext } from "./ModelPickerOverlayContext";
 import { ConnectModelsButton } from "./ConnectModelsButton";
+import { ProviderSignInReportButton } from "./ProviderSignInReport";
 import {
   cancelRuntimeActionLabel,
   failedRuntimeOperationMessage,
@@ -301,13 +302,22 @@ export function ManagedRuntimeComposerSetup(props: {
 
   if (props.signedOutAccount) {
     const account = props.signedOutAccount.name;
+    const title = gt`${{ account }} is signed out`;
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={gt`Sign in to ${{ account }} again to keep using its models.`}
+          body={
+            <div className="flex items-center gap-2">
+              <span>{gt`Sign in to ${{ account }} again to keep using its models.`}</span>
+              <ProviderSignInReportButton
+                provider={props.provider}
+                signedOutAccount={{ message: title }}
+              />
+            </div>
+          }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt`${{ account }} is signed out`}
+          title={title}
         />
         {connectModels("setup-action")}
       </AssistedSetupFrame>

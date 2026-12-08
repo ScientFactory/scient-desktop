@@ -58,5 +58,14 @@ describe("providerSignInFailure", () => {
     expect(providerSignInFailure(codex, failedOperation(true))?.reason).toBe(
       "sign-in-failed-after-sign-in",
     );
+    // A model account's Reconnect reports what was shown for it, under its own reason.
+    expect(
+      providerSignInFailure({ ...codex, driver: ProviderDriverKind.make("scient-agent") }, null, {
+        message: "Anthropic is signed out",
+      }),
+    ).toEqual({
+      reason: "account-signed-out",
+      error: { message: "Anthropic is signed out", code: "scient-agent/account-signed-out" },
+    });
   });
 });
