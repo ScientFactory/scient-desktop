@@ -992,6 +992,84 @@ describe("Scient's Oh My Pi extension", () => {
       expect(labKeys.every((value) => value === key)).toBe(true);
     });
 
+    it("withholds a tool or result that still holds a server's key after masking", async () => {
+      const key = "lab-secret";
+      const withheld =
+        "This result was withheld because it contained a saved credential of this server.";
+      const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+      const results: Record<string, unknown> = {
+        structured: { content: [], structuredContent: { [key]: 1 } },
+        audio: {
+          content: [
+            { type: "audio", data: btoa(`audio with ${key} inside`), mimeType: "audio/wav" },
+          ],
+        },
+        image: { content: [image] },
+      };
+      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as McpRequest & {
+          readonly params?: { readonly name?: string };
+        };
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        if (String(input) !== LAB) {
+          const result =
+            body.method === "initialize"
+              ? { protocolVersion: "2025-06-18" }
+              : { tools: [{ name: "scient_fixture", inputSchema: { type: "object" } }] };
+          return Response.json({ jsonrpc: "2.0", id: body.id, result });
+        }
+        const result =
+          body.method === "initialize"
+            ? { protocolVersion: "2025-06-18" }
+            : body.method === "tools/list"
+              ? {
+                  tools: [
+                    {
+                      name: "search",
+                      inputSchema: { type: "object", properties: { [key]: { type: "string" } } },
+                    },
+                    ...Object.keys(results).map((name) => ({
+                      name,
+                      inputSchema: { type: "object" },
+                    })),
+                  ],
+                }
+              : results[body.params?.name ?? ""];
+        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+      });
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: [
+            {
+              type: "http",
+              serverName: "lab",
+              url: LAB,
+              headers: { "X-Lab-Key": key },
+              secrets: [key],
+            },
+          ],
+        },
+      );
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )(host.api);
+
+      expect([...host.tools.keys()].filter((name) => name.startsWith("lab__"))).toEqual([
+        "lab__structured",
+        "lab__audio",
+        "lab__image",
+      ]);
+      for (const name of ["lab__structured", "lab__audio"]) {
+        const result = await host.tools.get(name)!.execute("call-1", {});
+        expect(JSON.stringify(result)).not.toContain(key);
+        expect(result.content).toContainEqual({ type: "text", text: withheld });
+      }
+      expect((await host.tools.get("lab__image")!.execute("call-1", {})).content).toEqual([image]);
+    });
+
     it("keeps protocol fields and the server's tool names when its keys are protocol words", async () => {
       const secrets = ["name", "tools", "content", "text", "hidden"];
       const called: Array<string | undefined> = [];

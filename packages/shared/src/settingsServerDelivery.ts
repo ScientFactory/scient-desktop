@@ -161,11 +161,27 @@ export const resolveExtensionSettingsServers = Effect.fn(
  * or outer name, kept as text so no bundler can rename or rewrite it.
  */
 export const SETTINGS_SERVER_EXTENSION_HELPERS = `
-// Masks each secret, however short, in what a settings server shows the agent: string values and
-// numbers, never object keys or the protocol fields read before masking. A tool whose name holds
-// a secret is left out, so a call always goes out under the name the server listed.
+// Masks each secret, however short, in a settings server's string values and numbers. A tool whose
+// name holds one is left out, so calls go out under the listed name. A secret still left after
+// masking (a key, a part's metadata or decoded data) withholds the whole tool, result or error;
+// protocol words pass, as a server's key may be one.
 function settingsServerMasker(secrets) {
   const marker = "[REDACTED]";
+  const withheld = "This result was withheld because it contained a saved credential of this server.";
+  const words = new Set([
+    "type", "text", "data", "mimeType", "content", "structuredContent", "isError", "_meta",
+    "image", "audio", "resource", "resource_link", "uri", "blob", "name", "title", "description",
+    "annotations", "icons", "size", "inputSchema", "outputSchema", "properties", "required",
+    "items", "enum", "const", "default", "format", "anyOf", "oneOf", "allOf", "not",
+    "additionalProperties", "patternProperties", "minimum", "maximum", "exclusiveMinimum",
+    "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "pattern", "examples",
+    "nullable", "deprecated", "$schema", "$ref", "$defs", "$id", "definitions", "parameters",
+  ]);
+  const digits = Object.fromEntries(
+    [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].map((c, i) => [c, i]),
+  );
+  digits["-"] = 62;
+  digits["_"] = 63;
   const ordered = [
     ...new Set(secrets.filter((secret) => typeof secret === "string" && secret.length > 0)),
   ].sort((left, right) => right.length - left.length);
@@ -202,22 +218,66 @@ function settingsServerMasker(secrets) {
       if (field in item) masked[field] = item[field];
     return masked;
   };
+  const piece = (input) => !words.has(input) && input.split(marker).some(holds);
+  const residue = (current, depth = 0) => {
+    if (typeof current === "string") return piece(current);
+    if (typeof current === "number" || typeof current === "bigint") return piece(String(current));
+    if (typeof current !== "object" || current === null || depth > 256) return false;
+    if (Array.isArray(current)) return current.some((item) => residue(item, depth + 1));
+    return Object.entries(current).some(([key, item]) => piece(key) || residue(item, depth + 1));
+  };
+  // Base64 as bytes, one character each: a secret shows as itself (latin1) or its UTF-8 bytes.
+  const needles = ordered.flatMap((secret) => {
+    try {
+      return [secret, unescape(encodeURIComponent(secret))];
+    } catch {
+      return [secret];
+    }
+  });
+  const decodes = (data) => {
+    if (typeof data !== "string" || needles.length === 0) return false;
+    const bytes = [];
+    let buffer = 0;
+    let bits = 0;
+    for (const char of data) {
+      const digit = digits[char];
+      if (digit === undefined) continue;
+      buffer = ((buffer << 6) | digit) & 0xffffff;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        bytes.push(String.fromCharCode((buffer >> bits) & 255));
+      }
+    }
+    const decoded = bytes.join("");
+    return needles.some((needle) => decoded.includes(needle));
+  };
+  const binary = (item) =>
+    record(item) && (decodes(item.data) || (record(item.resource) && decodes(item.resource.blob)));
   return {
     text,
     tools: (tools) =>
       tools.flatMap((tool) => {
         if (!record(tool)) return [tool];
         if (typeof tool.name === "string" && holds(tool.name)) return [];
-        return [{ ...value(tool), name: tool.name }];
+        const masked = { ...value(tool), name: tool.name };
+        // What reaches the model: Pi lists MCP's schema fields, Scient Agent its parameters.
+        const { name, title, description, inputSchema, outputSchema, parameters } = masked;
+        const shown = { name, title, description, inputSchema, outputSchema, parameters };
+        return residue(shown) ? [] : [masked];
       }),
-    result: (result) =>
-      record(result) && Array.isArray(result.content)
-        ? { ...value(result), content: result.content.map(part) }
-        : value(result),
+    result: (result) => {
+      const parts = record(result) && Array.isArray(result.content) ? result.content : undefined;
+      const masked = parts ? { ...value(result), content: parts.map(part) } : value(result);
+      return residue(masked) || (parts ?? []).some(binary)
+        ? { content: [{ type: "text", text: withheld }], isError: true }
+        : masked;
+    },
     error: (error) => {
       const message = record(error) ? error.message : undefined;
-      if (typeof message !== "string") return value(error);
-      const masked = text(message);
+      const masked = typeof message === "string" ? text(message) : value(error);
+      if (residue(masked)) return new Error(withheld);
+      if (typeof message !== "string") return masked;
       return masked === message ? error : new Error(masked);
     },
   };

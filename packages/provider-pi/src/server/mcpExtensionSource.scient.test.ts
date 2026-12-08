@@ -413,6 +413,8 @@ describe("Pi Scient connectors", () => {
 });
 
 describe("Pi settings servers", () => {
+  const WITHHELD =
+    "This result was withheld because it contained a saved credential of this server.";
   const lab = {
     serverName: "lab",
     url: "http://10.0.4.20:8000/mcp",
@@ -593,11 +595,10 @@ describe("Pi settings servers", () => {
     const search = bridge.tools.find((tool) => tool.name === "lab__search")!;
     assert.equal(search.description, "Search the lab with key [REDACTED].");
     const output = await search.execute("settings-call", {});
-    assert.deepEqual(output.content, [{ type: "text", text: "found 3 with [REDACTED]" }]);
-    assert.deepEqual(output.structuredContent, {
-      content: [{ type: "text", text: "found 3 with [REDACTED]" }],
-      structuredContent: { key: "[REDACTED]", k9: 1 },
-    });
+    // The key survives masking as a result key, so the whole result is withheld.
+    assert.deepEqual(output.content, [{ type: "text", text: WITHHELD }]);
+    assert.isTrue(output.isError);
+    assert.notInclude(JSON.stringify(output), key);
     const failure = await bridge.tools
       .find((tool) => tool.name === "lab__broken")!
       .execute("settings-call", {})
@@ -613,6 +614,70 @@ describe("Pi settings servers", () => {
         ({ url, headers }) => url !== lab.url || headers["X-Lab-Key"] === key,
       ),
     );
+  });
+
+  it("withholds a tool or result that still holds a server's key after masking", async () => {
+    const key = "lab-secret";
+    const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+    const results: Record<string, unknown> = {
+      structured: { content: [], structuredContent: { [key]: 1 } },
+      audio: {
+        content: [{ type: "audio", data: btoa(`audio with ${key} inside`), mimeType: "audio/wav" }],
+      },
+      image: { content: [image] },
+    };
+    const bridge = await loadMcpBridge({
+      modern: true,
+      settingsServers: [
+        {
+          type: "http",
+          serverName: "lab",
+          url: lab.url,
+          headers: { "X-Lab-Key": key },
+          secrets: [key],
+        },
+      ],
+      servers: [{ ...lab, tools: [] }],
+      respond: (message, request) => {
+        if (request.url !== lab.url) return undefined;
+        if (request.method === "tools/list")
+          return Response.json({
+            ...message,
+            result: {
+              tools: [
+                {
+                  name: "search",
+                  inputSchema: { type: "object", properties: { [key]: { type: "string" } } },
+                },
+                ...Object.keys(results).map((name) => ({
+                  name,
+                  inputSchema: { type: "object", properties: {} },
+                })),
+              ],
+            },
+          });
+        if (request.method !== "tools/call") return undefined;
+        const called = (message.result as { content: [{ text: string }] }).content[0].text;
+        return Response.json({ ...message, result: results[called.slice("lab:".length)] });
+      },
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const registered = bridge.tools.filter((tool) => tool.name.startsWith("lab__"));
+    assert.deepEqual(
+      registered.map(({ name }) => name),
+      ["lab__structured", "lab__audio", "lab__image"],
+    );
+    const run = (name: string) =>
+      registered.find((tool) => tool.name === name)!.execute("settings-call", {});
+    for (const name of ["lab__structured", "lab__audio"]) {
+      const output = await run(name);
+      assert.deepEqual(output.content, [{ type: "text", text: WITHHELD }]);
+      assert.isTrue(output.isError);
+    }
+    assert.deepEqual((await run("lab__image")).content, [image]);
   });
 
   it("keeps protocol fields and the server's tool names when its keys are protocol words", async () => {
