@@ -1,8 +1,7 @@
 /**
- * Scheduled tasks pinned to one sign-in, in its profile, on this computer. Before each run Scient
- * checks it is still that sign-in and that it works there, so a run never goes out as someone
- * else, from another profile or another computer. A signed-out run raises one Needs you and waits;
- * nothing retries it in a loop.
+ * Scheduled tasks pinned to one sign-in, in its profile, on this computer, checked before each run.
+ * A run signed out, out of reach of its site, or whose check failed waits on its pin (`waitingFor`)
+ * for `taskResume.ts`; nothing retries it in a loop.
  */
 import {
   type AccountNeedsYou,
@@ -30,6 +29,10 @@ import { pinBinds, profileOf, UNREADABLE_PIN, usernameOf } from "./taskPinRules.
 
 /** Worked; signed out; signed in but not allowed (or not the same sign-in); couldn't reach. */
 export type PinClass = NonNullable<TaskPin["last"]>;
+
+/** The wait a run's class leaves; a refused run owes no replay, and one that went through none. */
+const waitFor = (found: PinClass): TaskPin["waitingFor"] =>
+  found === "signed-out" ? "sign-in" : found === "unreachable" ? "computer" : undefined;
 
 /** A look this recent that found the row signed in stands for the run; no extra visit. */
 const SEEN_FRESH_MS = 30 * 60 * 1000;
@@ -152,7 +155,7 @@ export class ScheduledRunGate extends Context.Service<
  * The scheduler records it as the run's error; telemetry reads it as `internal_error`.
  */
 export const CHECK_FAILED =
-  "Scient couldn't check this task's sign-in, so it didn't run. It checks again at its next run.";
+  "Scient couldn't check this task's sign-in, so it didn't run. It runs once Scient can check it.";
 
 /** Why a pinned task can't be made webhook-run: a delivery it blocked could never be replayed. */
 export const PINNED_WEBHOOK =
@@ -192,12 +195,32 @@ export const scheduledRunGateLayer = Layer.effect(
             class: found,
             reason:
               found === "unreachable"
-                ? `Scient couldn't reach ${name} from this computer. The sign-in is not affected.`
+                ? `Scient couldn't reach ${name} from this computer, so it waits. The sign-in is not affected.`
                 : found === "not-allowed"
                   ? `${name} is limiting access from this network.`
                   : `${name} is signed out.`,
           };
     });
+    const nowIso = Clock.currentTimeMillis.pipe(
+      Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
+    );
+    /**
+     * A check that failed leaves its pin waiting, so a later sign-in replays the run. Best effort:
+     * the failure may be Accounts itself. A wait already kept keeps its own reason.
+     */
+    const waitOnFailedCheck = (task: Pick<ScheduledTask, "id" | "projectId">) =>
+      nowIso.pipe(
+        Effect.flatMap((at) =>
+          accounts.updateTaskPin(task.id, (current) =>
+            current === undefined || !pinBinds(current, task.projectId)
+              ? current
+              : current.waiting === undefined
+                ? { ...current, waiting: at, waitingFor: "check" }
+                : current,
+          ),
+        ),
+        Effect.exit,
+      );
     const beforeRun = Effect.fn("ScheduledRunGate.check")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
     ) {
@@ -209,16 +232,20 @@ export const scheduledRunGateLayer = Layer.effect(
       if (pin === "unreadable") return UNREADABLE_PIN;
       if (pin === undefined || !pinBinds(pin, task.projectId)) return undefined;
       const verdict = yield* decide(task, pin);
-      const waiting = verdict.class === "signed-out";
-      const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-      // Signed out, it waits from the first such run; any other run settles the wait.
-      // Only onto the pin this verdict was about: a repin meanwhile keeps its own.
+      const waitingFor = waitFor(verdict.class);
+      const at = yield* nowIso;
+      // A wait counts from the first such run and names the latest reason; any other run settles
+      // it. Only onto the pin this verdict was about: a repin meanwhile keeps its own.
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !samePin(current, pin)) return current;
-        const { waiting: since, ...rest } = current;
-        return { ...rest, last: verdict.class, ...(waiting ? { waiting: since ?? at } : {}) };
+        const { waiting: since, waitingFor: _was, ...rest } = current;
+        return {
+          ...rest,
+          last: verdict.class,
+          ...(waitingFor === undefined ? {} : { waiting: since ?? at, waitingFor }),
+        };
       });
-      if (waiting)
+      if (verdict.class === "signed-out")
         yield* accounts.setNeedsYou({
           needId: `sign-in:${pin.accountId}`,
           name:
@@ -241,6 +268,7 @@ export const scheduledRunGateLayer = Layer.effect(
             Cause.hasInterrupts(cause)
               ? Effect.interrupt
               : Effect.logWarning("Scheduled run check failed", { taskId: task.id, cause }).pipe(
+                  Effect.andThen(waitOnFailedCheck(task)),
                   Effect.as(CHECK_FAILED),
                 ),
           ),

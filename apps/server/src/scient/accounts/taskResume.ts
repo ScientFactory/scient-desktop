@@ -1,7 +1,7 @@
 /**
- * A pinned scheduled task whose run found its sign-in signed out runs once more as soon as the
- * sign-in is back, whoever signed in (the person on the phone or the computer, or Scient), so the
- * person never has to start it again. Pins whose task is gone are dropped.
+ * A pinned scheduled task whose run waited runs once more as soon as its sign-in is seen working
+ * here again, whoever signed in. The run that answers a wait settles it, so nothing replays twice.
+ * Pins whose task is gone are dropped.
  */
 import { ScheduledTaskId, type AccountSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

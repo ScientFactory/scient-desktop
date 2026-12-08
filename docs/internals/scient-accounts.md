@@ -1451,8 +1451,11 @@ A check that fails, a defect included, never lets the run through: it returns `C
 as the run's reason, as `pinned` counts unreadable Accounts as pinned.
 
 **A blocked run** goes through `rescheduleMissedRun` with its reason, or skips its webhook
-delivery. Nothing retries it in a loop. A signed-out run marks the pin `waiting` and sets the one
-`sign-in:<accountId>` entry.
+delivery. Nothing retries it in a loop. A run that owes a replay marks the pin `waiting` (when the
+first such run was) and `waitingFor`: `sign-in` (signed out, which also sets the one
+`sign-in:<accountId>` entry), `computer` (unreachable from here) or `check` (`CHECK_FAILED`, best
+effort, keeping a reason already kept). A refused run settles any wait: it owes no replay. Earlier
+builds read such a pin and drop `waitingFor`; a wait with none is a sign-in's.
 
 **During the run**, the scope carries the task (`deriveAccountSessionScope`). `authorize` and
 `authorizeUse` refuse any other website row or browser profile, and the pinned row once its
@@ -1468,8 +1471,9 @@ skipped delivery can't be replayed. The scheduler refuses an edit that makes a p
 webhook-run (`ScheduledRunGate.pinned`); pinning and a trigger edit of one task run one at a time
 (`withTaskEdit`), so neither reads the other's state mid-write, and its gate reads the task's pin once Accounts has
 loaded (`taskPinOf`). Another project's pin is refused inside the same locked
-write. A waiting pin records when the wait began. A sign-in seen after that, whoever made it, makes
-`taskResumeLayer` run the task once (`runNow`). It clears only the wait that replay answered; a run
+write. A waiting pin records when the wait began and why. A sign-in seen working after that,
+whoever made it (for a `computer` wait, a look that reached the site; a look that didn't never
+records one), makes `taskResumeLayer` run the task once (`runNow`). It clears only the wait that replay answered; a run
 the scheduler can't start yet keeps it, and is tried again when the scheduler's list changes, such
 as when the running occurrence ends. The gate writes its verdict only onto the pin it decided on. A run that goes through settles the wait itself, and the
 renewal look returns the settled state, so a sign-in it made counts. A pin whose task is gone is
