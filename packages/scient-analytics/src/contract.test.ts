@@ -831,4 +831,152 @@ describe("Scient analytics contract", () => {
       kind: "unknown",
     });
   });
+
+  describe("built-in browser", () => {
+    const groups = [
+      "open",
+      "navigate",
+      "snapshot",
+      "act",
+      "evaluate",
+      "waitFor",
+      "status",
+      "other",
+    ];
+    const longHost = (index: number) =>
+      `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.site${String(index).padStart(3, "0")}${"d".repeat(55)}.org`;
+
+    it("keeps a turn with every tool group and many long sites within the wire limits", () => {
+      // Producers already cap lists at 16; the normalizer caps them again whatever it is given.
+      const sites = Array.from({ length: 40 }, (_, index) => longHost(index));
+      const actions = Array.from(
+        { length: 40 },
+        (_, index) => `action${"x".repeat(20)}${String.fromCharCode(65 + (index % 26))}`,
+      );
+      const input: Record<string, unknown> = {
+        provider: "claudeAgent",
+        modelKey: "claude-opus-5",
+        runRef: "3f9a0c1d2e4b5a67",
+        turnOutcome: "completed",
+        calls: 400,
+        failures: 40,
+        recoveredFailures: 30,
+        longestFailureStreak: 4,
+        endedOnFailure: true,
+        totalMs: 999_999_999,
+        p50Ms: 999_999_999,
+        p95Ms: 999_999_999,
+        maxMs: 999_999_999,
+        siteCount: 40,
+        loadErrors: 40,
+        accountNotes: 40,
+        sites,
+        siteCalls: sites.map(() => 999_999_999),
+        siteFailures: sites.map(() => 999_999_999),
+        failedSites: sites,
+        actActions: actions,
+        actActionCalls: actions.map(() => 999_999_999),
+        actActionFailures: actions.map(() => 999_999_999),
+        errorCodes: Array.from({ length: 40 }, (_, index) => `${"e".repeat(60)}${index}`),
+        loadErrorCodes: Array.from({ length: 40 }, (_, index) => -100_000 + index),
+      };
+      for (const group of groups) {
+        input[`${group}Calls`] = 999_999_999;
+        input[`${group}Failures`] = 999_999_999;
+        input[`${group}Ms`] = 999_999_999;
+        input[`${group}MsBuckets`] = Array.from({ length: 7 }, () => 999_999_999);
+      }
+      const event = normalizeInheritedEvent("browser.turn.summary", input, context)!;
+      expect(event.properties.sites).toEqual(sites.slice(0, 16));
+      expect(event.properties.siteCalls).toHaveLength(16);
+      expect(event.properties.failedSites).toHaveLength(16);
+      expect(event.properties.actActions).toHaveLength(16);
+      expect(event.properties.actMsBuckets).toHaveLength(7);
+      expect(Object.keys(event.properties).length).toBeLessThanOrEqual(64);
+      expect(
+        eventContractViolation({
+          name: event.name,
+          privacyLevel: event.privacyLevel,
+          consentLevel: event.privacyLevel,
+          properties: event.properties,
+        }),
+      ).toBeNull();
+    });
+
+    it("sends no address, path, title, form value or name from hostile browser input", () => {
+      const hostile = {
+        site: "journals.example.org/private?q=secret",
+        url: "https://journals.example.org/private?q=secret",
+        pageUrl: "https://journals.example.org/private",
+        title: "Secret title",
+        username: "someone",
+        value: "typed secret",
+        fileName: "secret.pdf",
+        owner: "someone@example.org",
+        openedFor: "secret words",
+        profile: "/Users/someone/profile",
+      };
+      for (const name of [
+        "browser.page.loaded",
+        "browser.tab.closed",
+        "browser.page.blocked",
+        "browser.download.finished",
+        "browser.site.viewed",
+      ]) {
+        const event = normalizeInheritedEvent(name, hostile, context)!;
+        expect(JSON.stringify(event.properties), name).not.toMatch(/secret|someone|private/iu);
+      }
+      const summary = normalizeInheritedEvent(
+        "browser.turn.summary",
+        {
+          ...hostile,
+          sites: ["https://secret.example.org/", "printer", "journals.example.org"],
+          siteCalls: [1, 2, 3],
+          siteFailures: [0, 1, 0],
+          failedSites: ["someone@example.org", "journals.example.org"],
+          actActions: ["type secret", "click"],
+          actActionCalls: [1, 1],
+          actActionFailures: [1],
+          errorCodes: ["secret words", "timeout"],
+          actMsBuckets: [1, 2, 3],
+        },
+        context,
+      )!;
+      expect(summary.properties).toMatchObject({
+        sites: ["journals.example.org"],
+        siteCalls: [3],
+        siteFailures: [0],
+        failedSites: ["journals.example.org"],
+        actActions: ["click"],
+        actActionCalls: [1],
+        errorCodes: ["timeout"],
+      });
+      expect(summary.properties).not.toHaveProperty("actActionFailures");
+      expect(summary.properties).not.toHaveProperty("actMsBuckets");
+      expect(JSON.stringify(summary.properties)).not.toMatch(/secret|someone|private|printer/iu);
+    });
+
+    it("buckets on-screen time and download sizes and keeps host names", () => {
+      expect(
+        normalizeInheritedEvent(
+          "browser.site.viewed",
+          {
+            owner: "user",
+            runtime: "desktop",
+            profile: "main",
+            site: "scholar.example.org",
+            visibleMs: 95_000,
+          },
+          context,
+        )?.properties,
+      ).toMatchObject({ site: "scholar.example.org", visibleTime: "1-5m", owner: "user" });
+      expect(
+        normalizeInheritedEvent(
+          "browser.download.finished",
+          { site: "[2001:db8::1]", outcome: "saved", sizeBytes: 2_400_000 },
+          context,
+        )?.properties,
+      ).toMatchObject({ site: "[2001:db8::1]", outcome: "saved", downloadSize: "under-10mb" });
+    });
+  });
 });

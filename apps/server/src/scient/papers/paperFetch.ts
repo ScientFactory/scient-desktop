@@ -14,8 +14,15 @@ import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
+import { BrowserTabNotes, type BrowserBlock } from "../../telemetry/BrowserTabNotes.ts";
 import { isPdf } from "./paperLookup.ts";
-import { PaperPage, pageState, paperPageScript, pdfAddressFor } from "./paperPage.ts";
+import {
+  PaperPage,
+  type PageState,
+  pageState,
+  paperPageScript,
+  pdfAddressFor,
+} from "./paperPage.ts";
 
 const MAX_STEPS = 6;
 const DOWNLOAD_WAIT_MS = 60_000;
@@ -26,6 +33,15 @@ const BOT_CHECK_WAIT_MS = 20_000;
 const SETTLE_MS = 2_000;
 
 const decodePage = Schema.decodeUnknownOption(PaperPage);
+/** The page checks that stop a paper, as browser analytics names them per site. */
+const PAGE_BLOCKS: Partial<Record<PageState["state"], BrowserBlock>> = {
+  "sign-in": "sign_in",
+  "bot-check": "bot_check",
+  paywall: "paywall",
+  terms: "terms",
+  institution: "institution",
+  refused: "refused",
+};
 
 const termsTabs = new Map<PreviewTabId, { environmentId: EnvironmentId; profileId: string }>();
 
@@ -128,6 +144,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   const invocation = yield* AgentInvocationContext;
   const broker = yield* PreviewAutomationBroker;
   const fs = yield* FileSystem.FileSystem;
+  const tabNotes = yield* BrowserTabNotes;
   const invoke = <A>(
     operation: Parameters<typeof broker.invoke>[0]["operation"],
     input: unknown,
@@ -167,6 +184,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   const tab = opened.tabId;
   if (!tab) return yield* new AccountsError({ reason: "unavailable", message: "No browser tab." });
   const known = new Set((opened.downloads ?? []).map((item) => item.path));
+  tabNotes.note({ type: "opened-for", tabId: tab, feature: "papers" });
 
   const stopped = (
     outcome: "needs-sign-in" | "blocked" | "no-access",
@@ -239,12 +257,19 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   let kept = false;
   const run = Effect.gen(function* () {
     const tried = new Set<string>();
+    /** Each page check is noted once per address, however often the steps come back to it. */
+    const noted = new Set<string>();
     let signedIn = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
       yield* invoke("accountWaitForLoad", { settleMs: SETTLE_MS }, tab);
       const page = yield* afterBotCheck;
       if (page === undefined) break;
       const state = pageState(page);
+      const block = PAGE_BLOCKS[state.state];
+      if (block !== undefined && !noted.has(`${block} ${page.url}`)) {
+        noted.add(`${block} ${page.url}`);
+        tabNotes.note({ type: "blocked", tabId: tab, url: page.url, block, feature: "papers" });
+      }
       switch (state.state) {
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));

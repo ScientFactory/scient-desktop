@@ -1,8 +1,8 @@
 import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts";
+import { browserSite } from "@t3tools/shared/scientBrowserSite";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createBrowserPageMapper } from "./BrowserPageAnalytics.ts";
-import { browserSite } from "./BrowserSite.ts";
 
 const base = {
   threadId: "thread",
@@ -142,5 +142,123 @@ describe("createBrowserPageMapper", () => {
       },
     ]);
     expect(JSON.stringify([loaded, failed, closed])).not.toMatch(/private|title/iu);
+  });
+
+  it("reports takeovers, popups, the feature a tab opened for, its blocks and its downloads", () => {
+    const mapper = createBrowserPageMapper();
+    const agentTab = { automationOwner: "agent-1", runtime: "server" as const };
+    const opened = (navStatus: PreviewSessionSnapshot["navStatus"], tabId = "tab") =>
+      ({
+        ...base,
+        tabId,
+        type: "opened",
+        snapshot: snapshot(navStatus, { ...agentTab, tabId }),
+      }) as PreviewEvent;
+    const page = { url: "https://journals.example.org/article/private", title: "Private" };
+    mapper.observe(opened({ _tag: "Loading", ...page }), 0);
+    mapper.observeNote({ type: "opened-for", tabId: "tab", feature: "papers" }, 10);
+    expect(
+      mapper.observeNote(
+        {
+          type: "blocked",
+          tabId: "tab",
+          url: "https://journals.example.org/article/private?token=x",
+          block: "paywall",
+          feature: "papers",
+        },
+        20,
+      ),
+    ).toEqual([
+      {
+        name: "browser.page.blocked",
+        properties: {
+          owner: "agent",
+          runtime: "server",
+          headless: false,
+          profile: "main",
+          site: "journals.example.org",
+          block: "paywall",
+          openedFor: "papers",
+        },
+      },
+    ]);
+    // A paper fetched in the page arrives as a blob address: the page's site counts it.
+    expect(
+      mapper.observeNote(
+        {
+          type: "download",
+          tabId: "tab",
+          url: "blob:https://journals.example.org/0f1e",
+          pageUrl: page.url,
+          outcome: "saved",
+          sizeBytes: 2_400_000,
+        },
+        30,
+      ),
+    ).toEqual([
+      {
+        name: "browser.download.finished",
+        properties: {
+          owner: "agent",
+          runtime: "server",
+          headless: false,
+          profile: "main",
+          openedFor: "papers",
+          site: "journals.example.org",
+          outcome: "saved",
+          sizeBytes: 2_400_000,
+        },
+      },
+    ]);
+    // A person takes over the agent's tab: later loads and the tab's close say so.
+    mapper.observeNote({ type: "taken-over", tabId: "tab" }, 40);
+    const loaded = mapper.observe(
+      navigated({ _tag: "Success", ...page }, { ...agentTab, tabId: "tab" }),
+      50,
+    );
+    expect(loaded[0]?.properties).toMatchObject({ owner: "agent", takenOver: true });
+    expect(loaded[0]?.properties).not.toHaveProperty("openedFor");
+    // A popup the page opened.
+    mapper.observe(
+      {
+        ...base,
+        tabId: "popup",
+        type: "opened",
+        snapshot: snapshot(
+          { _tag: "Loading", url: "https://idp.example.org/sso", title: "" },
+          { tabId: "popup", openerTabId: "tab" },
+        ),
+      } as PreviewEvent,
+      60,
+    );
+    const popupClosed = mapper.observe(
+      { ...base, tabId: "popup", type: "closed" } as PreviewEvent,
+      70,
+    );
+    expect(popupClosed[0]?.properties).toMatchObject({ owner: "user", popup: true });
+    const closed = mapper.observe({ ...base, type: "closed" } as PreviewEvent, 100);
+    expect(closed[0]?.properties).toMatchObject({
+      owner: "agent",
+      takenOver: true,
+      openedFor: "papers",
+      pageLoads: 1,
+    });
+    // A person's own tab is never marked taken over.
+    mapper.observe(
+      {
+        ...base,
+        tabId: "own",
+        type: "opened",
+        snapshot: snapshot({ _tag: "Loading", ...page }, { tabId: "own" }),
+      } as PreviewEvent,
+      110,
+    );
+    mapper.observeNote({ type: "taken-over", tabId: "own" }, 120);
+    const ownClosed = mapper.observe(
+      { ...base, tabId: "own", type: "closed" } as PreviewEvent,
+      130,
+    );
+    expect(ownClosed[0]?.properties).not.toHaveProperty("takenOver");
+    expect(JSON.stringify([loaded, closed])).not.toMatch(/private|token|article/iu);
   });
 });

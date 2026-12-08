@@ -31,10 +31,15 @@ it.
 - For Scient's built-in browser, used by you or an agent: the name of each site
   a page loads from (for example `accounts.google.com`, never the rest of the
   address), whether it loaded, how long it took and the browser's error code
-  when it did not; how long each tab stayed open; and, for an agent's turn, how
-  many browser actions of each kind it took, how long they took, which failed,
-  why, and whether it got past them. Local addresses are reported only as
-  "local". Never page contents, titles, screenshots or what you type.
+  when it did not; how long each tab stayed open and, in ranges, how long each
+  site was on your screen; whether you or an agent opened a tab, whether you
+  took over an agent's tab, and whether a Scient feature such as paper fetching
+  opened it; which sites asked that feature for a sign-in, showed a bot check
+  or offered the paper for sale; and whether downloads finished, with their
+  size in ranges. For an agent's turn: how many browser actions of each kind it
+  took on each site, how long they took (also in ranges), which failed, why,
+  and whether it got past them. Local addresses are reported only as "local".
+  Never page contents, titles, file names, screenshots or what you type.
 - When something fails, whether the cause was Scient, the code or document being
   run, a missing package or program, or a network service. Never the error
   message.

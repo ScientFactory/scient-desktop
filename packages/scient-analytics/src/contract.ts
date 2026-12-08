@@ -94,6 +94,12 @@ export const ANALYTICS_EVENT_NAMES = [
   "scient.operation.cancelled",
   "scient.operation.skipped",
   "provider.commands.observed",
+  "browser.page.loaded",
+  "browser.tab.closed",
+  "browser.page.blocked",
+  "browser.download.finished",
+  "browser.site.viewed",
+  "browser.turn.summary",
 ] as const;
 
 /**
@@ -1084,6 +1090,205 @@ function optionalBucket(
   return value === "unknown" ? {} : { [name]: value };
 }
 
+// Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host,
+// a bracketed IPv6 address, or `local`, `file` or `internal`. Anything else, such as a link, a
+// path or a single private network name, is dropped, never sent.
+const BROWSER_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
+const BROWSER_SITE_PATTERN = new RegExp(
+  `^(?:local|file|internal|(?:${BROWSER_HOST_LABEL}\\.)+${BROWSER_HOST_LABEL}|\\[[0-9a-f:.]{2,45}\\])$`,
+  "u",
+);
+const MAX_BROWSER_SITE_LENGTH = 253;
+/** At most this many values in a browser list, so two lists of long hosts fit an event. */
+const MAX_BROWSER_LIST_ITEMS = 16;
+const BROWSER_TOOL_GROUPS = [
+  "open",
+  "navigate",
+  "snapshot",
+  "act",
+  "evaluate",
+  "waitFor",
+  "status",
+  "other",
+];
+/** Call-time buckets per tool group: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower. */
+const BROWSER_CALL_MS_BUCKET_COUNT = 7;
+const BROWSER_ACTION_PATTERN = /^[A-Za-z]{1,32}$/u;
+const CHROMIUM_ERROR_NAME_PATTERN = /^ERR_[A-Z0-9_]{1,60}$/u;
+const BROWSER_OWNERS = new Set(["user", "agent"]);
+const BROWSER_RUNTIMES = new Set(["desktop", "server"]);
+const BROWSER_PROFILES = new Set(["main", "incognito", "other"]);
+const BROWSER_FEATURES = new Set(["papers"]);
+const BROWSER_LOAD_OUTCOMES = new Set(["loaded", "failed", "download"]);
+const BROWSER_BLOCKS = new Set([
+  "sign_in",
+  "bot_check",
+  "paywall",
+  "terms",
+  "institution",
+  "refused",
+]);
+const BROWSER_DOWNLOAD_OUTCOMES = new Set(["saved", "failed", "too_large", "discarded"]);
+const TURN_OUTCOMES = new Set(["completed", "failed", "interrupted", "stopped"]);
+
+function browserSiteValue(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length <= MAX_BROWSER_SITE_LENGTH &&
+    BROWSER_SITE_PATTERN.test(value)
+    ? value
+    : undefined;
+}
+
+function isCount(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
+  );
+}
+
+function optionalSite(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const site = browserSiteValue(property(input, "site"));
+  return site === undefined ? {} : { site };
+}
+
+/** A Chromium network error number, such as -105; negative by Chromium's convention. */
+function optionalErrorCode(input: Readonly<Record<string, unknown>>): { errorCode?: number } {
+  const value = property(input, "errorCode");
+  return typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+    ? { errorCode: value }
+    : {};
+}
+
+/** Who opened a tab and where it runs, shared by every tab-level browser event. */
+function browserTabProperties(input: Readonly<Record<string, unknown>>) {
+  return optionalProperties(input, {
+    owner: BROWSER_OWNERS,
+    takenOver: "boolean",
+    popup: "boolean",
+    openedFor: BROWSER_FEATURES,
+    runtime: BROWSER_RUNTIMES,
+    headless: "boolean",
+    profile: BROWSER_PROFILES,
+  });
+}
+
+/** Visible time of one site in one tab. */
+function visibleTimeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 10_000) return "under-10s";
+  if (value < 60_000) return "10-60s";
+  if (value < 300_000) return "1-5m";
+  if (value < 900_000) return "5-15m";
+  if (value < 3_600_000) return "15-60m";
+  return "over-1h";
+}
+
+/**
+ * A list of keys with count lists that follow it item by item. An invalid key drops its counts
+ * with it; count lists that do not match the keys are dropped whole.
+ */
+function alignedCounts(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => string | undefined,
+  countKeys: ReadonlyArray<string>,
+): Record<string, ReadonlyArray<string | number>> {
+  const raw = property(input, key);
+  const counts = countKeys.map((countKey) => property(input, countKey));
+  if (!Array.isArray(raw)) return {};
+  const aligned = counts.map(
+    (list) => Array.isArray(list) && list.length === raw.length && list.every(isCount),
+  );
+  const kept = raw.flatMap((value, index) => {
+    const item = valid(value);
+    return item === undefined ? [] : [{ item, index }];
+  });
+  const top = kept.slice(0, MAX_BROWSER_LIST_ITEMS);
+  if (top.length === 0) return {};
+  return {
+    [key]: top.map(({ item }) => item),
+    ...Object.fromEntries(
+      countKeys.flatMap((countKey, position) =>
+        aligned[position]
+          ? [[countKey, top.map(({ index }) => (counts[position] as Array<number>)[index]!)]]
+          : [],
+      ),
+    ),
+  };
+}
+
+function optionalList<A extends string | number>(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => A | undefined,
+): Record<string, ReadonlyArray<A>> {
+  const raw = property(input, key);
+  if (!Array.isArray(raw)) return {};
+  const items = raw.flatMap((value) => {
+    const item = valid(value);
+    return item === undefined ? [] : [item];
+  });
+  return items.length === 0 ? {} : { [key]: items.slice(0, MAX_BROWSER_LIST_ITEMS) };
+}
+
+/** One agent turn's browser work: counts, times and closed values, per tool group and site. */
+function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const runRef = property(input, "runRef");
+  const groups = BROWSER_TOOL_GROUPS.flatMap((group) => {
+    const buckets = property(input, `${group}MsBuckets`);
+    return [
+      ...Object.entries(
+        optionalProperties(input, {
+          [`${group}Calls`]: "count",
+          [`${group}Failures`]: "count",
+          [`${group}Ms`]: "count",
+        }),
+      ),
+      ...(Array.isArray(buckets) &&
+      buckets.length === BROWSER_CALL_MS_BUCKET_COUNT &&
+      buckets.every(isCount)
+        ? [[`${group}MsBuckets`, buckets] as const]
+        : []),
+    ];
+  });
+  return {
+    provider: normalizedProvider(property(input, "provider")),
+    modelKey: modelKey(property(input, "modelKey")),
+    ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...optionalProperties(input, {
+      turnOutcome: TURN_OUTCOMES,
+      calls: "count",
+      failures: "count",
+      recoveredFailures: "count",
+      longestFailureStreak: "count",
+      endedOnFailure: "boolean",
+      totalMs: "count",
+      p50Ms: "count",
+      p95Ms: "count",
+      maxMs: "count",
+      siteCount: "count",
+      loadErrors: "count",
+      accountNotes: "count",
+    }),
+    ...Object.fromEntries(groups),
+    ...alignedCounts(input, "sites", browserSiteValue, ["siteCalls", "siteFailures"]),
+    ...alignedCounts(
+      input,
+      "actActions",
+      (value) =>
+        typeof value === "string" && BROWSER_ACTION_PATTERN.test(value) ? value : undefined,
+      ["actActionCalls", "actActionFailures"],
+    ),
+    ...optionalList(input, "failedSites", browserSiteValue),
+    ...optionalList(input, "errorCodes", (value) => (isIdentifier(value) ? value : undefined)),
+    ...optionalList(input, "loadErrorCodes", (value) =>
+      typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+        ? value
+        : undefined,
+    ),
+  };
+}
+
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
 
 function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
@@ -1992,6 +2197,55 @@ function normalizeEvent(
         setting: normalizedEnum(property(input, "setting"), MEASURED_SETTINGS),
         value: normalizedEnum(property(input, "value"), SETTING_VALUES),
       });
+    case "browser.page.loaded": {
+      closedEvent(input);
+      const errorName = property(input, "errorName");
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: normalizedEnum(property(input, "outcome"), BROWSER_LOAD_OUTCOMES),
+        ...optionalProperties(input, { loadMs: "count" }),
+        ...optionalErrorCode(input),
+        ...(typeof errorName === "string" && CHROMIUM_ERROR_NAME_PATTERN.test(errorName)
+          ? { errorName }
+          : {}),
+      });
+    }
+    case "browser.tab.closed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalProperties(input, {
+          lifetimeMs: "count",
+          pageLoads: "count",
+          pageFailures: "count",
+          siteCount: "count",
+        }),
+      });
+    case "browser.page.blocked":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        block: normalizedEnum(property(input, "block"), BROWSER_BLOCKS),
+      });
+    case "browser.download.finished":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: normalizedEnum(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES),
+        ...optionalBucket(input, "sizeBytes", "downloadSize", byteBucket),
+      });
+    case "browser.site.viewed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        ...optionalBucket(input, "visibleMs", "visibleTime", visibleTimeBucket),
+      });
+    case "browser.turn.summary":
+      return event(name, "product", "core", browserTurnSummaryProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});

@@ -2190,6 +2190,148 @@
       }
     },
     {
+      "case": "browser.page.loaded:fallbacks",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.loaded:representative",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "completed",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.tab.closed:fallbacks",
+      "name": "browser.tab.closed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.tab.closed:representative",
+      "name": "browser.tab.closed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.blocked:fallbacks",
+      "name": "browser.page.blocked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "block": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.blocked:representative",
+      "name": "browser.page.blocked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "block": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.finished:fallbacks",
+      "name": "browser.download.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.finished:representative",
+      "name": "browser.download.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "completed",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.site.viewed:fallbacks",
+      "name": "browser.site.viewed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.site.viewed:representative",
+      "name": "browser.site.viewed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.turn.summary:fallbacks",
+      "name": "browser.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "other",
+        "modelKey": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.turn.summary:representative",
+      "name": "browser.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "antigravity",
+        "modelKey": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "scient.operation.started:capture-v2-interactive-started",
       "name": "scient.operation.started",
       "privacyLevel": "product",
@@ -3668,6 +3810,234 @@
         "resumedBucket": "10-50mb",
         "progressBucket": "25-49",
         "throughputBucket": "1-5mbps",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.loaded:agent-load",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "agent",
+        "takenOver": true,
+        "runtime": "server",
+        "headless": false,
+        "profile": "main",
+        "site": "journals.example.org",
+        "outcome": "loaded",
+        "loadMs": 840,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.loaded:failed-load",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "user",
+        "runtime": "desktop",
+        "headless": false,
+        "profile": "incognito",
+        "site": "local",
+        "outcome": "failed",
+        "loadMs": 120,
+        "errorCode": -105,
+        "errorName": "ERR_NAME_NOT_RESOLVED",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.loaded:hostile",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "loaded",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.tab.closed:papers-tab",
+      "name": "browser.tab.closed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "agent",
+        "takenOver": true,
+        "popup": true,
+        "openedFor": "papers",
+        "runtime": "server",
+        "headless": false,
+        "profile": "main",
+        "lifetimeMs": 64000,
+        "pageLoads": 3,
+        "pageFailures": 0,
+        "siteCount": 2,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.blocked:paywall",
+      "name": "browser.page.blocked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "agent",
+        "takenOver": true,
+        "openedFor": "papers",
+        "runtime": "server",
+        "headless": false,
+        "profile": "main",
+        "site": "journals.example.org",
+        "block": "paywall",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.blocked:hostile",
+      "name": "browser.page.blocked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "block": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.finished:saved",
+      "name": "browser.download.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "agent",
+        "takenOver": true,
+        "openedFor": "papers",
+        "runtime": "server",
+        "headless": false,
+        "profile": "main",
+        "site": "journals.example.org",
+        "outcome": "saved",
+        "downloadSize": "under-10mb",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.download.finished:hostile",
+      "name": "browser.download.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "outcome": "saved",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.site.viewed:viewed",
+      "name": "browser.site.viewed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "user",
+        "runtime": "desktop",
+        "profile": "main",
+        "site": "scholar.example.org",
+        "visibleTime": "1-5m",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.site.viewed:hostile",
+      "name": "browser.site.viewed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.turn.summary:turn",
+      "name": "browser.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "claudeAgent",
+        "modelKey": "claude-opus-5",
+        "runRef": "3f9a0c1d2e4b5a67",
+        "turnOutcome": "completed",
+        "calls": 5,
+        "failures": 1,
+        "recoveredFailures": 1,
+        "longestFailureStreak": 1,
+        "endedOnFailure": false,
+        "totalMs": 9300,
+        "p50Ms": 900,
+        "p95Ms": 6000,
+        "maxMs": 6000,
+        "siteCount": 2,
+        "loadErrors": 1,
+        "accountNotes": 0,
+        "openCalls": 1,
+        "openMs": 2000,
+        "openMsBuckets": [0, 0, 1, 0, 0, 0, 0],
+        "actCalls": 4,
+        "actFailures": 1,
+        "actMs": 7300,
+        "actMsBuckets": [1, 2, 0, 1, 0, 0, 0],
+        "sites": ["journals.example.org", "local"],
+        "siteCalls": [4, 1],
+        "siteFailures": [1, 0],
+        "actActions": ["click", "type"],
+        "actActionCalls": [3, 1],
+        "actActionFailures": [1, 0],
+        "failedSites": ["journals.example.org"],
+        "errorCodes": ["timeout"],
+        "loadErrorCodes": [-102],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.turn.summary:hostile",
+      "name": "browser.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "claudeAgent",
+        "modelKey": "claude-opus-5",
+        "calls": 3,
+        "sites": ["journals.example.org", "local"],
+        "siteCalls": [1, 1],
+        "actActions": ["click"],
+        "actActionCalls": [1],
+        "actActionFailures": [0],
+        "failedSites": ["journals.example.org"],
+        "errorCodes": ["timeout"],
+        "loadErrorCodes": [-105],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

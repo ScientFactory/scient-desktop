@@ -63,6 +63,10 @@
       "types": "./src/scientSiteMatch.ts",
       "import": "./src/scientSiteMatch.ts"
     },
+    "./scientBrowserSite": {
+      "types": "./src/scientBrowserSite.ts",
+      "import": "./src/scientBrowserSite.ts"
+    },
     "./scientConnectorKeys": {
       "types": "./src/scientConnectorKeys.ts",
       "import": "./src/scientConnectorKeys.ts"

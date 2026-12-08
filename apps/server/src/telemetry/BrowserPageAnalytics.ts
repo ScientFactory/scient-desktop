@@ -1,9 +1,6 @@
 /**
- * Page loads in Scient's browser, for people and agents alike: which site, whether it loaded,
- * how long it took and the browser's own error when it did not, and each tab's life when it
- * closes. Read from the preview manager's events, so it can never slow or fail a page.
- *
- * @module BrowserPageAnalytics
+ * Page loads, tabs, blocked pages and downloads in Scient's browser, from the preview manager's
+ * events and `BrowserTabNotes`. Read after the fact, so it can never slow or fail a page.
  */
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -11,16 +8,18 @@ import {
   type PreviewEvent,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { browserSite } from "@t3tools/shared/scientBrowserSite";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 
 import { PreviewManager } from "../preview/Manager.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { rememberBounded } from "./BoundedMap.ts";
+import { type BrowserFeature, type BrowserTabNote, BrowserTabNotes } from "./BrowserTabNotes.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
-import { browserSite } from "./BrowserSite.ts";
 
 const MAX_TRACKED_TABS = 500;
 /** Past this many distinct sites a tab's count stops growing; `siteCount` then reads as at least. */
@@ -29,8 +28,13 @@ const MAX_SITES_PER_TAB = 200;
 const CHROMIUM_ERROR = /^(?:net::)?(ERR_[A-Z0-9_]{1,60})$/u;
 
 interface TabState {
-  /** Who opened the tab. A person can take over an agent's tab; that is not visible here. */
+  /** Who opened the tab; `takenOver` says a person then took over an agent's tab. */
   owner: "agent" | "user";
+  takenOver: boolean;
+  /** Another tab's page opened this one. */
+  popup: boolean;
+  /** The Scient feature that opened the tab, once it says so (after the tab opened). */
+  openedFor: BrowserFeature | undefined;
   runtime: string;
   headless: boolean;
   profile: "main" | "incognito" | "other";
@@ -53,17 +57,22 @@ const profileKind = (snapshot: PreviewSessionSnapshot): TabState["profile"] =>
 /** What a tab's snapshot says about who opened it and where it runs. */
 function describe(state: TabState, snapshot: PreviewSessionSnapshot): void {
   state.owner = snapshot.automationOwner === undefined ? "user" : "agent";
+  state.popup = snapshot.openerTabId !== undefined;
   state.runtime = snapshot.runtime ?? "desktop";
   state.headless = snapshot.headless === true;
   state.profile = profileKind(snapshot);
 }
 
 export interface BrowserPageObservation {
-  readonly name: "browser.page.loaded" | "browser.tab.closed";
+  readonly name:
+    | "browser.page.loaded"
+    | "browser.tab.closed"
+    | "browser.page.blocked"
+    | "browser.download.finished";
   readonly properties: Readonly<Record<string, string | number | boolean>>;
 }
 
-/** Turns preview events into page and tab observations; pure, so tests drive it directly. */
+/** Turns preview events and tab notes into observations; pure, so tests drive it directly. */
 export function createBrowserPageMapper() {
   const tabs = new Map<string, TabState>();
   const tabOf = (tabId: string, now: number) => {
@@ -71,6 +80,9 @@ export function createBrowserPageMapper() {
     if (state === undefined) {
       state = {
         owner: "user",
+        takenOver: false,
+        popup: false,
+        openedFor: undefined,
         runtime: "desktop",
         headless: false,
         profile: "main",
@@ -87,6 +99,8 @@ export function createBrowserPageMapper() {
   };
   const common = (state: TabState) => ({
     owner: state.owner,
+    ...(state.takenOver ? { takenOver: true } : {}),
+    ...(state.popup ? { popup: true } : {}),
     runtime: state.runtime,
     headless: state.headless,
     profile: state.profile,
@@ -153,6 +167,7 @@ export function createBrowserPageMapper() {
             name: "browser.tab.closed",
             properties: {
               ...common(state),
+              ...(state.openedFor === undefined ? {} : { openedFor: state.openedFor }),
               lifetimeMs: Math.max(0, now - state.openedAt),
               pageLoads: state.loads,
               pageFailures: state.failures,
@@ -165,7 +180,57 @@ export function createBrowserPageMapper() {
         return [];
     }
   };
-  return { observe, clear: () => tabs.clear() };
+
+  /** A note can arrive before the tab's own events: notes and events travel separately. */
+  const observeNote = (
+    note: BrowserTabNote,
+    now: number,
+  ): ReadonlyArray<BrowserPageObservation> => {
+    switch (note.type) {
+      case "taken-over": {
+        const state = tabs.get(note.tabId);
+        if (state?.owner === "agent") state.takenOver = true;
+        return [];
+      }
+      case "opened-for":
+        tabOf(note.tabId, now).openedFor = note.feature;
+        return [];
+      case "blocked": {
+        const state = tabs.get(note.tabId);
+        const site = browserSite(note.url);
+        return [
+          {
+            name: "browser.page.blocked",
+            properties: {
+              ...(state === undefined ? {} : common(state)),
+              ...(site === undefined ? {} : { site }),
+              block: note.block,
+              openedFor: note.feature,
+            },
+          },
+        ];
+      }
+      case "download": {
+        const state = tabs.get(note.tabId);
+        const fileSite = browserSite(note.url);
+        const site =
+          fileSite === undefined || fileSite === "internal" ? browserSite(note.pageUrl) : fileSite;
+        return [
+          {
+            name: "browser.download.finished",
+            properties: {
+              ...(state === undefined ? {} : common(state)),
+              ...(state?.openedFor === undefined ? {} : { openedFor: state.openedFor }),
+              ...(site === undefined ? {} : { site }),
+              outcome: note.outcome,
+              ...(note.sizeBytes === undefined ? {} : { sizeBytes: note.sizeBytes }),
+            },
+          },
+        ];
+      }
+    }
+  };
+  return { observe, observeNote, clear: () => tabs.clear() };
 }
 
 export const layer = Layer.effectDiscard(
@@ -173,17 +238,32 @@ export const layer = Layer.effectDiscard(
     const analytics = yield* AnalyticsService;
     if (!(yield* ScientAnalyticsAvailability).available) return;
     const manager = yield* PreviewManager;
+    const board = yield* BrowserTabNotes;
     const mapper = createBrowserPageMapper();
+    const record = (observations: ReadonlyArray<BrowserPageObservation>) =>
+      Effect.forEach(observations, (observation) =>
+        analytics.record(observation.name, observation.properties),
+      );
     const events = yield* manager.subscribeEvents;
     yield* PubSub.take(events).pipe(
       Effect.flatMap((event) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          for (const observation of mapper.observe(event, now))
-            yield* analytics.record(observation.name, observation.properties);
-        }),
+        Effect.flatMap(Clock.currentTimeMillis, (now) => record(mapper.observe(event, now))),
       ),
       Effect.catchCause((cause) => Effect.logDebug("A browser page was not counted", { cause })),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+    // Writers only enqueue, so a note never waits on analytics.
+    const notes = yield* Queue.unbounded<BrowserTabNote>();
+    yield* Effect.acquireRelease(
+      Effect.sync(() => board.listen((note) => Queue.offerUnsafe(notes, note))),
+      (stop) => Effect.sync(stop),
+    );
+    yield* Queue.take(notes).pipe(
+      Effect.flatMap((note) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => record(mapper.observeNote(note, now))),
+      ),
+      Effect.catchCause((cause) => Effect.logDebug("A browser note was not counted", { cause })),
       Effect.forever,
       Effect.forkScoped,
     );

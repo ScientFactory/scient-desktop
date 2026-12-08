@@ -1,9 +1,9 @@
 /**
  * The site a browser address belongs to, as analytics reports it: the host name only, never the
  * path, query or fragment. Local and private addresses collapse to `local`, so a developer's own
- * servers and network names stay on the computer.
+ * servers and network names stay on the computer. The server and the desktop renderer both use it.
  *
- * @module BrowserSite
+ * @module scientBrowserSite
  */
 
 const MAX_HOST_LENGTH = 253;

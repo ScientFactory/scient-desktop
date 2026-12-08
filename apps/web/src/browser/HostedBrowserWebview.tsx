@@ -43,6 +43,9 @@ import {
   planWebviewCrashRecovery,
   type WebviewCrashRecoveryState,
 } from "./webviewCrashRecovery";
+// SCIENT-FORK:START — Scient analytics: on-screen time per site.
+import { useBrowserVisibleTime } from "~/scient/analytics/browserVisibleTime";
+// SCIENT-FORK:END
 
 interface ElectronWebview extends HTMLElement {
   src: string;
@@ -151,6 +154,9 @@ export function HostedBrowserWebview(props: {
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
+  // SCIENT-FORK:START — Scient analytics: on-screen time per site.
+  useBrowserVisibleTime(threadRef, tabId, shown);
+  // SCIENT-FORK:END
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);

@@ -7,9 +7,9 @@ import * as Schema from "effect/Schema";
 
 import type { FailureOwner } from "@scientfactory/analytics";
 import type { ServerProvider } from "@t3tools/contracts";
+import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
 import { rememberBounded } from "./BoundedMap.ts";
-import { browserSite } from "./BrowserSite.ts";
 import { toolFailureAttribution } from "./FailureAttribution.ts";
 import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 
@@ -326,6 +326,8 @@ export interface BrowserCall {
   readonly failed: boolean;
   readonly errorCode?: string | undefined;
   readonly site?: string | undefined;
+  /** A `preview_act` call's action, such as click or type. */
+  readonly action?: string | undefined;
   /** The browser's own error for a page that did not load, such as -105 for an unknown host. */
   readonly loadErrorCode?: number | undefined;
   /** The page needs another account or sign-in. */
@@ -409,29 +411,40 @@ const SUMMARY_TOOLS: Readonly<Record<string, string>> = {
 };
 // Two lists of long host names must still fit the 16 KB event limit.
 const MAX_SUMMARY_VALUES = 16;
+/**
+ * Upper edges of the fixed call-time buckets in milliseconds; a last bucket holds slower calls.
+ * Each tool group's `<group>MsBuckets` counts its calls in each bucket, in this order.
+ */
+const BROWSER_CALL_MS_BUCKETS = [250, 1_000, 3_000, 10_000, 30_000, 60_000] as const;
 
 const percentile = (sorted: ReadonlyArray<number>, share: number) =>
   sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)] ?? 0;
 
-/** Most frequent first, at most MAX_SUMMARY_VALUES. */
-const byFrequency = <A extends string | number>(values: ReadonlyArray<A>): Array<A> => {
+/** Each value with its count, most frequent first, at most MAX_SUMMARY_VALUES. */
+const topCounts = <A extends string | number>(
+  values: ReadonlyArray<A>,
+): Array<readonly [A, number]> => {
   const counts = new Map<A, number>();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return [...counts.entries()]
     .toSorted((left, right) => right[1] - left[1])
-    .slice(0, MAX_SUMMARY_VALUES)
-    .map(([value]) => value);
+    .slice(0, MAX_SUMMARY_VALUES);
 };
 
+const byFrequency = <A extends string | number>(values: ReadonlyArray<A>): Array<A> =>
+  topCounts(values).map(([value]) => value);
+
 /**
- * What a turn's browser work looked like: how many calls of each kind, how long they took, which
- * failed and whether the agent got past them, and which sites it worked on.
+ * What a turn's browser work looked like: how many calls of each kind, how long they took (with
+ * fixed time buckets per kind), which failed and whether the agent got past them, and which sites
+ * and `preview_act` actions it worked on, with calls and failures for each.
  */
 export function browserTurnSummary(
   entries: ReadonlyArray<BrowserCall>,
 ): Readonly<Record<string, number | boolean | ReadonlyArray<string | number>>> {
   const durations = entries.map((entry) => entry.durationMs).toSorted((a, b) => a - b);
   const groups: Record<string, number> = {};
+  const buckets: Record<string, Array<number>> = {};
   let recoveredFailures = 0;
   let streak = 0;
   let longestFailureStreak = 0;
@@ -444,6 +457,12 @@ export function browserTurnSummary(
     const group = SUMMARY_TOOLS[entry.tool] ?? "other";
     groups[`${group}Calls`] = (groups[`${group}Calls`] ?? 0) + 1;
     groups[`${group}Ms`] = (groups[`${group}Ms`] ?? 0) + entry.durationMs;
+    const counts = (buckets[`${group}MsBuckets`] ??= Array.from(
+      { length: BROWSER_CALL_MS_BUCKETS.length + 1 },
+      () => 0,
+    ));
+    const bucket = BROWSER_CALL_MS_BUCKETS.findIndex((edge) => entry.durationMs < edge);
+    counts[bucket === -1 ? BROWSER_CALL_MS_BUCKETS.length : bucket]! += 1;
     if (!entry.failed) {
       streak = 0;
       return;
@@ -454,7 +473,11 @@ export function browserTurnSummary(
     if ((lastSuccess.get(entry.tool) ?? -1) > index) recoveredFailures += 1;
   });
   const failures = entries.filter((entry) => entry.failed);
-  const sites = byFrequency(entries.flatMap((entry) => (entry.site ? [entry.site] : [])));
+  // `siteCalls` and `siteFailures` follow `sites`; `actActionCalls` and `actActionFailures`
+  // follow `actActions`. A turn's successes on a site are its calls there minus its failures.
+  const siteTotals = topCounts(entries.flatMap((entry) => (entry.site ? [entry.site] : [])));
+  const acts = entries.filter((entry) => entry.tool === "preview_act" && entry.action);
+  const actionTotals = topCounts(acts.map((entry) => entry.action!));
   const failedSites = byFrequency(failures.flatMap((entry) => (entry.site ? [entry.site] : [])));
   const errorCodes = byFrequency(failures.flatMap((entry) => entry.errorCode ?? []));
   const loadErrorCodes = byFrequency(entries.flatMap((entry) => entry.loadErrorCode ?? []));
@@ -469,8 +492,26 @@ export function browserTurnSummary(
     p95Ms: percentile(durations, 0.95),
     maxMs: durations.at(-1) ?? 0,
     ...groups,
+    ...buckets,
     siteCount: new Set(entries.flatMap((entry) => entry.site ?? [])).size,
-    ...(sites.length === 0 ? {} : { sites }),
+    ...(siteTotals.length === 0
+      ? {}
+      : {
+          sites: siteTotals.map(([site]) => site),
+          siteCalls: siteTotals.map(([, calls]) => calls),
+          siteFailures: siteTotals.map(
+            ([site]) => failures.filter((entry) => entry.site === site).length,
+          ),
+        }),
+    ...(actionTotals.length === 0
+      ? {}
+      : {
+          actActions: actionTotals.map(([action]) => action),
+          actActionCalls: actionTotals.map(([, calls]) => calls),
+          actActionFailures: actionTotals.map(
+            ([action]) => acts.filter((entry) => entry.failed && entry.action === action).length,
+          ),
+        }),
     ...(failedSites.length === 0 ? {} : { failedSites }),
     ...(errorCodes.length === 0 ? {} : { errorCodes }),
     loadErrors: entries.filter((entry) => entry.loadErrorCode !== undefined).length,
@@ -535,6 +576,7 @@ export function recordBrowserCall(
       failed: outcome.outcome !== "ok",
       errorCode: outcome.errorCode,
       site,
+      action,
       ...(typeof loadErrorCode === "number" && Number.isInteger(loadErrorCode)
         ? { loadErrorCode }
         : {}),
