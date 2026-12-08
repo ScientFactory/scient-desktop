@@ -1,6 +1,6 @@
 import { msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import type { MathfieldElement, Style } from "mathlive";
 import { mathFormattingScopeCommand } from "./mathTextFormatting";
 

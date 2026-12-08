@@ -52,6 +52,7 @@ import {
   type ComputeBatchRunModel,
 } from "./ComputeBatchResults";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { computeActiveCell, computeCellQuote } from "./computeSourceSlices";
 import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 import {
@@ -213,7 +214,7 @@ function BatchComputeFileSurface(props: ScientComputeFileSurfaceProps) {
   const batchRunId = useComputeContextStore((state) =>
     resultContextId === null ? null : (state.bindings[resultContextId]?.batchRunId ?? null),
   );
-  const cancelBatchRun = useCancelComputeBatchRun();
+  const cancelBatchRun = useCancelComputeBatchRun(m);
   const pastRuns = useEnvironmentQuery(
     analysisEnvironment.runs({
       environmentId: props.environmentId,

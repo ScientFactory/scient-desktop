@@ -20,7 +20,7 @@ import {
   latexSelectionObjectAtElement,
 } from "./latexObjectSelection";
 import { msg, type Msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface Scope {
   label: string;

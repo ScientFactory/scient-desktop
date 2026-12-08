@@ -16,10 +16,13 @@ const PortalInterfaceContext = createContext<PortalInterfaceProps | undefined>(u
 
 /**
  * English interface, laid out left to right, in every app language. Popups portaled to `<body>`
- * take `dir` and `lang` from `usePortalInterfaceProps()`; `m()` outside React still follows the
- * app language, so such code uses `mFallback`. Document content keeps its own direction.
+ * take `dir` and `lang` from `usePortalInterfaceProps()`; text resolved outside React uses `m`
+ * from `englishInterfaceMessages`. Document content keeps its own direction.
  */
 export function EnglishInterfaceScope({ children }: { readonly children: ReactNode }) {
+  // A Compute panel inside a Compute file surface is already in scope.
+  const nested = useContext(PortalInterfaceContext) !== undefined;
+  if (nested) return children;
   const scoped = (
     <DirectionProvider direction="ltr">
       <PortalInterfaceContext value={ENGLISH_PORTAL}>{children}</PortalInterfaceContext>

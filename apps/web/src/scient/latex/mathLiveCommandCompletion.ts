@@ -10,7 +10,7 @@ import "./mathCommandCompletion.css";
 import { enterMathArgument, mathTextFormattingInput } from "./mathTextFormatting";
 import { latexArgumentChoices, type LatexCompletionContext } from "./latexCommandCompletion";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface CommandAtom {
   readonly type?: string;

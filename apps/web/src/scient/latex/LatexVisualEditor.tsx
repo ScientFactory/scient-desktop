@@ -1,5 +1,5 @@
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
@@ -6336,17 +6336,20 @@ function LatexVisualEditorReady(
     },
     documentPath: props.relativePath ?? null,
   });
-  const citationSuggestions = useLatexCitationSuggestions({
-    environmentId: props.environmentId ?? null,
-    root: props.cwd ?? null,
-    bibliography: () => ({
-      paths: bibliographyPaths(
-        readSetupSource(),
-        props.rootRelativePath ?? props.relativePath ?? "",
-      ),
-      wholeDocument: true,
-    }),
-  });
+  const citationSuggestions = useLatexCitationSuggestions(
+    {
+      environmentId: props.environmentId ?? null,
+      root: props.cwd ?? null,
+      bibliography: () => ({
+        paths: bibliographyPaths(
+          readSetupSource(),
+          props.rootRelativePath ?? props.relativePath ?? "",
+        ),
+        wholeDocument: true,
+      }),
+    },
+    m,
+  );
   const commandContext = {
     source: mathSetupSource,
     referenceSource: readSetupSource,

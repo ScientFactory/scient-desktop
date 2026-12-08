@@ -4,7 +4,7 @@ import type { Decoration, DecorationSource } from "@tiptap/pm/view";
 import { ReactRenderer, type NodeViewProps } from "@tiptap/react";
 import type { ComponentType } from "react";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export interface ScientificStatementViewProps extends NodeViewProps {
   statementRoot: HTMLDivElement;

@@ -7,7 +7,7 @@ import type { MarkdownCiteHandler } from "../markdownEditor/markdownCitation";
 import { retainLatexSelection } from "./latexSelectionSession";
 import { latexCitationRevision, type LatexVisualSelectionSnapshot } from "./latexVisualSelection";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 const isFileCitation = Schema.is(FileCitation);
 const acceptsSelection = (target: EventTarget | null) =>

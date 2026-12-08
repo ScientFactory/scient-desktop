@@ -28,6 +28,7 @@ import type { ComputeFeedEntry } from "./computeFeedModel";
 import { ComputePanel } from "./ComputePanel";
 import { ComputeResultsFeed } from "./ComputeResultsFeed";
 import { useComputeRunHistory } from "./useComputeRunHistory";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 
 const PAGE_SIZE = 30;
 
@@ -36,7 +37,16 @@ interface ComputeProjectHistoryProps {
   readonly threadRef: ScopedThreadRef;
 }
 
+/** A project's Compute history and sessions: English, left to right, in every app language. */
 export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
+  return (
+    <EnglishInterfaceScope>
+      <ProjectHistory {...props} />
+    </EnglishInterfaceScope>
+  );
+}
+
+function ProjectHistory(props: ComputeProjectHistoryProps) {
   const { cwd, threadRef } = props;
   const gt = useGT();
   const [showSessions, setShowSessions] = useState(false);
@@ -58,7 +68,7 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
   const { environmentId } = threadRef;
   const verify = useResultPackagePaletteItem(environmentId, cwd);
   return (
-    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" dir="ltr">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 @min-[480px]:flex-nowrap">
         <ToggleGroup
           aria-label={gt`Compute view`}

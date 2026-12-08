@@ -47,6 +47,7 @@ import { ComputeVariablesView } from "./ComputeVariablesView";
 import { useComputePanelSessions } from "./useComputePanelSessions";
 import { useComputeRunHistory } from "./useComputeRunHistory";
 import { useComputeVariables } from "./useComputeVariables";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 
 function ComputePanelTabs(props: {
   readonly value: ComputePanelView;
@@ -157,7 +158,16 @@ function EmptyComputeResults(props: {
   );
 }
 
-export function ComputePanel(props: {
+/** Compute's results, console and sessions: English, left to right, in every app language. */
+export function ComputePanel(props: Parameters<typeof ComputePanelContent>[0]) {
+  return (
+    <EnglishInterfaceScope>
+      <ComputePanelContent {...props} />
+    </EnglishInterfaceScope>
+  );
+}
+
+function ComputePanelContent(props: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly threadRef: ScopedThreadRef;
@@ -364,6 +374,7 @@ export function ComputePanel(props: {
     <section
       className="@container flex min-h-0 flex-1 flex-col bg-background"
       aria-label={gt`Scientific results`}
+      dir="ltr"
     >
       {selectedSession?.closedAt != null && selectedSession.lostReason !== null ? (
         <p className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground">

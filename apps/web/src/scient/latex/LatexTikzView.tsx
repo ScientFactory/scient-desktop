@@ -6,7 +6,7 @@ import { runtime } from "~/lib/runtime";
 import { readPreparedConnection } from "~/state/session";
 import { observeLatexWidth } from "./observeLatexWidth";
 import { msg, T, useGT } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface ArtworkHandles {
   loading?: ReturnType<typeof import("../pdf/pdfRuntime").startPdfDocumentLoad> | undefined;

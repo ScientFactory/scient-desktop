@@ -7,7 +7,7 @@ import {
 import { latexLiteralBlock } from "./latexLiteral";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 let inventoryCache: { source: string; inventory: ReturnType<typeof readLabelInventory> } | null =
   null;

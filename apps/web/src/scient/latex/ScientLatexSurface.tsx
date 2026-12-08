@@ -1,5 +1,5 @@
 import { LatexResultFileDigests } from "./latexResultFileDigests";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { LatexSelect } from "./LatexSelect";
 import { LatexResultsStatus } from "../results/LatexResultsStatus";

@@ -10,7 +10,7 @@ import { resolveLatexCitationSource } from "./latexVisualSelection";
 import { sourcePositionFromPointerEvent } from "./latexSourceNavigation";
 import { useLatexSourceCitationOpen, type LatexCitationOpener } from "./useLatexCitationOpener";
 import { msg, useGT } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export interface LatexVisualSourceReveal {
   readonly path: string;

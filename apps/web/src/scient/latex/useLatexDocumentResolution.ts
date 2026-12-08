@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { requestLatexResolution } from "./client";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface StoredLatexDocumentResolution {
   readonly requestKey: string;

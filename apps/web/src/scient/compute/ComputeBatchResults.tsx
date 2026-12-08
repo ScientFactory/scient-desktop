@@ -45,7 +45,8 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { analysisEnvironment } from "~/state/analysis";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -512,7 +513,7 @@ export function useComputeBatchRun(
   const eventResult = useAtomValue(eventsAtom);
   const refreshRuntime = useAtomRefresh(runtimeAtom);
   const startRun = useAtomCommand(analysisEnvironment.startRun, { reportFailure: false });
-  const cancelById = useCancelComputeBatchRun();
+  const cancelById = useCancelComputeBatchRun(m);
   const restoredRun = useEnvironmentQuery(
     options.runId
       ? analysisEnvironment.run({

@@ -116,7 +116,7 @@ import {
   type LatexVisualLayoutProfile,
 } from "./latexVisualLayout";
 import { msg } from "gt-react";
-import { m } from "./latexInterfaceMessages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export { latexVisualLayoutProfile, type LatexVisualLayoutProfile } from "./latexVisualLayout";
 
