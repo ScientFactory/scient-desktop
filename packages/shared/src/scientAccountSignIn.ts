@@ -1,6 +1,7 @@
 import type {
   AccountSignIn,
   AccountSignInState,
+  AccountsSnapshot,
   AccountSummary,
   AutomaticSignInBlock,
 } from "@t3tools/contracts";
@@ -124,9 +125,9 @@ export const signInHoldEnds = (account: SignInFields) => {
 
 /**
  * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
- * saved password, renewal on, second step `none`, or `totp` with its 2FA key still saved, not
- * signed out on purpose, no copy (`attemptKeys` over `rows`) `oneSession`, and no hold on the
- * newest sign-in across the copies.
+ * saved password, second step `none`, or `totp` with its 2FA key still saved, and nothing in the
+ * one rule (`automaticSignInBlocks`, unattended) but the login's own tab submit not yet settled,
+ * which the person's tab settles. `siteBudget` is the login's unexpired hour (`signInHourOf`).
  */
 export const signsInAlone = (
   row: AccountSummary,
@@ -134,30 +135,36 @@ export const signsInAlone = (
     readonly rows: ReadonlyArray<AccountSummary>;
     readonly renewAutomatically: boolean | undefined;
     readonly factor: "none" | "totp" | "code" | undefined;
+    readonly siteBudget?: "site-failed" | "site-busy" | undefined;
     readonly nowMs: number;
   },
 ) => {
   if (
     row.details.kind !== "website" ||
     row.secrets["password"] === undefined ||
-    context.renewAutomatically === false ||
     (context.factor !== "none" && context.factor !== "totp") ||
-    (context.factor === "totp" && row.secrets["totp"] === undefined) ||
-    signedOutOnPurpose(row.signIn)
+    (context.factor === "totp" && row.secrets["totp"] === undefined)
   )
     return false;
   const rows = context.rows.some(({ accountId }) => accountId === row.accountId)
     ? context.rows
     : [...context.rows, row];
-  const keyOf = attemptKeys(rows);
-  const copies = rows.filter((other) => keyOf(other) === keyOf(row));
-  if (copies.some(({ details }) => details.kind === "website" && details.oneSession === true))
-    return false;
-  const newest = copies
-    .flatMap(({ signIn }) => (signIn ? [signIn] : []))
-    .sort((a, b) => b.at.localeCompare(a.at))[0];
-  return !signInHeld({ signIn: newest, secrets: row.secrets }, context.nowMs);
+  return automaticSignInBlocks({
+    account: row,
+    ...loginSignIn(rows, row),
+    renewAutomatically: context.renewAutomatically !== false,
+    caller: "unattended",
+    nowMs: context.nowMs,
+    siteBudget: context.siteBudget,
+  }).every((block) => block === "site-busy");
 };
+
+/** The login's hour as the snapshot names it (`AccountsSnapshot.signInHours`), while it lasts. */
+export const signInHourOf = (
+  hours: AccountsSnapshot["signInHours"],
+  accountId: AccountSummary["accountId"],
+  nowMs: number,
+) => hours?.find((hour) => hour.accountId === accountId && Date.parse(hour.until) > nowMs);
 
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */
 export const automaticSignInOnHold = (account: SignInFields, nowMs: number, attended = false) =>

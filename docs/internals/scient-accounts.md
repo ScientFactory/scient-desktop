@@ -1782,13 +1782,13 @@ provider environment. The existing proxy redacts reflected values in responses.
   and Settings show one entry per group; paper routes go through groups; Remove removes the
   group's rows. A group with no session says "Ready" rather than "Sign in needed" while the row its
   Sign in goes through (`signInRow`) `signsInAlone`, judged as the engine judges it: saved
-  password, renewal on, last second step `none` in `snapshot.signInFactors`, or `totp` with the
-  2FA key still saved, no
-  purposeful sign-out, no copy (`attemptKeys` over `snapshot.accounts`) `oneSession`, and no
-  `signInHeld` stop on the newest sign-in across those copies. The session's state ("Signed out",
+  password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
+  saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
+  `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
+  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
   "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
-  again when a hold ends (`signInHoldEnds`, `useNowPast`): a failed attempt end gives way to
-  "Ready" once its row's hold has lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
+  again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
+  "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
   (`snapshot.signInEnds`: signed in, needs you, cancelled, failed, timed out), so the Library's
   "Signing in…" always ends, on every window. A server sending `signInEnds` also takes

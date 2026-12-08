@@ -217,7 +217,7 @@ function AccountRow({
   const snapshot = useAccounts(environmentId).data;
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
-  const nowMs = useNowPast(university ? holdEnds(snapshot?.accounts ?? []) : []);
+  const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
   const statusLabel = accountStatusLabel(
     account,
     (iso) => formatRelativeTimeLabel(iso, undefined, messages),

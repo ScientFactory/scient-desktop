@@ -45,6 +45,7 @@ import {
   automaticSignInBlocks,
   loginIndex,
   matchingSignIns,
+  signInHourOf,
   signInStopped,
 } from "@t3tools/shared/scientAccountSignIn";
 import { loginValueFits, type LoginBox } from "@t3tools/shared/scientLoginFields";
@@ -1138,9 +1139,7 @@ export function automaticSignInReason(
 ) {
   if (account.details.kind !== "website" || account.secrets.password === undefined) return;
   if (account.signIn?.state !== "signed-out" && !signInStopped(account.signIn)) return;
-  const hour = snapshot.signInHours?.find(
-    (entry) => entry.accountId === account.accountId && Date.parse(entry.until) > nowMs,
-  );
+  const hour = signInHourOf(snapshot.signInHours, account.accountId, nowMs);
   const [block] = automaticSignInBlocks({
     account,
     ...loginsOf(snapshot.accounts).of(account),
