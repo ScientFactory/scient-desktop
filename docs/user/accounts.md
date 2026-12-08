@@ -185,7 +185,8 @@ when it can. A run it can't make says why in the task: signed out, not allowed, 
 the site, or couldn't check. A run is never made unchecked. A signed-out run asks you once in
 **Needs you** and waits; nothing retries it in a loop. Sign in from **Needs you**, on the computer
 or the phone, and the task runs at once. A run that couldn't reach the site or couldn't check waits
-too, and runs once as soon as Scient sees the sign-in working on this computer again. A run that
+too, with the task named once in **Needs you**; its **Sign in** tries the site from here. It runs
+once as soon as Scient sees the sign-in working on this computer again. A run that
 went through settles the wait, so the task never runs twice for it.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by

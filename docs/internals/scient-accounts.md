@@ -1455,7 +1455,12 @@ delivery. Nothing retries it in a loop. A run that owes a replay marks the pin `
 first such run was) and `waitingFor`: `sign-in` (signed out, which also sets the one
 `sign-in:<accountId>` entry), `computer` (unreachable from here) or `check` (`CHECK_FAILED`, best
 effort, keeping a reason already kept). A refused run settles any wait: it owes no replay. Earlier
-builds read such a pin and drop `waitingFor`; a wait with none is a sign-in's.
+builds read such a pin and drop `waitingFor`; a wait with none is a sign-in's. Each waiting task
+has one Needs you: a `sign-in` wait the row's `sign-in:` entry, shared by every task waiting on it;
+a `computer` or `check` wait its own `scheduled-task:<taskId>` entry (`taskNeedId`), named after
+the task, with the chat and the row's **Sign in** as its repair. `withNeedsYouSettled` keeps that
+entry only while the pin waits for one of those, so a settled wait, a new reason, an unpin or a
+deleted task's dropped pin takes it.
 
 **During the run**, the scope carries the task (`deriveAccountSessionScope`). `authorize` and
 `authorizeUse` refuse any other website row or browser profile, and the pinned row once its

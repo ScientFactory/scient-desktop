@@ -258,11 +258,18 @@ it.effect("a check that fails or dies stops the run with its reason, never lets 
         ),
       );
     }
-    // It waits for a sign-in seen working, which replays it once.
+    // It waits for a sign-in seen working, which replays it once, and says so once.
     expect((yield* real.taskPins)[0]).toMatchObject({
       waiting: "2026-11-01T07:00:00.000Z",
       waitingFor: "check",
     });
+    expect((yield* real.snapshot).needsYou).toEqual([
+      expect.objectContaining({
+        needId: `scheduled-task:${hourly.id}`,
+        action: "sign-in",
+        accountId,
+      }),
+    ]);
   }).pipe(Effect.scoped),
 );
 
@@ -312,6 +319,13 @@ it.effect("a run away from its site waits, then runs once when this computer rea
         waiting: "2026-11-01T08:00:00.000Z",
         waitingFor: "computer",
       });
+      // One Needs you for the task, whose Sign in is the repair; no sign-in entry besides it.
+      const taskNeed = { needId: `scheduled-task:${hourly.id}`, action: "sign-in", accountId };
+      expect((yield* real.snapshot).needsYou).toEqual([
+        expect.objectContaining({ ...taskNeed, name: hourly.title, threadId: hourly.threadId }),
+      ]);
+      yield* service.runNow({ id: hourly.id });
+      expect((yield* real.snapshot).needsYou).toEqual([expect.objectContaining(taskNeed)]);
       yield* Layer.build(taskResumeLayer);
       // The computer is back: a look reaches the site, signed in.
       yield* TestClock.adjust("1 minute");
@@ -323,6 +337,7 @@ it.effect("a run away from its site waits, then runs once when this computer rea
       expect((yield* real.taskPins)[0]).toMatchObject({ last: "worked" });
       expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
       expect((yield* real.taskPins)[0]?.waitingFor).toBeUndefined();
+      expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
     }).pipe(
       Effect.provideService(AccountsService, accounts),
       Effect.provide(scheduler(realGate(accounts, awayBroker), sent, Queue.offer(ran, undefined))),
@@ -737,7 +752,7 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
     const gate = yield* Layer.build(realGate(accounts)).pipe(
       Effect.map((context) => Context.get(context, ScheduledRunGate)),
     );
-    yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null });
+    yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null, title: hourly.title });
     // regression: the replacement took the old pin's "not allowed" as its own last run.
     expect((yield* real.taskPins)[0]).toMatchObject({ environmentId: "env-here" });
     expect((yield* real.taskPins)[0]?.last).toBeUndefined();

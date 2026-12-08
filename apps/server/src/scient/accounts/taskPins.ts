@@ -25,7 +25,14 @@ import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { awaitsPerson } from "./awaitPerson.ts";
 import { lookBeforeRun } from "./checkAccounts.ts";
-import { pinBinds, profileOf, UNREADABLE_PIN, usernameOf } from "./taskPinRules.ts";
+import {
+  pinBinds,
+  profileOf,
+  taskNeedId,
+  UNREADABLE_PIN,
+  usernameOf,
+  waitReason,
+} from "./taskPinRules.ts";
 
 /** Worked; signed out; signed in but not allowed (or not the same sign-in); couldn't reach. */
 export type PinClass = NonNullable<TaskPin["last"]>;
@@ -138,7 +145,7 @@ export class ScheduledRunGate extends Context.Service<
   ScheduledRunGate,
   {
     readonly beforeRun: (
-      task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) => Effect.Effect<string | typeof AWAITS_PERSON | undefined>;
     /** Whether the task has a pin, readable or not: a pinned task never becomes webhook-run. */
     readonly pinned?: (taskId: string) => Effect.Effect<boolean | typeof AWAITS_PERSON>;
@@ -204,25 +211,42 @@ export const scheduledRunGateLayer = Layer.effect(
     const nowIso = Clock.currentTimeMillis.pipe(
       Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
     );
+    /** The one Needs you of a task whose wait no sign-in entry covers; its Sign in repairs it. */
+    const taskNeed = (
+      task: Pick<ScheduledTask, "id" | "threadId" | "title">,
+      accountId: TaskPin["accountId"],
+      detail: string,
+    ) =>
+      accounts.setNeedsYou({
+        needId: taskNeedId(task.id),
+        name: task.title.slice(0, 120).trim(),
+        detail: detail.slice(0, 200).trim(),
+        action: "sign-in",
+        accountId,
+        ...(task.threadId === null ? {} : { threadId: task.threadId }),
+      });
     /**
      * A check that failed leaves its pin waiting, so a later sign-in replays the run. Best effort:
      * the failure may be Accounts itself. A wait already kept keeps its own reason.
      */
-    const waitOnFailedCheck = (task: Pick<ScheduledTask, "id" | "projectId">) =>
-      nowIso.pipe(
-        Effect.flatMap((at) =>
-          accounts.updateTaskPin(task.id, (current) =>
-            current === undefined || !pinBinds(current, task.projectId)
-              ? current
-              : current.waiting === undefined
-                ? { ...current, waiting: at, waitingFor: "check" }
-                : current,
-          ),
-        ),
-        Effect.exit,
-      );
+    const waitOnFailedCheck = Effect.fn("ScheduledRunGate.waitOnFailedCheck")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+    ) {
+      const at = yield* nowIso;
+      let waiting: TaskPin | undefined;
+      yield* accounts.updateTaskPin(task.id, (current) => {
+        if (current === undefined || !pinBinds(current, task.projectId)) return current;
+        waiting =
+          current.waiting === undefined
+            ? { ...current, waiting: at, waitingFor: "check" }
+            : current;
+        return waiting;
+      });
+      if (waiting !== undefined && waitReason(waiting) === "check")
+        yield* taskNeed(task, waiting.accountId, "Waiting: Scient couldn't check its sign-in");
+    }, Effect.exit);
     const beforeRun = Effect.fn("ScheduledRunGate.check")(function* (
-      task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) {
       // Both kinds in one read, after the saved state loaded: a cold start knows its pins.
       const pin = yield* accounts
@@ -245,6 +269,15 @@ export const scheduledRunGateLayer = Layer.effect(
           ...(waitingFor === undefined ? {} : { waiting: since ?? at, waitingFor }),
         };
       });
+      if (waitingFor === "computer")
+        yield* taskNeed(
+          task,
+          pin.accountId,
+          `Waiting to reach ${
+            (yield* accounts.snapshot).accounts.find((row) => row.accountId === pin.accountId)
+              ?.name ?? "its site"
+          } from this computer`,
+        );
       if (verdict.class === "signed-out")
         yield* accounts.setNeedsYou({
           needId: `sign-in:${pin.accountId}`,
