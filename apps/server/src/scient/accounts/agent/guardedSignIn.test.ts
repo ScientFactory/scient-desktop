@@ -1176,6 +1176,11 @@ it.effect("a step an agent resumes with its code ends the same within the login'
         return yield* run(rows[0]!, agent, "123456");
       });
     const within = yield* resumed("site-busy");
+    // Here an unattended agent's resume stops at the tab's cover either way, before the hour.
+    expect(within).toMatchObject({
+      outcome: "failed",
+      message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
+    });
     expect(within.block).toBeUndefined();
     expect(within).toEqual(yield* resumed(undefined));
   }),
