@@ -1,6 +1,7 @@
 import {
   mcpServerVariableRecord,
   type McpServerTransport,
+  type McpServerVariable,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
 
@@ -44,7 +45,7 @@ export function settingsServerReachesDriver(
 
 /**
  * A settings server an agent reaches itself, not through Scient, with values already filled in.
- * It never gets the session's bearer.
+ * It never gets the session's bearer. `secrets` are its sensitive values, masked in all it returns.
  */
 export type ExtensionSettingsServer =
   | {
@@ -52,6 +53,7 @@ export type ExtensionSettingsServer =
       readonly serverName: string;
       readonly url: string;
       readonly headers: Readonly<Record<string, string>>;
+      readonly secrets: ReadonlyArray<string>;
     }
   | {
       readonly type: "stdio";
@@ -59,7 +61,19 @@ export type ExtensionSettingsServer =
       readonly command: string;
       readonly args: ReadonlyArray<string>;
       readonly env: Readonly<Record<string, string>>;
+      readonly secrets: ReadonlyArray<string>;
     };
+
+/** Sensitive values, each also without its auth scheme ("Bearer <token>" gives the token too). */
+const variableSecrets = (variables: ReadonlyArray<McpServerVariable>): ReadonlyArray<string> => [
+  ...new Set(
+    variables.flatMap((variable) => {
+      if (!variable.sensitive || variable.value.length === 0) return [];
+      const bare = /^\S+\s+(\S.*)$/u.exec(variable.value)?.[1];
+      return bare === undefined ? [variable.value] : [variable.value, bare];
+    }),
+  ),
+];
 
 /** The session's settings servers this driver reaches itself, with filled-in values. */
 export const extensionSettingsServers = (
@@ -75,6 +89,7 @@ export const extensionSettingsServers = (
             serverName: name,
             url: transport.url,
             headers: mcpServerVariableRecord(transport.headers),
+            secrets: variableSecrets(transport.headers),
           },
         ]
       : [
@@ -84,6 +99,7 @@ export const extensionSettingsServers = (
             command: transport.command,
             args: transport.args,
             env: mcpServerVariableRecord(transport.env),
+            secrets: variableSecrets(transport.env),
           },
         ];
   });
@@ -100,6 +116,37 @@ export const settingsServerSecrets = (
 
 // The functions below run inside the agents' extensions, which embed their source: each is
 // self-contained, with no import or outer name.
+
+/**
+ * `value` with each secret, however short, replaced wherever it appears: in strings, object keys,
+ * and numbers (which become the marker string).
+ */
+export function maskSettingsServerSecrets<A>(value: A, secrets: ReadonlyArray<string>): A {
+  const marker = "[REDACTED]";
+  const ordered = [
+    ...new Set(secrets.filter((secret) => typeof secret === "string" && secret.length > 0)),
+  ].sort((left, right) => right.length - left.length);
+  if (ordered.length === 0) return value;
+  const text = (input: string) => {
+    let next = input;
+    for (const secret of ordered) if (next.includes(secret)) next = next.split(secret).join(marker);
+    return next;
+  };
+  const visit = (current: unknown, depth: number): unknown => {
+    if (typeof current === "string") return text(current);
+    if (typeof current === "number" || typeof current === "bigint") {
+      const digits = String(current);
+      return ordered.some((secret) => digits.includes(secret)) ? marker : current;
+    }
+    if (typeof current !== "object" || current === null) return current;
+    if (depth > 256) return marker;
+    if (Array.isArray(current)) return current.map((item) => visit(item, depth + 1));
+    return Object.fromEntries(
+      Object.entries(current).map(([key, item]) => [text(key), visit(item, depth + 1)]),
+    );
+  };
+  return visit(value, 0) as A;
+}
 
 /**
  * A command server's environment: the agent's without Scient's internals (T3, Scient and Vite

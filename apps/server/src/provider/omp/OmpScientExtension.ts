@@ -1,4 +1,5 @@
 import {
+  maskSettingsServerSecrets,
   settingsServerChildEnvironment,
   type ExtensionSettingsServer,
 } from "@t3tools/shared/settingsServerDelivery";
@@ -391,8 +392,11 @@ const scientSettingsServers = (value) =>
     ? value.flatMap((entry) => {
         const server = scientRecord(entry);
         if (typeof server?.serverName !== "string") return [];
+        const secrets = Array.isArray(server.secrets)
+          ? server.secrets.filter((secret) => typeof secret === "string")
+          : [];
         if (server.type === "http" && typeof server.url === "string")
-          return [{ type: "http", serverName: server.serverName, url: server.url, headers: scientStrings(server.headers) }];
+          return [{ type: "http", serverName: server.serverName, url: server.url, headers: scientStrings(server.headers), secrets }];
         if (server.type === "stdio" && typeof server.command === "string")
           return [{
             type: "stdio",
@@ -400,10 +404,29 @@ const scientSettingsServers = (value) =>
             command: server.command,
             args: Array.isArray(server.args) ? server.args.filter((arg) => typeof arg === "string") : [],
             env: scientStrings(server.env),
+            secrets,
           }];
         return [];
       })
     : [];
+
+${maskSettingsServerSecrets.toString()}
+
+// A settings server's keys stay with it: its catalog, results and errors reach the agent masked.
+const scientMaskedConnection = async (secrets, connect) => {
+  const guard = async (run) => {
+    try {
+      return maskSettingsServerSecrets(await run(), secrets);
+    } catch (error) {
+      const message = error?.message;
+      if (typeof message !== "string") throw maskSettingsServerSecrets(error, secrets);
+      const masked = maskSettingsServerSecrets(message, secrets);
+      throw masked === message ? error : new Error(masked);
+    }
+  };
+  const connection = await guard(connect);
+  return { ...connection, request: (...args) => guard(() => connection.request(...args)) };
+};
 
 const scientToolResult = (output, label) => {
   if (!output || !Array.isArray(output.content)) throw new Error(label + " returned an invalid tool result.");
@@ -444,9 +467,11 @@ export default async function scientOmpExtension(pi) {
         label: "MCP server " + JSON.stringify(server.serverName),
         fallbackDescription: server.serverName + ", an MCP server from Scient's settings",
         connect: (label, signal) =>
-          server.type === "stdio"
-            ? scientConnectStdio(server, label, signal)
-            : scientConnect(server.url, server.headers, label, signal),
+          scientMaskedConnection(server.secrets, () =>
+            server.type === "stdio"
+              ? scientConnectStdio(server, label, signal)
+              : scientConnect(server.url, server.headers, label, signal),
+          ),
       })),
     ];
     const mode = process.env[${JSON.stringify(SCIENT_CONNECTOR_LOAD_MODE_ENV)}];

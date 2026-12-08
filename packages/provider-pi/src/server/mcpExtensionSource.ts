@@ -3,7 +3,10 @@ import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/serve
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
 // SCIENT-FORK:START — Scient Extensions: settings servers' environment, shared with Scient Agent.
-import { settingsServerChildEnvironment } from "@t3tools/shared/settingsServerDelivery";
+import {
+  maskSettingsServerSecrets,
+  settingsServerChildEnvironment,
+} from "@t3tools/shared/settingsServerDelivery";
 // SCIENT-FORK:END
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
@@ -478,6 +481,7 @@ type SettingsServer =
       readonly serverName: string;
       readonly url: string;
       readonly headers: Record<string, string>;
+      readonly secrets: ReadonlyArray<string>;
     }
   | {
       readonly type: "stdio";
@@ -485,6 +489,7 @@ type SettingsServer =
       readonly command: string;
       readonly args: ReadonlyArray<string>;
       readonly env: Record<string, string>;
+      readonly secrets: ReadonlyArray<string>;
     };
 
 function stringRecord(value: unknown): Record<string, string> {
@@ -497,6 +502,8 @@ function stringRecord(value: unknown): Record<string, string> {
 const SETTINGS_SERVERS_KEY = Symbol.for("scient.pi.settingsServers");
 
 ${settingsServerChildEnvironment.toString()}
+
+${maskSettingsServerSecrets.toString()}
 
 // Read once per process, then deleted; a reloaded extension finds the list here.
 function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
@@ -519,8 +526,11 @@ function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
     const server = entry as Record<string, unknown>;
     const serverName = server.serverName;
     if (typeof serverName !== "string" || !/^[a-z0-9_-]{1,48}$/.test(serverName)) return [];
+    const secrets = Array.isArray(server.secrets)
+      ? server.secrets.filter((secret): secret is string => typeof secret === "string")
+      : [];
     if (server.type === "http" && typeof server.url === "string" && server.url.length > 0)
-      return [{ type: "http", serverName, url: server.url, headers: stringRecord(server.headers) }];
+      return [{ type: "http", serverName, url: server.url, headers: stringRecord(server.headers), secrets }];
     if (server.type === "stdio" && typeof server.command === "string" && server.command.length > 0)
       return [{
         type: "stdio",
@@ -530,6 +540,7 @@ function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
           ? server.args.filter((arg): arg is string => typeof arg === "string")
           : [],
         env: stringRecord(server.env),
+        secrets,
       }];
     return [];
   });
@@ -695,6 +706,26 @@ function createStdioMcpClient(
   };
 }
 
+// The server's keys stay with the server: whatever it returns, catalog, results or errors, reaches
+// Pi with each of them masked.
+function maskedClient(client: ConnectorClient, secrets: ReadonlyArray<string>): ConnectorClient {
+  const guard = async <A,>(run: () => Promise<A>): Promise<A> => {
+    try {
+      return maskSettingsServerSecrets(await run(), secrets);
+    } catch (error) {
+      const message = (error as { readonly message?: unknown } | undefined)?.message;
+      if (typeof message !== "string") throw maskSettingsServerSecrets(error, secrets);
+      const masked = maskSettingsServerSecrets(message, secrets);
+      throw masked === message ? error : new Error(masked);
+    }
+  };
+  return {
+    connect: (signal) => guard(() => client.connect(signal)),
+    listTools: (signal) => guard(() => client.listTools(signal)),
+    callTool: (name, args, signal) => guard(() => client.callTool(name, args, signal)),
+  };
+}
+
 function settingsServerSessions(
   servers: ReadonlyArray<SettingsServer>,
   taken: ReadonlyArray<ConnectorSession>,
@@ -703,10 +734,12 @@ function settingsServerSessions(
     .filter((server) => !taken.some((session) => session.serverName === server.serverName))
     .map((server) => ({
       serverName: server.serverName,
-      client:
+      client: maskedClient(
         server.type === "http"
           ? createMcpClient(server.url, undefined, server.headers)
           : createStdioMcpClient(server),
+        server.secrets,
+      ),
       catalog: [],
       started: undefined,
     }));

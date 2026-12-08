@@ -2813,6 +2813,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
               serverName: "lab",
               url: "http://10.0.4.20:8000/mcp",
               headers: { "X-Lab-Key": labKey },
+              secrets: [labKey],
             },
             {
               type: "stdio",
@@ -2820,6 +2821,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
               command: "uvx",
               args: ["papers"],
               env: { PAPERS_KEY: papersKey },
+              secrets: [papersKey],
             },
           ]);
           for (const secret of [labKey, papersKey]) {

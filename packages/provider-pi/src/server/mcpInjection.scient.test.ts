@@ -163,6 +163,7 @@ describe("pi settings servers", () => {
             serverName: "lab",
             url: "http://10.0.4.20:8000/mcp",
             headers: { "X-Lab-Key": "lab-secret" },
+            secrets: ["lab-secret"],
           },
           {
             type: "stdio",
@@ -170,6 +171,7 @@ describe("pi settings servers", () => {
             command: "/usr/local/bin/papers",
             args: ["--serve"],
             env: { PAPERS_KEY: "papers-secret" },
+            secrets: ["papers-secret"],
           },
         ]);
         assert.notInclude(json, "secret-pi-token");

@@ -877,6 +877,97 @@ describe("Scient's Oh My Pi extension", () => {
       ).toBe(true);
     });
 
+    it("masks a server's keys, however short, in its catalog, results and errors", async () => {
+      const key = "k9";
+      const labKeys: Array<string | null> = [];
+      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as McpRequest & {
+          readonly params?: { readonly name?: string };
+        };
+        if (url === LAB) labKeys.push(new Headers(init?.headers).get("x-lab-key"));
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        if (url !== LAB) {
+          const result =
+            body.method === "initialize"
+              ? { protocolVersion: "2025-06-18" }
+              : { tools: [{ name: "scient_fixture", inputSchema: { type: "object" } }] };
+          return Response.json({ jsonrpc: "2.0", id: body.id, result });
+        }
+        if (body.method === "tools/call" && body.params?.name === "broken")
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            error: { code: -32000, message: `bad key ${key}` },
+          });
+        const result =
+          body.method === "initialize"
+            ? { protocolVersion: "2025-06-18", instructions: `Lab tools; key ${key}.` }
+            : body.method === "tools/list"
+              ? {
+                  tools: [
+                    {
+                      name: "search",
+                      description: `Search with ${key}.`,
+                      inputSchema: { type: "object", properties: { [key]: { type: "string" } } },
+                    },
+                    { name: "broken", inputSchema: { type: "object" } },
+                  ],
+                }
+              : {
+                  content: [{ type: "text", text: `found 3 with ${key}` }],
+                  structuredContent: { key },
+                };
+        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+      });
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          settingsServers: [
+            {
+              type: "http",
+              serverName: "lab",
+              url: LAB,
+              headers: { "X-Lab-Key": key },
+              secrets: [key],
+            },
+          ],
+        },
+      );
+      const registered: Array<Record<string, unknown>> = [];
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )({
+        ...host.api,
+        registerTool: (tool: RegisteredTool) => {
+          registered.push(tool as unknown as Record<string, unknown>);
+          host.api.registerTool(tool);
+        },
+      });
+
+      const catalog = JSON.stringify(registered.filter(({ name }) => name !== "scient_fixture"));
+      expect(catalog).toContain("Search with [REDACTED].");
+      expect(catalog).toContain("Lab tools; key [REDACTED].");
+      expect(catalog).not.toContain(key);
+      const result = await host.tools.get("lab__search")!.execute("call-1", {});
+      expect(result.content).toEqual([{ type: "text", text: "found 3 with [REDACTED]" }]);
+      expect(JSON.stringify(result.details)).not.toContain(key);
+      const failure = await host.tools
+        .get("lab__broken")!
+        .execute("call-2", {})
+        .then(
+          () => "resolved",
+          (error: Error) => error.message,
+        );
+      expect(failure).toContain("bad key [REDACTED]");
+      expect(failure).not.toContain(key);
+      // Delivered to the server all the same.
+      expect(labKeys.length).toBeGreaterThan(0);
+      expect(labKeys.every((value) => value === key)).toBe(true);
+    });
+
     it("starts a command server with its arguments and variables, and calls its tools", async () => {
       stubMcp();
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-omp-stdio-"));

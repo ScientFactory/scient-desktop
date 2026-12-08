@@ -452,7 +452,8 @@ describe("Pi settings servers", () => {
         "  const message = JSON.parse(line);",
         "  if (message.id === undefined) return;",
         "  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'whoami', inputSchema: { type: 'object', properties: {} } }] } });",
-        "  if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: [process.env.LAB_KEY, ...process.argv.slice(2)].join(' ') }] } });",
+        "  const delivered = process.env.LAB_KEY === 'lab-secret' ? 'key delivered' : 'key missing';",
+        "  if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: [delivered, process.env.LAB_KEY, ...process.argv.slice(2)].join(' ') }] } });",
         "  send({ jsonrpc: '2.0', id: message.id, result: {} });",
         "});",
       ].join("\n"),
@@ -466,6 +467,7 @@ describe("Pi settings servers", () => {
           command: process.execPath,
           args: [script, "my lab"],
           env: { LAB_KEY: "lab-secret" },
+          secrets: ["lab-secret"],
         },
       ],
     });
@@ -477,11 +479,78 @@ describe("Pi settings servers", () => {
       const output = await bridge.tools
         .find((tool) => tool.name === "papers__whoami")!
         .execute("settings-call", {});
-      assert.deepEqual(output.content, [{ type: "text", text: "lab-secret my lab" }]);
+      // The server got its key; the agent sees it masked.
+      assert.deepEqual(output.content, [{ type: "text", text: "key delivered [REDACTED] my lab" }]);
     } finally {
       bridge.exit();
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it("masks a server's keys, however short, in its catalog, results and errors", async () => {
+    const key = "k9";
+    const echo = {
+      serverName: "lab",
+      url: lab.url,
+      tools: [
+        { name: "search", description: `Search the lab with key ${key}.` },
+        { name: "broken", description: "Fails." },
+      ],
+    };
+    const bridge = await loadMcpBridge({
+      modern: true,
+      settingsServers: [
+        {
+          type: "http",
+          serverName: "lab",
+          url: lab.url,
+          headers: { "X-Lab-Key": key },
+          secrets: [key],
+        },
+      ],
+      servers: [echo],
+      respond: (message, request) => {
+        if (request.url !== lab.url || request.method !== "tools/call") return undefined;
+        const called = (JSON.stringify(message).includes("broken") ? "broken" : "search") as string;
+        return called === "broken"
+          ? new Response(`bad key ${key}`, { status: 401 })
+          : Response.json({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: {
+                content: [{ type: "text", text: `found 3 with ${key}` }],
+                structuredContent: { key, [key]: 1 },
+              },
+            });
+      },
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const search = bridge.tools.find((tool) => tool.name === "lab__search")!;
+    assert.equal(search.description, "Search the lab with key [REDACTED].");
+    const output = await search.execute("settings-call", {});
+    assert.deepEqual(output.content, [{ type: "text", text: "found 3 with [REDACTED]" }]);
+    assert.deepEqual(output.structuredContent, {
+      content: [{ type: "text", text: "found 3 with [REDACTED]" }],
+      structuredContent: { key: "[REDACTED]", "[REDACTED]": 1 },
+    });
+    const failure = await bridge.tools
+      .find((tool) => tool.name === "lab__broken")!
+      .execute("settings-call", {})
+      .then(
+        () => assert.fail("expected the call to fail"),
+        (error: Error) => error.message,
+      );
+    assert.include(failure, "bad key [REDACTED]");
+    assert.notInclude(failure, key);
+    // Delivered to the server all the same.
+    assert.isTrue(
+      bridge.transports.every(
+        ({ url, headers }) => url !== lab.url || headers["X-Lab-Key"] === key,
+      ),
+    );
   });
 
   it("keeps a server's keys out of Pi's environment, notices and log streams, even when it fails", async () => {
