@@ -1440,19 +1440,6 @@ it.effect("in the person's own tab only the code step is answered, and past it t
     expect(refused.typed[0]).toBe("111222");
     expect("codeTaken" in refused.result).toBe(false);
     expect("sourcedCodeTaken" in refused.result).toBe(false);
-    // A clear that fails keeps nothing: the tab is not held private for it.
-    const stuck = yield* run(
-      { ...own, codes: finding(sure("111222")).codes },
-      "111222",
-      undefined,
-      scope,
-      undefined,
-      (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
-      { clearFails: Number.POSITIVE_INFINITY },
-    );
-    expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
-    expect("message" in stuck.result && stuck.result.message).not.toMatch(/still in its tab/);
-    expect(stuck.heldBy).toEqual([]);
     // A password box is not a code step: nothing is typed, no card shows, the tab stays put.
     const login = yield* run(
       { ...own, codes: finding(sure("111222")).codes },
@@ -1469,6 +1456,43 @@ it.effect("in the person's own tab only the code step is answered, and past it t
     expect(login.handoffs.size).toBe(0);
     expect("codeTaken" in login.result).toBe(false);
   }),
+);
+
+it.effect(
+  "in the person's own tab a code past its step that won't clear keeps the tab private",
+  () =>
+    Effect.gen(function* () {
+      // Past the step ("Stay signed in?"), the box disabled with the code still in it: no clear works.
+      const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const stuck = yield* run(
+        {
+          codeOnly: true,
+          userRun: true,
+          personTab: true,
+          person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+          resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+          codes: finding(sure("111222")).codes,
+        },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+        trouble,
+      );
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+      expect("message" in stuck.result && stuck.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      // Once the code clears, the tab is released.
+      trouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(privateTab()).toBe(false);
+      expect(kit!.handoffs.size).toBe(0);
+    }),
 );
 
 it.effect("in the person's own tab a half-typed box gets a certain code only on a click", () =>
