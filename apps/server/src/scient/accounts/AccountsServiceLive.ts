@@ -1135,6 +1135,7 @@ export const layer = Layer.effect(
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
+        signInFactors: factorsNow(),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
@@ -1609,6 +1610,19 @@ export const layer = Layer.effect(
     });
     const findAccount = (accountId: AccountId) =>
       state.accounts.find((account) => account.summary.accountId === accountId);
+    /** Each row's last second step (`signInFactors`), an older build's record read in. */
+    const factorsNow = (): Readonly<Record<string, SignInFactor>> => {
+      // An older build's `false` proves no code only where no saved key could have hidden one.
+      const older = Object.entries(state.signInCodes ?? {}).flatMap(
+        ([id, asked]): Array<readonly [string, SignInFactor]> =>
+          asked
+            ? [[id, "code"]]
+            : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
+              ? [[id, "none"]]
+              : [],
+      );
+      return { ...Object.fromEntries(older), ...state.signInFactors };
+    };
     /** Each write of only access or scope: its new `updatedAt`, mapped to the one it replaced. */
     const controlsWrites = new Map<string, string>();
     // Whether the row is the one read at `updatedAt`, but for access and scope: those are checked
@@ -6574,20 +6588,7 @@ export const layer = Layer.effect(
         ),
       ),
       // Read after the saved state is loaded: a turn may ask before anything else has.
-      signInFactors: locked(
-        Effect.sync(() => {
-          // An older build's `false` proves no code only where no saved key could have hidden one.
-          const older = Object.entries(state.signInCodes ?? {}).flatMap(
-            ([id, asked]): Array<readonly [string, SignInFactor]> =>
-              asked
-                ? [[id, "code"]]
-                : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
-                  ? [[id, "none"]]
-                  : [],
-          );
-          return { ...Object.fromEntries(older), ...state.signInFactors };
-        }),
-      ).pipe(Effect.orElseSucceed(() => ({}))),
+      signInFactors: locked(Effect.sync(factorsNow)).pipe(Effect.orElseSucceed(() => ({}))),
       deferredRenewals: locked(Effect.sync(() => state.deferredRenewals ?? [])).pipe(
         Effect.orElseSucceed(() => []),
       ),

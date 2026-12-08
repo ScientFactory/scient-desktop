@@ -118,7 +118,7 @@ import {
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
 import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { shownUniversities } from "./universityView";
+import { readyToSignIn, shownUniversities } from "./universityView";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
 import {
@@ -218,6 +218,7 @@ function AccountRow({
     (iso) => formatRelativeTimeLabel(iso, undefined, messages),
     messages,
     interrupted,
+    snapshot ? readyToSignIn(account, snapshot) : false,
   );
   const university = universityDetails(details);
   const signIn = useSignIn(environmentId);

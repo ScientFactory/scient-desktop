@@ -771,6 +771,28 @@ describe("account status", () => {
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
+
+  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+    const university = {
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
+      },
+    } as unknown as Pick<AccountSummary, "details">;
+    const ended = { ...university, signIn: { state: "signed-out" as const, at } };
+    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    const unknown = { ...university, signIn: { state: "unknown" as const, at } };
+    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+      "Ready · Couldn't check",
+    );
+    // A failure stays a failure, whatever comes after it.
+    const failed = { ...university, signIn: { state: "failed" as const, at } };
+    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+      "Sign-in failed · 2h ago",
+    );
+  });
 });
 
 describe("API keys", () => {

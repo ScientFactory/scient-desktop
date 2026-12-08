@@ -1103,13 +1103,23 @@ export function accountStatusLabel(
   relativeTime: (iso: string) => string,
   resolve: MessageResolver = m,
   interrupted = false,
-) {
+  /** Scient can sign this university in by itself when a paper needs it (`readyToSignIn`). */
+  ready = false,
+): string | null {
   const signIn = account.signIn;
   // A refused key is the one thing a key's check says.
   if (account.details?.kind === "api-key")
     return signIn?.state === "failed" ? resolve(msg("Key refused")) : null;
   const university = account.details && universityDetails(account.details);
   if (!signIn) return university ? resolve(msg("Not signed in yet")) : null;
+  // Its session ended or is unknown, which Scient mends by itself: that is only a detail.
+  if (ready && university && (signIn.state === "signed-out" || signIn.state === "unknown")) {
+    const session =
+      signIn.state === "signed-out"
+        ? resolve(msg("Signed out"))
+        : accountStatusLabel(account, relativeTime, resolve, interrupted);
+    return `${resolve(msg("Ready"))} · ${session}`;
+  }
   switch (signIn.state) {
     case "signed-in": {
       const who = account.details?.kind === "website" ? account.details.username : undefined;

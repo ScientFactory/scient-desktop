@@ -4,7 +4,7 @@ import {
   type AccountSummary,
   type UniversitySignOut,
 } from "@t3tools/contracts";
-import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
+import { signedOutOnPurpose, signsInAlone } from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
@@ -20,6 +20,7 @@ export type UniversityStatus =
   | "signed-out"
   | "sign-out-unfinished"
   | "unclear"
+  | "ready"
   | "sign-in-needed";
 
 export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>> = {
@@ -32,6 +33,7 @@ export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>
   "signed-out": msg("Signed out"),
   "sign-out-unfinished": msg("Sign-out unfinished"),
   unclear: msg("Couldn't check"),
+  ready: msg("Ready"),
   "sign-in-needed": msg("Sign in needed"),
 };
 
@@ -41,9 +43,13 @@ export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>
  */
 export function universityStatus(
   group: UniversityGroup,
-  snapshot: Pick<AccountsSnapshot, "attempts" | "signInEnds" | "universitySignOuts">,
+  snapshot: Pick<
+    AccountsSnapshot,
+    "attempts" | "signInEnds" | "universitySignOuts" | "renewAutomatically" | "signInFactors"
+  >,
   pressed: { readonly lastEnd: string | undefined } | undefined,
   unclear: boolean,
+  nowMs = Date.now(),
 ): UniversityStatus {
   if (signingIn(group, snapshot)) return "signing-in";
   if (pressed && pressed.lastEnd === lastEndOf(group, snapshot)) return "signing-in";
@@ -52,8 +58,25 @@ export function universityStatus(
   if (ended) return ended;
   if (group.rows.every(({ signIn }) => signedOutOnPurpose(signIn)))
     return openSignOut(group, snapshot) ? "sign-out-unfinished" : "signed-out";
+  if (group.rows.some((row) => readyToSignIn(row, snapshot, nowMs))) return "ready";
   return unclear ? "unclear" : "sign-in-needed";
 }
+
+/** Beside "Ready", what the university's own session last showed: ended, or unknown. */
+export const readySession = (group: UniversityGroup): UniversityStatus =>
+  group.rows.some(({ signIn }) => signIn?.state === "signed-out") ? "signed-out" : "unclear";
+
+/** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
+export const readyToSignIn = (
+  row: AccountSummary,
+  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors">,
+  nowMs = Date.now(),
+) =>
+  signsInAlone(row, {
+    renewAutomatically: snapshot.renewAutomatically,
+    factor: snapshot.signInFactors?.[row.accountId],
+    nowMs,
+  });
 
 /**
  * A sign-in running on one of the university's rows. One kept at a second factor runs no more: it
@@ -146,6 +169,7 @@ export const shownUniversities = (
 /** A university waits for the person when no copy is signed in and they didn't sign out. */
 export const universityWaiting = (status: UniversityStatus) =>
   status !== "signed-in" &&
+  status !== "ready" &&
   status !== "signed-out" &&
   status !== "sign-out-unfinished" &&
   status !== "signing-in";

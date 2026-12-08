@@ -1740,7 +1740,10 @@ provider environment. The existing proxy redacts reflected values in responses.
   library host; Google, Microsoft, `*.openathens.net` and OCLC hosts never join. A group's
   memberships split by username, rows naming no one joining the only named one. The Library menu
   and Settings show one entry per group; paper routes go through groups; Remove removes the
-  group's rows. The quiet check's cache is per membership, route and profile (`glanceKey`).
+  group's rows. A group with no session says "Ready" rather than "Sign in needed" while one of its
+  rows `signsInAlone` (saved password, renewal on, no `signInHeld` stop or purposeful sign-out, not
+  `oneSession`, last second step `none` or `totp` in `snapshot.signInFactors`), the session's state
+  ("Signed out", "Couldn't check") beside it; the row in Settings follows the same rule. The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
   (`snapshot.signInEnds`: signed in, needs you, cancelled, failed, timed out), so the Library's
   "Signing in…" always ends, on every window. A server sending `signInEnds` also takes

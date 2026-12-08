@@ -88,6 +88,28 @@ export const signInHeld = (account: SignInFields, nowMs: number, attended = fals
   return within(signIn, (signIn!.failures ?? 1) > 1 ? LATER_RETRY_MS : FIRST_RETRY_MS, nowMs);
 };
 
+/**
+ * Whether Scient can sign this login in again by itself when something needs it, such as a paper:
+ * its password is saved, "Renew sign-ins automatically" is on, nothing holds or stops it, and its
+ * last second step needs nobody (`none`, or the saved 2FA key's `totp`). Its session may have
+ * ended all the same: the Library and Accounts say "Ready" then, not "Sign in needed".
+ */
+export const signsInAlone = (
+  row: Pick<AccountSummary, "details" | "secrets" | "signIn">,
+  context: {
+    readonly renewAutomatically: boolean | undefined;
+    readonly factor: "none" | "totp" | "code" | undefined;
+    readonly nowMs: number;
+  },
+) =>
+  row.details.kind === "website" &&
+  row.details.oneSession !== true &&
+  row.secrets["password"] !== undefined &&
+  context.renewAutomatically !== false &&
+  (context.factor === "none" || context.factor === "totp") &&
+  !signedOutOnPurpose(row.signIn) &&
+  !signInHeld(row, context.nowMs);
+
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */
 export const automaticSignInOnHold = (account: SignInFields, nowMs: number, attended = false) =>
   signInHeld(account, nowMs, attended) || signedInMomentsAgo(account, nowMs);

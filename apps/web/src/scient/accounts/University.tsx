@@ -32,6 +32,7 @@ import {
   failedSaying,
   lastEndOf,
   openSignOut,
+  readySession,
   recentEnd,
   signingIn,
   unclearedHost,
@@ -473,6 +474,9 @@ export function UniversityCrest({
                       : messages(UNIVERSITY_STATUS_LABELS[status])}
                     {ended && ended !== "signed-in"
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`
+                      : null}
+                    {status === "ready"
+                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group)])}`
                       : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>

@@ -1850,6 +1850,13 @@ export const AccountsSnapshot = Schema.Struct({
    * has no such setting.
    */
   renewAutomatically: Schema.optional(Schema.Boolean),
+  /**
+   * Each login's last second step as Scient saw it: `none`, the saved 2FA key (`totp`), or a code
+   * sent to the person (`code`). Absent for a login never seen to sign in, and from older servers.
+   */
+  signInFactors: Schema.optional(
+    Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
+  ),
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(

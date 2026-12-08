@@ -3,6 +3,7 @@ import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
   failedSaying,
+  readySession,
   lastEndOf,
   openSignOut,
   signingIn,
@@ -112,6 +113,43 @@ describe("the Library's word on a university", () => {
       row("acc_huji", { state: "signed-in", at: "2026-12-08T08:01:19.000Z" }),
     );
     expect(failedSaying(seenSince, failed)).toBe(undefined);
+  });
+
+  it("says Ready while Scient can sign in again by itself, Sign in needed only when it can't", () => {
+    const now = Date.parse("2026-12-08T09:00:00.000Z");
+    const ended = { state: "signed-out", at: "2026-12-08T07:00:00.000Z" } as const;
+    const saved = (signIn?: AccountSummary["signIn"]) =>
+      ({
+        ...row("acc_huji", signIn),
+        secrets: { password: { source: { type: "scient" } } },
+      }) as AccountSummary;
+    const able = { renewAutomatically: true, signInFactors: { acc_huji: "none" as const } };
+    const status = (huji: AccountSummary, snapshot: object) =>
+      universityStatus(group(huji), { signInEnds: [], ...snapshot }, undefined, false, now);
+    expect(status(saved(ended), able)).toBe("ready");
+    expect(readySession(group(saved(ended)))).toBe("signed-out");
+    expect(universityWaiting("ready")).toBe(false);
+    // The saved 2FA key answers the second step by itself.
+    expect(status(saved(ended), { ...able, signInFactors: { acc_huji: "totp" } })).toBe("ready");
+    // A texted code, an unknown second step, no saved password or renewal off: the person.
+    expect(status(saved(ended), { ...able, signInFactors: { acc_huji: "code" } })).toBe(
+      "sign-in-needed",
+    );
+    expect(status(saved(ended), { renewAutomatically: true })).toBe("sign-in-needed");
+    expect(status(row("acc_huji", ended), able)).toBe("sign-in-needed");
+    expect(status(saved(ended), { ...able, renewAutomatically: false })).toBe("sign-in-needed");
+    // A refused password, or a failure still within its hold, stops it.
+    const refused = {
+      ...saved({ state: "password-rejected", at: "2026-12-08T08:00:14.000Z" }),
+    } as AccountSummary;
+    expect(status(refused, able)).toBe("sign-in-needed");
+    const failedNow = saved({ state: "failed", at: "2026-12-08T08:50:00.000Z" });
+    expect(status(failedNow, able)).toBe("sign-in-needed");
+    // Signed in stays Signed in; signed out on purpose stays signed out.
+    expect(status(saved({ state: "signed-in", at: "2026-12-08T08:01:19.000Z" }), able)).toBe(
+      "signed-in",
+    );
+    expect(status(saved({ ...ended, by: "action" }), able)).toBe("signed-out");
   });
 
   it("signs in through the row with the saved password, and keeps a sibling's failed try in view", () => {

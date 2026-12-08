@@ -743,6 +743,12 @@ describe("AccountsService sign-in factors", () => {
       yield* service.noteSignInFactor(keyed.accountId, "totp");
       const restarted = yield* makeHarness({ storage });
       expect((yield* restarted.service.signInFactors)[keyed.accountId]).toBe("totp");
+      // The same record goes to clients, for the Library's "Ready".
+      expect((yield* restarted.service.snapshot).signInFactors).toEqual({
+        [plain.accountId]: "none",
+        [texted.accountId]: "code",
+        [keyed.accountId]: "totp",
+      });
     }),
   );
 });
