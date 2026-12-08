@@ -1118,14 +1118,18 @@ Codex keeps the plugins it installs from OpenAI's online catalogs
 marketplaces; `isCodexRemoteCatalogPlugin`) with the ChatGPT account, not in
 `config.toml`, and only Codex can read that account's list. When a session for
 a Scient Agent with `usesCodexRemotePlugins` is prepared,
-`scientAgentCodexRemotePlugins` asks the Codex instance with the same
+`scientAgentCodexRemotePlugins` asks every Codex instance with the same
 `pluginHomes.codex` (`listPluginRoots`, which may answer from the last listing,
 as plugin keys do) for those that are installed, turned on and unpacked in its
-cache. The MCP session carries them as `codexRemotePlugins`, and the OMP adapter
-sets `SCIENT_AGENT_CODEX_REMOTE_PLUGINS` (a JSON list of ids) on the agent process,
+cache, and joins the lists: accounts sharing a home share its cache. The MCP
+session carries them as `codexRemotePlugins`, and the OMP adapter sets
+`SCIENT_AGENT_CODEX_REMOTE_PLUGINS` (a JSON list of ids) on the agent process,
 replacing any inherited value; the agent loads them from Codex's cache like the
-plugins `config.toml` lists. If Codex cannot list them within 10 s the
-conversation starts without them. Their `codex` audience carries
+plugins `config.toml` lists, even when there is no `config.toml`. An instance
+that cannot list them within 10 s is left out. Removing one uses its catalog id
+from a complete `plugin/installed` listing, and fails rather than fall back to
+its `name@marketplace` id, which Codex would accept without removing it. Their
+`codex` audience carries
 `remoteCatalog`, so it reaches only Scient Agents with `usesCodexRemotePlugins`.
 
 Plugins reach an agent only through the home it reads. Claude instances report

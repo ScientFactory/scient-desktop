@@ -404,6 +404,32 @@ describe("makeCodexNativeInventory", () => {
       }),
     ),
   );
+
+  it.effect(
+    "refuses to remove a remote marketplace's plugin it cannot find the catalog id of",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // The remote marketplace failed to load, so its plugin is missing from the listing.
+          const { client, requests } = scriptedClient({
+            "plugin/installed": () => ({
+              marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
+              marketplaceLoadErrors: [{ marketplacePath: "/remote", message: "offline" }],
+            }),
+            "plugin/uninstall": () => ({}),
+          });
+          const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+          const failure = yield* Effect.flip(
+            actions.uninstall({ pluginId: "capture@openai-curated-remote" }),
+          );
+          assert.strictEqual(
+            failure.message,
+            "Codex could not uninstall 'capture@openai-curated-remote'.",
+          );
+          assert.isFalse(requests.some((request) => request.method === "plugin/uninstall"));
+        }),
+      ),
+  );
 });
 
 it.effect("finds plugin folders in Codex's cache by its own names, never outside the cache", () =>

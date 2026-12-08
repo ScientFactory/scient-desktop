@@ -3,6 +3,7 @@ import { Context, Effect, Layer } from "effect";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type {
+  ProviderPluginActionFailure,
   ProviderPluginActions,
   ProviderPluginRoot,
 } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -35,8 +36,8 @@ const agent = (extra: Partial<ServerProvider> = {}) =>
     pluginHomes: { codex: "/home/.codex" },
     ...extra,
   });
-const codex = (home = "/home/.codex") =>
-  provider("codex", codexId, { pluginHomes: { codex: home } });
+const codex = (home = "/home/.codex", instanceId = codexId) =>
+  provider("codex", instanceId, { pluginHomes: { codex: home } });
 
 const listing: ReadonlyArray<ProviderPluginRoot> = [
   { id: "zotero@openai-curated", name: "zotero", enabled: true, root: "/cache/zotero" },
@@ -49,28 +50,35 @@ const listing: ReadonlyArray<ProviderPluginRoot> = [
 
 const read = (
   providers: ReadonlyArray<ServerProvider>,
-  listPluginRoots: NonNullable<ProviderPluginActions["listPluginRoots"]>,
+  listPluginRoots: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<ReadonlyArray<ProviderPluginRoot>, ProviderPluginActionFailure>,
 ) =>
   Effect.gen(function* () {
-    const calls: Array<Parameters<typeof listPluginRoots>[0]> = [];
-    const actions = {
-      listPlugins: () => Effect.fail({ message: "Not used" }),
-      listPluginRoots: (input) => {
-        calls.push(input);
-        return listPluginRoots(input);
-      },
-      readMcpServer: () => Effect.never,
-      uninstall: () => Effect.void,
-      startMcpSignIn: () => Effect.fail({ message: "Not used" }),
-      isRetired: Effect.succeed(false),
-      whenRetired: Effect.never,
-    } satisfies ProviderPluginActions;
+    const calls: Array<[ProviderInstanceId, { readonly fresh?: boolean | undefined }]> = [];
+    const actions = (instanceId: ProviderInstanceId) =>
+      ({
+        listPlugins: () => Effect.fail({ message: "Not used" }),
+        listPluginRoots: (input) => {
+          calls.push([instanceId, input]);
+          return listPluginRoots(instanceId);
+        },
+        readMcpServer: () => Effect.never,
+        uninstall: () => Effect.void,
+        startMcpSignIn: () => Effect.fail({ message: "Not used" }),
+        isRetired: Effect.succeed(false),
+        whenRetired: Effect.never,
+      }) satisfies ProviderPluginActions;
     const registry = Context.get(
       yield* Layer.build(
         Layer.mock(ProviderRegistry)({
           getProviders: Effect.succeed(providers),
           getProviderPluginActionsForInstance: (instanceId) =>
-            Effect.succeed(instanceId === codexId ? actions : undefined),
+            Effect.succeed(
+              providers.some((p) => p.instanceId === instanceId && p.driver === "codex")
+                ? actions(instanceId)
+                : undefined,
+            ),
         }),
       ),
       ProviderRegistry,
@@ -83,7 +91,7 @@ it.effect("lists Codex's turned-on online-catalog plugins for a Scient Agent on 
     const { plugins, calls } = yield* read([agent(), codex()], () => Effect.succeed(listing));
     expect(plugins).toEqual(["capture@openai-curated-remote", "linear@openai-curated-remote"]);
     // Session start may use Codex's last listing, as plugin keys do.
-    expect(calls).toEqual([{ fresh: false }]);
+    expect(calls).toEqual([[codexId, { fresh: false }]]);
   }).pipe(Effect.scoped),
 );
 
@@ -105,5 +113,38 @@ it.effect("starts without them when Codex cannot list its plugins", () =>
       Effect.fail({ message: "Codex could not list its plugins." }),
     );
     expect(failed.plugins).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks every Codex account on the agent's home, each plugin once", () =>
+  Effect.gen(function* () {
+    const work = ProviderInstanceId.make("codex-work");
+    const broken = ProviderInstanceId.make("codex-broken");
+    const { plugins } = yield* read(
+      [agent(), codex(), codex("/home/.codex", work), codex("/home/.codex", broken)],
+      (instanceId) =>
+        instanceId === broken
+          ? Effect.fail({ message: "Codex could not list its plugins." })
+          : Effect.succeed(
+              instanceId === work
+                ? [
+                    ...listing,
+                    {
+                      id: "slides@openai-curated-remote",
+                      name: "slides",
+                      enabled: true,
+                      root: "/s",
+                    },
+                  ]
+                : listing.slice(0, 2),
+            ),
+    );
+    // The first account lists only Linear; Capture and Slides come from the second, and the
+    // account that failed leaves the others' plugins in place.
+    expect(plugins).toEqual([
+      "capture@openai-curated-remote",
+      "linear@openai-curated-remote",
+      "slides@openai-curated-remote",
+    ]);
   }).pipe(Effect.scoped),
 );
