@@ -31344,5 +31344,6 @@
     ["until"],
     "."
   ],
-  "97b361940ec85f17": "Återställer…"
+  "97b361940ec85f17": "Återställer…",
+  "ea4e5494fe61ff45": ["Kunde inte återställa ", ["name"]]
 }

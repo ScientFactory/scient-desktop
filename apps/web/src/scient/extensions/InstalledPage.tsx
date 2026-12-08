@@ -27,6 +27,7 @@ import {
   ProviderPluginItem,
   ProviderServerItem,
 } from "./ExtensionItems";
+import { ActionError, commandFailureMessage } from "./ExtensionsFeedback";
 import {
   ExtensionsPage,
   ExtensionsSection,
@@ -368,6 +369,11 @@ function RecentlyRemoved({
   const { environmentId } = useExtensionsEnvironment();
   const undo = useAtomCommand(undoConnector, { reportFailure: true });
   const [pending, setPending] = useState<string | null>(null);
+  // The server's reason when an Undo is refused (connected again, the plugin off, too late).
+  const [refused, setRefused] = useState<{
+    readonly connectorId: string;
+    readonly message: string;
+  } | null>(null);
   return (
     <ExtensionsSection
       id={"extensions-recently-removed" satisfies SettingsSearchItemId}
@@ -382,6 +388,11 @@ function RecentlyRemoved({
               key={entry.connectorId}
               target={null}
               name={entry.displayName}
+              feedback={
+                refused?.connectorId === entry.connectorId ? (
+                  <ActionError message={refused.message} />
+                ) : undefined
+              }
               tagline={
                 entry.removedBy === "agent"
                   ? gt`Removed by an agent on ${{ on }}. You can bring it back until ${{ until }}.`
@@ -394,9 +405,14 @@ function RecentlyRemoved({
                   disabled={!canWrite || pending !== null}
                   onClick={() => {
                     setPending(entry.connectorId);
-                    void undo({ environmentId, input: { connectorId: entry.connectorId } }).finally(
-                      () => setPending(null),
-                    );
+                    setRefused(null);
+                    void undo({ environmentId, input: { connectorId: entry.connectorId } })
+                      .then((result) => {
+                        const message = commandFailureMessage(result);
+                        if (message !== null)
+                          setRefused({ connectorId: entry.connectorId, message });
+                      })
+                      .finally(() => setPending(null));
                   }}
                 >
                   {pending === entry.connectorId ? gt`Bringing back…` : gt`Undo`}
