@@ -189,7 +189,7 @@ export interface PinCheck {
 }
 
 /** A check's `credential.check` fields; none for a task with no pin. */
-function pinCheckFields(
+export function pinCheckFields(
   check: PinCheck,
   runProceeds: boolean,
 ): CredentialEvents["credential.check"] | undefined {
@@ -458,15 +458,12 @@ export const scheduledRunGateLayer = Layer.effect(
         const check: PinCheck = {};
         const answer = yield* checkBeforeRun(task, check);
         const fields = pinCheckFields(check, answer === undefined);
+        // Before its pin or row is read, a check is about no known sign-in: its verdict only.
         if (fields !== undefined)
           yield* withCredentialAnalytics((credentials) =>
             credentials.record(
               "credential.check",
-              (check.account && accountCredential(check.account)) ?? {
-                kind: "website",
-                // Without a pin read, the task stands for the sign-in it may be pinned to.
-                id: check.pin?.accountId ?? `scheduled-task:${task.id}`,
-              },
+              check.account === undefined ? undefined : accountCredential(check.account),
               fields,
             ),
           );

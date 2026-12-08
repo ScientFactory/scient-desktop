@@ -189,6 +189,8 @@ export const accountRenewalLayer = Layer.effectDiscard(
     const misses = new Map<AccountId, number>();
     /** The last turn went to a row a pinned task waits on: the next gives a due renewal its turn. */
     let pinWaitedLast = false;
+    /** Rows whose signed-out spell already reported that the setting stopped their renewal. */
+    const blocked = new Set<AccountId>();
     const turn = Effect.gen(function* () {
       const accounts = yield* AccountsService;
       // Unattended: never opens a store whose key would ask the person. Closed, the turn waits for
@@ -217,14 +219,22 @@ export const accountRenewalLayer = Layer.effectDiscard(
         if (yield* signedOutHere(account)) continue;
         pinWaitedLast = pinWait === true;
         const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
-        // Found signed out with a password it would have typed: the person's setting stopped it.
+        // Found signed out with a password it would have typed: the person's setting stopped it,
+        // once per signed-out spell. Nothing was sent, so it is no attempt.
         if (
           !renewAutomatically &&
           seen === "signed-out" &&
           account.secrets.password !== undefined &&
           !signedOutOnPurpose(account.signIn)
-        )
-          yield* recordRenewal(account, { trigger: "background", outcome: "blocked_by_policy" });
+        ) {
+          if (!blocked.has(account.accountId))
+            yield* recordRenewal(
+              account,
+              { trigger: "background", outcome: "blocked_by_policy" },
+              false,
+            );
+          blocked.add(account.accountId);
+        } else if (seen !== undefined && seen !== "unknown") blocked.delete(account.accountId);
         const looked = seen !== undefined;
         const after = (yield* accounts.snapshot).accounts.find(
           (row) => row.accountId === account.accountId,

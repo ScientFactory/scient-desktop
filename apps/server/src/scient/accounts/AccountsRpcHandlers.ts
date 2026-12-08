@@ -56,7 +56,7 @@ import { checkKey } from "./keyCheck.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
-import { withNeedDismissed } from "../../telemetry/AccountCredentialAnalytics.ts";
+import { withNeedEnded } from "../../telemetry/AccountCredentialAnalytics.ts";
 import { withCredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
 import { observeFeature } from "../extensions/connectors/observedFeature.ts";
 import {
@@ -623,7 +623,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsNeedsYouDismiss]: (input) =>
       observeEmpty(
         WS_METHODS.accountsNeedsYouDismiss,
-        accounts.clearNeedsYou(input.needId).pipe(withNeedDismissed(input.needId)),
+        accounts.clearNeedsYou(input.needId).pipe(withNeedEnded(input.needId, "dismissed")),
       ),
     [WS_METHODS.accountsHandoffInsertCode]: (input) =>
       observeEmpty(

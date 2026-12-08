@@ -85,6 +85,7 @@ import {
   renewalTwoFactor,
   signInSignal,
   withAccountSignal,
+  withNeedEnded,
   type AttemptCause,
 } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import {
@@ -568,14 +569,21 @@ export function guardedSignIn(request: SignInRequest) {
 }
 
 /** One `credential.renewal` for an attempt on `account`, counted among its attempts of the hour. */
+/** One `credential.renewal`; a stop before anything was sent (`sent: false`) is not an attempt. */
 export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* (
   account: AccountSummary,
   fields: Omit<CredentialEvents["credential.renewal"], "attemptsLastHour">,
+  sent = true,
 ) {
   const credential = accountCredential(account);
   if (credential === undefined) return;
   const attempts = yield* (yield* AccountsService).signInAttempts;
-  const attemptsLastHour = noteAttempt(attempts, account.accountId, yield* Clock.currentTimeMillis);
+  const attemptsLastHour = noteAttempt(
+    attempts,
+    account.accountId,
+    yield* Clock.currentTimeMillis,
+    sent,
+  );
   yield* withCredentialAnalytics((credentials) =>
     credentials.record("credential.renewal", credential, { ...fields, attemptsLastHour }),
   );
@@ -635,7 +643,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
   if (limiting && caller.kind !== "person") {
-    yield* recordRenewal(account, { trigger: renewalTrigger(caller), outcome: "limited" });
+    yield* recordRenewal(account, { trigger: renewalTrigger(caller), outcome: "limited" }, false);
     return {
       outcome: "limited",
       message: "The site is limiting access from this network. Try again in an hour.",
@@ -738,10 +746,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           threadId: invocation.threadId,
         })
         .pipe(Effect.ignore);
-    yield* recordRenewal(account, {
-      trigger: renewalTrigger(caller),
-      outcome: "blocked_by_policy",
-    });
+    yield* recordRenewal(
+      account,
+      { trigger: renewalTrigger(caller), outcome: "blocked_by_policy" },
+      false,
+    );
     return {
       outcome: "failed",
       message: switchedOff,
@@ -1323,9 +1332,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       }),
     );
   const needId = `sign-in:${account.accountId}`;
-  if (result.outcome === "signed-in") yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+  if (result.outcome === "signed-in")
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
+  // The attempt it announced ended without needing the person: Scient withdraws the entry.
   else if ((announced || noticed) && result.outcome !== "needs-user")
-    yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "expired"), Effect.ignore);
   else if (result.outcome === "needs-user" && nobodyToAsk(caller)) {
     // A managed-device policy is the person's own browser's to pass; Sign in here can't.
     const managed = "message" in result && result.message === MANAGED_DEVICE_MESSAGE;

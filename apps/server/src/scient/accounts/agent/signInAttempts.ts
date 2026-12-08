@@ -192,17 +192,22 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
 
 const HOUR_MS = 3_600_000;
 
-/** Counts an attempt on `accountId` at `now`: its attempts in the last hour, this one included. */
+/**
+ * Counts an attempt on `accountId` at `now`: its attempts in the last hour, this one included.
+ * `counted: false` reads the count for a stop that sent nothing, without adding to it.
+ */
 export function noteAttempt(
   attempts: Pick<SignInAttempts["Service"], "attemptTimes">,
   accountId: string,
   now: number,
+  counted = true,
 ): number {
   for (const [id, times] of attempts.attemptTimes)
     if (times.every((at) => now - at >= HOUR_MS)) attempts.attemptTimes.delete(id);
   const recent = (attempts.attemptTimes.get(accountId) ?? []).filter((at) => now - at < HOUR_MS);
-  recent.push(now);
-  attempts.attemptTimes.set(accountId, recent);
+  if (counted) recent.push(now);
+  if (recent.length > 0) attempts.attemptTimes.set(accountId, recent);
+  else attempts.attemptTimes.delete(accountId);
   return recent.length;
 }
 

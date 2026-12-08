@@ -1,7 +1,17 @@
-import type { AccountSignIn, AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
+import type {
+  AccountNeedsYou,
+  AccountSignIn,
+  AccountsSnapshot,
+  AccountSummary,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { createAccountCredentialObserver } from "./AccountCredentialAnalytics.ts";
+import {
+  type AccountSignal,
+  createAccountCredentialObserver,
+  renewalOutcome,
+  renewalTwoFactor,
+} from "./AccountCredentialAnalytics.ts";
 
 const row = (signIn: AccountSignIn | undefined) =>
   ({
@@ -45,5 +55,127 @@ describe("account credential observer", () => {
         key === "account:acct-1" ? { detectedBy: "renewal", via: "renewal" } : undefined,
       ),
     ).toEqual([{ type: "broke", credential, detectedBy: "renewal", state: "needs_2fa" }]);
+  });
+});
+
+describe("Needs you entries", () => {
+  const signedIn = { state: "signed-in", at: at(0), by: "look" } as const;
+  const listing = (
+    signIn: AccountSignIn,
+    needsYou: ReadonlyArray<Pick<AccountNeedsYou, "needId" | "since"> & Record<string, string>>,
+    accounts = [row(signIn)],
+  ) => ({ accounts, needsYou }) as unknown as AccountsSnapshot;
+  const signInNeed = { needId: "sign-in:acct-1", accountId: "acct-1", since: at(1) };
+  const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
+  const none = () => undefined;
+  const signals =
+    (byKey: Record<string, AccountSignal>) =>
+    (key: string): AccountSignal | undefined =>
+      byKey[key];
+
+  it("reports a raise with who raised it, and an answered sign-in with its wait", () => {
+    const observer = createAccountCredentialObserver();
+    const signedOut = { state: "signed-out", at: at(1), by: "look" } as const;
+    observer.observe(listing(signedIn, []), 0, none);
+    expect(
+      observer.observe(
+        listing(signedOut, [signInNeed]),
+        60_000,
+        signals({ "account:acct-1": { raisedBy: "scheduled_task" } }),
+      ),
+    ).toContainEqual({
+      type: "needsYou",
+      credential,
+      fields: { reason: "sign_in", raisedBy: "scheduled_task", outcome: "raised" },
+    });
+    expect(
+      observer
+        .observe(
+          listing({ state: "signed-in", at: at(5), by: "action" }, []),
+          Date.parse(at(5)),
+          none,
+        )
+        .filter((action) => action.type === "needsYou"),
+    ).toEqual([
+      {
+        type: "needsYou",
+        credential,
+        fields: {
+          reason: "sign_in",
+          raisedBy: "scheduled_task",
+          outcome: "answered",
+          waitMs: 4 * 60_000,
+        },
+      },
+    ]);
+  });
+
+  it("takes the clearing code's word, and calls an unexplained end abandoned", () => {
+    const observer = createAccountCredentialObserver();
+    observer.observe(listing(signedIn, []), 0, none);
+    observer.observe(listing(signedIn, [allowNeed]), 1, none);
+    const ended = (needEnd?: "dismissed" | "expired") =>
+      observer
+        .observe(
+          listing(signedIn, []),
+          2,
+          signals(needEnd === undefined ? {} : { "need:allow:acct-1": { needEnd } }),
+        )
+        .map((action) => (action.type === "needsYou" ? action.fields.outcome : action.type));
+    expect(ended("dismissed")).toEqual(["dismissed"]);
+    observer.observe(listing(signedIn, [allowNeed]), 3, none);
+    expect(ended("expired")).toEqual(["expired"]);
+    observer.observe(listing(signedIn, [allowNeed]), 4, none);
+    expect(ended()).toEqual(["abandoned"]);
+  });
+
+  it("sends no end for an entry the first snapshot already held", () => {
+    const observer = createAccountCredentialObserver();
+    expect(observer.observe(listing(signedIn, [allowNeed]), 0, none)).toEqual([]);
+    expect(
+      observer.observe(
+        listing(signedIn, []),
+        1,
+        signals({ "need:allow:acct-1": { needEnd: "answered" } }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("renewal outcomes", () => {
+  it.each([
+    ["signed-in", undefined, undefined, "ok"],
+    ["password-rejected", undefined, undefined, "wrong_password"],
+    ["code-rejected", undefined, undefined, "code_rejected"],
+    ["limited", undefined, undefined, "limited"],
+    ["needs-user", { kind: "push" }, undefined, "needs_2fa"],
+    ["needs-user", { kind: "captcha" }, undefined, "failed"],
+    ["needs-user", { kind: "code" }, "blocked_by_policy", "blocked_by_policy"],
+    ["failed", undefined, "site_changed", "site_changed"],
+    ["failed", undefined, undefined, "failed"],
+  ] as const)("reads %s (%o, %s) as %s", (outcome, factor, cause, expected) => {
+    expect(renewalOutcome(outcome, factor, cause)).toBe(expected);
+  });
+
+  const seen = {
+    delivered: undefined,
+    typedKey: false,
+    factor: undefined,
+    metCode: false,
+    sawCodeBox: false,
+    signedIn: false,
+  } as const;
+  it.each([
+    [{ delivered: "mail" }, "mail"],
+    [{ typedKey: true, delivered: undefined }, "totp"],
+    [{ factor: { kind: "code", via: "text" } }, "messages"],
+    [{ factor: { kind: "code" } }, "code"],
+    [{ factor: { kind: "passkey" } }, "passkey"],
+    [{ metCode: true, sawCodeBox: false }, "push"],
+    [{ metCode: true, sawCodeBox: true }, "code"],
+    [{ signedIn: true }, "none"],
+    [{}, undefined],
+  ] as const)("names the second factor of %o as %s", (fields, expected) => {
+    expect(renewalTwoFactor({ ...seen, ...fields })).toBe(expected);
   });
 });

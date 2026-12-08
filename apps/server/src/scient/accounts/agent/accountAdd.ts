@@ -28,6 +28,7 @@ import {
   accountSecretRequestId,
   type AccountSecretKind,
 } from "@t3tools/shared/scientAccountSecretRequest";
+import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { searchUniversities } from "../../papers/universityDirectory.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -148,7 +149,7 @@ export const askInCard = Effect.fn("AccountsAgent.askInCard")(function* (
     Effect.tapError(() => accounts.recordCard(requestId, "failed")),
     Effect.onInterrupt(() => accounts.recordCard(requestId, "failed")),
   );
-  yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+  yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
   return { status: "saved" as const, value, requestId };
 });
 

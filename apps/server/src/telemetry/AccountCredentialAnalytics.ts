@@ -41,9 +41,12 @@ export interface AccountSignal {
   readonly detectedBy?: CredentialDetector;
   readonly via?: CredentialRestoredVia;
   readonly raisedBy?: NeedsYouFields["raisedBy"];
-  /** The person dismissed this Needs you entry. */
-  readonly dismissed?: true;
+  /** How the code clearing this Needs you entry ended it. */
+  readonly needEnd?: NeedEnd;
 }
+
+/** Answered by the step it asked for, dismissed by the person, or withdrawn by Scient. */
+export type NeedEnd = Extract<NeedsYouFields["outcome"], "answered" | "dismissed" | "expired">;
 
 /** The credential a row is, by its local id and its first site; rows of other kinds are none. */
 export function accountCredential(
@@ -94,9 +97,9 @@ const withSignal =
 export const withAccountSignal = (accountId: string, signal: AccountSignal) =>
   withSignal(`account:${accountId}`, signal);
 
-/** Runs `effect` as the person's dismissal of this Needs you entry. */
-export const withNeedDismissed = (needId: string) =>
-  withSignal(`need:${needId}`, { dismissed: true });
+/** Runs `effect` as what ends this Needs you entry: what its clearing says about it. */
+export const withNeedEnded = (needId: string, needEnd: NeedEnd) =>
+  withSignal(`need:${needId}`, { needEnd });
 
 /**
  * What the signals on `key` still running or in their grace say, the newest's word first: a
@@ -270,8 +273,9 @@ function needReason(need: AccountNeedsYou): NeedsYouFields["reason"] {
 
 /**
  * The diff of one snapshot against the last: the first snapshot is the baseline and reports
- * nothing. Only a row's decisive states count: a look that couldn't tell neither ends nor starts
- * a broken spell.
+ * nothing, nor the end of a Needs you entry it held. Only a row's decisive states count: a look
+ * that couldn't tell neither ends nor starts a broken spell. Snapshots are sampled (the changes
+ * stream keeps only the latest), so an entry raised and cleared between two is never seen.
  */
 export function createAccountCredentialObserver() {
   let started = false;
@@ -291,6 +295,8 @@ export function createAccountCredentialObserver() {
       readonly reason: NeedsYouFields["reason"];
       readonly raisedBy: NeedsYouFields["raisedBy"];
       readonly since: string;
+      /** Listed in the first snapshot: its raise was never sent, so neither is its end. */
+      readonly baseline: boolean;
     }
   >();
 
@@ -367,6 +373,7 @@ export function createAccountCredentialObserver() {
                 ? "agent"
                 : "unknown"),
           since: need.since,
+          baseline,
         };
         needs.set(need.needId, tracked);
         if (!baseline)
@@ -384,13 +391,12 @@ export function createAccountCredentialObserver() {
         const signIn = needId === `sign-in:${tracked.accountId}`;
         if (signIn && row !== undefined && handingOff.has(row.accountId)) continue;
         needs.delete(needId);
-        const outcome: NeedsYouFields["outcome"] = signalOf(`need:${needId}`)?.dismissed
-          ? "dismissed"
-          : tracked.accountId !== undefined && row === undefined
-            ? "abandoned"
-            : !signIn || row?.signIn?.state === "signed-in"
-              ? "answered"
-              : "abandoned";
+        if (tracked.baseline) continue;
+        // The clearing code's word; else a sign-in seen working answered it, and an entry gone
+        // with its row, or for no reason this side can see, was abandoned.
+        const outcome: NeedsYouFields["outcome"] =
+          signalOf(`need:${needId}`)?.needEnd ??
+          (signIn && row?.signIn?.state === "signed-in" ? "answered" : "abandoned");
         const since = Date.parse(tracked.since);
         actions.push({
           type: "needsYou",
