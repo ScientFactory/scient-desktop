@@ -4,6 +4,7 @@
  * POST; other messages to the oldest open POST, else the GET stream, else a bounded backlog.
  */
 import { DuplexProcessId, type DuplexProcessHandle } from "@scientfactory/execution";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,11 +33,16 @@ const RESTART_HANDSHAKE_MS = 30_000;
 const IN_FLIGHT_GRACE_MS = 30_000;
 
 /**
- * Agents (by the `clientInfo.name` they send) that list their tools again mid-session on
- * `notifications/tools/list_changed` and use them on their next model request. Checked 2026-12-08:
- * Claude Code 2.1.339 and OpenCode 2.4.5 do; Codex 0.174.0 receives it and does not list again.
+ * Agents (by the `clientInfo.name` they send, with the first version that does it, if any) that
+ * list their tools again mid-session on `notifications/tools/list_changed` and use them on their
+ * next model step. Checked 2026-12-08: Claude Code 2.1.339 and OpenCode 2.4.5 do; Codex 0.174.0
+ * does with its `mcp_tool_list_changed` feature, which Scient turns on for its Codex threads.
  */
-const LATE_TOOLS_CLIENTS: Readonly<Record<string, true>> = { "claude-code": true, opencode: true };
+const LATE_TOOLS_CLIENTS: Readonly<Record<string, string | null>> = {
+  "claude-code": null,
+  opencode: null,
+  "codex-mcp-client": "0.174.0",
+};
 /**
  * How long such an agent's discovery waits on the program before Scient answers for it, counted
  * from the agent's request. Key and sign-in preparation before the program starts are not bounded.
@@ -891,9 +897,19 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         );
       }
       const generation = generations.get(identity.connectorId) ?? 0;
-      const client = (initialize.params as { clientInfo?: { name?: unknown } } | undefined)
-        ?.clientInfo?.name;
-      const lateTools = typeof client === "string" && Object.hasOwn(LATE_TOOLS_CLIENTS, client);
+      const client = (
+        initialize.params as { clientInfo?: { name?: unknown; version?: unknown } } | undefined
+      )?.clientInfo;
+      const since =
+        typeof client?.name === "string" && Object.hasOwn(LATE_TOOLS_CLIENTS, client.name)
+          ? LATE_TOOLS_CLIENTS[client.name]
+          : undefined;
+      const lateTools =
+        since === null ||
+        (since !== undefined &&
+          typeof client?.version === "string" &&
+          parseSemver(client.version) !== null &&
+          compareSemverVersions(client.version, since) >= 0);
       const started = yield* startSession(identity, start, signIn, lateTools).pipe(Effect.result);
       if (started._tag === "Failure") {
         const message = started.failure.message;

@@ -658,7 +658,8 @@ Streamable HTTP:
   100 replayed to the next GET. Non-JSON stdout lines are dropped; a line over 32 MiB
   stops the session.
 - An agent that lists its tools again on `notifications/tools/list_changed` (by
-  `clientInfo.name`: Claude Code and OpenCode; Codex does not) waits at most 4 s
+  `clientInfo`: Claude Code, OpenCode, and Codex 0.174 or later, whose
+  `mcp_tool_list_changed` feature Scient turns on for threads with connectors) waits at most 4 s
   for the program's own answer to `initialize` or `tools/list`, counted from its
   request; resolving keys and preparing a website sign-in before the program starts
   are not bounded. Scient then answers for it (a tools-only handshake, an empty
