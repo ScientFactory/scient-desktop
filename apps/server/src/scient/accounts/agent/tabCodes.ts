@@ -137,6 +137,7 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
   }).pipe(
     Effect.ensuring(codes.codes.release.pipe(Effect.andThen(accounts.removeAttempt(attemptId)))),
   );
-  if (ran.outcome === "signed-in" || "codeTaken" in ran) yield* codes.codes.worked;
+  // Past the code step is not yet signed in: a site can refuse it on the next page.
+  if (ran.outcome === "signed-in") yield* codes.codes.worked;
   return ran;
 });

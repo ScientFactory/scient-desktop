@@ -778,6 +778,39 @@ describe("AccountsService code senders", () => {
       expect(kept.at(-1)).toBe("sender-9");
     }),
   );
+
+  it.effect("a sender no site accepted a code from for half a year is forgotten", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-06-01T12:00:00.000Z"));
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* TestClock.adjust("120 days");
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(2);
+      yield* TestClock.adjust("61 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      // A code accepted again keeps its sender.
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      yield* TestClock.adjust("179 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+    }),
+  );
+
+  it.effect("a site's senders go with its last login", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const first = yield* service.save(website());
+      const second = yield* service.save({
+        ...website(),
+        details: { ...website().details, username: "second-user" },
+      });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* service.remove(first.accountId);
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["+15550100"]);
+      yield* service.remove(second.accountId);
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(0);
+    }),
+  );
 });
 
 describe("AccountsService code notices", () => {

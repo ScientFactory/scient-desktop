@@ -110,6 +110,7 @@ import {
 } from "./backupCodes.ts";
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
 import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import { codeSenderSites } from "./signIn/mailCodes.ts";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
 import { withNeedsYouSettled } from "./needsYou.ts";
 import {
@@ -223,6 +224,22 @@ const LEAK_RECHECK_MS = 24 * 60 * 60_000;
 /** Senders kept for each site whose sign-in code they sent, and sites kept in all. */
 const CODE_SENDERS_PER_SITE = 8;
 const CODE_SENDER_SITES = 400;
+/** A sender whose code no site accepted for this long is forgotten. */
+const CODE_SENDER_KEPT_MS = 180 * 24 * 60 * 60_000;
+
+/** A site's saved code senders go with its last login. */
+const withCodeSendersOfLogins = (next: AccountsState): AccountsState => {
+  if (!next.codeSenderUses) return next;
+  const covered = new Set(
+    next.accounts.flatMap(({ summary }) =>
+      "sites" in summary.details ? codeSenderSites(summary.details.sites) : [],
+    ),
+  );
+  const kept = Object.entries(next.codeSenderUses).filter(([site]) => covered.has(site));
+  return kept.length === Object.keys(next.codeSenderUses).length
+    ? next
+    : { ...next, codeSenderUses: Object.fromEntries(kept) };
+};
 /** Between two prefixes of one turn: a gentle pace for a free service. */
 const LEAK_PREFIX_GAP = Duration.seconds(2);
 
@@ -1483,7 +1500,12 @@ export const layer = Layer.effect(
           state,
           withSendLog(
             signInsBefore,
-            withNeedsYouSettled(withMainSignOutsCleared(signInsBefore, proposed)),
+            withNeedsYouSettled(
+              withMainSignOutsCleared(
+                signInsBefore,
+                proposed.accounts === state.accounts ? proposed : withCodeSendersOfLogins(proposed),
+              ),
+            ),
           ),
           at,
         ),
@@ -6708,27 +6730,46 @@ export const layer = Layer.effect(
       ),
       codeSenders: Effect.fn("AccountsService.codeSenders")((sites) =>
         locked(
-          Effect.sync(() => new Set(sites.flatMap((site) => state.codeSenders?.[site] ?? []))),
+          Effect.gen(function* () {
+            const since = (yield* Clock.currentTimeMillis) - CODE_SENDER_KEPT_MS;
+            return new Set(
+              sites.flatMap((site) =>
+                (state.codeSenderUses?.[site] ?? []).flatMap(({ sender, usedAt }) =>
+                  usedAt > since ? [sender] : [],
+                ),
+              ),
+            );
+          }),
         ).pipe(Effect.orElseSucceed(() => new Set<string>())),
       ),
       noteCodeSender: Effect.fn("AccountsService.noteCodeSender")((sites, sender) =>
         locked(
           Effect.gen(function* () {
-            const kept = state.codeSenders ?? {};
-            const fresh = sites.filter((site) => site && !kept[site]?.includes(sender));
-            if (fresh.length === 0) return;
+            const own = sites.filter(Boolean);
+            if (own.length === 0) return;
+            const at = yield* Clock.currentTimeMillis;
+            const live = <Entry extends { readonly usedAt: number }>(
+              entries: ReadonlyArray<Entry>,
+            ) => entries.filter(({ usedAt }) => usedAt > at - CODE_SENDER_KEPT_MS);
+            const kept = state.codeSenderUses ?? {};
             // Newest last; a site keeps its last few senders and the store its last sites.
             const touched = Object.fromEntries(
-              fresh.map((site) => [
+              own.map((site) => [
                 site,
-                [...(kept[site] ?? []), sender].slice(-CODE_SENDERS_PER_SITE),
+                [
+                  ...live(kept[site] ?? []).filter((entry) => entry.sender !== sender),
+                  { sender, usedAt: at },
+                ].slice(-CODE_SENDERS_PER_SITE),
               ]),
             );
-            const rest = Object.entries(kept).filter(([site]) => !(site in touched));
+            const rest = Object.entries(kept).flatMap(([site, entries]) => {
+              const left = site in touched ? [] : live(entries);
+              return left.length ? [[site, left] as const] : [];
+            });
             yield* commit(
               {
                 ...state,
-                codeSenders: Object.fromEntries(
+                codeSenderUses: Object.fromEntries(
                   [...rest, ...Object.entries(touched)].slice(-CODE_SENDER_SITES),
                 ),
               },
