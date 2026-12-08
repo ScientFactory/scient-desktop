@@ -102,8 +102,12 @@ agent says a sign-in needs its terminal, run `scient-agent login` in a terminal 
 Signing out removes the sign-in and then stops Scient Agent's running conversations, so none
 keeps using it. They resume when you next use them. A stored sign-in that no longer works can be
 renewed or signed out of from the same list. When a message fails because a model account's
-sign-in was refused or expired, or the account's policy stopped it, the message box offers
-**Reconnect** for that account. Your draft and the conversation stay.
+sign-in was refused or expired, the message box offers **Reconnect** for that account. Your draft
+and the conversation stay. A refusal that signing in again cannot fix, such as a model your plan
+doesn't include or your organization's policy, shows as an error instead. **Reconnect** goes away
+after you sign in to that account again from Scient, or after a message on it succeeds. Signing in
+with `scient-agent login` in a terminal doesn't clear it by itself: choose **Reconnect** or send a
+message.
 
 The model picker initially shows Sonnet 5.5, Opus 5.5, and Fable 5.5 for Anthropic,
 and GPT-6-Astra, GPT-6-Luna, and GPT-6.1-Sol for Codex, whenever the agent reports those

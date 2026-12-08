@@ -182,12 +182,13 @@ export interface OmpAdapterV2Options extends Pick<
   // SCIENT-FORK: a model account the agent signed out refreshes the provider's account list.
   readonly onAccountSignedOut?: Effect.Effect<void>;
 }
-// SCIENT-FORK: the agent's error kinds that say a model account's sign-in no longer works.
-const OMP_SIGN_IN_FAILURE_CODES: ReadonlySet<string> = new Set([
-  "auth-failed",
-  "oauth-expiry",
-  "account-policy",
-]);
+// SCIENT-FORK:START — whether the agent's failure says a model account's sign-in no longer works.
+// `auth-failed` also covers 403s, which a new sign-in does not fix; `account-policy` is a plan or
+// organization refusal, never a sign-in.
+const ompSignInFailed = (failureCode: string | undefined, status: number | undefined) =>
+  failureCode === "oauth-expiry" ||
+  (failureCode === "auth-failed" && (status === undefined || status === 401));
+// SCIENT-FORK:END
 /** A first launch after an update also waits on the OS's scan of the agent's large executable. */
 const OMP_READY_TIMEOUT = "20 seconds";
 const JsonString = Schema.fromJsonString(Schema.String);
@@ -1250,11 +1251,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             case "turn-outcome": {
               const broken = update.source === "process" || update.source === "unconfirmed";
               // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
-              const signedOutAccount =
-                update.failureCode !== undefined &&
-                OMP_SIGN_IN_FAILURE_CODES.has(update.failureCode)
-                  ? activeModel?.provider
-                  : undefined;
+              const signedOutAccount = ompSignInFailed(update.failureCode, update.httpStatus)
+                ? activeModel?.provider
+                : undefined;
               const publish = Effect.forEach(
                 [...ordinaryTools.values()].filter((tool) => tool.status === "running"),
                 (tool) => {
@@ -1266,6 +1265,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 },
                 { discard: true },
               ).pipe(
+                // SCIENT-FORK: a model that answered proves its account's sign-in works again.
+                Effect.andThen(
+                  update.outcome === "completed" &&
+                    update.stopReason !== "abort" &&
+                    activeModel?.provider !== undefined
+                    ? onUpdate({ type: "account-signed-in", account: activeModel.provider })
+                    : Effect.void,
+                ),
                 Effect.andThen(
                   onUpdate({
                     type: "terminal",

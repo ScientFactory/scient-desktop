@@ -5402,6 +5402,19 @@ describe("CodexAdapterV2 sign-in expiry", () => {
       message: "Request failed.",
       invalidates: false,
     },
+    // A refusal a new sign-in does not fix, and a usage limit, keep the sign-in.
+    {
+      name: "http-403",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 403 } },
+      message: "Forbidden.",
+      invalidates: false,
+    },
+    {
+      name: "http-429",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 429 } },
+      message: "Too many requests.",
+      invalidates: false,
+    },
   ] as const)(
     "reports a $name failure in an already-started thread as a sign-in to renew: $invalidates",
     (scenario) =>

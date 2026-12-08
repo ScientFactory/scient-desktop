@@ -4197,6 +4197,24 @@ export const layerWithOptions = (
                 });
               });
             }
+            // SCIENT-FORK:START — a turn on a model account succeeded; its Reconnect is over.
+            if (nativeEvent.type === "authentication.verified") {
+              return Effect.gen(function* () {
+                const current = (yield* Ref.get(sessions)).get(
+                  sessionKey(entry.runtime.providerSessionId),
+                );
+                if (
+                  current?.runtime !== entry.runtime ||
+                  nativeEvent.driver !== entry.runtime.driver
+                )
+                  return;
+                yield* providerRegistry.clearProviderAccountAuthenticationFailure({
+                  instanceId: entry.runtime.instanceId,
+                  account: nativeEvent.account,
+                });
+              });
+            }
+            // SCIENT-FORK:END
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.
             if (nativeEvent.type === "command_output.delta") {
               return commandOutput.append(nativeEvent);

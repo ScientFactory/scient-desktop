@@ -71,6 +71,8 @@ import { makeScientProviderReload } from "./ScientProviderReload.ts";
 import {
   makeScientProviderTransientState,
   overlayScientProviderTransientState,
+  withoutAccountFailure,
+  type AccountChange,
 } from "./ScientProviderTransientState.ts";
 import {
   makeScientProviderNativeInventory,
@@ -207,6 +209,8 @@ export interface ProviderRegistryShape {
    */
   readonly refreshInstanceAfterAccountChange: (
     instanceId: ProviderInstanceId,
+    /** SCIENT-FORK: which sign-in changed, and what proves it. */
+    change?: AccountChange,
   ) => Effect.Effect<ReadonlyArray<ServerProvider>, ProviderRegistryRefreshError>;
 
   // SCIENT-FORK:START — a waiting sign-in reads fresh account evidence without publishing it.
@@ -323,6 +327,12 @@ export interface ProviderRegistryShape {
     readonly message: string;
     /** SCIENT-FORK: only this model account of the provider's list needs a sign-in. */
     readonly account?: string;
+  }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+  /** SCIENT-FORK: a turn on this model account succeeded; drop the account's own failure. */
+  readonly clearProviderAccountAuthenticationFailure: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly account: string;
   }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /** Overlay the current derived app-private runtime summary without persisting operation state. */
@@ -799,7 +809,9 @@ export const layer = Layer.effect(
     const nativeInventory = yield* makeScientProviderNativeInventory;
     // Settled once the reload helpers exist; a credential change waits for it.
     const verifyAfterCredentialChange =
-      yield* Deferred.make<(instanceId: ProviderInstanceId) => Effect.Effect<void>>();
+      yield* Deferred.make<
+        (instanceId: ProviderInstanceId, changedAt: number) => Effect.Effect<void>
+      >();
     const inventoryEpoch = yield* Random.nextInt;
     let nextInventoryGeneration = 0;
     const inventoryGenerations = new WeakMap<ProviderInstance, string>();
@@ -1134,6 +1146,36 @@ export const layer = Layer.effect(
         Effect.andThen(providerSource.getSnapshot),
       );
       return yield* correlateSnapshotWithSource(providerSource, nextProvider);
+    });
+
+    // A turn on a model account succeeded, so its own failure is over. The published snapshot
+    // carries the overlay, so the source's own snapshot is published again without it.
+    const clearProviderAccountAuthenticationFailure = Effect.fn(
+      "ProviderRegistry.clearProviderAccountAuthenticationFailure",
+    )(function* (input: { readonly instanceId: ProviderInstanceId; readonly account: string }) {
+      const accounts =
+        (yield* Ref.get(providersRef)).find(
+          (candidate) => candidate.instanceId === input.instanceId,
+        )?.connection?.accounts ?? [];
+      const changed = yield* Ref.modify(authenticationFailuresRef, (previous) => {
+        const current = previous.get(input.instanceId);
+        const remaining =
+          current === undefined
+            ? undefined
+            : withoutAccountFailure(current, input.account, accounts);
+        if (remaining === current) return [false, previous];
+        const next = new Map(previous);
+        if (remaining === undefined) next.delete(input.instanceId);
+        else next.set(input.instanceId, remaining);
+        return [true, next];
+      });
+      const instance = changed ? yield* instanceRegistry.getInstance(input.instanceId) : undefined;
+      if (instance === undefined) return yield* Ref.get(providersRef);
+      const source = buildSnapshotSource(instance);
+      return yield* source.getSnapshot.pipe(
+        Effect.flatMap((provider) => correlateSnapshotWithSource(source, provider)),
+        Effect.flatMap(syncProvider),
+      );
     });
     // SCIENT-FORK:END
 
@@ -1506,9 +1548,9 @@ export const layer = Layer.effect(
           // SCIENT-FORK:START — a sign-in saved outside Scient, such as in a terminal, is verified.
           const credentialChanges = instance.credentialChanges;
           if (credentialChanges) {
-            yield* Stream.runForEach(credentialChanges, () =>
+            yield* Stream.runForEach(credentialChanges, ({ changedAt }) =>
               Deferred.await(verifyAfterCredentialChange).pipe(
-                Effect.flatMap((verify) => verify(instance.instanceId)),
+                Effect.flatMap((verify) => verify(instance.instanceId, changedAt)),
               ),
             ).pipe(Effect.forkScoped);
           }
@@ -1650,9 +1692,13 @@ export const layer = Layer.effect(
       verifyAfterCredentialChange,
       Effect.fn("ProviderRegistry.verifyAfterCredentialChange")(function* (
         instanceId: ProviderInstanceId,
+        changedAt: number,
       ) {
-        if (!(yield* Ref.get(authenticationFailuresRef)).has(instanceId)) return;
-        yield* refreshInstanceAfterAccountChange(instanceId).pipe(
+        // Only a sign-in saved after the failure, of the provider's own sign-in, can end it.
+        const failure = (yield* Ref.get(authenticationFailuresRef)).get(instanceId);
+        if (failure === undefined || failure.accounts !== undefined) return;
+        if (changedAt <= failure.failedAt) return;
+        yield* refreshInstanceAfterAccountChange(instanceId, { onlyIfAuthenticated: true }).pipe(
           Effect.ignoreCause({ log: true }),
         );
       }),
@@ -2141,6 +2187,7 @@ export const layer = Layer.effect(
       setProviderMaintenanceActionState,
       setProviderConnectionOperation,
       setProviderAuthenticationFailure,
+      clearProviderAccountAuthenticationFailure,
       setProviderManagedRuntimeSummary,
       get streamChanges() {
         return Stream.fromPubSub(changesPubSub);

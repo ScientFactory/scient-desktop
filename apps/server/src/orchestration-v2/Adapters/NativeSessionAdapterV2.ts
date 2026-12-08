@@ -243,6 +243,8 @@ export type NativeSessionUpdate =
   | { readonly type: "continuation-started" }
   /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
   | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
+  /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
+  | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
       readonly status: "completed" | "failed" | "cancelled";
@@ -917,6 +919,11 @@ export function makeNativeSessionAdapterV2(
                       account: update.account,
                     },
                   ],
+                  true,
+                );
+              if (update.type === "account-signed-in")
+                return yield* emitBatch(
+                  [{ type: "authentication.verified", driver, account: update.account }],
                   true,
                 );
               // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).

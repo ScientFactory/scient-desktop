@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -148,7 +149,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
   const sourceChanges = yield* PubSub.unbounded<ServerProvider>();
   const registryChanges = yield* PubSub.unbounded<void>();
   const beforeRefreshSnapshotRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-  const credentialChanges = yield* PubSub.unbounded<void>();
+  const credentialChanges = yield* PubSub.unbounded<{ readonly changedAt: number }>();
 
   const makeInstance = (): ScientProviderInstance => ({
     instanceId: INSTANCE_ID,
@@ -454,7 +455,45 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
-  it.effect("verifies a sign-in saved outside Scient before clearing the failure", () =>
+  it.effect("clears a failure only for a sign-in saved outside Scient after it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef, credentialChanges, beforeRefreshSnapshotRef } =
+          yield* makeHarness();
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+        yield* registry.refreshInstance(INSTANCE_ID);
+        yield* TestClock.setTime(1_000);
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Codex sign-in expired. Sign in again.",
+        });
+        let probes = 0;
+        yield* Ref.set(
+          beforeRefreshSnapshotRef,
+          Effect.sync(() => {
+            probes += 1;
+          }),
+        );
+
+        const cleared = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) => providers[0]?.auth.status === "authenticated"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
+        // Saved before the failure: the sign-in it proved broken, so nothing is checked.
+        yield* PubSub.publish(credentialChanges, { changedAt: 1_000 });
+        yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
+        const recovered = Option.getOrThrow(yield* Fiber.join(cleared));
+        assert.strictEqual(probes, 1);
+        assert.strictEqual(recovered[0]?.status, "ready");
+        assert.isUndefined(recovered[0]?.message);
+      }),
+    ),
+  );
+
+  it.effect("keeps a failure when the sign-in saved outside Scient is still signed out", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { registry, snapshotRef, credentialChanges } = yield* makeHarness();
@@ -465,17 +504,23 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           message: "Codex sign-in expired. Sign in again.",
         });
 
-        const cleared = yield* registry.streamChanges.pipe(
-          Stream.filter((providers) => providers[0]?.auth.status === "authenticated"),
+        const checked = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) => providers[0]?.checkedAt === "2026-08-24T00:00:02.000Z"),
           Stream.runHead,
           Effect.forkChild,
         );
         yield* Effect.yieldNow;
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
-        yield* PubSub.publish(credentialChanges, undefined);
-        const recovered = Option.getOrThrow(yield* Fiber.join(cleared));
-        assert.strictEqual(recovered[0]?.status, "ready");
-        assert.isUndefined(recovered[0]?.message);
+        yield* Ref.set(snapshotRef, provider("2026-08-24T00:00:02.000Z"));
+        yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
+        const stillFailed = Option.getOrThrow(yield* Fiber.join(checked));
+        assert.strictEqual(stillFailed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(stillFailed[0]?.message, "Codex sign-in expired. Sign in again.");
+
+        // The failure is still there: the provider's own sign-in reported later does not hide it.
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:03.000Z"));
+        const refreshed = yield* registry.refreshInstance(INSTANCE_ID);
+        assert.strictEqual(refreshed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(refreshed[0]?.message, "Codex sign-in expired. Sign in again.");
       }),
     ),
   );
@@ -493,11 +538,18 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           ...(sameAccountAs === undefined ? {} : { sameAccountAs }),
         });
         const signedIn = authenticatedProvider("2026-08-24T00:00:01.000Z");
+        // Like Scient Agent: sign-in is per account, with no provider-wide methods.
         yield* Ref.set(snapshotRef, {
           ...signedIn,
           connection: {
             ...signedIn.connection!,
-            accounts: [account("chatgpt"), account("chatgpt-device", "chatgpt"), account("other")],
+            methods: [],
+            accounts: [
+              account("chatgpt"),
+              account("chatgpt-device", "chatgpt"),
+              account("anthropic"),
+              account("other"),
+            ],
           },
         });
         yield* registry.refreshInstance(INSTANCE_ID);
@@ -505,42 +557,68 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           Object.fromEntries(
             (providers[0]?.connection?.accounts ?? []).map(({ id, connected }) => [id, connected]),
           );
+        const allConnected = {
+          chatgpt: true,
+          "chatgpt-device": true,
+          anthropic: true,
+          other: true,
+        };
 
         const unknown = yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
           message: "Sign in again.",
           account: "missing",
         });
-        assert.deepEqual(connected(unknown), {
-          chatgpt: true,
-          "chatgpt-device": true,
-          other: true,
-        });
+        assert.deepEqual(connected(unknown), allConnected);
 
+        // The main entry's failure reaches the entry that shares its sign-in.
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "chatgpt",
+        });
         const failed = yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
           message: "Sign in again.",
-          account: "chatgpt-device",
+          account: "anthropic",
         });
         assert.strictEqual(failed[0]?.status, "ready");
         assert.strictEqual(failed[0]?.auth.status, "authenticated");
-        assert.deepEqual(connected(failed), {
-          chatgpt: false,
-          "chatgpt-device": false,
-          other: true,
-        });
+        const bothFailed = { ...allConnected, chatgpt: false, "chatgpt-device": false };
+        assert.deepEqual(connected(failed), { ...bothFailed, anthropic: false });
         assert.deepEqual(connected(yield* registry.refreshInstance(INSTANCE_ID)), {
-          chatgpt: false,
-          "chatgpt-device": false,
-          other: true,
+          ...bothFailed,
+          anthropic: false,
         });
 
-        const recovered = yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID);
-        assert.deepEqual(connected(recovered), {
-          chatgpt: true,
-          "chatgpt-device": true,
-          other: true,
-        });
+        // A sign-in that names one account clears only that account's sign-in.
+        assert.deepEqual(
+          connected(
+            yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID, {
+              account: "chatgpt-device",
+            }),
+          ),
+          { ...allConnected, anthropic: false },
+        );
+        // So does a later successful turn on an account; another account's turn clears nothing.
+        assert.deepEqual(
+          connected(
+            yield* registry.clearProviderAccountAuthenticationFailure({
+              instanceId: INSTANCE_ID,
+              account: "other",
+            }),
+          ),
+          { ...allConnected, anthropic: false },
+        );
+        assert.deepEqual(
+          connected(
+            yield* registry.clearProviderAccountAuthenticationFailure({
+              instanceId: INSTANCE_ID,
+              account: "anthropic",
+            }),
+          ),
+          allConnected,
+        );
       }),
     ),
   );

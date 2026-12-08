@@ -38,7 +38,9 @@ refresh, expiry, and revocation.
 
 When a message fails because the Codex sign-in expired, the message box offers **Reconnect Codex**.
 Your draft and the conversation stay. Signing in again from there, or with `codex login` in a
-terminal, clears it once Scient has checked the new sign-in.
+terminal, clears it once Scient has checked the new sign-in. A 401 from an API key or a custom
+`model_provider` also shows **Reconnect Codex**, which opens a ChatGPT sign-in; to keep using the
+key, fix it in Codex's configuration instead. A 403 or a usage limit doesn't offer Reconnect.
 
 **Sign out** logs out the configured Codex credential home. It can therefore affect the Codex CLI or
 another app using those same account files; Scient explains that scope beside the action.

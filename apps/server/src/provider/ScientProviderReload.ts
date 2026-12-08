@@ -10,7 +10,11 @@ import * as Scope from "effect/Scope";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
-import type { ProviderAuthenticationFailure } from "./ScientProviderTransientState.ts";
+import {
+  withoutAccountFailure,
+  type AccountChange,
+  type ProviderAuthenticationFailure,
+} from "./ScientProviderTransientState.ts";
 import type * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
@@ -99,7 +103,7 @@ export function makeScientProviderReload(deps: {
 
   const refreshInstanceAfterAccountChange = Effect.fn(
     "ProviderRegistry.refreshInstanceAfterAccountChange",
-  )(function* (instanceId: ProviderInstanceId) {
+  )(function* (instanceId: ProviderInstanceId, change: AccountChange = {}) {
     const previousFailure = (yield* Ref.get(authenticationFailuresRef)).get(instanceId);
     const instance = yield* requireLiveInstance("refresh", instanceId);
 
@@ -113,16 +117,31 @@ export function makeScientProviderReload(deps: {
     if ((yield* instanceRegistry.getInstance(instanceId)) !== instance) {
       return yield* refreshInstanceStrict(instanceId);
     }
-    if (previousFailure) {
+    // SCIENT-FORK:START — clear only what the change proves: one account, or a verified sign-in.
+    const remainingFailure =
+      previousFailure === undefined
+        ? undefined
+        : previousFailure.accounts !== undefined && change.account !== undefined
+          ? withoutAccountFailure(
+              previousFailure,
+              change.account,
+              canonicalProvider.connection?.accounts ?? [],
+            )
+          : change.onlyIfAuthenticated === true && canonicalProvider.auth.status !== "authenticated"
+            ? previousFailure
+            : undefined;
+    if (previousFailure && remainingFailure !== previousFailure) {
       yield* Ref.update(authenticationFailuresRef, (previous) => {
         if (previous.get(instanceId) !== previousFailure) {
           return previous;
         }
         const next = new Map(previous);
-        next.delete(instanceId);
+        if (remainingFailure === undefined) next.delete(instanceId);
+        else next.set(instanceId, remainingFailure);
         return next;
       });
     }
+    // SCIENT-FORK:END
     return yield* syncProvider(canonicalProvider);
   });
 

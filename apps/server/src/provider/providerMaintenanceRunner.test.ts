@@ -254,6 +254,7 @@ function makeRegistry(
       setProviderManagedRuntimeSummary: () => Effect.succeed([]),
       setProviderConnectionOperation: () => Ref.get(providersRef),
       setProviderAuthenticationFailure: () => Ref.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => Ref.get(providersRef),
       // SCIENT-FORK:END
       setProviderMaintenanceActionState,
       streamChanges: Stream.empty,

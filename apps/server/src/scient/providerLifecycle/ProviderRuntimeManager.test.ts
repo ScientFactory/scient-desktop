@@ -217,6 +217,7 @@ function makeHarness(
       setProviderMaintenanceActionState: () => SubscriptionRef.get(providersRef),
       setProviderConnectionOperation: () => SubscriptionRef.get(providersRef),
       setProviderAuthenticationFailure: () => SubscriptionRef.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => SubscriptionRef.get(providersRef),
       setProviderManagedRuntimeSummary: setRuntime,
       streamChanges: hooks.observeRegistryChanges
         ? SubscriptionRef.changes(providersRef)
