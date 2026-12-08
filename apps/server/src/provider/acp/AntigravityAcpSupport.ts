@@ -684,10 +684,11 @@ const terminalProfileMcpStatuses = new Set([
 
 // SCIENT-FORK:START — Scient's paired harness takes no `--log-file`, so it has no language
 // server port to ask. agy rewrites `antigravity-acp/mcp/<server>/` once a server lists its tools.
-const waitForAntigravityProfileMcpWrites = Effect.fn("waitForAntigravityProfileMcpWrites")(
-  function* (profileDirectory: string, names: ReadonlyArray<string>, spawnedAt: number) {
+export const waitForAntigravityProfileMcpWrites = Effect.fn("waitForAntigravityProfileMcpWrites")(
+  function* (profileDirectory: string, spawnedAt: number) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     const loaded = (name: string) =>
       fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
         Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
@@ -707,17 +708,13 @@ const waitForAntigravityProfileMcpWrites = Effect.fn("waitForAntigravityProfileM
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string, spawnedAt: number) {
+  function* (profileDirectory: string, logFile: string) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    // SCIENT-FORK:START
-    if (Option.isNone(log)) {
-      return yield* waitForAntigravityProfileMcpWrites(profileDirectory, names, spawnedAt);
-    }
-    // SCIENT-FORK:END
+    if (Option.isNone(log)) return;
     const port = Number(
       /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
         log.value,

@@ -36,6 +36,7 @@ import {
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
+  waitForAntigravityProfileMcpWrites, // SCIENT-FORK
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
@@ -108,6 +109,9 @@ export type AntigravityAdapterV2RuntimeInput = Omit<
 > & {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
+  // SCIENT-FORK:START — the driver reports a paired harness, which writes no language-server log.
+  readonly onPairedHarness?: () => void;
+  // SCIENT-FORK:END
 };
 
 export interface AntigravityAdapterV2Options {
@@ -221,8 +225,9 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
-      // SCIENT-FORK:START — the paired harness's MCP wait compares write times with the spawn.
+      // SCIENT-FORK:START — a paired harness's MCP wait compares tool-cache writes with the spawn.
       const spawnedAt = yield* Clock.currentTimeMillis;
+      let pairedHarness = false;
       // SCIENT-FORK:END
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
@@ -246,6 +251,9 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+            onPairedHarness: () => {
+              pairedHarness = true;
+            }, // SCIENT-FORK
             clientFileReads: true,
             ownDetachedProcessGroup: true,
             ownDescendantProcessGroups: platform === "linux",
@@ -303,10 +311,10 @@ export function makeAntigravityAcpAdapterFlavor(
           ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
-              profileMcpLogFile,
-              spawnedAt,
+            const ready = yield* (
+              pairedHarness // SCIENT-FORK
+                ? waitForAntigravityProfileMcpWrites(profileDirectory, spawnedAt)
+                : waitForAntigravityProfileMcpServers(profileDirectory, profileMcpLogFile)
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),

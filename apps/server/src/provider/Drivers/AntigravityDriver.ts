@@ -718,7 +718,12 @@ export const AntigravityDriver: ScientProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        onPairedHarness, // SCIENT-FORK
+        ...runtimeInput
+      } = input;
       const { executable, spawn } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -726,6 +731,7 @@ export const AntigravityDriver: ScientProviderDriver<
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
+      if (executable.harnessPath !== null) onPairedHarness?.(); // SCIENT-FORK
       // A custom or PATH executable has no version until it answers initialize.
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
