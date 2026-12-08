@@ -1097,20 +1097,35 @@ reader from the Extensions layers (`mailboxCodeSource.ts`), WhatsApp's from the 
 (`whatsappCodeSource.ts`), each only when the server has the service. Consent is per source and
 separate from agent access: `codeSources.mailboxes` (source ids, `mailbox:<connectorId>`) and
 `codeSources.whatsapp`, off unless turned on; a `setCodeSources` without them keeps them, so an
-older client's Messages switch never clears them. Only sources on and `ready` are read, through
-`readConnectedCodes`, at most every 10 s per wait and again at once after any switch change
-(`codeSourcesVersion`), so a source turned off offers nothing on the next look. A mailbox is read by
+older client's Messages switch never clears them. `codeSourcesOn` counts only sources on and
+`ready` (a removed connector or unlinked WhatsApp counts for nothing). Only those are read, through
+`readConnectedCodes`, in a background fiber per wait (`agent/signInCodes.ts`): at most every 10 s,
+again after any switch change (`codeSourcesVersion`), each listing and read cut off after 5 s with
+nothing. The wait's look never waits on it; it uses the latest read's codes, so a hung connector
+holds up neither the person's Insert nor the deadline. Each candidate carries its `sourceId`
+(`mailbox:<connectorId>`, `whatsapp`, none for this Mac): the look drops a source's codes as soon
+as it is off, and the engine's claim asks `sourceOn` for the chosen code, so turning one source off
+stops a code from it already on a card while other sources stay on. A mailbox is read by
 `ConnectorRuntime.callForCodes`: Scient's own tool call, which skips the agent delivery rules (on,
-project, agent) but not plugin eligibility, and keeps the answer whole (64 000 characters) so it
-parses; the answer goes only to the reader. Outlook (`outlook_search_mail`) is asked one KQL search
-(the site's registrable domains, the login's address when it is one, the sign-in's day), and
-`connectorMailCodes` applies Mail's rules again (`mailCandidate`, shared with Mail on a Mac): sender
-domain, naming, recipient, time. Other mail connectors are listed as `unsupported`; Gmail apps that
-belong to a provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp
-reads at most five one-to-one chats with a message since the wait began and keeps only codes whose
-message names the service (sender name or text), never one that names nothing; a chat names no
-recipient, so a WhatsApp code is never typed by itself. Its hand-off code is `source: "messages"`
-with `app: "whatsapp"`, which clients before it still decode.
+project, agent) but not plugin eligibility, calls only a tool the connector lists (else
+`missing-tool`, after which the mailbox shows `unsupported`), and keeps the answer whole (64 000
+characters) so it parses; the answer goes only to the reader. An Outlook connector
+(`outlook_search_mail`, as in outlook-mcp) is asked one KQL search (the site's registrable domains,
+the login's address when it is one, the sign-in's day) across all folders: the tool's `folder`
+picks one folder and can't leave Junk Email out, and searching only the Inbox would miss mail that
+rules move. `connectorMailCodes` reads outlook-mcp's summary (`from_email`, `received` as Python's
+`str(datetime)`) and Graph's own shape, and applies Mail's rules again (`mailCandidate`, shared with
+Mail on a Mac): sender domain, naming, recipient, time. outlook-mcp's `$select` returns no
+recipients, so its codes have `toAccount` unknown and are offered, never typed alone. Codes match
+the login's own registrable sites only, so a university login's code from a shared provider's domain
+(`microsoft.com`) isn't offered. Other mail connectors are listed as `unsupported`, and services
+that send an app's mail (SendGrid, Resend and the like) aren't listed; Gmail apps that belong to a
+provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp reads at
+most five one-to-one chats with a message since the wait began and keeps only codes whose message
+names the service (sender name or text), never one that names nothing; wacli exposes no business
+flag, so that is the business test. A chat names no recipient, so a WhatsApp code is never typed by
+itself, and its card names the chat (`from`). Its hand-off code is `source: "messages"` with
+`app: "whatsapp"`, which clients before it still decode.
 
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
