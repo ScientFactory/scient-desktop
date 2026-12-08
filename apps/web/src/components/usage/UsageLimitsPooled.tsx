@@ -39,6 +39,7 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { ownDirectionProps } from "../../scient/bidi/interfaceDirection";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -155,6 +156,9 @@ function SegmentPopover({
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+  const resetsAt = window.resetsAt
+    ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
+    : null;
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -200,9 +204,10 @@ function SegmentPopover({
       </div>
       <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         <Row label={gt({ context: "remaining usage" })`Left`}>{remaining}%</Row>
-        {window.resetsAt ? (
+        {resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
-            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
+            {/* A host-locale time keeps its own order in a right-to-left interface. */}
+            <span {...ownDirectionProps(resetsAt)}>{resetsAt}</span>
             {resetsIn ? ` · ${resetsIn}` : ""}
           </Row>
         ) : null}
@@ -433,7 +438,7 @@ function SegmentTriggers({
         {paceMark ? (
           <span
             aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-foreground"
             style={paceMark.tick}
           />
         ) : null}
@@ -770,7 +775,12 @@ export function UsageLimitsPooled({
                   <T>View usage in ChatGPT with your connected account.</T>
                 </p>
               ) : link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
+                <p
+                  {...ownDirectionProps(link.message)}
+                  className="max-w-xl text-xs text-muted-foreground"
+                >
+                  {link.message}
+                </p>
               ) : null}
             </div>
           </div>
@@ -795,7 +805,7 @@ function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
     <Alert variant="warning" controlAlignment="first-line">
       <AlertTriangleIcon />
       {notices.map((notice) => (
-        <AlertTitle key={notice} className="break-words">
+        <AlertTitle key={notice} {...ownDirectionProps(notice)} className="break-words">
           {notice}
         </AlertTitle>
       ))}

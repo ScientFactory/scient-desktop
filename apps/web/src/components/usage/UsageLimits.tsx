@@ -19,6 +19,9 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
+// SCIENT-FORK:START
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
@@ -85,13 +88,18 @@ export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
 // The tick sits in a transparent gap cut from the bar, clamped so it stays inside at 0% and 100%.
 // The gap is a clip-path slot rather than a mask: a mask composites its layer and re-antialiases
 // the bar's rounded ends, and the polygon reaches 1px past the box so only the slot edges clip.
-function paceMarkStyles(timeLeft: number | null) {
+function paceMarkStyles(timeLeft: number | null, direction: "ltr" | "rtl") {
   if (timeLeft === null) return null;
   const at = `clamp(3px, ${timeLeft}%, calc(100% - 3px))`;
-  const [left, right] = [`calc(${at} - 3px)`, `calc(${at} + 3px)`];
+  // SCIENT-FORK:START — the tick sits at `at` from the start edge, as the fill grows from it; the
+  // polygon and gradient take physical coordinates, so right to left they count from the right.
+  const fromLeft = direction === "rtl" ? `calc(100% - ${at})` : at;
+  const [left, right] = [`calc(${fromLeft} - 3px)`, `calc(${fromLeft} + 3px)`];
+  // SCIENT-FORK:END
   const [near, far] = ["-1px", "calc(100% + 1px)"];
   return {
-    tick: { left: at },
+    // SCIENT-FORK: from the start edge, with the fill.
+    tick: { insetInlineStart: at },
     gap: {
       clipPath: `polygon(${near} ${near}, ${left} ${near}, ${left} ${far}, ${right} ${far}, ${right} ${near}, ${far} ${near}, ${far} ${far}, ${near} ${far})`,
     },
@@ -110,6 +118,8 @@ function paceMarkStyles(timeLeft: number | null) {
 export function usePaceMark(timeLeft: number | null) {
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [roomy, setRoomy] = useState(false);
+  // SCIENT-FORK: the gap mirrors with the interface.
+  const direction = useDirection();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the bar DOM width before paint and remeasures through a ResizeObserver
   useLayoutEffect(() => {
     if (!bar) return;
@@ -117,7 +127,7 @@ export function usePaceMark(timeLeft: number | null) {
     measure();
     return observeResize(bar, measure);
   }, [bar]);
-  return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
+  return [setBar, roomy ? paceMarkStyles(timeLeft, direction) : null] as const;
 }
 
 function WindowBar({
@@ -197,7 +207,7 @@ function WindowBar({
       {paceMark ? (
         <span
           aria-hidden
-          className="absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+          className="absolute inset-y-1 w-0.5 -translate-x-1/2 rtl:translate-x-1/2 rounded-full bg-foreground"
           style={paceMark.tick}
         />
       ) : null}

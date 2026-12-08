@@ -5,6 +5,9 @@ import { RightPanelResizeHandle } from "~/components/preview/RightPanelResizeHan
 import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 560;
@@ -88,7 +91,8 @@ export function FileExplorerPane({
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey) return;
             let nextWidth: number;
-            switch (event.key) {
+            // SCIENT-FORK: the handle stands on the start edge, so the arrow toward it grows the pane.
+            switch (readingArrowKey(event.key, event.currentTarget)) {
               case "ArrowLeft":
                 nextWidth = width + 16;
                 break;

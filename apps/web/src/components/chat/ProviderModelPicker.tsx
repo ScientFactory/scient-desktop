@@ -45,6 +45,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { MODEL_NAME_HIDDEN_TRIGGER_CLASS_NAME } from "../../scient/modelPicker/modelNameFit";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(
@@ -638,7 +641,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       className="flex min-h-0 w-38 flex-col sm:shrink-0 border-s border-border/70 bg-muted/40 max-sm:h-52 max-sm:w-full max-sm:border-t max-sm:border-s-0"
                       onKeyDown={(event) => {
                         if (
-                          event.key !== "ArrowLeft" ||
+                          // SCIENT-FORK: the search field sits on the start side of the effort column.
+                          readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft" ||
                           event.altKey ||
                           event.ctrlKey ||
                           event.metaKey

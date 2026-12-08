@@ -98,6 +98,9 @@ import { hasRuntimeModelCatalog } from "../../providerModels";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
 // SCIENT-FORK:END
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 export type ModelPickerItem = {
   isDefault?: boolean | undefined;
@@ -1210,12 +1213,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     e.stopPropagation();
                     return;
                   }
+                  // SCIENT-FORK: the provider list sits on the start side and the effort column on the end side.
+                  const key = readingArrowKey(e.key, e.currentTarget);
                   if (
                     showSidebar &&
                     !e.altKey &&
                     !e.ctrlKey &&
                     !e.metaKey &&
-                    ((e.key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
+                    ((key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
                       (e.key === "Tab" && e.shiftKey))
                   ) {
                     const sidebar = e.currentTarget
@@ -1240,7 +1245,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   }
                   if (
                     props.onFocusEffort &&
-                    e.key === "ArrowRight" &&
+                    key === "ArrowRight" &&
                     !e.altKey &&
                     !e.ctrlKey &&
                     !e.metaKey &&
