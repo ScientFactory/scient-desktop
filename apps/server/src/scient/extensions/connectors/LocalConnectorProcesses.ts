@@ -31,6 +31,18 @@ const RESTART_HANDSHAKE_MS = 30_000;
 /** Other calls running when a new sign-in is ready may finish within this before the swap. */
 const IN_FLIGHT_GRACE_MS = 30_000;
 
+/**
+ * Agents (by the `clientInfo.name` they send) that list their tools again mid-session on
+ * `notifications/tools/list_changed` and use them on their next model request. Checked 2026-12-08:
+ * Claude Code 2.1.339 and OpenCode 2.4.5 do; Codex 0.174.0 receives it and does not list again.
+ */
+const LATE_TOOLS_CLIENTS: Readonly<Record<string, true>> = { "claude-code": true, opencode: true };
+/**
+ * How long such an agent's discovery waits on the program before Scient answers for it, counted
+ * from the agent's request. Key and sign-in preparation before the program starts are not bounded.
+ */
+const DISCOVERY_ANSWER_MS = 4_000;
+
 export interface LocalConnectorIdentity {
   readonly connectorId: string;
   readonly displayName: string;
@@ -131,6 +143,14 @@ interface Session {
   stderrDone: Deferred.Deferred<void>;
   /** Called once no call that reached the old process is left running. */
   drained: (() => void) | undefined;
+  /** The agent lists its tools again when told they changed (`LATE_TOOLS_CLIENTS`). */
+  readonly lateTools: boolean;
+  /** Discovery Scient answered for the program, by request id; the program's own answer is dropped. */
+  readonly answered: Map<string, "initialize" | "tools/list">;
+  /** Set until the program accepts a handshake Scient answered for it: agent messages wait here. */
+  starting: JsonMessage[] | undefined;
+  /** The program's late `tools/list` answer, given to the agent's next `tools/list` at once. */
+  lateList: JsonMessage | undefined;
 }
 
 type Routed =
@@ -141,6 +161,11 @@ type Routed =
   | {
       readonly type: "internal";
       readonly waiter: Deferred.Deferred<JsonMessage>;
+      readonly message: JsonMessage;
+    }
+  | {
+      readonly type: "late";
+      readonly method: "initialize" | "tools/list";
       readonly message: JsonMessage;
     };
 
@@ -258,8 +283,11 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   readonly onEvent: (event: LocalConnectorEvent) => Effect.Effect<void>;
   /** How long other running calls may finish before a new sign-in swaps the process. */
   readonly inFlightGraceMs?: number;
+  /** How long discovery waits before Scient answers for the program (`DISCOVERY_ANSWER_MS`). */
+  readonly discoveryAnswerMs?: number;
 }) {
   const duplex = yield* DuplexProcess;
+  const discoveryAnswerMs = options.discoveryAnswerMs ?? DISCOVERY_ANSWER_MS;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
   const sessions = new Map<string, Session>();
@@ -283,6 +311,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (waiter !== undefined) {
         session.internal.delete(key);
         return { type: "internal", waiter, message };
+      }
+      const late = session.answered.get(key);
+      if (late !== undefined) {
+        session.answered.delete(key);
+        session.inFlight.delete(key);
+        return { type: "late", method: late, message };
       }
       const request = session.inFlight.get(key);
       if (
@@ -359,6 +393,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     sessions.delete(session.id);
     session.inFlight.clear();
     session.held = undefined;
+    session.starting = undefined;
     settle(session, message);
     yield* Scope.close(session.scope, Exit.void);
     yield* options.onEvent({ type: "stopped", connectorId: session.identity.connectorId });
@@ -382,6 +417,49 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     // Recorded first, so the failure is visible by the time a waiting agent hears of it.
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     yield* stopSession(session, message);
+  });
+
+  /**
+   * The program answered discovery Scient had already answered for it (`answerForProgram`). A
+   * handshake it accepted lets the agent's waiting messages through; the agent then hears that the
+   * tools changed and lists them again.
+   */
+  const lateAnswer = Effect.fn("LocalConnectorHost.lateAnswer")(function* (
+    session: Session,
+    process: DuplexProcessHandle,
+    method: "initialize" | "tools/list",
+    message: JsonMessage,
+  ) {
+    if (method === "initialize") {
+      const asked = (session.initialize?.params as { protocolVersion?: unknown } | undefined)
+        ?.protocolVersion;
+      const result = message.result as { protocolVersion?: unknown } | undefined;
+      if (result === undefined || result.protocolVersion !== asked) {
+        const error = (message.error as { message?: unknown } | undefined)?.message;
+        const text =
+          typeof error === "string"
+            ? `${session.identity.displayName} could not start: ${redactText(error, credentialsOf(session))}`
+            : `${session.identity.displayName} could not start with the MCP version the agent asked for.`;
+        yield* options.onEvent({
+          type: "failed",
+          connectorId: session.identity.connectorId,
+          message: text,
+        });
+        // Stopping closes this reader's own scope, so it runs outside it.
+        yield* stopSession(session, text).pipe(Effect.forkDetach);
+        return;
+      }
+      const waiting = session.starting ?? [];
+      session.starting = undefined;
+      session.initialized = true;
+      yield* writeTo(process, waiting).pipe(Effect.ignore);
+      yield* options.onEvent({ type: "ready", connectorId: session.identity.connectorId });
+    } else {
+      // Kept, so a program that is slow to list every time still has its tools listed.
+      const { id: _id, ...answer } = message;
+      session.lateList = answer;
+    }
+    deliver(session, { jsonrpc: "2.0", method: "notifications/tools/list_changed" }, undefined);
   });
 
   /** Answers the program's own request to Scient on its stdin; a replaced process gets nothing. */
@@ -418,6 +496,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         if (routed?.type === "ready") ready = true;
         else if (routed?.type === "internal")
           yield* Deferred.succeed(routed.waiter, routed.message);
+        else if (routed?.type === "late")
+          yield* lateAnswer(session, process, routed.method, routed.message);
         else if (routed?.type === "expired")
           // Detached: signing in again replaces this process, which ends this reader.
           yield* expired(session, routed.key, routed.again).pipe(Effect.forkDetach);
@@ -541,6 +621,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     identity: LocalConnectorIdentity,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
     signIn: LocalSignInHandler | undefined,
+    lateTools: boolean,
   ) {
     const generation = generations.get(identity.connectorId) ?? 0;
     const prepared = yield* start;
@@ -578,6 +659,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       internal: new Map(),
       stderrDone: yield* Deferred.make<void>(),
       drained: undefined,
+      lateTools,
+      answered: new Map(),
+      starting: undefined,
+      lateList: undefined,
     };
     sessions.set(id, session);
     yield* watch(session);
@@ -596,6 +681,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (isRequest(message)) session.inFlight.set(idKey(message.id), message);
       if (message.method === "initialize") session.initialize = message;
       else if (message.method === "notifications/initialized") session.initializedNote = message;
+    }
+    if (session.starting !== undefined) {
+      session.starting.push(...messages);
+      return Effect.void;
     }
     if (session.held !== undefined) {
       session.held.push(...messages);
@@ -638,6 +727,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     session.live = prepared.liveCredentials;
     session.signInGeneration = prepared.signInGeneration;
     session.stderr = "";
+    // A list the old process gave late says nothing about the new one.
+    session.lateList = undefined;
     yield* Scope.close(previous, Exit.void);
     yield* watch(session);
     const handshake = session.initialize;
@@ -733,12 +824,50 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     yield* release;
   });
 
+  /**
+   * For an agent in `LATE_TOOLS_CLIENTS`: answers a discovery request the program has not answered
+   * within `discoveryAnswerMs` of the agent asking. The handshake offers tools only, which stay
+   * empty until the program accepts it (`lateAnswer`).
+   */
+  const answerForProgram = (
+    session: Session,
+    channel: PostChannel,
+    request: JsonMessage,
+    asked: number,
+  ) =>
+    Effect.sleep(Math.max(0, discoveryAnswerMs - (now() - asked))).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          const key = idKey(request.id);
+          if (session.stopping || !session.posts.has(channel) || !channel.pending.has(key)) return;
+          const handshake = request.method === "initialize";
+          session.answered.set(key, handshake ? "initialize" : "tools/list");
+          if (handshake) session.starting = [];
+          const result = handshake
+            ? {
+                protocolVersion: (request.params as { protocolVersion?: unknown } | undefined)
+                  ?.protocolVersion,
+                capabilities: { tools: { listChanged: true } },
+                serverInfo: { name: session.identity.displayName, version: "0" },
+              }
+            : { tools: [] };
+          channel.write(toJson({ jsonrpc: "2.0", id: request.id, result }));
+          channel.pending.delete(key);
+          if (channel.pending.size === 0) {
+            channel.close();
+            session.posts.delete(channel);
+          }
+        }),
+      ),
+    );
+
   const post = Effect.fn("LocalConnectorHost.post")(function* (
     identity: LocalConnectorIdentity,
     request: LocalExchange,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
     signIn: LocalSignInHandler | undefined,
   ) {
+    const asked = now();
     const parsed = parseJson(new TextDecoder().decode(request.body ?? new Uint8Array()));
     if (Exit.isFailure(parsed)) return jsonResponse(400, { error: "The request is not JSON." });
     const messages = Array.isArray(parsed.value) ? parsed.value : [parsed.value];
@@ -762,7 +891,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         );
       }
       const generation = generations.get(identity.connectorId) ?? 0;
-      const started = yield* startSession(identity, start, signIn).pipe(Effect.result);
+      const client = (initialize.params as { clientInfo?: { name?: unknown } } | undefined)
+        ?.clientInfo?.name;
+      const lateTools = typeof client === "string" && Object.hasOwn(LATE_TOOLS_CLIENTS, client);
+      const started = yield* startSession(identity, start, signIn, lateTools).pipe(Effect.result);
       if (started._tag === "Failure") {
         const message = started.failure.message;
         // A stop the user asked for while it started is not the program's failure.
@@ -786,6 +918,35 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       yield* write(owner, messages).pipe(Effect.ignore);
       return new Response(null, { status: 202, headers });
     }
+    if (owner.starting !== undefined) {
+      // Until the program accepts the handshake Scient gave for it, it has no tools.
+      const answers = requests.map((message) =>
+        message.method === "tools/list"
+          ? { jsonrpc: "2.0", id: message.id, result: { tools: [] } }
+          : message.method === "ping"
+            ? { jsonrpc: "2.0", id: message.id, result: {} }
+            : rpcError(message.id, `${identity.displayName} is still starting. Try again shortly.`),
+      );
+      yield* write(
+        owner,
+        messages.filter((message) => !isRequest(message)),
+      ).pipe(Effect.ignore);
+      return jsonResponse(200, Array.isArray(parsed.value) ? answers : answers[0], headers);
+    }
+    if (
+      owner.lateList !== undefined &&
+      requests.length === 1 &&
+      requests[0]!.method === "tools/list" &&
+      (requests[0]!.params as { cursor?: unknown } | undefined)?.cursor === undefined
+    ) {
+      const answer = { ...owner.lateList, id: requests[0]!.id };
+      owner.lateList = undefined;
+      yield* write(
+        owner,
+        messages.filter((message) => !isRequest(message)),
+      ).pipe(Effect.ignore);
+      return jsonResponse(200, Array.isArray(parsed.value) ? [answer] : answer, headers);
+    }
     const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
     let channel: PostChannel | undefined;
     const { stream, channel: base } = channelStream(() => {
@@ -803,6 +964,17 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const written = yield* write(owner, messages).pipe(Effect.exit);
     if (Exit.isFailure(written)) {
       yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
+    } else if (owner.lateTools) {
+      for (const message of requests) {
+        // Only a first page: a later page's answer belongs to its own cursor, so it is awaited.
+        const firstList =
+          message.method === "tools/list" &&
+          (message.params as { cursor?: unknown } | undefined)?.cursor === undefined;
+        if (message.method === "initialize" || firstList)
+          yield* answerForProgram(owner, registered, message, asked).pipe(
+            Effect.forkIn(owner.scope),
+          );
+      }
     }
     return new Response(stream, {
       status: 200,
