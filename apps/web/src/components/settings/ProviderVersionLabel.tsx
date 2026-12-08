@@ -9,7 +9,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  * an ellipsis, so the visible part of a long version keeps its own text.
  */
 const OVERFLOW_FADE_MASK_CLASS =
-  "ltr:[mask-image:linear-gradient(to_right,black_calc(100%-2.5ch),transparent)] rtl:[mask-image:linear-gradient(to_left,black_calc(100%-2.5ch),transparent)]";
+  // oxlint-disable-next-line t3code/no-physical-direction-classes -- the label is dir="ltr": its tail is always on the right
+  "[mask-image:linear-gradient(to_right,black_calc(100%-2.5ch),transparent)]";
 
 /**
  * A provider version that stays on one line. When the row is too narrow the
@@ -50,6 +51,8 @@ export function ProviderVersionLabel(props: {
           <code
             ref={ref}
             data-overflowing={overflowing ?? undefined}
+            // SCIENT-FORK: a version reads left to right, so its clipped tail is on the right.
+            dir="ltr"
             // Only a clipped version hides text, so only it needs a focus stop.
             tabIndex={overflowing ? 0 : undefined}
             className={cn(
