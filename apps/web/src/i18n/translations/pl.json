@@ -35592,5 +35592,16 @@
   ],
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
-  "2c9fe5d16838766f": "Dodaj serwer"
+  "2c9fe5d16838766f": "Dodaj serwer",
+  "a12f9e60e80cc125": "Ostatnio usunięte łączniki",
+  "29ff07ecc30ddfec": "Ostatnio usunięte",
+  "88c0ad2e034a5b1f": [
+    "Usunięty przez agenta ",
+    ["on"],
+    ". Możesz go przywrócić do ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Usunięty ", ["on"], ". Możesz go przywrócić do ", ["until"], "."],
+  "97b361940ec85f17": "Przywracanie…"
 }

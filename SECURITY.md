@@ -153,6 +153,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   header reaches the new path before the person saves it, when a sign-in's
   token reaches a path its resource does not cover, or when a move offers
   another origin, user info, a fragment or a credential it was sent.
+- **Retained credentials, immediate revocation of delivery.** The person or an
+  agent can remove a connector; its credential and sign-in stay for 30 days so
+  Undo can restore them, and are deleted (and revoked where the service
+  supports it) when the window ends. It is a finding when a removed connector
+  reaches an agent or a provider in that window, when Undo restores it after its
+  window or over a newer connection, or when expiry deletes or revokes a
+  credential a live connector uses.
 
 <!-- SCIENT-FORK:END -->
 

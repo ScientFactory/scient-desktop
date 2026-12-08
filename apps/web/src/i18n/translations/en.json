@@ -30657,5 +30657,16 @@
   ],
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
-  "2c9fe5d16838766f": "Add server"
+  "2c9fe5d16838766f": "Add server",
+  "a12f9e60e80cc125": "Recently removed connectors",
+  "29ff07ecc30ddfec": "Recently removed",
+  "88c0ad2e034a5b1f": [
+    "Removed by an agent on ",
+    ["on"],
+    ". You can bring it back until ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Removed on ", ["on"], ". You can bring it back until ", ["until"], "."],
+  "97b361940ec85f17": "Bringing back…"
 }

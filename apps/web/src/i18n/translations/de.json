@@ -32439,5 +32439,16 @@
   ],
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
   "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
-  "2c9fe5d16838766f": "Server hinzufügen"
+  "2c9fe5d16838766f": "Server hinzufügen",
+  "a12f9e60e80cc125": "Kürzlich entfernte Connectors",
+  "29ff07ecc30ddfec": "Kürzlich entfernt",
+  "88c0ad2e034a5b1f": [
+    "Am ",
+    ["on"],
+    " von einem Agenten entfernt. Du kannst ihn bis ",
+    ["until"],
+    " zurückholen."
+  ],
+  "3ea0fa6aea160bf4": ["Am ", ["on"], " entfernt. Du kannst ihn bis ", ["until"], " zurückholen."],
+  "97b361940ec85f17": "Wird zurückgeholt…"
 }

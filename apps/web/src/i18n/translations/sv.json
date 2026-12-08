@@ -31327,5 +31327,22 @@
   ],
   "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
-  "2c9fe5d16838766f": "Lägg till server"
+  "2c9fe5d16838766f": "Lägg till server",
+  "a12f9e60e80cc125": "Nyligen borttagna connectors",
+  "29ff07ecc30ddfec": "Nyligen borttagna",
+  "88c0ad2e034a5b1f": [
+    "Borttagen av en agent ",
+    ["on"],
+    ". Du kan återställa den till och med ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": [
+    "Borttagen ",
+    ["on"],
+    ". Du kan återställa den till och med ",
+    ["until"],
+    "."
+  ],
+  "97b361940ec85f17": "Återställer…"
 }

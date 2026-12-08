@@ -208,9 +208,11 @@ async function confirmDestructive(message: string): Promise<boolean> {
 }
 
 export function useConnectorActions(connector: ConnectorSummary): ConnectorActionsState {
-  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
+  const { environmentId, callbackOrigin, inventory } = useExtensionsEnvironment();
   const connectorId = connector.connectorId;
   const lock = useActionLock(connectorItem(connectorId));
+  // SCIENT-FORK: Decision 9 (2026-12-07): a server that lists removals keeps them for Undo.
+  const keepsRemoval = connector.local !== undefined || inventory?.removed !== undefined;
   const update = useAtomCommand(updateConnector, { reportFailure: true });
   const remove = useAtomCommand(removeConnector, { reportFailure: true });
   const undoChange = useAtomCommand(undoConnector, { reportFailure: true });
@@ -279,8 +281,8 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       lock.run("availability", () => update({ environmentId, input: { connectorId, agents } })),
     remove: async () => {
       if (lock.locked) return false;
-      // A local connector is kept for Undo; a remote one's stored sign-in or key is deleted.
-      if (connector.local !== undefined) {
+      // Kept for Undo for 30 days; an older server deletes a remote one's sign-in or key at once.
+      if (keepsRemoval) {
         const removed = await lock.run("remove", () =>
           remove({ environmentId, input: { connectorId } }),
         );

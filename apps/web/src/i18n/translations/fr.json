@@ -32150,5 +32150,22 @@
   ],
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
-  "2c9fe5d16838766f": "Ajouter un serveur"
+  "2c9fe5d16838766f": "Ajouter un serveur",
+  "a12f9e60e80cc125": "Connecteurs supprimés récemment",
+  "29ff07ecc30ddfec": "Supprimés récemment",
+  "88c0ad2e034a5b1f": [
+    "Supprimé par un agent le ",
+    ["on"],
+    ". Vous pouvez le rétablir jusqu’au ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": [
+    "Supprimé le ",
+    ["on"],
+    ". Vous pouvez le rétablir jusqu’au ",
+    ["until"],
+    "."
+  ],
+  "97b361940ec85f17": "Rétablissement…"
 }

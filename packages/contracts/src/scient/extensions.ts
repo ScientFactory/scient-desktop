@@ -293,9 +293,24 @@ export type ExtensionsDiagnostic = typeof ExtensionsDiagnostic.Type;
 export const ExtensionsListInput = Schema.Struct({});
 export type ExtensionsListInput = typeof ExtensionsListInput.Type;
 
+/** A connector removed within the last 30 days; Undo (`ConnectorUndoInput`) brings it back. */
+export const RemovedConnectorSummary = Schema.Struct({
+  connectorId: ConnectorId,
+  displayName: TrimmedNonEmptyString,
+  serverName: TrimmedNonEmptyString,
+  kind: Schema.Literals(["hosted", "local"]),
+  removedAt: IsoDateTime,
+  /** After this its credential is deleted and it can no longer be brought back. */
+  expiresAt: IsoDateTime,
+  removedBy: Schema.Literals(["you", "agent"]),
+});
+export type RemovedConnectorSummary = typeof RemovedConnectorSummary.Type;
+
 export const ExtensionsInventory = Schema.Struct({
   revision: Schema.Number,
   connectors: Schema.Array(ConnectorSummary),
+  /** Absent from older servers. */
+  removed: Schema.optional(Schema.Array(RemovedConnectorSummary)),
   providerSupport: Schema.Array(ConnectorProviderSupport),
   plugins: Schema.Array(ScientPluginSummary),
   diagnostics: Schema.Array(ExtensionsDiagnostic),

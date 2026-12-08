@@ -31940,5 +31940,16 @@
   ],
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
   "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
-  "2c9fe5d16838766f": "Añadir servidor"
+  "2c9fe5d16838766f": "Añadir servidor",
+  "a12f9e60e80cc125": "Conectores eliminados recientemente",
+  "29ff07ecc30ddfec": "Eliminados recientemente",
+  "88c0ad2e034a5b1f": [
+    "Eliminado por un agente el ",
+    ["on"],
+    ". Puedes recuperarlo hasta el ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Eliminado el ", ["on"], ". Puedes recuperarlo hasta el ", ["until"], "."],
+  "97b361940ec85f17": "Recuperando…"
 }

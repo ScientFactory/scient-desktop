@@ -176,8 +176,11 @@ service; Scient groups the answer into tools that change things, tools that
 only read, and others. The list is cleared when the service's sign-in changes.
 
 **About** shows where the service came from, its website, its URL, the name
-agents see, and **Works with**. Use **Remove** at the top of the page to delete
-the service and its stored sign-in or key. A key from Accounts stays in Accounts.
+agents see, and **Works with**. Use **Remove** at the top of the page to remove
+the service. Agents stop getting it from your next message. Agents can remove a
+service too. For 30 days a removed service is listed under **Recently removed**
+in **Installed**, where **Undo** brings it back with its sign-in or key. After
+that its stored sign-in or key is deleted. A key from Accounts stays in Accounts.
 
 ## Works with
 

@@ -147,6 +147,7 @@ import {
   type ConnectorAuthRecord,
   type ConnectorRecord,
   type ConnectorStateData,
+  type RemovedConnectorRecord,
   makeConnectorStateStore,
 } from "./ConnectorStateStore.ts";
 import type { McpInvocationScope } from "../../../mcp/McpInvocationContext.ts";
@@ -2532,10 +2533,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
+  /** The connector's own vault entry, deleted with it; Accounts' and Source Control's stay. */
+  const ownedRefOf = (record: ConnectorRecord) =>
+    record.auth.type === "none" ||
+    record.auth.type === "source-control" ||
+    (record.auth.type === "credential" && record.auth.storage === "bound")
+      ? undefined
+      : record.auth.credentialRef;
+
+  // SCIENT-FORK: Decision 9 (2026-12-07): the person's and agents' removals keep the credential
+  // and sign-in for Undo (`removedBy`); plugin uninstall and failed-authoring rollback discard now.
   const removeRecord = Effect.fn("ConnectorRuntime.removeRecord")(function* (
     record: ConnectorRecord,
-    options: { readonly keepCopy?: boolean } = {},
+    options: { readonly keepCopy?: boolean; readonly removedBy?: "you" | "agent" } = {},
   ) {
+    const retained = options.removedBy;
+    const removedAt = yield* isoNow;
     const connectorId = record.connectorId;
     // Fence first: in-flight refreshes, exchanges and proxied requests are
     // aborted and can no longer send, persist or keep what they obtain.
@@ -2548,11 +2561,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       .withPermits(1)(
         Effect.gen(function* () {
           const oauth =
-            oauthCache.get(connectorId) ??
-            (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined)));
+            retained !== undefined
+              ? undefined
+              : (oauthCache.get(connectorId) ??
+                (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined))));
           // Commit the removal before cleanup: the connector stops being
           // delivered and granted even if credential cleanup or revocation fails.
           // Removing GitHub, in the same write, keeps Source Control's account from coming back.
+          // A kept removal is recorded in the same write, so its credential is never orphaned.
           yield* store.update((current) =>
             Effect.succeed([
               undefined,
@@ -2560,17 +2576,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 connectors: current.connectors.filter((entry) => entry.connectorId !== connectorId),
                 githubFromSourceControlDeclined:
                   current.githubFromSourceControlDeclined || isGitHubDestination(record.url),
+                ...(retained === undefined
+                  ? {}
+                  : {
+                      removed: [
+                        ...(current.removed ?? []).filter(
+                          (entry) => entry.record.connectorId !== connectorId,
+                        ),
+                        { record, removedAt, removedBy: retained },
+                      ],
+                    }),
               } satisfies ConnectorStateData,
             ] as const),
           );
           publishOAuth(connectorId, undefined);
           yield* publishChange;
-          const ref =
-            record.auth.type === "none" ||
-            record.auth.type === "source-control" ||
-            (record.auth.type === "credential" && record.auth.storage === "bound")
-              ? undefined
-              : record.auth.credentialRef;
+          const ref = retained === undefined ? ownedRefOf(record) : undefined;
           if (ref !== undefined) {
             yield* credentials
               .remove(ref)
@@ -2601,6 +2622,187 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifecycleLocks.delete(connectorId);
     inFlight.delete(connectorId);
     refusedSignIns.delete(connectorId);
+  });
+
+  const REMOVED_WINDOW_MS = REMOVED_HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  const expiresAtMs = (entry: RemovedConnectorRecord) =>
+    Date.parse(entry.removedAt) + REMOVED_WINDOW_MS;
+  const tombstoneOf = (connectorId: string) =>
+    Effect.map(store.read, (state) =>
+      state.removed?.find((entry) => entry.record.connectorId === connectorId),
+    );
+  const changeTombstone = (
+    connectorId: string,
+    change: (entry: RemovedConnectorRecord) => RemovedConnectorRecord | undefined,
+  ) =>
+    store.update((current) => {
+      const removedNow = current.removed ?? [];
+      if (!removedNow.some((entry) => entry.record.connectorId === connectorId))
+        return Effect.succeed([undefined, current] as const);
+      return Effect.succeed([
+        undefined,
+        {
+          ...current,
+          removed: removedNow.flatMap((entry) => {
+            if (entry.record.connectorId !== connectorId) return [entry];
+            const next = change(entry);
+            return next === undefined ? [] : [next];
+          }),
+        },
+      ] as const);
+    });
+
+  /**
+   * Ends a removed connector's Undo window: deletes its own credential and revokes its sign-in.
+   * The caller holds its lifecycle lock, so Undo and expiry never interleave. Cleanup is marked
+   * pending first and the entry stays until the credential is gone, so a crash retries it.
+   */
+  const expireNow = Effect.fn("ConnectorRuntime.expireRemoved")(function* (connectorId: string) {
+    const entry = yield* tombstoneOf(connectorId);
+    if (entry === undefined) return;
+    const record = entry.record;
+    const live = (yield* store.read).connectors;
+    // Brought back already (its entry outlived the write that restored it): its credential is live.
+    if (live.some((current) => current.connectorId === connectorId))
+      return yield* changeTombstone(connectorId, () => undefined);
+    if (entry.cleanup === undefined)
+      yield* changeTombstone(connectorId, (current) => ({ ...current, cleanup: "pending" }));
+    const ref = ownedRefOf(record);
+    if (ref !== undefined && !live.some((current) => ownedRefOf(current) === ref)) {
+      const oauth = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+      const deleted = yield* credentials.remove(ref).pipe(Effect.result);
+      if (deleted._tag === "Failure") {
+        yield* Effect.logWarning("removed connector credential could not be deleted yet", {
+          connectorId,
+        });
+        return;
+      }
+      // Some services end the whole grant on revocation, so not while the same one is connected again.
+      const session = oauth?.material.session;
+      if (session !== undefined && !live.some((current) => current.url === record.url))
+        yield* revokeLater(record, session);
+    }
+    yield* changeTombstone(connectorId, () => undefined);
+  });
+
+  const sweepRemoved = Effect.fn("ConnectorRuntime.sweepRemoved")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const due = ((yield* store.read).removed ?? []).filter(
+      (entry) => entry.cleanup !== undefined || expiresAtMs(entry) <= now,
+    );
+    for (const entry of due) {
+      const connectorId = entry.record.connectorId;
+      yield* lifecycle(connectorId)
+        .withPermits(1)(expireNow(connectorId))
+        .pipe(
+          Effect.catch(() =>
+            Effect.logWarning("removed connector cleanup will be retried", { connectorId }),
+          ),
+        );
+    }
+  });
+
+  /** A brought-back connector shows the sign-in or key it still has; the service may have ended it. */
+  const restoredStatus = Effect.fn("ConnectorRuntime.restoredStatus")(function* (
+    record: ConnectorRecord,
+  ) {
+    if (record.auth.type === "oauth") {
+      const stored = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+      return stored?.material.session === undefined ? ("needs-auth" as const) : record.status;
+    }
+    if (record.auth.type === "credential") {
+      const resolved = yield* credentialFor(record);
+      return resolved.type === "ok" ? record.status : ("needs-credential" as const);
+    }
+    return record.status;
+  });
+
+  const expiredRemoval = (record: ConnectorRecord) =>
+    extensionsError(
+      "not-found",
+      `${record.displayName} was removed over ${REMOVED_HISTORY_DAYS} days ago, so it can't be brought back. Add it again.`,
+    );
+
+  /** Undo of a removal within its window: the record, its credential and sign-in, and its on/off. */
+  const restoreRemoved = Effect.fn("ConnectorRuntime.restoreRemoved")(function* (
+    entry: RemovedConnectorRecord,
+  ) {
+    const connectorId = entry.record.connectorId;
+    const lapsed = (current: RemovedConnectorRecord) =>
+      Effect.map(
+        Clock.currentTimeMillis,
+        (now) => current.cleanup !== undefined || expiresAtMs(current) <= now,
+      );
+    if (entry.record.local !== undefined) {
+      // Its folder comes back from history; its keys are Accounts keys that never left.
+      if (yield* lapsed(entry)) {
+        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
+        return yield* expiredRemoval(entry.record);
+      }
+      const undone = yield* authoring.undo(connectorId).pipe(Effect.result);
+      // No copy to bring back, or it is already here: the entry has nothing left to offer.
+      if (undone._tag === "Success" || undone.failure.reason !== "unsupported")
+        yield* changeTombstone(connectorId, () => undefined);
+      if (undone._tag === "Failure") return yield* undone.failure;
+      return;
+    }
+    yield* lifecycle(connectorId).withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* tombstoneOf(connectorId);
+        if (current === undefined)
+          return yield* extensionsError(
+            "not-found",
+            `${entry.record.displayName} was already brought back, or its ${REMOVED_HISTORY_DAYS} days ended.`,
+          );
+        if (yield* lapsed(current)) {
+          yield* expireNow(connectorId);
+          return yield* expiredRemoval(current.record);
+        }
+        const record = current.record;
+        if (!(yield* isPluginEligible(record)))
+          return yield* extensionsError(
+            "unsupported",
+            `${record.displayName} belongs to a Scient plugin that is off or needs reinstalling. Turn the plugin on, then Undo again.`,
+          );
+        removed.delete(connectorId);
+        const committed = yield* Effect.gen(function* () {
+          const status = yield* restoredStatus(record);
+          const updatedAt = yield* isoNow;
+          // A newer connection to the same service stays; this one is not brought back over it.
+          yield* store.update((state) =>
+            Effect.map(
+              withNewRecord(state, {
+                ...record,
+                status,
+                authRevision: record.authRevision + 1,
+                lastError: undefined,
+                updatedAt,
+              }),
+              ([created, next]) =>
+                [
+                  created,
+                  {
+                    ...next,
+                    removed: (state.removed ?? []).filter(
+                      (other) => other.record.connectorId !== connectorId,
+                    ),
+                  },
+                ] as const,
+            ),
+          );
+        }).pipe(Effect.exit);
+        if (Exit.isFailure(committed)) {
+          removed.add(connectorId);
+          return yield* committed;
+        }
+        // A new lifetime, and no session from before the removal.
+        lifetimes.delete(connectorId);
+        publishOAuth(connectorId, undefined);
+        sessions.dropConnector(connectorId);
+        rejectedCredentialFingerprints.delete(connectorId);
+        yield* publishChange;
+      }),
+    );
   });
 
   const startSignInSteps: ConnectorRuntimeShape["startSignIn"] = Effect.fn(
@@ -3682,6 +3884,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
   });
 
+  // At startup, then daily: a removal whose window ended while Scient was closed is cleaned up now.
+  yield* sweepRemoved().pipe(Effect.repeat(Schedule.spaced("1 day")), Effect.forkScoped);
+
   return ConnectorRuntime.of({
     pluginKeyRefusals: Effect.fn("ConnectorRuntime.pluginKeyRefusals")(() =>
       Effect.sync(() =>
@@ -3743,12 +3948,30 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     list: Effect.fn("ConnectorRuntime.list")(function* () {
       yield* followSourceControlNow;
       const state = yield* store.read;
+      const now = yield* Clock.currentTimeMillis;
+      const live = new Set<string>(state.connectors.map((record) => record.connectorId));
       return {
         revision: yield* Ref.get(revision),
         connectors: yield* Effect.forEach(
           state.connectors,
           summarizeWith(yield* keyNamesFor(state.connectors)),
         ),
+        removed: (state.removed ?? [])
+          .filter(
+            (entry) =>
+              entry.cleanup === undefined &&
+              expiresAtMs(entry) > now &&
+              !live.has(entry.record.connectorId),
+          )
+          .map((entry) => ({
+            connectorId: entry.record.connectorId,
+            displayName: entry.record.displayName,
+            serverName: entry.record.serverName,
+            kind: entry.record.local === undefined ? ("hosted" as const) : ("local" as const),
+            removedAt: entry.removedAt,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs(entry))),
+            removedBy: entry.removedBy,
+          })),
         diagnostics: state.diagnostics,
       };
     }),
@@ -3789,6 +4012,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         (record) => record.source.type === "plugin" && record.source.pluginId === pluginId,
       );
       for (const record of records) yield* removeRecord(record);
+      // An uninstalled plugin's connectors can't come back, so their kept credentials go now.
+      for (const entry of (yield* store.read).removed ?? []) {
+        if (entry.record.source.type !== "plugin" || entry.record.source.pluginId !== pluginId)
+          continue;
+        const connectorId = entry.record.connectorId;
+        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
+      }
     }),
     startSignIn,
     completeSignIn,
@@ -3991,7 +4221,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(
-        Effect.flatMap(requireRecord(input.connectorId), (record) => removeRecord(record)),
+        Effect.flatMap(requireRecord(input.connectorId), (record) =>
+          removeRecord(record, { removedBy: input.removedBy ?? "you" }),
+        ),
       );
     }),
     copyForAgent: Effect.fn("ConnectorRuntime.copyForAgent")(function* (input) {
@@ -4023,10 +4255,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return { connector: saved.summary, tools: saved.tools };
     }),
     undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
+      const entry = yield* tombstoneOf(input.connectorId);
+      if (entry !== undefined && !(yield* findRecord(input.connectorId))) {
+        yield* observed("connectors.undo", { variant: "removed" })(restoreRemoved(entry));
+        return;
+      }
       yield* observed("connectors.undo")(authoring.undo(input.connectorId), (undone) => ({
         variant: undone.kind,
       }));
     }),
+    sweepRemoved,
     exportLocal: Effect.fn("ConnectorRuntime.exportLocal")(function* (input) {
       return yield* observed("connectors.export")(authoring.exportBundle(input.connectorId));
     }),
