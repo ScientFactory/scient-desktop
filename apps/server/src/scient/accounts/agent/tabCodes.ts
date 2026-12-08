@@ -101,6 +101,15 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
       : {
           codes: codes.codes,
           backupCode: accounts.takeBackupCode(account.accountId),
+          // Offered at a box that may take it, and read only once the person taps it.
+          ...(account.secrets.totp === undefined
+            ? {}
+            : {
+                offerKey: accounts.resolveSecrets(account.accountId, ["totp"]).pipe(
+                  Effect.map(({ totp }) => totp),
+                  Effect.orElseSucceed(() => undefined),
+                ),
+              }),
         }),
   }).pipe(
     Effect.ensuring(codes.codes.release.pipe(Effect.andThen(accounts.removeAttempt(attemptId)))),

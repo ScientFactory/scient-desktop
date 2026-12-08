@@ -267,6 +267,9 @@ The same holds when you sign in by hand in any Scient tab, or autofill signs you
 one saved login: when the site asks for a code, **Insert code** shows in that tab's toolbar, in
 **Needs you** and on the phone, and a code Scient is sure of goes in by itself. Scient types nothing
 else there and leaves the page where it is. While it waits for the code, agents can't see that tab.
+When the login has a saved two-factor key and the page asks for an authenticator's code,
+**Insert authenticator code** shows there too; it types the key's current code into that box, and
+never into one that says the code was texted or mailed.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,

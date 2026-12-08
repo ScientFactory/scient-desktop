@@ -16268,6 +16268,7 @@
   "7e70d25c398e2957": ["Insert code from ", ["source"]],
   "96f98a662a15e44a": ["Insert · ", ["source"], ", ", ["when"]],
   "af549c13fbcbae49": "Use a backup code",
+  "03893e6a9e395173": "Insert authenticator code",
   "d13328dad1f7c2cb": ["使用你之前的 ", ["agent"], " 的密钥"],
   "56355a171c6fba4f": ["移除时保留在账户中的密钥：", ["keys"]],
   "ffcfc3d5389fdadb": "打开对话",

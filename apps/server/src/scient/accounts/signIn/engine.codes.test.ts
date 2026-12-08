@@ -4,6 +4,7 @@ import {
   AccountsError,
   BACKUP_CODE_ID,
   BrowserProfileId,
+  SAVED_KEY_CODE_ID,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -77,6 +78,9 @@ const run = (
     readonly otp?: string | null;
     readonly otpApp?: boolean;
     readonly otpDelivery?: boolean;
+    readonly otpOnly?: boolean;
+    readonly otpContext?: boolean;
+    readonly otpSent?: "text" | "email";
     readonly origin?: string;
     readonly document?: number;
     readonly otpBox?: string;
@@ -1434,5 +1438,66 @@ it.effect("in the person's own tab only the code step is answered, and past it t
     expect(login.typed).toEqual([]);
     expect(login.handoffs.size).toBe(0);
     expect("codeTaken" in login.result).toBe(false);
+  }),
+);
+
+it.effect("in the person's own tab the saved key's code is offered, and typed only on a tap", () =>
+  Effect.gen(function* () {
+    const own = {
+      codeOnly: true as const,
+      userRun: true,
+      personTab: true,
+      person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+      resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+    };
+    const offering = (page: { readonly otpSent?: "text" }) =>
+      Effect.gen(function* () {
+        let looks = 0;
+        let read = 0;
+        let tap: (() => void) | undefined;
+        let shown: AccountHandoff | undefined;
+        const ran = yield* run(
+          {
+            ...own,
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.sync(() => {
+                  if (looks++ === 2) tap?.();
+                  return { automatic: undefined, offered: [] };
+                }),
+            },
+            offerKey: Effect.sync(() => (read++, Redacted.make("JBSWY3DPEHPK3PXP"))),
+          },
+          "never",
+          undefined,
+          scope,
+          (kit) => {
+            tap = () => {
+              shown = [...kit.handoffs.values()][0];
+              kit.chosen.set([...kit.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+            };
+          },
+          // The page's one plain code box; past it once a code went in, asking nothing.
+          (_typed, _detecting, submits) =>
+            submits > 0
+              ? { otp: null, signedIn: false }
+              : { otpOnly: true, otpContext: true, ...page },
+        );
+        return { ...ran, shown, read };
+      });
+    const plain = yield* offering({});
+    expect(plain.shown?.savedKey).toBe(true);
+    expect(plain.read).toBe(1);
+    expect(plain.typed).toHaveLength(1);
+    expect(plain.typed[0]).toMatch(/^\d{6}$/);
+    expect(plain.typedInputs[0]).toMatchObject({ mode: "explicit" });
+    expect(plain.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    // A box whose code was texted: no offer, and a tap that raced it reads no key.
+    const texted = yield* offering({ otpSent: "text" });
+    expect(texted.shown).toBeDefined();
+    expect(texted.shown?.savedKey).toBeUndefined();
+    expect(texted.read).toBe(0);
+    expect(texted.typed).toEqual([]);
   }),
 );

@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   ACCOUNTS_PROTOCOL_2,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   type AccountHandoff,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -12,9 +13,9 @@ import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 
 /**
- * One click per code Scient found but couldn't be sure of, and one for the login's next backup
- * code, which is never used without it. The click sends an id; the server types the digits,
- * which never reach this device.
+ * One click per code Scient found but couldn't be sure of, one for the saved authenticator key's
+ * code where the box may take it, and one for the login's next backup code, which is never used
+ * without it. The click sends an id; the server types the digits, which never reach this device.
  */
 export function HandoffCodeButtons({
   environmentId,
@@ -47,20 +48,32 @@ export function HandoffCodeButtons({
       </Button>
     );
   });
-  return handoff.backupCodes ? (
+  const key = handoff.savedKey ? (
+    <Button
+      key={SAVED_KEY_CODE_ID}
+      size="xs"
+      variant={codes.length === 0 ? "default" : "outline"}
+      disabled={!canWrite}
+      onClick={() => void insert({ handoffId: handoff.handoffId, codeId: SAVED_KEY_CODE_ID })}
+    >
+      {gt`Insert authenticator code`}
+    </Button>
+  ) : null;
+  return (
     <>
       {found}
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={!canWrite}
-        onClick={() => void insert({ handoffId: handoff.handoffId, codeId: BACKUP_CODE_ID })}
-      >
-        {gt`Use a backup code`}
-      </Button>
+      {key}
+      {handoff.backupCodes ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!canWrite}
+          onClick={() => void insert({ handoffId: handoff.handoffId, codeId: BACKUP_CODE_ID })}
+        >
+          {gt`Use a backup code`}
+        </Button>
+      ) : null}
     </>
-  ) : (
-    found
   );
 }
 
@@ -74,7 +87,8 @@ export function BrowserCodeInsert({
 }) {
   const { data, canWrite } = useAccounts(environmentId);
   const handoff = data?.handoffs?.find(
-    (entry) => entry.tabId === tabId && (entry.codes?.length || entry.backupCodes),
+    (entry) =>
+      entry.tabId === tabId && (entry.codes?.length || entry.backupCodes || entry.savedKey),
   );
   return handoff ? (
     <InputGroupAddon align="inline-end">

@@ -7,6 +7,7 @@ import {
   AccountsSnapshot,
   BrowserProfileId,
   ProjectId,
+  SAVED_KEY_CODE_ID,
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
@@ -6069,6 +6070,25 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
     expect(
       (yield* service.insertHandoffCode("switched-off", "first").pipe(Effect.flip)).reason,
     ).toBe("denied");
+    // The saved key's code is the person's own: offered, the switch doesn't hold it back.
+    yield* service.setHandoff({
+      handoffId: "keyed",
+      threadId: scope.threadId,
+      accountId,
+      accountName: "Synthetic",
+      site: "example.com",
+      kind: "code",
+      savedKey: true,
+      startedAt: "1970-01-01T00:00:00Z",
+      expiresAt: "1970-01-01T00:03:00Z",
+    });
+    yield* service.insertHandoffCode("keyed", SAVED_KEY_CODE_ID);
+    expect(yield* service.chosenHandoffCode("keyed")).toBe(SAVED_KEY_CODE_ID);
+    // Not offered on this card: refused.
+    expect(
+      (yield* service.insertHandoffCode("switched-off", SAVED_KEY_CODE_ID).pipe(Effect.flip))
+        .reason,
+    ).toBe("not-found");
   }),
 );
 

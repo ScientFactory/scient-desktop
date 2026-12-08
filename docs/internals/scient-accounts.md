@@ -1144,6 +1144,15 @@ tabs; only the desktop reports, so server tabs are not watched.
   `BACKUP_CODE_ID` makes the engine take the next code (`takeBackupCode`, off the list before it
   is typed) and type it. Nothing uses one otherwise, and `scient_account_credentials` leaves
   them out.
+- **The saved key in the person's own tab**: a tab-code watch (`tabCodes.ts`) on a row with a
+  `totp` passes the engine `offerKey`, which reads the key only on the person's tap. A code box
+  that passes the veto (no `otpSent`, `otpDelivery`, `otpNoForm`, `otpNoSubmit` or
+  `otpUnusable`) and the one-challenge rule (`otpOnly`, or `otpApp`) sets the hand-off's
+  `savedKey`; **Insert authenticator code** sends `SAVED_KEY_CODE_ID`, which
+  `insertHandoffCode` accepts only on such a card and whatever the codes switch says. The engine
+  checks the box again, binds the key to the box on screen (`chosenBox`) and types it through the
+  key's own fill path (mode `explicit`). It is never typed there without the tap, and never into a
+  box that says its code was texted or mailed.
 
 ## Keeping sessions
 

@@ -3,6 +3,7 @@ import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   type AccountHandoff,
   type AccountSummary,
   type PreviewAutomationStatus,
@@ -101,6 +102,11 @@ export interface SignInOptions {
   readonly agentCode?: string;
   /** The login's next backup code, taken only when the person taps "Use a backup code". */
   readonly backupCode?: Effect.Effect<Redacted.Redacted<string> | undefined, AccountsError>;
+  /**
+   * The saved authenticator key, read only when the person taps for its code at a box that may
+   * take it: the page's one code box with no veto, or one naming an authenticator.
+   */
+  readonly offerKey?: Effect.Effect<Redacted.Redacted<string> | undefined>;
   /**
    * No person is here to answer: at a code, only look for one this long, then stop with the tab
    * kept. Unattended sessions look too. Other steps stop at once, as without it.
@@ -394,6 +400,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         !cueSeen &&
         page.otpOnly === true &&
         (page.otpContext === true || passwordSent())));
+  /** The person may have the saved key's code typed here, by the one-challenge rule, past the veto. */
+  const keyOffered = (page: SignInDetection) =>
+    options.offerKey !== undefined &&
+    totp === undefined &&
+    page.otp !== null &&
+    page.otpNoForm !== true &&
+    page.otpNoSubmit !== true &&
+    page.otpUnusable !== true &&
+    page.otpSent === undefined &&
+    page.otpDelivery !== true &&
+    (page.otpApp === true || page.otpOnly === true);
   /** The run sent the password: told to the page's own checks of a plain box too. */
   const passwordSent = () => submissions.some(({ fields }) => fields.includes("password"));
   /** How the key's code goes in, checked again in the page: the person's, by its words, or plain. */
@@ -963,7 +980,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               (action.kind === "code" && page.via === "text")
                 ? page.via
                 : undefined;
-            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}`;
+            const savedKey = action.kind === "code" && keyOffered(page);
+            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
             if (signature === published) return;
             yield* accounts.setHandoff(
               {
@@ -983,6 +1001,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 (account.secrets["recovery"]?.left ?? 0) > 0
                   ? { backupCodes: true as const }
                   : {}),
+                ...(savedKey ? { savedKey: true as const } : {}),
                 ...(offering && savedRevision
                   ? { useSaved: details.username ?? "", useSavedRevision: savedRevision.id }
                   : {}),
@@ -1058,6 +1077,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               if (code !== undefined) {
                 const entered = yield* enterCode(Redacted.value(code));
                 if (entered !== "spent") return entered;
+              }
+            }
+            // The person's tap on the saved key: it goes into the box on screen, and only there.
+            if (action.kind === "code" && claimedId === SAVED_KEY_CODE_ID && options.offerKey) {
+              claimedId = undefined;
+              const key = keyOffered(page) ? yield* options.offerKey : undefined;
+              if (key !== undefined) {
+                totp = Redacted.value(key);
+                chosenBox = shownBox(page);
+                return "continue" as const;
               }
             }
             if (timestamp - startedAt >= waitFor.waitMs) break;

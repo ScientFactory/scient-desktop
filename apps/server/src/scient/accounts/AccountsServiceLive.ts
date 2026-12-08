@@ -8,6 +8,7 @@ import {
   GOOGLE_SITE,
   ACCOUNT_SECRET_FIELDS,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   isBuiltInBrowserProfileId,
@@ -5238,16 +5239,20 @@ export const layer = Layer.effect(
             const handoff = handoffs.get(handoffId);
             // Its sign-in takes a click until the wait's own deadline, and not after.
             const backup = codeId === BACKUP_CODE_ID;
+            const key = codeId === SAVED_KEY_CODE_ID;
             if (
               !(backup
                 ? handoff?.backupCodes
-                : handoff?.codes?.some((code) => code.codeId === codeId)) ||
+                : key
+                  ? handoff?.savedKey
+                  : handoff?.codes?.some((code) => code.codeId === codeId)) ||
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code is the person's own; the Mac's codes switch is about found ones.
+            // A backup code and the saved key are the person's own; the switch is about found ones.
             if (
               !backup &&
+              !key &&
               !(sources.codesHost !== undefined && state.codeSources?.messages !== false)
             )
               return yield* fail("denied", "Codes from this Mac are off.");

@@ -1293,6 +1293,11 @@ export const AccountHandoff = Schema.Struct({
   useSavedRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** The login has backup codes: one tap types the next (`BACKUP_CODE_ID`), never on its own. */
   backupCodes: Schema.optional(Schema.Literal(true)),
+  /**
+   * The box may take the saved authenticator key's code: one tap types it (`SAVED_KEY_CODE_ID`).
+   * Never on a box that says its code was texted or mailed.
+   */
+  savedKey: Schema.optional(Schema.Literal(true)),
   /** The site refused the password last tried in this tab, the person's or Scient's. */
   refused: Schema.optional(Schema.Literal("password")),
   /** The page lists accounts, none of them the saved one: the person picks. */
@@ -1364,9 +1369,11 @@ export type AccountNeedsYou = typeof AccountNeedsYou.Type;
 export const AccountNeedsYouDismissInput = Schema.Struct({ needId: TrimmedNonEmptyString });
 /** The code id that asks for the login's next backup code instead of a found one. */
 export const BACKUP_CODE_ID = "backup";
+/** The code id that asks for the saved authenticator key's code. */
+export const SAVED_KEY_CODE_ID = "saved-key";
 export const AccountHandoffInsertCodeInput = Schema.Struct({
   handoffId: TrimmedNonEmptyString,
-  /** A found code's id, or `BACKUP_CODE_ID`. */
+  /** A found code's id, `BACKUP_CODE_ID` or `SAVED_KEY_CODE_ID`. */
   codeId: TrimmedNonEmptyString,
 });
 
