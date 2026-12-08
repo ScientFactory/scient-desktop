@@ -83,12 +83,28 @@ export const unclearedHost = (op: UniversitySignOut | undefined) =>
  * university's state, so a copy signed in doesn't hide a sign-in that just failed on another.
  */
 export function recentEnd(group: UniversityGroup, snapshot: Pick<AccountsSnapshot, "signInEnds">) {
+  return recentEndOf(group, snapshot)?.outcome;
+}
+
+/** That latest end itself, with what the site said when it failed. */
+function recentEndOf(group: UniversityGroup, snapshot: Pick<AccountsSnapshot, "signInEnds">) {
   const end = (snapshot.signInEnds ?? [])
     .filter(({ accountId }) => group.rows.some((row) => row.accountId === accountId))
     .toSorted((a, b) => b.at.localeCompare(a.at))[0];
   // Only a look at that attempt's own row since it ended says more than the attempt.
   const seen = group.rows.find((row) => row.accountId === end?.accountId)?.signIn?.at;
-  return end && (seen === undefined || end.at >= seen) ? end.outcome : undefined;
+  return end && (seen === undefined || end.at >= seen) ? end : undefined;
+}
+
+/** What the site said to the person's last sign-in, when it failed: `host: “words”`. */
+export function failedSaying(
+  group: UniversityGroup,
+  snapshot: Pick<AccountsSnapshot, "signInEnds">,
+) {
+  const end = recentEndOf(group, snapshot);
+  return end?.outcome === "failed" && end.siteSaid
+    ? `${end.siteSaid.host}: “${end.siteSaid.text}”`
+    : undefined;
 }
 
 /**

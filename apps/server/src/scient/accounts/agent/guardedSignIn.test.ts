@@ -1711,3 +1711,40 @@ it.effect("a failed sign-in keeps the page it ended on and what it said", () =>
     });
   }),
 );
+
+it.effect("the person's failed university sign-in shows what the site said, or keeps its tab", () =>
+  Effect.gen(function* () {
+    const huji = () => {
+      const base = university("said", "https://idp.cc.huji.ac.il/entity");
+      return [
+        { ...base, details: { ...base.details, username: "Fixture-User" } } as AccountSummary,
+      ];
+    };
+    const idp = signInPage("https://idp.cc.huji.ac.il");
+    // The site said why: its words go with the failure, and the tab closes.
+    const explained = huji();
+    const told = world(explained, undefined, new Set(), undefined, "default", () => ({
+      ...idp,
+      notice: "Incorrect username or password.",
+    }));
+    expect(yield* told.run(explained[0]!, { kind: "person" })).toMatchObject({
+      outcome: "password-rejected",
+      siteSaid: { host: "idp.cc.huji.ac.il", text: "Incorrect username or password." },
+    });
+    expect(told.operations).toContain("close");
+    // The form came back saying nothing: the tab stays for the person to read.
+    const silent = huji();
+    const quiet = world(silent, undefined, new Set(), undefined, "default", () => idp);
+    const ended = yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(ended.outcome).toBe("password-rejected");
+    expect(ended).not.toHaveProperty("siteSaid");
+    expect(quiet.operations).not.toContain("close");
+    // An agent's sign-in never carries the page's words.
+    const agents = huji();
+    const agent = world(agents, undefined, new Set(), undefined, "default", () => ({
+      ...idp,
+      notice: "Incorrect username or password.",
+    }));
+    expect(yield* agent.run(agents[0]!, { kind: "agent", scope })).not.toHaveProperty("siteSaid");
+  }),
+);

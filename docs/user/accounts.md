@@ -361,7 +361,9 @@ cancelled, failed or timed out), and **Couldn't check** when a quick look couldn
 spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
 one with a saved password, else the one signed in last), and each other way in has its own Sign in
 below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own
-page still waits for you. When Google closes the connection during the
+page still waits for you, and the side panel goes back to the Library, or whichever tab you pressed
+Sign in from. A failed sign-in says under the university what its page said, or, when the page said
+nothing Scient could read, leaves the tab open so you can see it. When Google closes the connection during the
 sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs

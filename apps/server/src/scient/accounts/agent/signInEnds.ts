@@ -27,6 +27,7 @@ export const recordSignInEnd = Effect.fn("AccountsAgent.recordSignInEnd")(functi
     accountId,
     outcome: Exit.isSuccess(exit) ? signInEndOf(exit.value) : "failed",
     ...(message ? { message: message.slice(0, MESSAGE_LENGTH) } : {}),
+    ...(Exit.isSuccess(exit) && exit.value.siteSaid ? { siteSaid: exit.value.siteSaid } : {}),
     at: DateTime.formatIso(yield* DateTime.now),
   } satisfies AccountSignInEnd;
   yield* (yield* AccountsService).setSignInEnd(end);

@@ -1724,7 +1724,13 @@ provider environment. The existing proxy redacts reflected values in responses.
   redirector even when the row also has a directory entry; anything else is a rewriting proxy.
   Every university sign-in counts only once a fresh `checkAccountNow` of that route and profile
   agrees; a library link's typing on the way also counts. A person's university attempt that
-  doesn't sign in closes its tab unless it waits on the university's own page.
+  doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
+  its last page said nothing the detector read (`SignInDetection.notice`): then the tab stays for
+  the person to read. A failure whose page said something closes it and carries the words to the
+  person's own press only (`SignInAttempt.siteSaid` → `AccountSignInEnd.siteSaid`, host and 200
+  characters), never to an agent's result. A tab the web client opened for a press remembers the
+  panel tab the press came from (`returnTo` on the browser surface); when it closes while shown,
+  by the server or the person, the panel shows that tab again.
 - **University groups** (`@t3tools/shared/scientUniversityGroups`): a view, never stored. Rows join
   by directory entity, domain (an institution's, a redirector's, or a library host under one) or
   library host; Google, Microsoft, `*.openathens.net` and OCLC hosts never join. A group's

@@ -2,6 +2,7 @@ import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
 import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  failedSaying,
   lastEndOf,
   openSignOut,
   signingIn,
@@ -89,6 +90,28 @@ describe("the Library's word on a university", () => {
     } as unknown as Parameters<typeof signingIn>[1];
     expect(signingIn(out, paused)).toBe(false);
     expect(universityWaiting("signed-out")).toBe(false);
+  });
+
+  it("shows what the site said to a failed press, until something newer is seen", () => {
+    const huji = group(row("acc_huji", { state: "signed-out", at: "2026-12-08T07:00:00.000Z" }));
+    const failed = {
+      signInEnds: [
+        {
+          ...end("failed", "2026-12-08T08:00:14.000Z"),
+          siteSaid: { host: "idp.cc.huji.ac.il", text: "Incorrect username or password." },
+        },
+      ],
+    };
+    expect(universityStatus(huji, failed, undefined, false)).toBe("failed");
+    expect(failedSaying(huji, failed)).toBe("idp.cc.huji.ac.il: “Incorrect username or password.”");
+    // Nothing said, or a look since: no words.
+    expect(failedSaying(huji, { signInEnds: [end("failed", "2026-12-08T08:00:14.000Z")] })).toBe(
+      undefined,
+    );
+    const seenSince = group(
+      row("acc_huji", { state: "signed-in", at: "2026-12-08T08:01:19.000Z" }),
+    );
+    expect(failedSaying(seenSince, failed)).toBe(undefined);
   });
 
   it("signs in through the row with the saved password, and keeps a sibling's failed try in view", () => {

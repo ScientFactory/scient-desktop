@@ -115,6 +115,8 @@ export interface SignInAttempt {
   readonly ended?: "cancelled" | "timed-out";
   /** It waits for a one-time code sent after this time. */
   readonly codeSince?: number;
+  /** The person's own failed sign-in: its last page and what that said, for them alone. */
+  readonly siteSaid?: { readonly host: string; readonly text: string };
 }
 
 export type SignInResult =
@@ -1109,6 +1111,9 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     "signIn.route": routeKind(account),
     ...(finalHost ? { "signIn.finalHost": new URL(finalHost).host } : {}),
   });
+  // A failure the site explained shows those words with it; one it didn't keeps its tab open.
+  const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
+  const said = failure && personAction(caller) ? siteSaid(lastPage) : undefined;
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"
@@ -1119,6 +1124,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
             !university ||
+            (failure && said === undefined) ||
             (result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
               ? Effect.void
               : closeTab(invocation, result.tabId),
@@ -1170,6 +1176,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     ...(kept ? { pending: true as const, ...(kept.factor ? { factor: kept.factor } : {}) } : {}),
     ...(ended ? { ended } : {}),
     ...(kept?.code ? { codeSince: kept.submittedAt ?? (yield* Clock.currentTimeMillis) } : {}),
+    ...(said ? { siteSaid: said } : {}),
   } satisfies SignInAttempt;
 });
 
@@ -1253,6 +1260,14 @@ const endedOn = (
           ...(page.notice ? { said: page.notice.slice(0, 200) } : {}),
         },
       };
+
+/** What a failed sign-in's last page said on screen, and where, when it said anything. */
+const siteSaid = (page: { origin: string; notice?: string | undefined } | undefined) => {
+  const text = page?.notice?.trim().slice(0, 200);
+  return page && text && URL.canParse(page.origin)
+    ? { host: new URL(page.origin).host, text }
+    : undefined;
+};
 
 /** Which way a sign-in went, for traces: OpenAthens, the directory's, a library link, or the site. */
 const routeKind = (account: AccountSummary) => {

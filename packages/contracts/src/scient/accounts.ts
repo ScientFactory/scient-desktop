@@ -1288,6 +1288,13 @@ export const AccountSignInEnd = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  /** A failure's last page and what it said on screen, its tab closed: kept on this computer. */
+  siteSaid: Schema.optional(
+    Schema.Struct({
+      host: TrimmedNonEmptyString,
+      text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    }),
+  ),
   at: IsoDateTime,
 });
 export type AccountSignInEnd = typeof AccountSignInEnd.Type;

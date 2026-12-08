@@ -29,6 +29,7 @@ import { useSignIn } from "./useSignIn";
 import { useRemoveWithUndo } from "./removeWithUndo";
 import { useSiteSignOut } from "./siteSignOut";
 import {
+  failedSaying,
   lastEndOf,
   openSignOut,
   recentEnd,
@@ -475,6 +476,11 @@ export function UniversityCrest({
                       : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
+                  {failedSaying(group, data) ? (
+                    <div className="line-clamp-3 text-xs text-muted-foreground">
+                      {failedSaying(group, data)}
+                    </div>
+                  ) : null}
                 </div>
                 {(status === "signed-in" || status === "sign-out-unfinished") && newServer ? (
                   <MenuItem disabled={!canWrite} onClick={() => void signOut(group)}>
