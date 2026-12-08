@@ -9,6 +9,70 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.36",
+    publishedAt: "2026-12-08",
+    format: "paragraphs",
+    headline: "Take your work between computers. Connect more of your tools.",
+    highlights: [
+      {
+        id: "continue-on-another-machine-0636",
+        title: "Continue on another computer",
+        description:
+          "Choose Continue on another machine to move an idle thread to a linked computer. Git threads can bring unpushed commits and working changes; ignored files and other repositories stay behind. Threads outside Git bring only the conversation. Both computers need compatible Scient versions and Linked environments enabled in Settings → Labs; this feature remains in beta.",
+      },
+      {
+        id: "copy-project-0636",
+        title: "Copy a project without Git hosting",
+        description:
+          "From a new thread, use Run on → Add to another machine → Copy to to copy a project without a Git remote. Hidden files, binary files and empty folders come along, while Git history stays behind. Both computers need folder-copy support; keep the dialog open until it finishes. This is a one-time copy, so later edits do not sync.",
+      },
+      {
+        id: "connectors-0636",
+        title: "Connect more of your tools",
+        description:
+          "Add connectors on your computer, local network or tailnet. Your settings MCP servers now appear under Yours in Extensions → Installed, and also work with Scient Agent, Pi and Muse. Removed connectors can be restored for 30 days from Recently removed.",
+      },
+      {
+        id: "agents-across-projects-0636",
+        title: "Let agents help across your projects",
+        description:
+          "Ask an agent to find and message threads, manage scheduled tasks, or work with issues and pull requests across your projects. Agents can also organize sidebar sections and file threads into them. Your chat’s permission mode still applies; creating or deleting sections requires full access.",
+      },
+      {
+        id: "read-aloud-0636",
+        title: "Listen to replies",
+        description:
+          "Turn on Read aloud in Settings → Voice & Transcription, then use it on a finished reply. Choose system voices, a downloaded voice model on an environment, or a cloud service; cloud voices send the text to that service and need a key. Pause, resume or change the speed as you listen. Read aloud starts off.",
+      },
+      {
+        id: "background-service-0636",
+        title: "Keep a computer reachable without the app",
+        description:
+          "The optional background service keeps Scient available to your other devices with no app or terminal open. Set it up with scient up on macOS, Windows or Linux; Node.js and npm or pnpm must already be installed. The service and desktop app cannot use the same Scient data folder at the same time.",
+      },
+      {
+        id: "long-threads-0636",
+        title: "Move through long threads faster",
+        description:
+          "Long conversations open sooner and load older turns as you scroll. Find in thread opens older matches directly. File previews also gain keyboard scrolling with Space and Shift+Space, and Cmd/Ctrl+F searches rendered Markdown previews.",
+      },
+      {
+        id: "reading-writing-0636",
+        title: "Read and write with fewer interruptions",
+        description:
+          "Saved project videos play in the file panel again, with clearer reasons when a file cannot open. Short inline equations stay within their sentence, numbered list markers fit, and Hebrew paragraphs keep their direction when nearby text changes. Switch between writing-bar menus with one click.",
+      },
+      {
+        id: "ready-ai-0636",
+        title: "Start with an AI that’s ready",
+        description:
+          "New chats prefer a provider that can answer. If a message needs a model or sign-in, Scient keeps your draft and offers Connect models, Sign in or Choose your AI. You can also install and sign in to Claude Code, Codex and Antigravity from the Welcome page.",
+      },
+    ],
+    alsoIncluded:
+      "A refreshed Workflows page, controls to hide sidebar navigation entries, more reliable Claude conversation forks, university sign-in fixes, notebooks that open without Git, more reliable LaTeX package installation, and Linux AppImage entries in the application menu.",
+  },
+  {
     version: "0.6.35",
     publishedAt: "2026-11-29",
     format: "paragraphs",
