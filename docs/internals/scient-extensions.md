@@ -548,7 +548,12 @@ and the extension removes that variable as it reads it, so commands Pi runs neve
 inherit the keys. Unlike OMP's 0600 file, the values sit in Pi's launch
 environment until then. The extension reaches HTTP servers with their own headers
 and starts stdio servers as OMP's does, and the list also applies from the next
-Pi process.
+Pi process. Muse takes HTTP servers natively in its session configuration,
+each optional and with its own headers, never the thread's bearer; a server
+with OAuth settings is left out because Muse cannot sign in. Muse gets no stdio
+servers: its session wire for one carries no arguments, requires an absolute
+command path and sits behind experimental admission, so Scient does not promise
+it.
 
 Pi and OMP register connector tools under names every supported model API
 accepts (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`): the tool name's other characters

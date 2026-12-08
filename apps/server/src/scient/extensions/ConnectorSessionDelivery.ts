@@ -117,6 +117,7 @@ const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | 
   fx: "negotiated",
   grok: "negotiated",
   kiro: "negotiated",
+  muse: "literal",
   omp: "literal",
   pi: "literal",
   scient: "literal",

@@ -278,6 +278,8 @@ describe("ConnectorSessionDelivery.make", () => {
         // Scient Agent receives them through its extension.
         ["scient", "skipped"],
         ["pi", "skipped"],
+        // Muse takes an HTTP server natively.
+        ["muse", "skipped"],
       ] as const) {
         const result = yield* delivery.plan({
           driver: ProviderDriverKind.make(driver),
