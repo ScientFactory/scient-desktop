@@ -147,31 +147,33 @@ function McpServerForm({
     const moved =
       previous?.type === "http" &&
       (config.transport.type !== "http" || config.transport.url !== previous.url);
+    // SCIENT-FORK:START — the server refuses a sign-out from a form read before a newer edit.
     const signedOut = moved
       ? await signOut({
           environmentId,
           input: {
             server: name,
-            // SCIENT-FORK — the server refuses a sign-out from a form read before a newer edit.
             ...(refusesStaleChanges && mode.kind === "edit" ? { expected: mode.config } : {}),
           },
         })
       : undefined;
+    // SCIENT-FORK:END
     const result =
       signedOut?._tag === "Failure"
         ? signedOut
         : await save({
             environmentId,
+            // SCIENT-FORK:START — saved only while the server is as this form read it; an add
+            // expects no server of this name.
             input: {
               patch: {
                 mcpServers: { [name]: config },
-                // SCIENT-FORK:START — an add expects no server of this name.
                 ...(refusesStaleChanges
                   ? { mcpServersExpected: mode.kind === "edit" ? { [name]: mode.config } : {} }
                   : {}),
-                // SCIENT-FORK:END
               },
             },
+            // SCIENT-FORK:END
           });
     setSaving(false);
     if (result._tag === "Failure") {
