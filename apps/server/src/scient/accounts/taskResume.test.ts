@@ -22,57 +22,95 @@ const pin = (scheduledTaskId: string, waiting = true): TaskPin => ({
   ...(waiting ? { waiting: WAITED } : {}),
 });
 
-/** One change in Accounts, the row seen signed in at `at`; the scheduler may refuse to run. */
+/**
+ * One change in Accounts, the row seen signed in at `at`, and the scheduler's answer: busy, or a
+ * run whose gate leaves the pin as `gate` makes it. Returns the runs the first pass made.
+ */
 const resumeOnce = Effect.fn("resumeOnce")(function* (
   pins: Map<string, TaskPin>,
   at: string,
-  scheduler: { readonly busy: boolean },
+  scheduler: {
+    readonly busy: boolean;
+    readonly enabled?: boolean;
+    readonly listed?: ReadonlyArray<string>;
+    readonly gate?: (current: TaskPin) => TaskPin;
+  },
 ) {
   const ran: string[] = [];
-  const settled = yield* Deferred.make<void>();
+  const passed = yield* Deferred.make<ReadonlyArray<string>>();
+  let reads = 0;
+  const seen = {
+    accounts: [{ accountId: "acc_hours0001", signIn: { state: "signed-in", at } }],
+  } as unknown as AccountsSnapshot;
   const accounts = AccountsService.of({
     ...fakeAccounts({}).service,
-    changes: Stream.make({
-      accounts: [{ accountId: "acc_hours0001", signIn: { state: "signed-in", at } }],
-    } as unknown as AccountsSnapshot),
-    taskPins: Effect.sync(() => [...pins.values()]),
+    // Passes run one at a time: the second change's read of the pins means the first is done.
+    changes: Stream.make(seen, seen),
+    taskPins: Effect.suspend(() =>
+      ++reads === 2 ? Deferred.succeed(passed, [...ran]) : Effect.void,
+    ).pipe(Effect.map(() => [...pins.values()])),
     updateTaskPin: (id, update) =>
       Effect.sync(() => {
         const next = update(pins.get(id));
         if (next === undefined) pins.delete(id);
         else pins.set(id, next);
-      }).pipe(Effect.andThen(Deferred.succeed(settled, undefined))),
+      }),
   });
   const tasks = Layer.mock(ScheduledTaskService)({
     subscribeList: () => Stream.empty,
     list: () =>
       Effect.succeed({
-        tasks: [{ id: "task:hours" }] as unknown as Array<ScheduledTask>,
+        tasks: (scheduler.listed ?? ["task:hours"]).map((id) => ({
+          id,
+          enabled: scheduler.enabled ?? true,
+        })) as unknown as Array<ScheduledTask>,
       }),
-    // A refused run is the turn's last step; an accepted one is followed by its settlement.
     runNow: (input) =>
       Effect.suspend(() => {
         ran.push(input.id);
-        return scheduler.busy
-          ? Effect.fail(new ScheduledTaskError({ message: "This task is already running." }))
-          : Effect.succeed({ threadId: null } as never);
-      }).pipe(Effect.ensuring(scheduler.busy ? Deferred.succeed(settled, undefined) : Effect.void)),
+        if (scheduler.busy)
+          return Effect.fail(new ScheduledTaskError({ message: "This task is already running." }));
+        const current = pins.get(input.id);
+        if (current !== undefined && scheduler.gate !== undefined)
+          pins.set(input.id, scheduler.gate(current));
+        return Effect.succeed({ threadId: null } as never);
+      }),
   });
-  yield* Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
     yield* Layer.build(taskResumeLayer);
-    yield* Deferred.await(settled);
+    return yield* Deferred.await(passed);
   }).pipe(Effect.provideService(AccountsService, accounts), Effect.provide(tasks), Effect.scoped);
-  return ran;
+});
+
+/** The gate on a run that goes through: it settles the wait. */
+const goesThrough = ({ waiting: _settled, waitingFor: _why, ...rest }: TaskPin): TaskPin => ({
+  ...rest,
+  last: "worked",
 });
 
 describe("taskResumeLayer", () => {
-  it.effect("runs a waiting task once on a newer sign-in, and settles only that wait", () =>
+  it.effect("runs a waiting task once on a newer sign-in; its run settles the wait", () =>
     Effect.gen(function* () {
       const pins = new Map([["task:hours", pin("task:hours")]]);
-      expect(yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false })).toEqual([
-        "task:hours",
-      ]);
+      expect(
+        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, gate: goesThrough }),
+      ).toEqual(["task:hours"]);
       expect(pins.get("task:hours")?.waiting).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps the wait when the replay waits again", () =>
+    Effect.gen(function* () {
+      const pins = new Map([
+        ["task:hours", { ...pin("task:hours"), waitingFor: "computer" as const }],
+      ]);
+      // The gate found the site out of reach again: it keeps the wait from its first run.
+      const waitsAgain = (current: TaskPin): TaskPin => ({ ...current, last: "unreachable" });
+      expect(
+        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, gate: waitsAgain }),
+      ).toEqual(["task:hours"]);
+      // regression: the replay cleared the wait the gate had just kept, losing the next replay.
+      expect(pins.get("task:hours")).toMatchObject({ waiting: WAITED, waitingFor: "computer" });
     }),
   );
 
@@ -84,6 +122,28 @@ describe("taskResumeLayer", () => {
         "task:hours",
       ]);
       expect(pins.get("task:hours")?.waiting).toBe(WAITED);
+    }),
+  );
+
+  it.effect("never runs a paused task; it keeps its wait", () =>
+    Effect.gen(function* () {
+      const pins = new Map([["task:hours", pin("task:hours")]]);
+      // regression: Run now skips the paused check, so a sign-in ran a task the person paused.
+      expect(
+        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, enabled: false }),
+      ).toEqual([]);
+      expect(pins.get("task:hours")?.waiting).toBe(WAITED);
+    }),
+  );
+
+  it.effect("drops the pins of deleted tasks on every pass, waiting or not", () =>
+    Effect.gen(function* () {
+      const pins = new Map([
+        ["task:hours", pin("task:hours", false)],
+        ["task:gone", pin("task:gone", false)],
+      ]);
+      expect(yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false })).toEqual([]);
+      expect([...pins.keys()]).toEqual(["task:hours"]);
     }),
   );
 
@@ -119,16 +179,23 @@ describe("taskResumeLayer", () => {
             const next = update(pins.get(id));
             if (next === undefined) pins.delete(id);
             else pins.set(id, next);
-          }).pipe(Effect.andThen(Deferred.succeed(settled, undefined))),
+          }),
       });
       const tasks = Layer.mock(ScheduledTaskService)({
         subscribeList: () => Stream.fromQueue(ended).pipe(Stream.as({ tasks: [] } as never)),
         list: () =>
-          Effect.succeed({ tasks: [{ id: "task:hours" }] as unknown as Array<ScheduledTask> }),
+          Effect.succeed({
+            tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
+          }),
         runNow: (input) =>
           Effect.suspend(() => {
             ran.push(input.id);
-            if (!busy) return Effect.succeed({ threadId: null } as never);
+            if (!busy) {
+              pins.set(input.id, goesThrough(pins.get(input.id)!));
+              return Deferred.succeed(settled, undefined).pipe(
+                Effect.as({ threadId: null } as never),
+              );
+            }
             busy = false;
             return Deferred.succeed(refused, undefined).pipe(
               Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "Already running." }))),
@@ -177,7 +244,9 @@ describe("taskResumeLayer", () => {
         const tasks = Layer.mock(ScheduledTaskService)({
           subscribeList: () => Stream.fromQueue(changed).pipe(Stream.as({ tasks: [] } as never)),
           list: () =>
-            Effect.succeed({ tasks: [{ id: "task:hours" }] as unknown as Array<ScheduledTask> }),
+            Effect.succeed({
+              tasks: [{ id: "task:hours", enabled: true }] as unknown as Array<ScheduledTask>,
+            }),
           // The run is reserved, then its record can't be written: a list change, every time.
           runNow: (input) =>
             Effect.suspend(() => {

@@ -1,7 +1,7 @@
 /**
  * A pinned scheduled task whose run waited runs once more as soon as its sign-in is seen working
- * here again, whoever signed in. The run that answers a wait settles it, so nothing replays twice.
- * Pins whose task is gone are dropped.
+ * here again, whoever signed in. The run that answers a wait settles it through the gate, so
+ * nothing replays twice; a paused task keeps its wait. Pins whose task is gone are dropped.
  */
 import { ScheduledTaskId, type AccountSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
+import { pinBinds } from "./taskPinRules.ts";
 
 /** Waiting pins whose sign-in was seen signed in after the wait began: newer evidence only. */
 const resumablePins = (
@@ -37,18 +38,29 @@ export const taskResumeLayer = Layer.effectDiscard(
       rows: ReadonlyArray<AccountSummary>,
       woken: "sign-in" | "scheduler",
     ) {
-      const ready = resumablePins(yield* accounts.taskPins, rows).filter(
+      // Pins before tasks: a pin is written only for a task that exists, so one seen here whose
+      // task the later list lacks was deleted, never one not yet listed.
+      const pins = yield* accounts.taskPins;
+      if (pins.length === 0) return;
+      const tasksById = new Map(
+        (yield* tasks.list()).tasks.map((task) => [task.id as string, task] as const),
+      );
+      for (const pin of pins)
+        if (!tasksById.has(pin.scheduledTaskId))
+          yield* accounts.updateTaskPin(pin.scheduledTaskId, () => undefined);
+      const ready = resumablePins(pins, rows).filter(
         (pin) => woken === "sign-in" || busy.has(pin.scheduledTaskId),
       );
-      if (ready.length === 0) return;
-      const existing = new Set((yield* tasks.list()).tasks.map((task) => task.id as string));
       for (const pin of ready) {
-        if (!existing.has(pin.scheduledTaskId)) {
-          yield* accounts.updateTaskPin(pin.scheduledTaskId, () => undefined);
+        const task = tasksById.get(pin.scheduledTaskId);
+        // Paused, or no longer bound by this pin: its gate settles nothing, so it keeps the wait.
+        if (task === undefined || !task.enabled || !pinBinds(pin, task.projectId)) {
+          busy.delete(pin.scheduledTaskId);
           continue;
         }
         // A run the scheduler can't start now keeps the wait: one still running, for its end; any
-        // other refusal, for the next sign-in, so a lasting failure never retries in a loop.
+        // other refusal, for the next sign-in, so a lasting failure never retries in a loop. A run
+        // it starts passes the gate, which settles the wait or keeps it when the run waits again.
         const ran = yield* tasks.runNow({ id: ScheduledTaskId.make(pin.scheduledTaskId) }).pipe(
           Effect.as("ran" as const),
           Effect.catch((error) =>
@@ -57,13 +69,6 @@ export const taskResumeLayer = Layer.effectDiscard(
         );
         if (ran === "busy") busy.add(pin.scheduledTaskId);
         else busy.delete(pin.scheduledTaskId);
-        if (ran !== "ran") continue;
-        // Only the wait this replay answered: one a newer run began is that run's.
-        yield* accounts.updateTaskPin(pin.scheduledTaskId, (current) => {
-          if (current === undefined || current.waiting !== pin.waiting) return current;
-          const { waiting: _answered, ...rest } = current;
-          return rest;
-        });
       }
     });
     // A sign-in seen, or a scheduler change such as a run ending, which frees a replay it refused.
