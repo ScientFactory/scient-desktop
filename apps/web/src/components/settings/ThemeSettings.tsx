@@ -13,6 +13,7 @@ import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { withoutBidiControls } from "../../textDirection";
 import {
   getThemeDefinition,
   singleAppearanceOf,
@@ -246,6 +247,7 @@ function ThemeLibraryCard({
                       </ThemeVariantTooltip>
                       <span
                         className="pointer-events-none absolute bottom-0 left-1/2 inline-flex max-w-24 -translate-x-1/2 items-center gap-1 text-2xs font-medium text-foreground"
+                        // oxlint-disable-next-line t3code/no-physical-direction-classes -- follows its button, which sits rootOffsetX px from the physical centre (translateX above)
                         style={{ marginLeft: rootOffsetX }}
                       >
                         <span className="truncate">{selected.option.label}</span>
@@ -783,7 +785,7 @@ export function ThemeLibrary({
             openThemeEditor({
               editingThemeId: null,
               seedThemeId: null,
-              seedName: gt`${{ label: standardTheme.label }} copy`,
+              seedName: withoutBidiControls(gt`${{ label: standardTheme.label }} copy`),
               initialAppearance,
             })
           }
@@ -803,7 +805,7 @@ export function ThemeLibrary({
               openThemeEditor({
                 editingThemeId: null,
                 seedThemeId: maintainerTheme.id,
-                seedName: gt`${{ label: maintainerTheme.label }} copy`,
+                seedName: withoutBidiControls(gt`${{ label: maintainerTheme.label }} copy`),
                 initialAppearance,
               })
             }
@@ -827,7 +829,7 @@ export function ThemeLibrary({
               openThemeEditor({
                 editingThemeId: null,
                 seedThemeId: environmentTheme.id,
-                seedName: gt`${{ label: environmentTheme.label }} copy`,
+                seedName: withoutBidiControls(gt`${{ label: environmentTheme.label }} copy`),
                 initialAppearance,
               })
             }
@@ -851,7 +853,7 @@ export function ThemeLibrary({
             openThemeEditor({
               editingThemeId: null,
               seedThemeId: customTheme.id,
-              seedName: gt`${{ label: customTheme.label }} copy`,
+              seedName: withoutBidiControls(gt`${{ label: customTheme.label }} copy`),
               initialAppearance,
             })
           }
