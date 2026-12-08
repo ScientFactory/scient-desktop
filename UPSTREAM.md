@@ -2461,9 +2461,11 @@ T3 #50871 places the selection actions (Ask in chat, Ask in side chat, Read from
 above the selection at the source's left edge. Scient places them below the selection,
 starting where the mouse let go, and above only when there is no room below. The
 actions then open next to the hand that made the selection, and in the Markdown editor
-they stay clear of the formatting bar, which sits above the selection. A keyboard
-selection keeps T3's left edge. `observeSelectionActions` reports the release point to
-`onSelection`; `resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
+they stay clear of the formatting bar, which sits above the selection. Within a bar's
+height of the window's top or bottom edge, both bars take the same side and can overlap;
+this is accepted to keep one shared rule. A keyboard selection keeps T3's left edge.
+`observeSelectionActions` reports the release point to `onSelection`;
+`resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 

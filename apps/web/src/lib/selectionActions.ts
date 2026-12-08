@@ -16,9 +16,9 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 
 /**
  * Places a selection toolbar below the selection, starting at `anchorLeft`. SCIENT-FORK: below,
- * starting where the mouse let go, keeps the actions next to the hand that made the selection and
- * clear of the Markdown editor's formatting bar, which sits above it. The toolbar goes above the
- * selection when there is no room below, and stays inside `bounds` and the window.
+ * starting where the mouse let go, keeps the actions next to the hand that made the selection and,
+ * away from the window's edges, clear of the Markdown editor's formatting bar above it. The toolbar
+ * goes above the selection when there is no room below, and stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
