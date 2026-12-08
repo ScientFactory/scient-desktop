@@ -73,7 +73,8 @@ describe("scientAgentCapabilities", () => {
             calls.push(args);
             return Effect.succeed(
               args[0] === "config"
-                ? JSON.stringify(disabled)
+                ? // As the agent prints it: indented, after a line it logged first.
+                  `warming up\n${JSON.stringify(disabled, null, 2)}\n`
                 : JSON.stringify({ ...JSON.parse(runtimeInfo), ...info }),
             );
           });
@@ -82,29 +83,45 @@ describe("scientAgentCapabilities", () => {
         );
         return { capabilities, calls };
       };
-      const both = yield* read({ enableSources: ["claude-plugins", "codex-plugins"] });
-      expect(both.capabilities).toEqual({ runsApps: true, codexPlugins: true });
+      const sources = { enableSources: ["claude-plugins", "codex-plugins"] };
+      const lists = { ...sources, hostEnvironment: ["SCIENT_AGENT_CODEX_REMOTE_PLUGINS"] };
+      const both = yield* read(lists);
+      expect(both.capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: true,
+        codexRemotePlugins: true,
+      });
       expect(both.calls).toEqual([
         ["--runtime-info"],
         ["config", "get", "disabledProviders", "--json"],
       ]);
+      // A build that does not read Scient's list loads only what Codex's config.toml lists.
+      expect((yield* read(sources)).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: true,
+        codexRemotePlugins: false,
+      });
       // The person's disabledProviders outranks Scient's enable list.
-      expect(
-        (yield* read(
-          { enableSources: ["claude-plugins", "codex-plugins"] },
-          { value: ["codex-plugins"] },
-        )).capabilities,
-      ).toEqual({ runsApps: true, codexPlugins: false });
+      expect((yield* read(lists, { value: ["codex-plugins"] })).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
       // An unreadable setting is unknown, so the caller keeps what it last knew.
       expect(
         (yield* read({ enableSources: ["codex-plugins"] }, "not json")).capabilities,
       ).toBeUndefined();
       // An older build names no sources; one too old for Claude's plugins gets none enabled.
-      expect((yield* read({})).capabilities).toEqual({ runsApps: true, codexPlugins: false });
-      expect(
-        (yield* read({ version: "0.1.2", hostCommands: [], enableSources: ["codex-plugins"] }))
-          .capabilities,
-      ).toEqual({ runsApps: false, codexPlugins: false });
+      expect((yield* read({})).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
+      expect((yield* read({ ...lists, version: "0.1.2", hostCommands: [] })).capabilities).toEqual({
+        runsApps: false,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

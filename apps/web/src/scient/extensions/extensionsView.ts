@@ -8,6 +8,7 @@ import {
   type DiscoverCatalog,
   type DiscoverEntry,
   ExtensionCategory,
+  isCodexRemoteCatalogPlugin,
   type McpServerConfig,
   type McpServerTransport,
   supportsScientClaudePlugins,
@@ -427,12 +428,20 @@ export function callbackOriginOf(httpBaseUrl: string | null): string | null {
 }
 
 /**
- * Whether a Scient Agent that loads Codex's plugins loads this one (`<name>@<marketplace>`). It
- * reads the plugins listed in Codex's `config.toml`, skipping OpenAI's host-coupled bundled ones
- * that only Codex can run; Codex keeps plugins installed from its remote catalog out of that file.
+ * Whether Scient Agent `agent` loads Codex's plugin `id` (`<name>@<marketplace>`) from a Codex home
+ * it reads: never OpenAI's host-coupled bundled ones, which only Codex can run, and those from
+ * Codex's online catalogs, which Codex keeps out of its `config.toml`, only when it reads the list
+ * of them Scient gives it.
  */
-export function scientAgentLoadsCodexPlugin(id: string): boolean {
-  return !id.endsWith("@openai-bundled") && !id.endsWith("@openai-curated-remote");
+export function scientAgentLoadsCodexPlugin(
+  agent: Pick<ServerProvider, "usesCodexPlugins" | "usesCodexRemotePlugins">,
+  id: string,
+): boolean {
+  return (
+    agent.usesCodexPlugins === true &&
+    !id.endsWith("@openai-bundled") &&
+    (agent.usesCodexRemotePlugins === true || !isCodexRemoteCatalogPlugin(id))
+  );
 }
 
 /** The Codex home a Codex instance installs plugins into, or the one a Scient Agent reads. */
@@ -487,17 +496,17 @@ function codexPluginAudience(
   providers: ReadonlyArray<ServerProvider>,
 ): ExtensionAudience | undefined {
   const home = codexPluginHome(provider);
-  return (id === undefined || scientAgentLoadsCodexPlugin(id)) &&
-    providers.some(
-      (agent) =>
-        agent.driver === "scient" &&
-        agent.usesCodexPlugins === true &&
-        sameHome(agent.pluginHomes?.codex, home),
-    )
+  return providers.some(
+    (agent) =>
+      agent.driver === "scient" &&
+      sameHome(agent.pluginHomes?.codex, home) &&
+      (id === undefined ? agent.usesCodexPlugins === true : scientAgentLoadsCodexPlugin(agent, id)),
+  )
     ? {
         layer: "codex",
         ownerInstanceId: provider.instanceId,
         ...(home ? { pluginHome: home } : {}),
+        ...(id !== undefined && isCodexRemoteCatalogPlugin(id) ? { remoteCatalog: true } : {}),
       }
     : undefined;
 }
@@ -608,6 +617,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
         provider.instanceId === audience.ownerInstanceId ||
         (provider.driver === "scient" &&
           provider.usesCodexPlugins === true &&
+          (audience.remoteCatalog !== true || provider.usesCodexRemotePlugins === true) &&
           sameHome(provider.pluginHomes?.codex, audience.pluginHome))
       );
     case "agent":

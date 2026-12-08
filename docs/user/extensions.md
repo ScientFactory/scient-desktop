@@ -307,9 +307,11 @@ home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need
-the Codex app itself and stay **Codex only**. So do plugins Codex installs from
-OpenAI's online catalog, such as Capture: Codex keeps them with your ChatGPT
-account, not in `config.toml`.
+the Codex app itself and stay **Codex only**. Plugins Codex installs from
+OpenAI's online catalog, such as Capture, live with your ChatGPT account rather
+than in `config.toml`: when a Scient Agent conversation starts, Scient asks Codex
+which of them are installed and turned on and passes that list to Scient Agent.
+A Scient Agent build that cannot read the list leaves them **Codex only**.
 
 **Services your agents reach through their own accounts or stores** each appear
 once in Discover, whichever way each agent reaches them: Gmail, Google Calendar,

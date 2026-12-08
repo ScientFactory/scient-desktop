@@ -19288,7 +19288,7 @@
   "b962ae4aa2fd9352": "Read designs and turn frames into code",
   "74eeaf6478c86079": "Each agent reaches Figma through its own ChatGPT or Claude account. Scient never holds your Figma sign-in.",
   "21a946d30c1ea1eb": "Record videos and screenshots of what you built",
-  "0f6b8811fe78232a": "Codex reaches Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
+  "ae7039becc4bd9cd": "Codex and Scient Agent reach Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
   "8310da794c5cc8e7": "Find saved papers and add citations",
   "f05a8dc5cfee5a13": "Codex and Scient Agent reach Zotero through OpenAI’s Zotero plugin for Codex, which works with the Zotero desktop app on this computer.",
   "264631cbcba91d5f": "Your highlights and the papers saved in Reader",

@@ -256,7 +256,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     name: "Capture",
     tagline: msg("Record videos and screenshots of what you built"),
     description: msg(
-      "Codex reaches Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
+      "Codex and Scient Agent reach Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
     ),
     categories: ["most-used", "code"],
     websiteUrl:
@@ -738,7 +738,7 @@ function accountServiceRoutesFromInventory(
         // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
         const codex =
-          codexId && provider.usesCodexPlugins && scientAgentLoadsCodexPlugin(codexId)
+          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
             ? storeInstallTarget(provider, "codex", providers)
             : undefined;
         return codex && codexId

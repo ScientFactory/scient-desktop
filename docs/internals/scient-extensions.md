@@ -1109,8 +1109,24 @@ installed and enabled in `~/.codex/config.toml`, except OpenAI's host-coupled
 ones. Each check of an enabled, installed Scient Agent reads `--runtime-info`
 once (`scientAgentCapabilities`): `hostCommands` containing `apps` means it runs
 ChatGPT apps, and `enableSources` containing `codex-plugins`, unless the agent's
-`disabledProviders` names it, sets the provider's `usesCodexPlugins`. A failed
-read keeps what the same build last reported.
+`disabledProviders` names it, sets the provider's `usesCodexPlugins`;
+`hostEnvironment` containing `SCIENT_AGENT_CODEX_REMOTE_PLUGINS` as well sets
+`usesCodexRemotePlugins`. A failed read keeps what the same build last reported.
+
+Codex keeps the plugins it installs from OpenAI's online catalogs
+(`openai-curated-remote`, `created-by-me-remote` and the `workspace-*`
+marketplaces; `isCodexRemoteCatalogPlugin`) with the ChatGPT account, not in
+`config.toml`, and only Codex can read that account's list. When a session for
+a Scient Agent with `usesCodexRemotePlugins` is prepared,
+`scientAgentCodexRemotePlugins` asks the Codex instance with the same
+`pluginHomes.codex` (`listPluginRoots`, which may answer from the last listing,
+as plugin keys do) for those that are installed, turned on and unpacked in its
+cache. The MCP session carries them as `codexRemotePlugins`, and the OMP adapter
+sets `SCIENT_AGENT_CODEX_REMOTE_PLUGINS` (a JSON list of ids) on the agent process,
+replacing any inherited value; the agent loads them from Codex's cache like the
+plugins `config.toml` lists. If Codex cannot list them within 10 s the
+conversation starts without them. Their `codex` audience carries
+`remoteCatalog`, so it reaches only Scient Agents with `usesCodexRemotePlugins`.
 
 Plugins reach an agent only through the home it reads. Claude instances report
 `pluginHomes.claude` (their resolved Claude home); Scient Agent reports

@@ -413,6 +413,11 @@ export const ServerProvider = Schema.Struct({
   /** Scient Agent loads the skills and MCP servers of Codex's installed plugins. */
   usesCodexPlugins: Schema.optional(Schema.Boolean),
   /**
+   * It also loads the Codex plugins from OpenAI's online catalogs, which Codex keeps out of its
+   * `config.toml` and Scient lists for it when a conversation starts.
+   */
+  usesCodexRemotePlugins: Schema.optional(Schema.Boolean),
+  /**
    * The Claude Code and Codex homes whose installed plugins this agent loads: a Claude
    * instance's own home, and for Scient Agent the homes it reads. An install reaches an agent
    * only through its home.

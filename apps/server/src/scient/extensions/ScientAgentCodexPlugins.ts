@@ -1,0 +1,49 @@
+/**
+ * Codex keeps plugins from OpenAI's online catalogs out of the `config.toml` Scient Agent reads,
+ * and only Codex can read the account's list, so Scient asks the Codex instance on the agent's
+ * Codex home and hands the agent the installed, turned-on ones unpacked in Codex's cache.
+ */
+import { isCodexRemoteCatalogPlugin, type ProviderInstanceId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
+
+/** Codex answers from its last listing in moments; a first listing starts its app-server. */
+const LISTING_TIMEOUT = "10 seconds";
+
+/**
+ * The ids for Scient Agent `instanceId`, sorted; none for another agent, a build that ignores
+ * the list, or when Codex could not list them (logged, and the conversation starts without
+ * them). Like plugin keys at session start, it may use Codex's last listing.
+ */
+export const scientAgentCodexRemotePlugins = Effect.fn("ScientAgentCodexPlugins.remote")(
+  function* (providers: ProviderRegistryShape, instanceId: ProviderInstanceId) {
+    const all = yield* providers.getProviders;
+    const agent = all.find((provider) => provider.instanceId === instanceId);
+    const home = agent?.pluginHomes?.codex;
+    if (agent?.driver !== "scient" || agent.usesCodexRemotePlugins !== true || !home) return [];
+    for (const codex of all) {
+      if (codex.driver !== "codex" || !codex.enabled || codex.pluginHomes?.codex !== home) continue;
+      const actions = yield* providers.getProviderPluginActionsForInstance(codex.instanceId);
+      if (!actions?.listPluginRoots || (yield* actions.isRetired)) continue;
+      const plugins = yield* actions.listPluginRoots({ fresh: false });
+      return plugins
+        .filter(
+          (plugin) =>
+            plugin.enabled && plugin.root !== undefined && isCodexRemoteCatalogPlugin(plugin.id),
+        )
+        .map((plugin) => plugin.id)
+        .toSorted();
+    }
+    return [];
+  },
+  Effect.timeout(LISTING_TIMEOUT),
+  Effect.catchCause((cause) =>
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.failCause(cause as Cause.Cause<never>)
+      : Effect.logWarning(
+          "Starting Scient Agent without Codex's online-catalog plugins: Codex could not list them.",
+          { cause },
+        ).pipe(Effect.as([] as ReadonlyArray<string>)),
+  ),
+);

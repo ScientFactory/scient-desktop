@@ -64,6 +64,8 @@ import { withOmpPromptCacheExpiry } from "../../provider/omp/OmpPromptCache.ts";
 // SCIENT-FORK:START — a five-minute cache compacts when the agent's warming stops on it.
 import { ompWarmingStopped } from "../../provider/omp/OmpPromptCache.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: Scient Agent loads the Codex plugins Codex keeps out of its config.toml.
+import { SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV } from "../../provider/scient/ScientAgentTarget.ts";
 // SCIENT-FORK: /goal drives Scient Agent's goal command.
 import { ompGoalUpdate, runOmpGoalTurn } from "../../provider/omp/OmpGoal.ts";
 // SCIENT-FORK: /plan drives Scient Agent's plan mode.
@@ -192,6 +194,21 @@ const encodeJsonString = Schema.encodeSync(JsonString);
 const encodeJsonStringEffect = Schema.encodeEffect(JsonString);
 
 const encodeToolJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+// SCIENT-FORK:START — Scient Agent loads the Codex plugins Codex keeps out of its config.toml.
+const encodeCodexRemotePlugins = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+/** `env` with exactly this session's online-catalog Codex plugins, never an inherited list. */
+const withCodexRemotePlugins = (
+  env: NodeJS.ProcessEnv,
+  plugins: ReadonlyArray<string> | undefined,
+): NodeJS.ProcessEnv => {
+  const { [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: _inherited, ...rest } = env;
+  return plugins?.length
+    ? { ...rest, [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: encodeCodexRemotePlugins(plugins) }
+    : rest;
+};
+// SCIENT-FORK:END
 const nativeToolText = (value: unknown): string | undefined => {
   if (typeof value === "string") return value;
   if (!isRecord(value)) return undefined;
@@ -457,7 +474,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             target,
             command: options.settings.binaryPath,
             cwd,
-            env: withAgentDeviceEnvironment(options.environment, mcp),
+            env: withCodexRemotePlugins(
+              withAgentDeviceEnvironment(options.environment, mcp),
+              mcp?.codexRemotePlugins,
+            ),
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
             secrets,

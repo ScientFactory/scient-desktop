@@ -52,6 +52,23 @@ export const scientAgentEnableSources = (stdout: string): ReadonlyArray<string> 
   return info._tag === "Some" ? info.value.enableSources : [];
 };
 
+/**
+ * The Codex plugins from OpenAI's online catalogs that Codex reports installed and turned on, a
+ * JSON list of `<name>@<marketplace>` ids: Codex keeps them out of the `config.toml` the agent's
+ * `codex-plugins` source reads, so Scient lists them for it.
+ */
+export const SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV = "SCIENT_AGENT_CODEX_REMOTE_PLUGINS";
+
+const decodeHostEnvironment = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ hostEnvironment: Schema.Array(Schema.String) })),
+);
+
+/** The host environment variables this executable reads that an older one ignores. */
+export const scientAgentHostEnvironment = (stdout: string): ReadonlyArray<string> => {
+  const info = decodeHostEnvironment(stdout.trim());
+  return info._tag === "Some" ? info.value.hostEnvironment : [];
+};
+
 const SCIENT_AGENT_UPSTREAM = "oh-my-pi";
 /**
  * A release version: three numbers without leading zeros, and an optional
