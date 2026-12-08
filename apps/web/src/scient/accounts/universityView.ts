@@ -12,7 +12,7 @@ import {
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 export type UniversityStatus =
   | "signing-in"
@@ -27,7 +27,7 @@ export type UniversityStatus =
   | "ready"
   | "sign-in-needed";
 
-export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>> = {
+export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string | Msg>> = {
   "signing-in": msg("Signing in…"),
   "signed-in": msg("Signed in"),
   "needs-you": msg("Needs you"),
@@ -37,7 +37,7 @@ export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>
   "signed-out": msg("Signed out"),
   "sign-out-unfinished": msg("Sign-out unfinished"),
   unclear: msg("Couldn't check"),
-  ready: msg("Ready"),
+  ready: msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`,
   "sign-in-needed": msg("Sign in needed"),
 };
 

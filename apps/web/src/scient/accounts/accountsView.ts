@@ -1118,7 +1118,7 @@ export function accountStatusLabel(
       signIn.state === "signed-out"
         ? resolve(msg("Signed out"))
         : accountStatusLabel(account, relativeTime, resolve, interrupted);
-    return `${resolve(msg("Ready"))} · ${session}`;
+    return `${resolve(msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`)} · ${session}`;
   }
   switch (signIn.state) {
     case "signed-in": {

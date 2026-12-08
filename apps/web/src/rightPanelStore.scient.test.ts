@@ -616,6 +616,19 @@ describe("a sign-in started from a panel tab", () => {
     expect(active()).toBe("scient:sources");
   });
 
+  it("returns to the Library at the next tab list when the tab closed before the press's answer", () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.openScient(refA, scientSourcesSurface());
+    store.reconcileBrowserSurfaces(refA, ["sign-in"]);
+    store.reconcileBrowserSurfaces(refA, []);
+    // The answer names a tab already closed: the panel shows it until the list says so again.
+    store.openBrowser(refA, "sign-in", "scient:sources");
+    expect(active()).toBe("browser:sign-in");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("scient:sources");
+  });
+
   it("keeps the tab the person moved to, and falls back when the Library is gone", () => {
     signInFromLibrary();
     const store = useRightPanelStore.getState();
