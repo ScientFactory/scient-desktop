@@ -251,7 +251,8 @@ A code goes into the page by itself, for your own sign-ins, agents' and Scient's
 Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
 that site under way, and either a text that ends with the site's own address (`@example.com
 #123456`), or a message that names that service alone, from a sender whose code the site accepted
-before, mailed to your login's address when it is mail. The first code from a sender, and one
+before (remembered across restarts), mailed to your login's address when it is mail. The first
+code from a sender, and one
 from a sender many services share, is one click. A text bound to another site is never offered.
 Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and

@@ -842,6 +842,10 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         deferredRenewals: Effect.succeed([]),
         setRenewalDeferred: Effect.fn("AccountsService.setRenewalDeferred")(() => Effect.void),
         noteSignInFactor: Effect.fn("AccountsService.noteSignInFactor")(() => Effect.void),
+        codeSenders: Effect.fn("AccountsService.codeSenders")(() =>
+          Effect.succeed(new Set<string>()),
+        ),
+        noteCodeSender: Effect.fn("AccountsService.noteCodeSender")(() => Effect.void),
         updateTaskPin: unavailable,
         clearNeedsYou: unavailable,
         chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")(() => Effect.undefined),

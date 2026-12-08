@@ -121,7 +121,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),
           requestedAt: look.requestedAt,
-          confirmed: new Set(own.flatMap((site) => [...(attempts.codeSenders.get(site) ?? [])])),
+          confirmed: yield* accounts.codeSenders(own),
           sites: new Set(own),
         });
       }),
@@ -133,14 +133,9 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           }),
         ),
       /** The sign-in worked after a found code: its sender is this site's from now on. */
-      worked: Effect.sync(() => {
-        if (!inserted?.sender) return;
-        for (const site of own)
-          attempts.codeSenders.set(
-            site,
-            (attempts.codeSenders.get(site) ?? new Set<string>()).add(inserted.sender),
-          );
-      }),
+      worked: Effect.suspend(() =>
+        inserted?.sender ? accounts.noteCodeSender(own, inserted.sender) : Effect.void,
+      ),
       release: Effect.sync(() => {
         for (const site of own) {
           const waiting = attempts.codeWaits.get(site);

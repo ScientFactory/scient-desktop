@@ -98,8 +98,6 @@ export class SignInAttempts extends Context.Service<
     readonly codeWaits: Map<string, Set<string>>;
     /** Messages and digits that went into a page, until when they stay used. */
     readonly usedCodes: Map<string, number>;
-    /** By site: senders whose code the site accepted, so a code from them can go in by itself. */
-    readonly codeSenders: Map<string, Set<string>>;
     /**
      * By row: the tab a person's failed sign-in left open, and the origin it ended on; closed by
      * their next press there while it still shows that origin.
@@ -124,7 +122,6 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   const typed = new Map<string, Typed>();
   const codeWaits = new Map<string, Set<string>>();
   const usedCodes = new Map<string, number>();
-  const codeSenders = new Map<string, Set<string>>();
   const keptFailures = new Map<
     string,
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
@@ -135,7 +132,6 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     typed,
     codeWaits,
     usedCodes,
-    codeSenders,
     keptFailures,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,

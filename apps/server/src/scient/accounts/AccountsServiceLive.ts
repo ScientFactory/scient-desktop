@@ -219,6 +219,9 @@ const GITHUB_IDENTITY_TIMEOUT = Duration.seconds(12);
 /** How often the leak check looks for passwords it hasn't asked about, and how long an answer holds. */
 const LEAK_CHECK_GAP = Duration.minutes(1);
 const LEAK_RECHECK_MS = 24 * 60 * 60_000;
+/** Senders kept for each site whose sign-in code they sent, and sites kept in all. */
+const CODE_SENDERS_PER_SITE = 8;
+const CODE_SENDER_SITES = 400;
 /** Between two prefixes of one turn: a gentle pace for a free service. */
 const LEAK_PREFIX_GAP = Duration.seconds(2);
 
@@ -6692,6 +6695,37 @@ export const layer = Layer.effect(
                   ...live(state.signInFactors),
                   [accountId, factor],
                 ]),
+              },
+              true,
+            );
+          }),
+        ).pipe(Effect.ignore),
+      ),
+      codeSenders: Effect.fn("AccountsService.codeSenders")((sites) =>
+        locked(
+          Effect.sync(() => new Set(sites.flatMap((site) => state.codeSenders?.[site] ?? []))),
+        ).pipe(Effect.orElseSucceed(() => new Set<string>())),
+      ),
+      noteCodeSender: Effect.fn("AccountsService.noteCodeSender")((sites, sender) =>
+        locked(
+          Effect.gen(function* () {
+            const kept = state.codeSenders ?? {};
+            const fresh = sites.filter((site) => site && !kept[site]?.includes(sender));
+            if (fresh.length === 0) return;
+            // Newest last; a site keeps its last few senders and the store its last sites.
+            const touched = Object.fromEntries(
+              fresh.map((site) => [
+                site,
+                [...(kept[site] ?? []), sender].slice(-CODE_SENDERS_PER_SITE),
+              ]),
+            );
+            const rest = Object.entries(kept).filter(([site]) => !(site in touched));
+            yield* commit(
+              {
+                ...state,
+                codeSenders: Object.fromEntries(
+                  [...rest, ...Object.entries(touched)].slice(-CODE_SENDER_SITES),
+                ),
               },
               true,
             );

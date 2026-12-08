@@ -755,6 +755,30 @@ describe("AccountsService sign-in factors", () => {
   );
 });
 
+describe("AccountsService code senders", () => {
+  it.effect("a sender a site accepted a code from is still known after a restart", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const first = yield* makeHarness({ storage });
+      yield* first.service.noteCodeSender(["example.com", "example.org"], "+15550100");
+      yield* first.service.noteCodeSender(["example.com"], "no-reply@example.com");
+      const { service } = yield* makeHarness({ storage });
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual([
+        "+15550100",
+        "no-reply@example.com",
+      ]);
+      expect([...(yield* service.codeSenders(["example.org"]))]).toEqual(["+15550100"]);
+      expect((yield* service.codeSenders(["other.test"])).size).toBe(0);
+      // A site keeps only its newest few.
+      for (let index = 0; index < 10; index++)
+        yield* service.noteCodeSender(["example.org"], `sender-${index}`);
+      const kept = [...(yield* service.codeSenders(["example.org"]))];
+      expect(kept).toHaveLength(8);
+      expect(kept.at(-1)).toBe("sender-9");
+    }),
+  );
+});
+
 describe("AccountsService code notices", () => {
   it.effect(
     "keeps a notice through its outcome, until the relay clears it, and a day at most",

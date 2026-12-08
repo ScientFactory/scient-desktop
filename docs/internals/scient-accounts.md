@@ -1016,8 +1016,8 @@ for a phone's clock, for offering only); mail only from the site's registrable d
 inserts one with no click only when it is certain: the one distinct unused code, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
-before (`SignInAttempts.codeSenders`, learned when a sign-in works after a found code; in memory, so
-the first code after a restart is a click), naming this service alone (not `named: "shared"` or
+before (`AccountsService.codeSenders`, learned when a sign-in works after a found code and kept in
+the saved state by registrable site, the newest 8 senders for each of the last 400 sites), naming this service alone (not `named: "shared"` or
 `false`), addressed to this login (mail to an email username; a text names no recipient, so with
 no rival on the site it is this one's; mail to another known address is never offered, nor any
 copy of its digits), and no other attempt on the registrable site running or kept at a code
