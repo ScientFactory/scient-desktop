@@ -1174,6 +1174,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    requestedInstanceId,
   } = useComposerProviderModel({
     providerStatuses,
     settings,
@@ -1199,6 +1200,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedInstanceId,
     selectedModel,
     lockedProvider,
+    requestedInstanceId,
     getModelDisabledReason,
   });
   const {
