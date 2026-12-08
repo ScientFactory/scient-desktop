@@ -12,6 +12,7 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -146,6 +147,13 @@ export class ScheduledRunGate extends Context.Service<
   }
 >()("t3/scient/accounts/taskPins/ScheduledRunGate") {}
 
+/**
+ * Why a run didn't go ahead when its check itself failed: it waits, it never runs unchecked.
+ * The scheduler records it as the run's error; telemetry reads it as `internal_error`.
+ */
+export const CHECK_FAILED =
+  "Scient couldn't check this task's sign-in, so it didn't run. It checks again at its next run.";
+
 /** Why a pinned task can't be made webhook-run: a delivery it blocked could never be replayed. */
 export const PINNED_WEBHOOK =
   "This task uses a pinned sign-in, and a webhook task can't. Unpin it first.";
@@ -223,10 +231,20 @@ export const scheduledRunGateLayer = Layer.effect(
         });
       return verdict.class === "worked" ? undefined : verdict.reason;
     });
-    // Accounts trouble never stops a task by itself: the run goes ahead and says what it finds.
     return ScheduledRunGate.of({
+      // A check that fails, a defect included, can't vouch for the pin: the run waits with a
+      // reason, as `pinned` counts unreadable Accounts as pinned.
       beforeRun: Effect.fn("ScheduledRunGate.beforeRun")((task) =>
-        beforeRun(task).pipe(Effect.orElseSucceed(() => undefined)),
+        beforeRun(task).pipe(
+          Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
+          Effect.catchCause((cause) =>
+            Cause.hasInterrupts(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Scheduled run check failed", { taskId: task.id, cause }).pipe(
+                  Effect.as(CHECK_FAILED),
+                ),
+          ),
+        ),
       ),
       withTaskEdit: accounts.withTaskEdit,
       // Unreadable Accounts counts as pinned: the change can wait, a lost replay can't.

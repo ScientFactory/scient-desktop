@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
 import {
+  AccountsError,
   BrowserProfileId,
   CommandId,
   EnvironmentId,
@@ -38,6 +39,7 @@ import {
 } from "../scient/accounts/Accounts.testkit.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import {
+  CHECK_FAILED,
   PINNED_WEBHOOK,
   ScheduledRunGate,
   scheduledRunGateLayer,
@@ -202,6 +204,45 @@ it.effect("the real gate refuses a run whose pinned sign-in was removed", () =>
       assert.equal(after?.lastRunError, "Its sign-in was removed.");
     }).pipe(Effect.provide(scheduler(gate, sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a check that fails or dies stops the run with its reason, never lets it through", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    yield* real.updateTaskPin(hourly.id, () => ({
+      scheduledTaskId: hourly.id,
+      accountId,
+      profileId: BrowserProfileId.make("default"),
+      environmentId: "env-here",
+      username: "synthetic-user",
+      projectId,
+    }));
+    const broken = [
+      Effect.fail(new AccountsError({ reason: "unavailable", message: "Store read failed." })),
+      Effect.die(new Error("Snapshot defect.")),
+    ];
+    for (const snapshot of broken) {
+      const sent = yield* Ref.make(0);
+      const accounts = AccountsService.of({ ...real, snapshot });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* service.runNow({ id: hourly.id });
+        // regression: the gate answered "continue" on its own failure, and the run went out.
+        assert.equal(yield* Ref.get(sent), 0);
+        assert.equal(
+          (yield* service.list()).tasks.find((task) => task.id === hourly.id)?.lastRunError,
+          CHECK_FAILED,
+        );
+      }).pipe(
+        Effect.provide(
+          scheduler(realGate(accounts), sent).pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      );
+    }
+  }).pipe(Effect.scoped),
 );
 
 it.effect("a scheduled run nobody is there for never opens Accounts with a dialog; it waits", () =>

@@ -181,8 +181,8 @@ your own browser.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. A run it can't make says why in the task: signed out, not allowed, or couldn't reach
-the site. A signed-out run asks you once in **Needs you** and waits; nothing retries it in a loop.
+when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach
+the site, or couldn't check. A run is never made unchecked. A signed-out run asks you once in **Needs you** and waits; nothing retries it in a loop.
 Sign in from **Needs you**, on the computer or the phone, and the task runs at once.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by

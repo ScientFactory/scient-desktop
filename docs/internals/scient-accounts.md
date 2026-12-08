@@ -1447,6 +1447,9 @@ a page that never loads or a sign-in that failed otherwise is `unreachable`. The
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
 
+A check that fails, a defect included, never lets the run through: it returns `CHECK_FAILED`
+as the run's reason, as `pinned` counts unreadable Accounts as pinned.
+
 **A blocked run** goes through `rescheduleMissedRun` with its reason, or skips its webhook
 delivery. Nothing retries it in a loop. A signed-out run marks the pin `waiting` and sets the one
 `sign-in:<accountId>` entry.
