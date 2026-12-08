@@ -17,6 +17,7 @@ const sure: Parameters<typeof chooseCode>[1] = {
   alone: true,
   requestedAt,
   confirmed: new Set(["32665", "no-reply@example.com"]),
+  sites: new Set(["example.com"]),
 };
 const automatic = (candidates: ReadonlyArray<CodeCandidate>, context = sure) =>
   chooseCode(candidates, context).automatic?.code;
@@ -31,9 +32,37 @@ describe("which found code goes in by itself", () => {
     expect(automatic([code("messages:1", "111111"), mailed("mail:1", "111111")])).toBe("111111");
   });
 
-  it("never inserts a texted code by itself: a text doesn't say which login it's for", () => {
-    expect(automatic([code("messages:1", "111111")])).toBeUndefined();
-    expect(chooseCode([code("messages:1", "111111")], sure).offered).toHaveLength(1);
+  it("types a text by itself only when it is bound to the site or names it from a known sender", () => {
+    // Named for this service, by a sender whose code the site accepted, alone: no rival can take it.
+    expect(automatic([code("messages:1", "111111")])).toBe("111111");
+    // Bound by its last line (`@site #code`) it is this site's, from whoever sent it.
+    const bound = code("messages:1", "111111", { sender: "+15550100", bound: "login.example.com" });
+    expect(automatic([bound], { ...sure, confirmed: new Set() })).toBe("111111");
+    // Still never with another sign-in on the site waiting, or sent before the submit.
+    expect(automatic([bound], { ...sure, alone: false })).toBeUndefined();
+    expect(automatic([{ ...bound, at: requestedAt - 1 }])).toBeUndefined();
+    // Named only by a sender other services share, or naming no service: one click.
+    expect(automatic([code("messages:1", "111111", { named: "shared" })])).toBeUndefined();
+    expect(
+      chooseCodeFor([code("messages:1", "111111", { named: false })], sure).automatic,
+    ).toBeUndefined();
+    // A sender this site never accepted a code from: one click.
+    expect(automatic([code("messages:1", "111111", { sender: "+15550100" })])).toBeUndefined();
+    expect(
+      chooseCode([code("messages:1", "111111", { sender: "+15550100" })], sure).offered,
+    ).toHaveLength(1);
+  });
+
+  it("never offers a text bound to another site, even for a click", () => {
+    const elsewhere = code("messages:1", "111111", { bound: "other.test" });
+    expect(chooseCode([elsewhere], sure)).toEqual({ automatic: undefined, offered: [] });
+    expect(chooseCodeFor([{ ...elsewhere, named: false }], sure).offered).toEqual([]);
+    // Bound here wins over unnamed texts, as a named one does.
+    const here = code("messages:2", "222222", { bound: "example.com:443", named: false });
+    expect(chooseCodeFor([code("messages:3", "333333", { named: false }), here], sure)).toEqual({
+      automatic: here,
+      offered: [here],
+    });
   });
 
   it("offers instead whenever any of that is unclear", () => {
@@ -85,6 +114,7 @@ describe("codes that name no service (Step 7)", () => {
     alone: true,
     requestedAt: 1,
     confirmed: new Set<string>(),
+    sites: new Set(["example.com"]),
   };
 
   it("offers a single fresh unnamed code for the person's tap, and never types it", () => {

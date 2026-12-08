@@ -140,6 +140,18 @@ function anyCodeInText(text: string) {
   return codes.size === 1 ? [...codes][0] : undefined;
 }
 
+/**
+ * The host a text binds its code to by its last line, in the origin-bound format
+ * (`@site.example #123456`, then any embedding page's `@host`): that code is that host's alone.
+ */
+export function originBoundCode(text: string) {
+  const last = text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
+  const bound = /^@([a-z0-9.-]+(?::\d{1,5})?) #(\d{4,8})(?: @[a-z0-9.-]+(?::\d{1,5})?)?$/iu.exec(
+    last,
+  );
+  return bound ? { host: bound[1]!.toLowerCase(), code: bound[2]! } : undefined;
+}
+
 /** Recent messages keep their text only inside an archived attributed string. */
 export function attributedText(body: Uint8Array) {
   const bytes = Buffer.from(body);
@@ -192,6 +204,8 @@ export interface CodeCandidate {
    * sender other services share ("shared"): offered with the others. Neither is typed by Scient.
    */
   readonly named?: false | "shared";
+  /** The host a text binds its code to (`originBoundCode`): never another site's code. */
+  readonly bound?: string;
 }
 
 /** Every code received since `sinceMs` that names the service, newest first. Throws without access. */
@@ -219,7 +233,9 @@ export function readMessageCodes(
         row.text ?? (row.attributedBody ? attributedText(row.attributedBody) : undefined);
       const named =
         text === undefined ? undefined : namedCodeInText(text, service, row.sender, shared);
-      const code = named?.code ?? (text === undefined ? undefined : anyCodeInText(text));
+      const bound = text === undefined ? undefined : originBoundCode(text);
+      const code =
+        bound?.code ?? named?.code ?? (text === undefined ? undefined : anyCodeInText(text));
       return code === undefined
         ? []
         : [
@@ -230,6 +246,7 @@ export function readMessageCodes(
               at: row.dateMs + APPLE_EPOCH_MS,
               sender: (row.sender ?? "").toLowerCase(),
               toAccount: undefined,
+              ...(bound ? { bound: bound.host } : {}),
               ...(named === undefined
                 ? { named: false as const }
                 : named.shared

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   attributedText,
   namedCodeInText,
+  originBoundCode,
   readMessageCodes,
   serviceIdentity,
   serviceWords,
@@ -25,6 +26,20 @@ describe("sign-in codes in messages", () => {
     expect(namedCodeInText(text, service)).toEqual(
       code === undefined ? undefined : { code, shared: false },
     );
+  });
+
+  it("reads a code bound to its site by the text's last line", () => {
+    const text = "Your Example code is 482913.\n\n@login.example.com #482913";
+    expect(originBoundCode(text)).toEqual({ host: "login.example.com", code: "482913" });
+    // An embedded frame's site may follow; the port stays with the host.
+    expect(originBoundCode("Code 1234\n@Example.com:8443 #1234 @shop.test")).toEqual({
+      host: "example.com:8443",
+      code: "1234",
+    });
+    expect(
+      originBoundCode("Your code is 482913 @login.example.com #482913 thanks"),
+    ).toBeUndefined();
+    expect(originBoundCode("@login.example.com 482913")).toBeUndefined();
   });
 
   it("names a service by its sites and account, not by what every site shares", () => {

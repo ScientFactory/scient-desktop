@@ -248,9 +248,12 @@ Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
-Scient is sure: the one code mailed to your login's address after the sign-in asked, from a sender
-whose code the site accepted before, with no other sign-in on that site under way. A texted code,
-and the first code from a sender, is always one click. Otherwise
+Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
+that site under way, and either a text that ends with the site's own address (`@example.com
+#123456`), or a message that names that service alone, from a sender whose code the site accepted
+before, mailed to your login's address when it is mail. The first code from a sender, and one
+from a sender many services share, is one click. A text bound to another site is never offered.
+Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by

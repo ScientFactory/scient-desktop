@@ -6,7 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { chooseCodeFor } from "./codeChoice.ts";
 import { runSignInCodesWorker, type CodeReaders } from "./codeSourcesHelper.ts";
-import { readMailCodes } from "./mailCodes.ts";
+import { codeSenderSites, readMailCodes } from "./mailCodes.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { readMessageCodes, serviceIdentity, serviceWords } from "./messageCodes.ts";
 
@@ -85,6 +85,7 @@ function chosen(
     alone: true,
     requestedAt: now - 30_000,
     confirmed: new Set(confirmed),
+    sites: new Set(codeSenderSites(lookAt.sites)),
   });
 }
 

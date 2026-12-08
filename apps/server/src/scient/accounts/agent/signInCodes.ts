@@ -9,16 +9,10 @@ import { McpInvocationContext } from "../../../mcp/McpInvocationContext.ts";
 import { OrchestratorMcpService } from "../../../mcp/OrchestratorMcpService.ts";
 import { SecretRequests } from "../../../secrets/SecretRequests.ts";
 import { AccountsService, type AccountSessionScope } from "../AccountsService.ts";
-import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { chooseCodeFor, usedKeys } from "../signIn/codeChoice.ts";
 import { readCodesFresh } from "../signIn/codeSourcesHelper.ts";
+import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { serviceIdentity, type CodeCandidate } from "../signIn/messageCodes.ts";
-
-/** The registrable site of an attempt key's origin. */
-const siteOfKey = (key: string) => {
-  const origin = key.split("|")[0] ?? "";
-  return siteOf(URL.canParse(origin) ? new URL(origin).hostname : "");
-};
 
 /** A texted code is stamped by the phone, whose clock may run a little behind; only for offering. */
 const CLOCK_SLACK_MS = 10_000;
@@ -50,18 +44,30 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
   const { service, shared } = serviceIdentity({ name: account.name, sites });
   // Read at every look and before every entry: turning the switch off stops an open wait at once.
   const enabled = accounts.codeSourcesOn;
-  const site = siteOfKey(key);
+  // By the login's own registrable sites: an attempt key names a login, not always its site.
+  const own = codeSenderSites(sites).filter(Boolean);
+  const rows = yield* accounts.snapshot.pipe(
+    Effect.map(({ accounts }) => accounts),
+    Effect.orElseSucceed(() => []),
+  );
+  const sitesOf = new Map(
+    rows.map((row) => [
+      row.accountId,
+      "sites" in row.details ? codeSenderSites(row.details.sites) : [],
+    ]),
+  );
   // From the start: a rival's code can arrive between its submit and its first look.
   const waiter = NodeCrypto.randomUUID();
-  const waiting = attempts.codeWaits.get(site) ?? new Set<string>();
-  attempts.codeWaits.set(site, waiting.add(waiter));
+  for (const site of own)
+    attempts.codeWaits.set(site, (attempts.codeWaits.get(site) ?? new Set<string>()).add(waiter));
   /** Another sign-in on the site, running or kept at a code, could be waiting for any code. */
   const alone = () =>
-    waiting.size === 1 &&
+    own.every((site) => attempts.codeWaits.get(site)?.size === 1) &&
     ![...attempts.pending].some(
       ([other, kept]) =>
         (other !== key || (tabId !== undefined && kept.tabId !== tabId)) &&
-        siteOfKey(other) === site,
+        // A row made since this sign-in began may be on the site too.
+        (sitesOf.get(kept.accountId) ?? own).some((site) => own.includes(site)),
     );
   let inserted: CodeCandidate | undefined;
   return {
@@ -115,7 +121,8 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),
           requestedAt: look.requestedAt,
-          confirmed: attempts.codeSenders.get(site) ?? new Set(),
+          confirmed: new Set(own.flatMap((site) => [...(attempts.codeSenders.get(site) ?? [])])),
+          sites: new Set(own),
         });
       }),
       used: (candidate: CodeCandidate) =>
@@ -128,15 +135,18 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
       /** The sign-in worked after a found code: its sender is this site's from now on. */
       worked: Effect.sync(() => {
         if (!inserted?.sender) return;
-        attempts.codeSenders.set(
-          site,
-          (attempts.codeSenders.get(site) ?? new Set<string>()).add(inserted.sender),
-        );
+        for (const site of own)
+          attempts.codeSenders.set(
+            site,
+            (attempts.codeSenders.get(site) ?? new Set<string>()).add(inserted.sender),
+          );
       }),
       release: Effect.sync(() => {
-        waiting.delete(waiter);
-        if (waiting.size === 0 && attempts.codeWaits.get(site) === waiting)
-          attempts.codeWaits.delete(site);
+        for (const site of own) {
+          const waiting = attempts.codeWaits.get(site);
+          waiting?.delete(waiter);
+          if (waiting?.size === 0) attempts.codeWaits.delete(site);
+        }
       }),
     },
   };

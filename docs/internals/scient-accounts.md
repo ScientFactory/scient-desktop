@@ -1017,10 +1017,16 @@ inserts one with no click only when it is certain: the one distinct unused code,
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
 before (`SignInAttempts.codeSenders`, learned when a sign-in works after a found code; in memory, so
-the first code after a restart is a click), addressed to this login (mail to an email username; a
-text names no recipient, so texts are always a click; mail to another known address is never
-offered, nor any copy of its digits), and no other attempt on the registrable site
-running or kept at a code (`codeWaits`, registered for the whole attempt, and `pending`). Every
+the first code after a restart is a click), naming this service alone (not `named: "shared"` or
+`false`), addressed to this login (mail to an email username; a text names no recipient, so with
+no rival on the site it is this one's; mail to another known address is never offered, nor any
+copy of its digits), and no other attempt on the registrable site running or kept at a code
+(`codeWaits`, registered for the whole attempt, and `pending`). A text whose last line binds it to
+an origin (`@login.example.com #123456`, the WebOTP form; `originBoundCode`, `CodeCandidate.bound`)
+needs no known sender: bound to one of the login's registrable sites it counts as named and is
+certain under the same timing and rival rules; bound to another site it is never offered.
+`codeWaits`, `codeSenders` and the rival check are keyed by the login's registrable sites
+(`codeSenderSites`), not by the attempt key, which for a saved login is `login|<accountId>`. Every
 code goes only into the challenge it was found or chosen for (origin and code field), and Scient
 types at most one found code per challenge (attempt ID, origin and field); the spend rides in the
 attempt's submissions, so a resume and a cleared field keep it. The switch is read at every look
