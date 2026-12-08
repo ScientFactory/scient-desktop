@@ -377,9 +377,31 @@ it("hands a code step to the server at once, even while a submit awaits its resu
   expect(server.sent.some(([command]) => command === "tabCode")).toBe(false);
   listed.protocol = 4;
   await tab.shows(code);
+  // The sign-in form showed in this tab a moment before: the box is that sign-in's.
   expect(server.sent.filter(([command]) => command === "tabCode")).toEqual([
-    ["tabCode", { threadId: "thread-fixture", tabId: "tab-fixture", origin }],
+    ["tabCode", { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "sign-in" }],
   ]);
   expect(tab.fills).toHaveLength(1);
+  listed.protocol = 3;
+});
+
+it("hands a code box with no sign-in seen to the server with no evidence, for its page to prove", async () => {
+  vi.useFakeTimers();
+  listed.protocol = 4;
+  const tab = shopTab();
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  await tab.shows(code);
+  // A box marked for a one-time code is a sign-in's by its own word.
+  await tab.shows({ ...code, documentId: "doc-3", oneTimeCode: true });
+  // A sign-in form long ago in the tab is no evidence either.
+  await tab.shows(form("doc-4"));
+  vi.advanceTimersByTime(6 * 60_000);
+  await tab.shows({ ...code, documentId: "doc-5" });
+  expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "one-time-code" },
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+  ]);
   listed.protocol = 3;
 });

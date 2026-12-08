@@ -36,7 +36,12 @@ const login = (accountId: string, username: string): AccountSummary => ({
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
-const input = { threadId, tabId: "tab-person", origin: "https://example.com" };
+const input = {
+  threadId,
+  tabId: "tab-person",
+  origin: "https://example.com",
+  evidence: "sign-in" as const,
+};
 
 const inTab = (
   tab: Partial<NonNullable<PreviewAutomationStatus["tabs"]>[number]>,
@@ -134,5 +139,34 @@ it.effect("the tab is the sign-in's while its code step is answered, and free af
     expect(covered.length).toBeGreaterThan(0);
     expect(covered.every(Boolean)).toBe(true);
     expect(kit.attempts.size).toBe(0);
+  }),
+);
+
+it.effect("with no sign-in seen, only a page that says it's a sign-in's code is answered", () =>
+  Effect.gen(function* () {
+    const unproven = { threadId, tabId: "tab-person", origin: "https://example.com" };
+    const found = (page: Record<string, unknown>) => {
+      const { kit, provide } = inTab({}, undefined, page);
+      return provide(tabCodeLogin(unproven)).pipe(
+        Effect.map((login) => ({ id: login?.account.accountId, private: kit.attempts.size > 0 })),
+      );
+    };
+    // A checkout: a ZIP, a card's security code or a promo box. "Code" in its words is no sign-in.
+    expect(yield* found({ otp: "#zip", otpContext: true, signedIn: false })).toEqual({
+      id: undefined,
+      private: false,
+    });
+    expect(yield* found({ otp: "#promo", otpContext: true, otpOnly: true })).toEqual({
+      id: undefined,
+      private: false,
+    });
+    // A page that says the code was texted, or names an authenticator.
+    expect((yield* found({ otp: "#code", otpSent: "text" })).id).toBe("acc_fixture1");
+    expect((yield* found({ otp: "#code", otpApp: true })).id).toBe("acc_fixture1");
+    // Still never beside a login box, or on another origin than the one reported.
+    expect((yield* found({ otp: "#code", otpSent: "text", password: "#pw" })).id).toBeUndefined();
+    expect(
+      (yield* found({ otp: "#code", otpSent: "text", origin: "https://other.example.org" })).id,
+    ).toBeUndefined();
   }),
 );

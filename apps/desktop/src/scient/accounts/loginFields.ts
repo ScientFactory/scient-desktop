@@ -351,8 +351,32 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
       `${location.pathname} ${document.title}`,
     ) &&
     login.recoveryCodes().length > 0;
-  // A sign-in's code step: a code box and no login box. Never filled; the server answers it.
-  const code = fields.otp !== -1 && fields.username === -1 && fields.password === -1 && !setup;
+  // A sign-in's code step: a code box and no login box. Never filled; the server answers it. A box
+  // whose autocomplete or words name other data is a checkout's or a form's, not a sign-in's.
+  const codeBox = fields.inputs[fields.otp];
+  const purposes = (codeBox?.autocomplete ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const oneTimeCode = purposes.includes("one-time-code");
+  const codeWords = codeBox
+    ? [
+        codeBox.name,
+        codeBox.id,
+        codeBox.placeholder,
+        codeBox.title,
+        codeBox.getAttribute("aria-label"),
+        ...Array.from(codeBox.labels ?? [], (label) => label.textContent),
+      ].join(" ")
+    : "";
+  const otherData =
+    purposes.some((token) => !/^(one-time-code|on|off|section-.*|shipping|billing)$/.test(token)) ||
+    /zip|postal|post.?code|card|cvv|cvc|csc|promo|coupon|voucher|gift|discount|referral|redeem/i.test(
+      codeWords,
+    );
+  const code =
+    codeBox !== undefined &&
+    fields.username === -1 &&
+    fields.password === -1 &&
+    !setup &&
+    (oneTimeCode || !otherData);
   if (fields.username === -1 && fields.password === -1 && !setup && !newPassword && !codes && !code)
     return null;
   const indexes = [fields.username, fields.other, fields.password, fields.otp];
@@ -383,6 +407,7 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
         : {}),
     ...(newPassword ? { newPassword } : {}),
     ...(code ? { code: true as const } : {}),
+    ...(code && oneTimeCode ? { oneTimeCode: true as const } : {}),
   };
 }
 

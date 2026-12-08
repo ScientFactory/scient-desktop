@@ -2550,6 +2550,11 @@ export const AccountTabCodeInput = Schema.Struct({
   threadId: ThreadId,
   tabId: PreviewTabId,
   origin: AccountFillValuesInput.fields.origin,
+  /**
+   * Why the client takes the box for a sign-in's: it says it takes a one-time code, or a sign-in
+   * form showed in the tab moments before. Absent, the page itself must say so.
+   */
+  evidence: Schema.optional(Schema.Literals(["one-time-code", "sign-in"])),
 });
 export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
 

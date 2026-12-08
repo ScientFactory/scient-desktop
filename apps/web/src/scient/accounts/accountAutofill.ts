@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { automaticSignInOnHold } from "@t3tools/shared/scientAccountSignIn";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { readThreadPreviewState } from "~/previewStateStore";
@@ -62,6 +63,8 @@ const UNPROVEN_LOOKS = 3;
 const OTP_REFRESHES = 10;
 /** A page whose keep failed is read and sealed again after this pause, once. */
 const KEEP_RETRY_MS = 1_000;
+/** A code box this soon after a sign-in form on the same site, in the same tab, is that sign-in's. */
+const SIGN_IN_EVIDENCE_MS = 5 * 60_000;
 
 /**
  * Whether a sign-in sent from `submitted` (origin and path) finished: past every login and code
@@ -168,6 +171,12 @@ export function watchAccountAutofill(
   };
   /** What Scient last typed as a password in each tab, and in which document. */
   const typedIn = new Map<string, { documentId: string; password: string }>();
+  /** When each tab last showed a username or password box, and on which site. */
+  const loginShown = new Map<string, { readonly at: number; readonly site: string }>();
+  const siteOfOrigin = (origin: string) => {
+    const url = URL.parse(origin);
+    return url ? siteOf(url.hostname) : "";
+  };
   /**
    * `followUp`: the form back after a submit's result, filled for the person to submit, never by
    * itself; `expected`, Scient's own earlier password in the box, replaced only while still there.
@@ -236,10 +245,20 @@ export function watchAccountAutofill(
         fillableAccounts(accounts?.accounts ?? [], form.url, form.profileId).length === 0
       )
         return;
+      // Without either, the server answers only a page that itself says it's a sign-in's code.
+      const shown = loginShown.get(form.tabId);
+      const evidence = form.oneTimeCode
+        ? ("one-time-code" as const)
+        : shown !== undefined &&
+            Date.now() - shown.at <= SIGN_IN_EVIDENCE_MS &&
+            shown.site === siteOfOrigin(form.url)
+          ? ("sign-in" as const)
+          : undefined;
       await runQuietly(registry, accountsState.tabCode, environmentId, {
         threadId: ThreadId.make(tab.threadId),
         tabId: tab.tabId,
         origin: form.url,
+        ...(evidence ? { evidence } : {}),
       });
       return;
     }
@@ -420,6 +439,8 @@ export function watchAccountAutofill(
   // again) waits too; then it gets the password the result leaves the login holding, for the
   // person to submit: over the refused one only where Scient's typing is still there, untouched.
   const onForm = async (form: DesktopLoginForm) => {
+    if (!form.code && (form.hasPassword || form.boxes.length > 0))
+      loginShown.set(form.tabId, { at: Date.now(), site: siteOfOrigin(form.url) });
     const waiting = sent.get(form.tabId);
     // A code step is the submit's own next step: it is answered now, not after its result.
     if (!waiting || form.code) return fill(form);

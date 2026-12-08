@@ -89,8 +89,13 @@ export interface DesktopLoginForm {
   readonly offer?: AccountPageOffer;
   /** A sign-up or change-password form: what it says about the new password it takes. */
   readonly newPassword?: DesktopNewPasswordRules;
-  /** A sign-in's code step: a code box and no login box. Never filled; absent on older desktops. */
+  /**
+   * A sign-in's code step: a code box and no login box, whose words name no other data (a ZIP, a
+   * card, a promo or gift code). Never filled; absent on older desktops.
+   */
   readonly code?: true;
+  /** That code box says it takes a one-time code (`autocomplete="one-time-code"`). */
+  readonly oneTimeCode?: true;
 }
 
 /**
