@@ -1250,9 +1250,14 @@ export const layer = Layer.effect(
         }
         // SCIENT-FORK:END
         if (webhook === undefined) {
-          // SCIENT-FORK: paused while its gate looked, a replay still doesn't start.
-          if (!(yield* markRunning(active.id, startedAtIso, undefined, trigger === "replay")))
+          // SCIENT-FORK:START — paused while its gate looked, only Run now still starts. The gate
+          // puts back the wait it settled before the slot frees.
+          if (!(yield* markRunning(active.id, startedAtIso, undefined, trigger !== "manual"))) {
+            if (Option.isSome(runGate) && runGate.value.notStarted !== undefined)
+              yield* runGate.value.notStarted(active.id);
             return yield* paused;
+          }
+          // SCIENT-FORK:END
         } else
           yield* sql
             .withTransaction(

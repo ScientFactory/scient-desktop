@@ -1507,12 +1507,13 @@ Earlier builds drop `replayedFor` when they rewrite that pin. The replay passes 
 gate settles the wait, `replayedFor` with it: a run that goes through settles it, one that waits
 again keeps it (and its start), so the resume never clears a wait itself. A paused task, or one its
 pin no longer binds, isn't run and keeps the wait with its sign-in unused; every scheduler change
-wakes the resume too, so turning it back on replays it. Unlike Run now, `replay` never starts a
-paused task: it reads the task again once it holds the run slot, before the gate, and starts the
-run with `enabled = 1` in the same write (`markRunning`), so a Pause during the gate's look holds
-too. Then, still holding the slot, the resume puts the pin back as it read it, compare-and-set:
-the claim undone, or the wait the gate had settled for that run restored. The gate's settle had
-already cleared a `computer` or `check` wait's task entry; it isn't set again. A
+wakes the resume too, so turning it back on replays it. Unlike Run now, neither `replay` nor a
+scheduled run starts a paused task: each reads the task again once it holds the run slot, before
+the gate, and starts the run with `enabled = 1` in the same write (`markRunning`), so a Pause
+during the gate's look holds too. Then, still holding the slot, the gate puts back the wait it had
+settled for that run (`notStarted`, compare-and-set on the pin it wrote), and for a replay the
+resume undoes its claim the same way, so the sign-in stays unused. The gate's settle had already
+cleared a `computer` or `check` wait's task entry; it isn't set again. A
 run the scheduler refuses as already running (which may be a run still in its gate, deciding on
 what it read before the sign-in) gets its claim undone, compare-and-set, so the sign-in stays
 unused through a restart or a pause; it is retried only when the scheduler's list changes, such as

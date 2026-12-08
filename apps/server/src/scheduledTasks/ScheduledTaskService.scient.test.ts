@@ -813,6 +813,75 @@ it.effect.each(["listed", "in its gate"] as const)(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
 );
 
+it.effect(
+  "a scheduled run paused in its gate sends nothing and keeps its wait for when it's back on",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { service: real } = yield* makeHarness();
+      const { accountId } = yield* real.save(website());
+      yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+      // Seen working just now, after the wait began: the run goes through without a look.
+      yield* real.recordCheck(accountId, { state: "signed-in" });
+      const waiting = { waiting: "2026-11-01T06:30:00.000Z", waitingFor: "computer" } as const;
+      yield* real.updateTaskPin(hourly.id, () => ({
+        scheduledTaskId: hourly.id,
+        accountId,
+        profileId: BrowserProfileId.make("default"),
+        environmentId: "env-here",
+        username: "synthetic-user",
+        projectId,
+        ...waiting,
+      }));
+      /** The person's Pause, made once, as the gate reads Accounts. */
+      let pause: Effect.Effect<void> | undefined;
+      const accounts = AccountsService.of({
+        ...real,
+        changes: Stream.never,
+        snapshot: Effect.suspend(() => {
+          const then = pause;
+          pause = undefined;
+          return then ?? Effect.void;
+        }).pipe(Effect.andThen(real.snapshot)),
+      });
+      const sent = yield* Ref.make(0);
+      const delivered = yield* Queue.unbounded<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert({ ...hourly, schedule: { type: "interval", everyMs: 60_000 } });
+        pause = service
+          .setEnabled({ id: hourly.id, enabled: false })
+          .pipe(Effect.asVoid, Effect.orDie);
+        yield* TestClock.adjust("61 seconds");
+        assert.isUndefined(pause);
+        // regression: the gate let it through, so it started anyway and the prompt went out.
+        assert.equal(yield* Ref.get(sent), 0);
+        const paused = (yield* service.list()).tasks.find((task) => task.id === hourly.id);
+        assert.isFalse(paused?.enabled);
+        assert.notEqual(paused?.lastRunStatus, "running");
+        // The wait the gate settled for the run that didn't start is back.
+        expect((yield* real.taskPins)[0]).toMatchObject({ ...waiting, last: "worked" });
+        yield* Layer.build(
+          taskResumeLayer.pipe(
+            Layer.provide(Layer.succeed(ScheduledTaskService.ScheduledTaskService, service)),
+          ),
+        );
+        // Turned back on, it runs at once on the sign-in seen meanwhile, then keeps its schedule.
+        yield* service.setEnabled({ id: hourly.id, enabled: true });
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 1);
+        expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
+        // The scheduler's next five-second poll after the minute.
+        yield* TestClock.adjust("65 seconds");
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 2);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(scheduler(realGate(accounts), sent, Queue.offer(delivered, undefined))),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
 it.effect("a deleted task's pin and its Needs you go on the next resume pass", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));

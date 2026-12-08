@@ -13,7 +13,7 @@ import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { pinBinds, samePin } from "./taskPinRules.ts";
+import { pinBinds } from "./taskPinRules.ts";
 
 /** The latest moment a waiting pin's evidence is used up to: its wait start, or a replay's sign-in. */
 const usedUpTo = (pin: TaskPin & { readonly waiting: string }) =>
@@ -94,34 +94,31 @@ export const taskResumeLayer = Layer.effectDiscard(
           })
           .pipe(Effect.catch(() => Effect.sync(() => void (claimed = false))));
         if (!claimed) continue;
-        // Compare-and-set, back as this pass read it: the claim, or, inside the replay's own run
-        // slot, the wait its gate settled for a run that then found the task paused.
-        const unclaim = (orSettled: boolean) =>
-          accounts
-            .updateTaskPin(pin.scheduledTaskId, (current) => {
-              if (current === undefined) return current;
-              const settled = orSettled && current.waiting === undefined && samePin(current, pin);
-              if (!settled && !stillAs(current, at)) return current;
-              const { waiting: _wait, waitingFor: _why, replayedFor: _claim, ...rest } = current;
-              const { waiting, waitingFor, replayedFor } = pin;
-              return {
-                ...rest,
-                ...(waiting === undefined ? {} : { waiting }),
-                ...(waitingFor === undefined ? {} : { waitingFor }),
-                ...(replayedFor === undefined ? {} : { replayedFor }),
-              };
-            })
-            .pipe(Effect.ignore);
+        // Compare-and-set, back as this pass read it: the claim undone. A wait the replay's gate
+        // settled for a run that then found the task paused, the gate puts back first.
+        const unclaim = accounts
+          .updateTaskPin(pin.scheduledTaskId, (current) => {
+            if (!stillAs(current, at)) return current;
+            const { waiting: _wait, waitingFor: _why, replayedFor: _claim, ...rest } = current;
+            const { waiting, waitingFor, replayedFor } = pin;
+            return {
+              ...rest,
+              ...(waiting === undefined ? {} : { waiting }),
+              ...(waitingFor === undefined ? {} : { waitingFor }),
+              ...(replayedFor === undefined ? {} : { replayedFor }),
+            };
+          })
+          .pipe(Effect.ignore);
         // A run it starts passes the gate, which settles the wait or keeps it when the run waits
         // again. A refusal waits for the next sign-in. Paused, even after this pass listed it, the
         // sign-in goes back unused for the change that turns it back on; "busy" may be a run still
         // in its gate, so it goes back for the scheduler change that frees it.
         const ran = yield* tasks
-          .replay(ScheduledTaskId.make(pin.scheduledTaskId), unclaim(true))
+          .replay(ScheduledTaskId.make(pin.scheduledTaskId), unclaim)
           .pipe(Effect.orElseSucceed(() => "refused" as const));
         if (ran !== "busy") continue;
         busy.add(pin.scheduledTaskId);
-        yield* unclaim(false);
+        yield* unclaim;
       }
     });
     // A sign-in seen, or a scheduler change such as a run ending, which frees a replay it refused.

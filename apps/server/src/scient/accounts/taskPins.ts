@@ -153,6 +153,8 @@ export class ScheduledRunGate extends Context.Service<
       taskId: string,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** A run `beforeRun` let through that then didn't start, paused meanwhile: its wait goes back. */
+    readonly notStarted?: (taskId: string) => Effect.Effect<void>;
   }
 >()("t3/scient/accounts/taskPins/ScheduledRunGate") {}
 
@@ -174,6 +176,8 @@ export const scheduledRunGateLayer = Layer.effect(
     const accounts = yield* AccountsService;
     const environment = yield* ServerEnvironment;
     const broker = yield* PreviewAutomationBroker;
+    /** The wait each task's run in its gate settled; a run holds its task's slot until it ends. */
+    const settled = new Map<string, { readonly before: TaskPin; readonly after: TaskPin }>();
     const decide = Effect.fn("ScheduledRunGate.decide")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
       pin: TaskPin,
@@ -252,6 +256,7 @@ export const scheduledRunGateLayer = Layer.effect(
       const waitingFor = waitFor(verdict.class);
       const at = yield* nowIso;
       let asked = false;
+      let settledNow: { readonly before: TaskPin; readonly after: TaskPin } | undefined;
       // A wait counts from the first such run and names the latest reason; any other run settles
       // it, and with it the sign-in a replay used. Only onto the pin this verdict was about: a
       // repin meanwhile keeps its own. A run that changes nothing writes nothing.
@@ -280,8 +285,12 @@ export const scheduledRunGateLayer = Layer.effect(
                 ...(since === undefined || replayedFor === undefined ? {} : { replayedFor }),
               }),
         };
-        return sameRecord(current, next) ? current : next;
+        if (sameRecord(current, next)) return current;
+        if (waitingFor === undefined && current.waiting !== undefined)
+          settledNow = { before: current, after: next };
+        return next;
       });
+      if (settledNow !== undefined) settled.set(task.id, settledNow);
       // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
       if (waitingFor === "computer" && !asked)
         yield* taskNeed(
@@ -308,6 +317,7 @@ export const scheduledRunGateLayer = Layer.effect(
     const beforeRun = Effect.fn("ScheduledRunGate.beforeRun")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) {
+      settled.delete(task.id);
       // Both kinds in one read, after the saved state loaded: a cold start knows its pins. Accounts
       // that can't be read at all let the run go: every sign-in and profile it would use is
       // refused at use (`authorize`, `authorizeUse`, `forSession`) behind the same store.
@@ -338,8 +348,28 @@ export const scheduledRunGateLayer = Layer.effect(
         ),
       );
     });
+    // Back onto the pin exactly as this gate left it; a write since then keeps its own.
+    const notStarted = Effect.fn("ScheduledRunGate.notStarted")(function* (taskId: string) {
+      const run = settled.get(taskId);
+      if (run === undefined) return;
+      settled.delete(taskId);
+      const { waiting, waitingFor, replayedFor } = run.before;
+      yield* accounts
+        .updateTaskPin(taskId, (current) =>
+          current === undefined || !sameRecord(current, run.after)
+            ? current
+            : {
+                ...current,
+                ...(waiting === undefined ? {} : { waiting }),
+                ...(waitingFor === undefined ? {} : { waitingFor }),
+                ...(replayedFor === undefined ? {} : { replayedFor }),
+              },
+        )
+        .pipe(Effect.ignore);
+    });
     return ScheduledRunGate.of({
       beforeRun,
+      notStarted,
       withTaskEdit: accounts.withTaskEdit,
       // Unreadable Accounts counts as pinned: the change can wait, a lost replay can't.
       pinned: Effect.fn("ScheduledRunGate.pinned")((taskId) =>
