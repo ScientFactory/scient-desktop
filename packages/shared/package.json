@@ -91,6 +91,10 @@
       "types": "./src/scientSignInPage.ts",
       "import": "./src/scientSignInPage.ts"
     },
+    "./scientSignInCode": {
+      "types": "./src/scientSignInCode.ts",
+      "import": "./src/scientSignInCode.ts"
+    },
     "./scientGoogleSignIn": {
       "types": "./src/scientGoogleSignIn.ts",
       "import": "./src/scientGoogleSignIn.ts"
