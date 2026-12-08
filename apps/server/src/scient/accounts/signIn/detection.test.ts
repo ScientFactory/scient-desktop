@@ -57,14 +57,22 @@ it("reads what a sign-in form says on screen, and nothing from a page without a 
       await page.goto("https://idp.example.edu/login");
       return decodeDetection(await page.evaluate(signInDetectionScript));
     };
-    // An alert box, its inner box counted once, a hidden one left out.
+    // An alert box beside the form, its inner box counted once, a hidden one left out, and a
+    // page-wide banner outside the form's container ignored.
     const alerted = await seen(
-      `<div role="alert"><p class="error">Your session expired. Sign in again.</p></div>
+      `<div role="alert">We use cookies.</div>
+       <main><div role="alert"><p class="error">Your session expired. Sign in again.</p></div>
        <div class="error" style="display:none">Hidden</div>
-       <form><input name="user"><input type="password"><button>Sign in</button></form>`,
+       <form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
     );
     expect(alerted.notice).toBe("Your session expired. Sign in again.");
     expect(alerted.refused).toBeUndefined();
+    // A banner alone says nothing of the sign-in: no notice, so the person's tab stays open.
+    const banner = await seen(
+      `<div class="alert-danger">This site uses cookies. Accept?</div>
+       <main><form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
+    );
+    expect(banner.notice).toBeUndefined();
     // No alert box: the line that says the password was refused.
     const refused = await seen(
       `<form><p>Welcome back</p><p>Incorrect username or password.</p><input type="password"><button>Sign in</button></form>`,
@@ -78,7 +86,7 @@ it("reads what a sign-in form says on screen, and nothing from a page without a 
       (await seen(`<div role="alert">Signed in</div><p>Your library</p>`)).notice,
     ).toBeUndefined();
     const long = await seen(
-      `<div role="alert">${"x".repeat(400)}</div><form><input type="password"></form>`,
+      `<main><div role="alert">${"x".repeat(400)}</div><form><input type="password"></form></main>`,
     );
     expect(long.notice).toHaveLength(200);
   } finally {

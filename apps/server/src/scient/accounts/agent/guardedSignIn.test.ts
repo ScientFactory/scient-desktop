@@ -1740,6 +1740,14 @@ it.effect("the person's failed university sign-in shows what the site said, or k
     expect(ended.outcome).toBe("password-rejected");
     expect(ended).not.toHaveProperty("siteSaid");
     expect(quiet.operations).not.toContain("close");
+    // Their next press there, in a new tab (this fixture has one tab id), closes the one that
+    // failure left open.
+    const { keptFailures } = yield* quiet.service.signInAttempts;
+    const left = keptFailures.get(silent[0]!.accountId)!;
+    expect(left.tabId).toBe("tab-fixture");
+    keptFailures.set(silent[0]!.accountId, { ...left, tabId: PreviewTabId.make("tab-earlier") });
+    yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(quiet.operations).toContain("close");
     // An agent's sign-in never carries the page's words.
     const agents = huji();
     const agent = world(agents, undefined, new Set(), undefined, "default", () => ({

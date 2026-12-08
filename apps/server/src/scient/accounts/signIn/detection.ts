@@ -511,8 +511,12 @@ export const signInDetectionScript = String.raw`(() => {
   const broken = !password && !otp && !username && !limited && !captcha && (location.protocol === "chrome-error:" || status >= 400);
   const refusedText = new RegExp(${JSON.stringify(PASSWORD_REFUSED_TEXT)}, "i");
   const refused = password && refusedText.test(text);
-  // The site's own words beside a form: its alerts, else the line that says it refused.
-  const boxes = password || otp || username ? Array.from(document.querySelectorAll(${JSON.stringify(NOTICE_SELECTOR)})) : [];
+  // The site's own words beside a form: alerts in the form's container (a page-wide banner, such as
+  // a cookie notice, isn't about the sign-in), else the line that says it refused.
+  const formOwner = (password ?? otp ?? username)?.form ?? (password ?? otp ?? username)?.parentElement;
+  const formParent = formOwner?.parentElement;
+  const formArea = formParent && formParent !== document.body && formParent !== document.documentElement ? formParent : formOwner;
+  const boxes = formArea ? Array.from(formArea.querySelectorAll(${JSON.stringify(NOTICE_SELECTOR)})) : [];
   const alerts = boxes
     .filter((box) => visible(box) && !box.querySelector("input, select, textarea") && !boxes.some((other) => other !== box && box.contains(other)))
     .map((box) => norm(box.innerText))

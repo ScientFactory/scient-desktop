@@ -548,11 +548,18 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const { caller } = request;
   const accounts = yield* AccountsService;
   const invocation = yield* AgentInvocationContext;
-  const { typed: typedIn, pending: pendingAttempts } = yield* accounts.signInAttempts;
+  const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
+  // The person presses again: the tab their last failure left open there has done its job.
+  const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
+  if (leftOpen) {
+    keptFailures.delete(accountId);
+    if (leftOpen.tabId !== request.page?.tabId)
+      yield* closeTab(leftOpen.invocation, leftOpen.tabId);
+  }
   const keyOf = attemptKeys(rows);
   const key = keyOf(account);
   const username = account.details.kind === "website" ? account.details.username : undefined;
@@ -1112,9 +1119,12 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     "signIn.route": routeKind(account),
     ...(finalHost ? { "signIn.finalHost": new URL(finalHost).host } : {}),
   });
-  // A failure the site explained shows those words with it; one it didn't keeps its tab open.
+  // A failure the site explained shows those words with it; one it didn't keeps its tab open. A
+  // press an agent asked for keeps its tab too, its words shown to nobody.
   const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
   const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
+  if (caller.kind === "person" && university && failure && said === undefined && !kept)
+    keptFailures.set(account.accountId, { invocation, tabId: result.tabId });
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"

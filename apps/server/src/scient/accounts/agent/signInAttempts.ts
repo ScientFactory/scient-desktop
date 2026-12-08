@@ -100,6 +100,11 @@ export class SignInAttempts extends Context.Service<
     readonly usedCodes: Map<string, number>;
     /** By site: senders whose code the site accepted, so a code from them can go in by itself. */
     readonly codeSenders: Map<string, Set<string>>;
+    /** By row: the tab a person's failed sign-in left open, closed by their next press there. */
+    readonly keptFailures: Map<
+      string,
+      { readonly invocation: Invocation; readonly tabId: PreviewTabId }
+    >;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
     readonly exclusive: <A, E, R>(
       key: string,
@@ -117,6 +122,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   const codeWaits = new Map<string, Set<string>>();
   const usedCodes = new Map<string, number>();
   const codeSenders = new Map<string, Set<string>>();
+  const keptFailures = new Map<string, { invocation: Invocation; tabId: PreviewTabId }>();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   return SignInAttempts.of({
     pending,
@@ -124,6 +130,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     codeWaits,
     usedCodes,
     codeSenders,
+    keptFailures,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
