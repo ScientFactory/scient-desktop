@@ -157,7 +157,7 @@ import { observeFeature } from "./observedFeature.ts";
 import {
   connectorChangeEvents,
   connectorCredential,
-  connectorCredentialChanges,
+  createConnectorCredentialCauses,
   connectorFacts,
   connectorInventoryEvents,
   holdsCredential,
@@ -168,6 +168,7 @@ import {
   type CredentialBrokenState,
   type CredentialDetector,
 } from "../../../telemetry/CredentialAnalytics.ts";
+import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { callTools, makeLocalConnectorAuthoring } from "./LocalConnectorAuthoring.ts";
 import { type LocalSignInHandler, makeLocalConnectorHost } from "./LocalConnectorProcesses.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
@@ -779,21 +780,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const credentialAnalytics = Option.getOrUndefined(
     yield* Effect.serviceOption(CredentialAnalytics),
   );
-  /**
-   * Why a connector is losing its sign-in or key, set around the status write that says so; a
-   * status change with none set was seen by a check of the saved state.
-   */
-  const breakCauses = new Map<
-    string,
-    { readonly detectedBy: CredentialDetector; readonly state: CredentialBrokenState }
-  >();
-  const brokenBy =
-    (connectorId: string, detectedBy: CredentialDetector, state: CredentialBrokenState) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.suspend(() => {
-        breakCauses.set(connectorId, { detectedBy, state });
-        return effect;
-      }).pipe(Effect.ensuring(Effect.sync(() => breakCauses.delete(connectorId))));
+  const credentialCauses = createConnectorCredentialCauses();
+  /** Names why a connector loses its sign-in or key, around the status write that says so. */
+  const brokenBy = (
+    connectorId: string,
+    detectedBy: CredentialDetector,
+    state: CredentialBrokenState,
+  ) => credentialCauses.around(connectorId, { type: "broke", detectedBy, state });
   const recordCredentialChanges = (
     before: ReadonlyArray<ConnectorRecord>,
     after: ReadonlyArray<ConnectorRecord>,
@@ -801,19 +794,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     credentialAnalytics === undefined
       ? Effect.void
       : Effect.forEach(
-          connectorCredentialChanges(before, after),
-          ({ change, credential }) =>
-            change === "signed_in"
-              ? credentialAnalytics.signedIn(credential, "person")
-              : change === "removed"
-                ? credentialAnalytics.forget(credential)
-                : credentialAnalytics.broke(
-                    credential,
-                    breakCauses.get(credential.id) ?? {
-                      detectedBy: "status_probe",
-                      state: "unknown",
-                    },
-                  ),
+          credentialCauses.actions(before, after),
+          (action) =>
+            action.type === "signedIn"
+              ? credentialAnalytics.signedIn(action.credential, "person")
+              : action.type === "forget"
+                ? credentialAnalytics.forget(action.credential)
+                : credentialAnalytics.broke(action.credential, {
+                    detectedBy: action.detectedBy,
+                    state: action.state,
+                  }),
           { discard: true },
         );
   // Every status change passes here, so one "Needs you" is raised when a connector needs the
@@ -834,7 +824,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         const needId = `connector:${record.connectorId}`;
         return Effect.exit(
           record.status === "connected"
-            ? service.clearNeedsYou(needId)
+            ? service.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"))
             : service.setNeedsYou({
                 needId,
                 name: record.displayName,
@@ -1356,15 +1346,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lastError: string,
     refusal?: string,
   ) =>
-    lifecycle(connectorId).withPermits(1)(
-      Effect.gen(function* () {
-        const current = yield* findRecord(connectorId);
-        if (current === undefined) return;
-        const entry = yield* loadOAuth(current).pipe(Effect.orElseSucceed(() => undefined));
-        if (entry?.material.session?.grantId !== grantId) return;
-        yield* markStatus(current, "needs-auth", lastError, refusal);
-      }),
-    );
+    lifecycle(connectorId)
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* findRecord(connectorId);
+          if (current === undefined) return;
+          const entry = yield* loadOAuth(current).pipe(Effect.orElseSucceed(() => undefined));
+          if (entry?.material.session?.grantId !== grantId) return;
+          yield* markStatus(current, "needs-auth", lastError, refusal);
+        }),
+      )
+      .pipe(brokenBy(connectorId, "connector_call", "revoked"));
 
   /** A borrowed or updated credential is back: bump authRevision so providers refresh stale catalogs. */
   const markConnected = (record: ConnectorRecord) =>
@@ -1824,7 +1816,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const message = refusedKeyMessage(record);
     const rejected = Effect.gen(function* () {
       rejectedCredentialFingerprints.set(record.connectorId, secretFingerprint(refused.secrets));
-      yield* markStatus(record, "needs-credential", message, message);
+      yield* markStatus(record, "needs-credential", message, message).pipe(
+        brokenBy(record.connectorId, "connector_call", "rejected"),
+      );
       return { type: "rejected", message } satisfies SendOutcome;
     });
     if (Option.isNone(github) || refused.borrowed === undefined) return yield* rejected;
@@ -1834,7 +1828,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (next.type === "lost" && isLive(record.connectorId)) {
       rejectedCredentialFingerprints.set(record.connectorId, secretFingerprint(refused.secrets));
       const latest = (yield* findRecord(record.connectorId)) ?? record;
-      yield* markStatus(latest, "needs-credential", message, message);
+      yield* markStatus(latest, "needs-credential", message, message).pipe(
+        brokenBy(record.connectorId, "connector_call", "rejected"),
+      );
       return { type: "rejected", message } satisfies SendOutcome;
     }
     if (next.type !== "ok") return next satisfies SendOutcome;
@@ -2127,7 +2123,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         refreshed.session.grantId,
         "The service no longer accepts this sign-in.",
         lostGrantMessage(record),
-      ).pipe(brokenBy(record.connectorId, "connector_call", "revoked"));
+      );
       return { type: "rejected", message: lostGrantMessage(record) } satisfies SendOutcome;
     }
     return {
@@ -3266,7 +3262,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               }
             : { lastError: undefined }),
           updatedAt,
-        }));
+        })).pipe(credentialCauses.around(connectorId, { type: "moved" }));
       }),
     );
     sessions.dropConnector(connectorId);

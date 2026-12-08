@@ -5,9 +5,14 @@
  * Never a full address, path, key, account or tool argument.
  */
 import type { ServerProvider } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
-import type { Credential } from "./CredentialAnalytics.ts";
+import type {
+  Credential,
+  CredentialBrokenState,
+  CredentialDetector,
+} from "./CredentialAnalytics.ts";
 
 type Facts = Record<string, string | number | boolean>;
 
@@ -195,6 +200,66 @@ export function connectorCredentialChanges(
     if (holdsCredential(record))
       changes.push({ change: "removed", credential: connectorCredential(record) });
   return changes;
+}
+
+/** Why a connector's status is changing, named by the code that changes it. */
+export type ConnectorCredentialCause =
+  | {
+      readonly type: "broke";
+      readonly detectedBy: CredentialDetector;
+      readonly state: CredentialBrokenState;
+    }
+  /** The person moved its address: a sign-in that can't follow ends on purpose. */
+  | { readonly type: "moved" };
+
+export type ConnectorCredentialAction =
+  | { readonly type: "signedIn"; readonly credential: Credential }
+  | { readonly type: "forget"; readonly credential: Credential }
+  | {
+      readonly type: "broke";
+      readonly credential: Credential;
+      readonly detectedBy: CredentialDetector;
+      readonly state: CredentialBrokenState;
+    };
+
+/**
+ * What each saved change does to the connectors' credentials, with the cause the code around the
+ * write named (`around`); a change with none was seen by a check of the saved state.
+ */
+export function createConnectorCredentialCauses() {
+  const causes = new Map<string, ConnectorCredentialCause>();
+  return {
+    around:
+      (connectorId: string, cause: ConnectorCredentialCause) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          causes.set(connectorId, cause);
+          return effect;
+        }).pipe(Effect.ensuring(Effect.sync(() => causes.delete(connectorId)))),
+    actions(
+      before: ReadonlyArray<ConnectorRecord>,
+      after: ReadonlyArray<ConnectorRecord>,
+    ): ReadonlyArray<ConnectorCredentialAction> {
+      return connectorCredentialChanges(before, after).flatMap(
+        ({ change, credential }): ReadonlyArray<ConnectorCredentialAction> => {
+          const cause = causes.get(credential.id);
+          if (change === "removed") return [{ type: "forget", credential }];
+          // A move that keeps the sign-in signs nothing in; one that drops it ends it.
+          if (cause?.type === "moved")
+            return change === "broke" ? [{ type: "forget", credential }] : [];
+          if (change === "signed_in") return [{ type: "signedIn", credential }];
+          return [
+            {
+              type: "broke",
+              credential,
+              detectedBy: cause?.detectedBy ?? "status_probe",
+              state: cause?.state ?? "unknown",
+            },
+          ];
+        },
+      );
+    },
+  };
 }
 
 /**
