@@ -1,7 +1,7 @@
 /**
  * Scheduled tasks pinned to one sign-in, in its profile, on this computer, checked before each run.
  * A run signed out, out of reach of its site, or whose check failed waits on its pin (`waitingFor`)
- * for `taskResume.ts`; nothing retries it in a loop.
+ * for `taskResume.ts`, which replays it once per sign-in seen working after the wait began.
  */
 import {
   type AccountNeedsYou,
@@ -137,6 +137,12 @@ const samePin = (a: TaskPin, b: TaskPin) =>
   a.username === b.username &&
   a.projectId === b.projectId;
 
+/** The same record field for field: a run that changes nothing writes, and publishes, nothing. */
+const sameRecord = (a: TaskPin, b: TaskPin) => {
+  const keys = Object.keys(a) as Array<keyof TaskPin>;
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+};
+
 /** A run, or a trigger change, that would open Accounts while nobody can answer its dialog. */
 export const AWAITS_PERSON: unique symbol = Symbol("AWAITS_PERSON");
 
@@ -238,7 +244,8 @@ export const scheduledRunGateLayer = Layer.effect(
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !pinBinds(current, task.projectId)) return current;
         if (current.waiting !== undefined) return current;
-        started = { ...current, waiting: at, waitingFor: "check" };
+        const { replayedFor: _used, ...rest } = current;
+        started = { ...rest, waiting: at, waitingFor: "check" };
         return started;
       });
       if (started !== undefined)
@@ -253,16 +260,31 @@ export const scheduledRunGateLayer = Layer.effect(
       const at = yield* nowIso;
       let asked = false;
       // A wait counts from the first such run and names the latest reason; any other run settles
-      // it. Only onto the pin this verdict was about: a repin meanwhile keeps its own.
+      // it, and with it the sign-in a replay used. Only onto the pin this verdict was about: a
+      // repin meanwhile keeps its own. A run that changes nothing writes nothing.
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !samePin(current, pin)) return current;
-        asked = waitingFor !== undefined && waitReason(current) === waitingFor;
-        const { waiting: since, waitingFor: _was, ...rest } = current;
-        return {
+        // A sign-in wait a sign-in answered, whose replay found it signed out again, is a new
+        // wait: that sign-in settled its entry, so it asks anew, once. Any other wait asked already.
+        const answered =
+          waitingFor === "sign-in" &&
+          waitReason(current) === "sign-in" &&
+          current.replayedFor !== undefined;
+        asked = waitingFor !== undefined && waitReason(current) === waitingFor && !answered;
+        const { waiting, waitingFor: _was, replayedFor, ...rest } = current;
+        const since = answered ? undefined : waiting;
+        const next: TaskPin = {
           ...rest,
           last: verdict.class,
-          ...(waitingFor === undefined ? {} : { waiting: since ?? at, waitingFor }),
+          ...(waitingFor === undefined
+            ? {}
+            : {
+                waiting: since ?? at,
+                waitingFor,
+                ...(since === undefined || replayedFor === undefined ? {} : { replayedFor }),
+              }),
         };
+        return sameRecord(current, next) ? current : next;
       });
       // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
       if (waitingFor === "computer" && !asked)
@@ -274,7 +296,7 @@ export const scheduledRunGateLayer = Layer.effect(
               ?.name ?? "its site"
           } from this computer`,
         );
-      if (verdict.class === "signed-out")
+      if (verdict.class === "signed-out" && !asked)
         yield* accounts.setNeedsYou({
           needId: `sign-in:${pin.accountId}`,
           name:

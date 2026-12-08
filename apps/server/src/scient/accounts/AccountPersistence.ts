@@ -108,8 +108,8 @@ const SignOutSave = Schema.Struct({
 /**
  * A scheduled task that runs only as one sign-in, in its profile, on this computer, kept until an
  * explicit unpin. `projectId`: the project that pinned it, whose tasks alone it binds. `waiting`:
- * when a run first waited; it runs once more on a newer sign-in. `waitingFor`: why (absent on a
- * wait an earlier build kept, which was always a sign-in).
+ * when a run first waited; it runs once more on a newer sign-in. `waitingFor`: why (absent: a
+ * sign-in). `replayedFor`: the sign-in (its `at`) a replay of this wait used, never used twice.
  */
 export const TaskPin = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
@@ -121,6 +121,7 @@ export const TaskPin = Schema.Struct({
   last: Schema.optional(Schema.Literals(["worked", "signed-out", "not-allowed", "unreachable"])),
   waiting: Schema.optional(IsoDateTime),
   waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check"])),
+  replayedFor: Schema.optional(IsoDateTime),
 });
 export type TaskPin = typeof TaskPin.Type;
 
