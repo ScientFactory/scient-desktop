@@ -665,36 +665,37 @@ function PreviewWidthHandle(props: {
   };
   // SCIENT-FORK:START — the shared drag counts travel toward the handle, which sits on the left
   // right to left.
-  const drag = useResizeDrag<HTMLDivElement>((event) => {
-    const handle = event.currentTarget;
-    const start = props.width;
-    return {
-      width: start,
-      edge: "right",
-      bounds: { min: 0, max: Number.POSITIVE_INFINITY },
-      resize: (_width, rawWidth) => {
-        const width = start + (rawWidth - start) * 2;
-        fit(handle, width);
-        return width;
-      },
-      finish: () => {},
-    };
-  });
+  const { ref, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture } =
+    useResizeDrag<HTMLDivElement>((event) => {
+      const handle = event.currentTarget;
+      const start = props.width;
+      return {
+        width: start,
+        edge: "right",
+        bounds: { min: 0, max: Number.POSITIVE_INFINITY },
+        resize: (_width, rawWidth) => {
+          const width = start + (rawWidth - start) * 2;
+          fit(handle, width);
+          return width;
+        },
+        finish: () => {},
+      };
+    });
   // SCIENT-FORK:END
   return (
     <div
-      ref={drag.ref}
+      ref={ref}
       role="separator"
       aria-orientation="vertical"
       aria-label={gt`Preview width`}
       aria-valuenow={props.width}
       tabIndex={0}
       className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary"
-      onPointerDown={drag.onPointerDown}
-      onPointerMove={drag.onPointerMove}
-      onPointerUp={drag.onPointerUp}
-      onPointerCancel={drag.onPointerCancel}
-      onLostPointerCapture={drag.onLostPointerCapture}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
       onDoubleClick={props.onReset}
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
