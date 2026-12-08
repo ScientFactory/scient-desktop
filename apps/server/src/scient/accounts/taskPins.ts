@@ -158,8 +158,9 @@ export class ScheduledRunGate extends Context.Service<
 >()("t3/scient/accounts/taskPins/ScheduledRunGate") {}
 
 /**
- * Why a run didn't go ahead when its check itself failed: it waits, it never runs unchecked.
- * The scheduler records it as the run's error; telemetry reads it as `internal_error`.
+ * Why a run didn't go ahead when its pin was read but the check itself then failed: it waits, it
+ * never runs unchecked. The scheduler records it as the run's error; telemetry reads it as
+ * `internal_error`.
  */
 export const CHECK_FAILED =
   "Scient couldn't check this task's sign-in, so it didn't run. It runs once Scient can check it.";
@@ -227,41 +228,35 @@ export const scheduledRunGateLayer = Layer.effect(
       });
     /**
      * A check that failed leaves its pin waiting, so a later sign-in replays the run. Best effort:
-     * the failure may be Accounts itself. A wait already kept keeps its own reason.
+     * the failure may be Accounts itself. A wait already kept keeps its own reason and its ask.
      */
     const waitOnFailedCheck = Effect.fn("ScheduledRunGate.waitOnFailedCheck")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) {
       const at = yield* nowIso;
-      let waiting: TaskPin | undefined;
+      let started: TaskPin | undefined;
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !pinBinds(current, task.projectId)) return current;
-        waiting =
-          current.waiting === undefined
-            ? { ...current, waiting: at, waitingFor: "check" }
-            : current;
-        return waiting;
+        if (current.waiting !== undefined) return current;
+        started = { ...current, waiting: at, waitingFor: "check" };
+        return started;
       });
-      if (waiting !== undefined && waitReason(waiting) === "check")
-        yield* taskNeed(task, waiting.accountId, "Waiting: Scient couldn't check its sign-in");
+      if (started !== undefined)
+        yield* taskNeed(task, started.accountId, "Waiting: Scient couldn't check its sign-in");
     }, Effect.exit);
-    const beforeRun = Effect.fn("ScheduledRunGate.check")(function* (
+    const checkPinned = Effect.fn("ScheduledRunGate.checkPinned")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+      pin: TaskPin,
     ) {
-      // Both kinds in one read, after the saved state loaded: a cold start knows its pins.
-      const pin = yield* accounts
-        .taskPinOf(task.id)
-        .pipe(Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)));
-      if (pin === AWAITS_PERSON) return AWAITS_PERSON;
-      if (pin === "unreadable") return UNREADABLE_PIN;
-      if (pin === undefined || !pinBinds(pin, task.projectId)) return undefined;
       const verdict = yield* decide(task, pin);
       const waitingFor = waitFor(verdict.class);
       const at = yield* nowIso;
+      let asked = false;
       // A wait counts from the first such run and names the latest reason; any other run settles
       // it. Only onto the pin this verdict was about: a repin meanwhile keeps its own.
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !samePin(current, pin)) return current;
+        asked = waitingFor !== undefined && waitReason(current) === waitingFor;
         const { waiting: since, waitingFor: _was, ...rest } = current;
         return {
           ...rest,
@@ -269,7 +264,8 @@ export const scheduledRunGateLayer = Layer.effect(
           ...(waitingFor === undefined ? {} : { waiting: since ?? at, waitingFor }),
         };
       });
-      if (waitingFor === "computer")
+      // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
+      if (waitingFor === "computer" && !asked)
         yield* taskNeed(
           task,
           pin.accountId,
@@ -291,22 +287,41 @@ export const scheduledRunGateLayer = Layer.effect(
         });
       return verdict.class === "worked" ? undefined : verdict.reason;
     });
-    return ScheduledRunGate.of({
-      // A check that fails, a defect included, can't vouch for the pin: the run waits with a
-      // reason, as `pinned` counts unreadable Accounts as pinned.
-      beforeRun: Effect.fn("ScheduledRunGate.beforeRun")((task) =>
-        beforeRun(task).pipe(
-          Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
-          Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause)
-              ? Effect.interrupt
-              : Effect.logWarning("Scheduled run check failed", { taskId: task.id, cause }).pipe(
-                  Effect.andThen(waitOnFailedCheck(task)),
-                  Effect.as(CHECK_FAILED),
-                ),
-          ),
+    const beforeRun = Effect.fn("ScheduledRunGate.beforeRun")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+    ) {
+      // Both kinds in one read, after the saved state loaded: a cold start knows its pins. Accounts
+      // that can't be read at all let the run go: every sign-in and profile it would use is
+      // refused at use (`authorize`, `authorizeUse`, `forSession`) behind the same store.
+      const pin = yield* accounts.taskPinOf(task.id).pipe(
+        Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Scheduled run couldn't read its pin", {
+                taskId: task.id,
+                cause,
+              }).pipe(Effect.as(undefined)),
         ),
-      ),
+      );
+      if (pin === AWAITS_PERSON) return AWAITS_PERSON;
+      if (pin === "unreadable") return UNREADABLE_PIN;
+      if (pin === undefined || !pinBinds(pin, task.projectId)) return undefined;
+      // A pin read, then a check that fails, a defect included, can't vouch for it: the run waits.
+      return yield* checkPinned(task, pin).pipe(
+        Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Scheduled run check failed", { taskId: task.id, cause }).pipe(
+                Effect.andThen(waitOnFailedCheck(task)),
+                Effect.as(CHECK_FAILED),
+              ),
+        ),
+      );
+    });
+    return ScheduledRunGate.of({
+      beforeRun,
       withTaskEdit: accounts.withTaskEdit,
       // Unreadable Accounts counts as pinned: the change can wait, a lost replay can't.
       pinned: Effect.fn("ScheduledRunGate.pinned")((taskId) =>

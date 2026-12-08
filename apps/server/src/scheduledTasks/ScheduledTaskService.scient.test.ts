@@ -273,6 +273,37 @@ it.effect("a check that fails or dies stops the run with its reason, never lets 
   }).pipe(Effect.scoped),
 );
 
+it.effect("Accounts that can't be read let a run go: its sign-ins are refused at use", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    // The keychain refused, or the store couldn't be decrypted: no pin can be read at all.
+    const unread = [
+      Effect.fail(new AccountsError({ reason: "unavailable", message: "Keychain denied." })),
+      Effect.die(new Error("Decrypt defect.")),
+    ];
+    for (const taskPinOf of unread) {
+      const sent = yield* Ref.make(0);
+      const accounts = AccountsService.of({ ...real, taskPinOf: () => taskPinOf });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* service.runNow({ id: hourly.id });
+        // regression: every task, pinned or not, stopped with CHECK_FAILED, Run now included.
+        assert.equal(yield* Ref.get(sent), 1);
+        assert.notEqual(
+          (yield* service.list()).tasks.find((task) => task.id === hourly.id)?.lastRunError,
+          CHECK_FAILED,
+        );
+      }).pipe(
+        Effect.provide(
+          scheduler(realGate(accounts), sent).pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      );
+    }
+  }).pipe(Effect.scoped),
+);
+
 /** No browser host answers: every look before a run reaches nothing, as with the computer away. */
 const awayBroker = PreviewAutomationBroker.of({
   connect: () => Effect.succeed(Stream.empty),
