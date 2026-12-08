@@ -182,12 +182,15 @@ your own browser.
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
 when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach
-the site, or couldn't check. A run is never made unchecked. A signed-out run asks you once in
-**Needs you** and waits; nothing retries it in a loop. Sign in from **Needs you**, on the computer
-or the phone, and the task runs at once. A run that couldn't reach the site or couldn't check waits
-too, with the task named once in **Needs you**; its **Sign in** tries the site from here. It runs
-once as soon as Scient sees the sign-in working on this computer again. A run that
-went through settles the wait, so the task never runs twice for it.
+the site, or couldn't check. A signed-out run asks you once in **Needs you** and waits; nothing
+retries it in a loop. Sign in from **Needs you**, on the computer or the phone, and the task runs at
+once. A run that couldn't reach the site or couldn't check waits too, with the task named once in
+**Needs you**; its **Sign in** tries the site from here. Scient looks at the site again within
+about ten minutes, then about every hour while the task waits, and runs the task once as soon as
+it sees the sign-in working on this computer. A run that went through settles the wait, so the
+task never runs twice for it. A paused task waits until you turn it back on. If Scient can't open
+your saved sign-ins at all, tasks still run, but none of them can use a saved sign-in or browser
+profile until it can.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by
 themselves only to sign you back in where they worked before. The toolbar chip picks another.

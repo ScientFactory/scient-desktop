@@ -1447,20 +1447,30 @@ a page that never loads or a sign-in that failed otherwise is `unreachable`. The
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
 
-A check that fails, a defect included, never lets the run through: it returns `CHECK_FAILED`
-as the run's reason, as `pinned` counts unreadable Accounts as pinned.
+Once a pin was read, a check that fails, a defect included, never lets the run through: it
+returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
+`awaitsPerson`: the keychain refused, the store couldn't be decrypted), the gate can't tell a
+pinned task from any other and lets the run go. That adds no exposure: `authorize`,
+`authorizeUse` and `forSession`, which every website row, browser profile and tab the run would use
+goes through (`authorizePreviewProfile`, `authorizePreviewTab`), sit behind the same store and fail
+with it. Stopping instead would stop every task, the person's own Run now included, and lose a
+one-time task whose wait can't be written.
 
 **A blocked run** goes through `rescheduleMissedRun` with its reason, or skips its webhook
 delivery. Nothing retries it in a loop. A run that owes a replay marks the pin `waiting` (when the
 first such run was) and `waitingFor`: `sign-in` (signed out, which also sets the one
 `sign-in:<accountId>` entry), `computer` (unreachable from here) or `check` (`CHECK_FAILED`, best
-effort, keeping a reason already kept). A refused run settles any wait: it owes no replay. Earlier
+effort, keeping a wait already kept). A refused run settles any wait: it owes no replay. Earlier
 builds read such a pin and drop `waitingFor`; a wait with none is a sign-in's. Each waiting task
 has one Needs you: a `sign-in` wait the row's `sign-in:` entry, shared by every task waiting on it;
 a `computer` or `check` wait its own `scheduled-task:<taskId>` entry (`taskNeedId`), named after
-the task, with the chat and the row's **Sign in** as its repair. `withNeedsYouSettled` keeps that
-entry only while the pin waits for one of those, so a settled wait, a new reason, an unpin or a
-deleted task's dropped pin takes it.
+the task, with the chat and the row's **Sign in** as its repair. It is set when such a wait
+starts, or its reason changes, and not on later blocked runs of the same wait, so a Dismiss holds
+until the task waits anew. `withNeedsYouSettled` keeps that entry only while the pin waits for one
+of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+Renewal looks at a row a `computer` or `check` wait is on (`pinWaitsOf`) in its front lane: in the
+first turn after the wait began, then once an hour (`PIN_WAIT_LOOK_MS`) while it lasts, after the
+rows a person came back for.
 
 **During the run**, the scope carries the task (`deriveAccountSessionScope`). `authorize` and
 `authorizeUse` refuse any other website row or browser profile, and the pinned row once its
@@ -1478,11 +1488,15 @@ webhook-run (`ScheduledRunGate.pinned`); pinning and a trigger edit of one task 
 loaded (`taskPinOf`). Another project's pin is refused inside the same locked
 write. A waiting pin records when the wait began and why. A sign-in seen working after that,
 whoever made it (for a `computer` wait, a look that reached the site; a look that didn't never
-records one), makes `taskResumeLayer` run the task once (`runNow`). It clears only the wait that replay answered; a run
-the scheduler can't start yet keeps it, and is tried again when the scheduler's list changes, such
-as when the running occurrence ends. The gate writes its verdict only onto the pin it decided on. A run that goes through settles the wait itself, and the
-renewal look returns the settled state, so a sign-in it made counts. A pin whose task is gone is
-dropped. The phone's Needs you card has
+records one), makes `taskResumeLayer` run the task once (`runNow`). The replay passes the gate like
+any run, and only the gate settles the wait: a run that goes through settles it, one that waits
+again keeps it (and its start), so the resume never clears a wait itself. A paused task, or one its
+pin no longer binds, isn't run and keeps the wait (`runNow` skips the paused check). A run the
+scheduler can't start yet keeps it, and is tried again when the scheduler's list changes, such as
+when the running occurrence ends. The gate writes its verdict only onto the pin it decided on, and
+the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
+pins whose task is gone, waiting or not, and with them their task entries; it reads the pins before
+listing the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 
