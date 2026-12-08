@@ -167,5 +167,12 @@ describe("codes from a connected mailbox", () => {
     expect(mailConnectorKind({ serverName: "imap", displayName: "IMAP Mailbox" })).toBe(
       "unsupported",
     );
+    // Sending too doesn't make a mailbox any less one: Outlook's is read, IMAP's is listed.
+    expect(mailConnectorKind({ serverName: "outlook-smtp", displayName: "Outlook SMTP" })).toBe(
+      "outlook",
+    );
+    expect(mailConnectorKind({ serverName: "email-server", displayName: "IMAP/SMTP" })).toBe(
+      "unsupported",
+    );
   });
 });

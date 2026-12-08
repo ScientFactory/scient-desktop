@@ -10,8 +10,10 @@ import type { CodeCandidate } from "./messageCodes.ts";
 export type MailConnectorKind = "outlook" | "unsupported";
 
 const OUTLOOK = /outlook|hotmail|live\.com|microsoft[\s_-]*mail/iu;
-const OTHER_MAIL =
-  /gmail|google[\s_-]*mail|imap|fastmail|proton[\s_-]*mail|yahoo[\s_-]*mail|icloud[\s_-]*mail|zoho[\s_-]*mail|mailbox|inbox/iu;
+/** Mailbox providers and protocols: a mailbox though it also sends (`IMAP/SMTP`). */
+const MAILBOX_SERVICE =
+  /gmail|google[\s_-]*mail|imap|fastmail|proton[\s_-]*mail|yahoo[\s_-]*mail|icloud[\s_-]*mail|zoho[\s_-]*mail/iu;
+const MAILBOX_WORD = /mailbox|inbox/iu;
 /** Services that send mail for an app: no one's mailbox. */
 const SENDING =
   /sendgrid|resend|mailgun|postmark|mailchimp|mailjet|sparkpost|brevo|sendinblue|amazon[\s_-]*ses|smtp|newsletter/iu;
@@ -25,10 +27,12 @@ export function mailConnectorKind(connector: {
   readonly url?: string | undefined;
 }): MailConnectorKind | undefined {
   const names = `${connector.serverName} ${connector.displayName}`;
-  if (SENDING.test(names)) return undefined;
-  // Outlook's calendar isn't its mail.
+  // Outlook's calendar isn't its mail. Named Outlook, whatever else it sends with, its read tells
+  // whether it has the mail search.
   if (OUTLOOK.test(names) && !/calendar/iu.test(names)) return "outlook";
-  return OTHER_MAIL.test(names) ? "unsupported" : undefined;
+  if (MAILBOX_SERVICE.test(names)) return "unsupported";
+  if (SENDING.test(names)) return undefined;
+  return MAILBOX_WORD.test(names) ? "unsupported" : undefined;
 }
 
 /** Only what a KQL term can hold safely: a host, or a plain address. */
