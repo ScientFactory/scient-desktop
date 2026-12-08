@@ -266,10 +266,13 @@ export const scheduledRunGateLayer = Layer.effect(
         if (current === undefined || !samePin(current, pin)) return current;
         // A sign-in wait a sign-in answered, whose replay found it signed out again, is a new
         // wait: that sign-in settled its entry, so it asks anew, once. Any other wait asked already.
+        // Only the replay itself, which read the claim: another run still in its gate when the
+        // sign-in came decided on what it saw before.
         const answered =
           waitingFor === "sign-in" &&
           waitReason(current) === "sign-in" &&
-          current.replayedFor !== undefined;
+          pin.replayedFor !== undefined &&
+          current.replayedFor === pin.replayedFor;
         asked = waitingFor !== undefined && waitReason(current) === waitingFor && !answered;
         const { waiting, waitingFor: _was, replayedFor, ...rest } = current;
         const since = answered ? undefined : waiting;

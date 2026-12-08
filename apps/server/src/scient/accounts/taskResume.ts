@@ -40,10 +40,11 @@ export const taskResumeLayer = Layer.effectDiscard(
     const accounts = yield* AccountsService;
     const tasks = yield* ScheduledTaskService;
     /**
-     * Replays the scheduler refused because the task was running, by the sign-in each used: a run
-     * ending retries only these, while that sign-in is still the one marked used.
+     * Tasks whose replay the scheduler refused as already running, which may be a run still in its
+     * gate. Their claim is undone, so only a scheduler change (such as that run ending) retries
+     * them: the claim and undo's own Accounts changes don't.
      */
-    const busy = new Map<string, string>();
+    const busy = new Set<string>();
     const resume = Effect.fn("TaskResume.resume")(function* (
       rows: ReadonlyArray<AccountSummary>,
       woken: "sign-in" | "scheduler",
@@ -63,53 +64,53 @@ export const taskResumeLayer = Layer.effectDiscard(
       for (const taskId of new Set(unreadable))
         if (!tasksById.has(taskId))
           yield* accounts.updateTaskPin(taskId, () => undefined, { dropUnreadable: true });
+      for (const taskId of busy)
+        if (!pins.some((pin) => pin.scheduledTaskId === taskId && pin.waiting !== undefined))
+          busy.delete(taskId);
       // A sign-in not yet used, on any wake: a paused task turned back on is a scheduler change.
-      // A busy replay, only when the scheduler changed (a run ending), on the sign-in it used.
-      const ready: Array<{ readonly pin: TaskPin; readonly at: string; readonly used: boolean }> =
-        resumablePins(pins, rows).map((entry) => ({ ...entry, used: false }));
-      for (const pin of pins) {
-        const used = busy.get(pin.scheduledTaskId);
-        if (used === undefined) continue;
-        if (pin.waiting === undefined || pin.replayedFor !== used) busy.delete(pin.scheduledTaskId);
-        else if (woken === "scheduler" && !ready.some((entry) => entry.pin === pin))
-          ready.push({ pin, at: used, used: true });
-      }
-      for (const { pin, at, used } of ready) {
+      for (const { pin, at } of resumablePins(pins, rows)) {
+        if (woken === "sign-in" && busy.has(pin.scheduledTaskId)) continue;
+        busy.delete(pin.scheduledTaskId);
         const task = tasksById.get(pin.scheduledTaskId);
         // Paused, or no longer bound by this pin: its gate settles nothing, so it keeps the wait
         // and the sign-in stays unused for when it is turned back on.
-        if (task === undefined || !task.enabled || !pinBinds(pin, task.projectId)) {
-          busy.delete(pin.scheduledTaskId);
-          continue;
-        }
+        if (task === undefined || !task.enabled || !pinBinds(pin, task.projectId)) continue;
         // The sign-in is marked used before the run, only if the pin is still as read: a replay
         // that waits again, a restart or an unrelated change never replays on it again.
-        let claimed = used;
-        if (!used)
-          yield* accounts
-            .updateTaskPin(pin.scheduledTaskId, (current) => {
-              if (
-                current === undefined ||
-                current.waiting !== pin.waiting ||
-                current.replayedFor !== pin.replayedFor
-              )
-                return current;
-              claimed = true;
-              return { ...current, replayedFor: at };
-            })
-            .pipe(Effect.catch(() => Effect.sync(() => void (claimed = false))));
+        const stillAs = (
+          current: TaskPin | undefined,
+          replayedFor: string | undefined,
+        ): current is TaskPin =>
+          current !== undefined &&
+          current.waiting === pin.waiting &&
+          current.replayedFor === replayedFor;
+        let claimed = false;
+        yield* accounts
+          .updateTaskPin(pin.scheduledTaskId, (current) => {
+            if (!stillAs(current, pin.replayedFor)) return current;
+            claimed = true;
+            return { ...current, replayedFor: at };
+          })
+          .pipe(Effect.catch(() => Effect.sync(() => void (claimed = false))));
         if (!claimed) continue;
-        // A run the scheduler can't start now: one still running is tried again when a run ends;
-        // any other refusal waits for the next sign-in. A run it starts passes the gate, which
-        // settles the wait or keeps it when the run waits again.
+        // A run it starts passes the gate, which settles the wait or keeps it when the run waits
+        // again. A refusal waits for the next sign-in; "already running" may be a run still in its
+        // gate, so the sign-in goes back unused for the scheduler change that frees it.
         const ran = yield* tasks.runNow({ id: ScheduledTaskId.make(pin.scheduledTaskId) }).pipe(
           Effect.as("ran" as const),
           Effect.catch((error) =>
             Effect.succeed(/already running/iu.test(error.message) ? "busy" : "refused"),
           ),
         );
-        if (ran === "busy") busy.set(pin.scheduledTaskId, at);
-        else busy.delete(pin.scheduledTaskId);
+        if (ran !== "busy") continue;
+        busy.add(pin.scheduledTaskId);
+        yield* accounts
+          .updateTaskPin(pin.scheduledTaskId, (current) => {
+            if (!stillAs(current, at)) return current;
+            const { replayedFor: _claim, ...rest } = current;
+            return pin.replayedFor === undefined ? rest : { ...rest, replayedFor: pin.replayedFor };
+          })
+          .pipe(Effect.ignore);
       }
     });
     // A sign-in seen, or a scheduler change such as a run ending, which frees a replay it refused.

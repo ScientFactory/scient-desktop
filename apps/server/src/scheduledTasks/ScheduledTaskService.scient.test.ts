@@ -576,6 +576,141 @@ it.effect("a signed-out wait asks once; a sign-in its replay found gone again as
   }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
 );
 
+it.effect(
+  "a replay refused while a run is in its gate runs once that run ends, asking nothing",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { service: real } = yield* makeHarness();
+      const { accountId } = yield* real.save(website());
+      yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+      yield* real.recordCheck(accountId, { state: "signed-out" });
+      yield* real.updateTaskPin(hourly.id, () => ({
+        scheduledTaskId: hourly.id,
+        accountId,
+        profileId: BrowserProfileId.make("default"),
+        environmentId: "env-here",
+        username: "synthetic-user",
+        projectId,
+        last: "signed-out",
+        waiting: "2026-11-01T07:00:00.000Z",
+        waitingFor: "sign-in",
+      }));
+      yield* TestClock.adjust("10 minutes");
+      /** Accounts as a run that read them before the sign-in saw them: signed out, no visit. */
+      const before = yield* real.snapshot.pipe(
+        Effect.map((snapshot) => ({
+          ...snapshot,
+          accounts: snapshot.accounts.map((row) => ({
+            ...row,
+            signIn: {
+              state: "signed-out" as const,
+              by: "action" as const,
+              at: "2026-11-01T06:00:00.000Z",
+            },
+          })),
+        })),
+      );
+      let hold:
+        | { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+        | undefined;
+      const signInAsks = { count: 0 };
+      const passes = yield* Queue.unbounded<void>();
+      const changed = yield* Queue.unbounded<AccountsSnapshot>();
+      const accounts = AccountsService.of({
+        ...real,
+        changes: Stream.fromQueue(changed),
+        taskPins: real.taskPins.pipe(Effect.tap(() => Queue.offer(passes, undefined))),
+        snapshot: Effect.suspend(() => {
+          const held = hold;
+          if (held === undefined) return real.snapshot;
+          hold = undefined;
+          return Deferred.succeed(held.entered, undefined).pipe(
+            Effect.andThen(Deferred.await(held.release)),
+            Effect.as(before),
+          );
+        }),
+        setNeedsYou: (need) =>
+          Effect.suspend(() => {
+            if (need.needId === `sign-in:${accountId}`) signInAsks.count++;
+            return real.setNeedsYou(need);
+          }),
+      });
+      const sent = yield* Ref.make(0);
+      const delivered = yield* Queue.unbounded<void>();
+      const outcomes: string[] = [];
+      /** Runs when the scheduler refuses the replay, before the resume sees the refusal. */
+      let onBusy: Effect.Effect<void> = Effect.void;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* Layer.build(
+          taskResumeLayer.pipe(
+            Layer.provide(
+              Layer.succeed(ScheduledTaskService.ScheduledTaskService, {
+                ...service,
+                runNow: (input) =>
+                  service.runNow(input).pipe(
+                    Effect.tapError(() =>
+                      Effect.suspend(() => {
+                        outcomes.push("busy");
+                        const then = onBusy;
+                        onBusy = Effect.void;
+                        return then;
+                      }),
+                    ),
+                    Effect.tap(() => Effect.sync(() => outcomes.push("ran"))),
+                  ),
+              }),
+            ),
+          ),
+        );
+        // The resume's first pass, on the scheduler's list, finds nothing to replay.
+        yield* Queue.take(passes);
+        yield* Queue.offer(changed, before);
+        yield* Queue.take(passes);
+        // A run starts and is held in its gate, reading Accounts from before the sign-in.
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        hold = { entered, release };
+        const running = yield* Effect.forkChild(service.runNow({ id: hourly.id }));
+        yield* Deferred.await(entered);
+        // The person signs in; the resume claims it and the scheduler refuses the run as running.
+        // While the claim stands, the held run decides "signed out" from what it read, and ends.
+        onBusy = Deferred.succeed(release, undefined).pipe(
+          Effect.andThen(Fiber.join(running)),
+          Effect.andThen(real.taskPins),
+          Effect.map((pins) => void outcomes.push(`held run: ${pins[0]?.last}`)),
+          Effect.orDie,
+        );
+        yield* real.recordCheck(accountId, { state: "signed-in" });
+        yield* Queue.offer(changed, yield* real.snapshot);
+        // regression: that run took the claimed sign-in for an answer, started a new wait and
+        // asked the person to sign in again; the replay never happened.
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 1);
+        // The run's own reschedule is a scheduler change too, which may find it still holding the
+        // task: a refusal more, then the replay.
+        expect(outcomes.slice(0, 2)).toEqual(["busy", "held run: signed-out"]);
+        expect(outcomes.at(-1)).toBe("ran");
+        expect(outcomes.filter((outcome) => outcome === "ran")).toHaveLength(1);
+        expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
+        assert.equal(signInAsks.count, 0);
+        // Settled: later changes replay nothing.
+        yield* Queue.clear(passes);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.take(passes);
+        yield* Queue.take(passes);
+        assert.equal(yield* Ref.get(sent), 1);
+        expect(outcomes.filter((outcome) => outcome === "ran")).toHaveLength(1);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(scheduler(realGate(accounts), sent, Queue.offer(delivered, undefined))),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
 it.effect("a deleted task's pin and its Needs you go on the next resume pass", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));

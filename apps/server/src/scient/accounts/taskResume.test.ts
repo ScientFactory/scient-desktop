@@ -146,6 +146,11 @@ describe("taskResumeLayer", () => {
         "task:hours",
       ]);
       expect(pins.get("task:hours")?.waiting).toBe(WAITED);
+      // regression: a refused replay used up the sign-in, so after a restart nothing replayed it.
+      expect(pins.get("task:hours")?.replayedFor).toBeUndefined();
+      expect(
+        yield* resumeOnce(pins, "2026-11-26T12:00:00.000Z", { busy: false, gate: goesThrough }),
+      ).toEqual(["task:hours"]);
     }),
   );
 
@@ -212,6 +217,76 @@ describe("taskResumeLayer", () => {
       );
       expect(ran).toEqual(["task:hours"]);
       expect(pins.get("task:hours")?.replayedFor).toBe("2026-11-26T12:00:00.000Z");
+    }),
+  );
+
+  it.effect("replays a task refused as running, then paused, once it is turned back on", () =>
+    Effect.gen(function* () {
+      const pins = new Map([["task:hours", pin("task:hours")]]);
+      const ran: string[] = [];
+      let enabled = true;
+      let busy = true;
+      const refused = yield* Deferred.make<void>();
+      const listedPaused = yield* Deferred.make<void>();
+      const replayed = yield* Deferred.make<void>();
+      const switched = yield* Queue.unbounded<void>();
+      const row = {
+        accountId: "acc_hours0001",
+        signIn: { state: "signed-in", at: "2026-11-26T12:00:00.000Z" },
+      };
+      const accounts = AccountsService.of({
+        ...fakeAccounts({}).service,
+        changes: Stream.make({ accounts: [row] } as unknown as AccountsSnapshot),
+        snapshot: Effect.succeed({ accounts: [row] } as never),
+        taskPins: Effect.sync(() => [...pins.values()]),
+        updateTaskPin: (id, update) =>
+          Effect.sync(() => {
+            const next = update(pins.get(id));
+            if (next === undefined) pins.delete(id);
+            else pins.set(id, next);
+          }),
+      });
+      const tasks = Layer.mock(ScheduledTaskService)({
+        subscribeList: () => Stream.fromQueue(switched).pipe(Stream.as({ tasks: [] } as never)),
+        list: () =>
+          Effect.sync(() => ({
+            tasks: [{ id: "task:hours", enabled }] as unknown as Array<ScheduledTask>,
+          })).pipe(
+            Effect.tap(() => (enabled ? Effect.void : Deferred.succeed(listedPaused, undefined))),
+          ),
+        runNow: (input) =>
+          Effect.suspend(() => {
+            ran.push(input.id);
+            if (!busy) {
+              pins.set(input.id, goesThrough(pins.get(input.id)!));
+              return Deferred.succeed(replayed, undefined).pipe(
+                Effect.as({ threadId: null } as never),
+              );
+            }
+            busy = false;
+            return Deferred.succeed(refused, undefined).pipe(
+              Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "Already running." }))),
+            );
+          }),
+      });
+      yield* Effect.gen(function* () {
+        yield* Layer.build(taskResumeLayer);
+        yield* Deferred.await(refused);
+        enabled = false;
+        yield* Queue.offer(switched, undefined);
+        yield* Deferred.await(listedPaused);
+        // regression: pausing forgot the refused replay while its sign-in stayed used, so turning
+        // the task back on replayed nothing.
+        enabled = true;
+        yield* Queue.offer(switched, undefined);
+        yield* Deferred.await(replayed);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(tasks),
+        Effect.scoped,
+      );
+      expect(ran).toEqual(["task:hours", "task:hours"]);
+      expect(pins.get("task:hours")?.waiting).toBeUndefined();
     }),
   );
 
