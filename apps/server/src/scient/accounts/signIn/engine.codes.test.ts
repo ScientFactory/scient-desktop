@@ -525,6 +525,45 @@ it.effect("a click on a code whose own source was turned off since puts nothing 
   }),
 );
 
+it.effect("a WhatsApp code the person picks goes in while WhatsApp can't be read", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let looks = 0;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    let pick: ((codeId: string) => void) | undefined;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          // Nothing reads as ready (WhatsApp syncing); WhatsApp's own switch is still on.
+          enabled: Effect.succeed(false),
+          look: () =>
+            Effect.sync(() => {
+              const card = handoffs && [...handoffs.values()][0];
+              if (looks++ === 1 && card?.codes) pick?.(card.codes[0]!.codeId);
+              return { automatic: undefined, offered: [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) => Effect.succeed(found.sourceId === "whatsapp"),
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+        pick = (codeId) => void kit.chosen.set([...kit.handoffs.keys()][0]!, codeId);
+      },
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["333333"]);
+  }),
+);
+
 it.effect("a backup code goes in only on the person's tap, the next one, taken off the list", () =>
   Effect.gen(function* () {
     let looks = 0;

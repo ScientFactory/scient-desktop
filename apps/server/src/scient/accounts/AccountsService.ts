@@ -631,7 +631,7 @@ export interface AccountsServiceShape {
     },
     AccountsError
   >;
-  /** Some code source is on and ready now: this Mac's, a mailbox or WhatsApp. */
+  /** Some code source's switch is on now: this Mac's, a mailbox's or WhatsApp's. Cheap. */
   readonly codeSourcesOn: Effect.Effect<boolean>;
   /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
   readonly macCodesOn: Effect.Effect<boolean>;

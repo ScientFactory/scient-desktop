@@ -866,12 +866,18 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           found = false,
           /** A source's code: the switch as it was when the code was picked. */
           pickedUnder?: number,
+          /** The code's own source, whose switch alone decides, ready or not. */
+          candidate?: CodeCandidate,
         ) {
           const fromSources = pickedUnder !== undefined;
           /** On, and not changed since the code was picked. */
           const switchHolds = Effect.gen(function* () {
             if (!fromSources || !options.codes) return true;
-            return (yield* options.codes.enabled) && (yield* switchVersion) === pickedUnder;
+            const on =
+              candidate !== undefined && options.codes.sourceOn !== undefined
+                ? options.codes.sourceOn(candidate)
+                : options.codes.enabled;
+            return (yield* on) && (yield* switchVersion) === pickedUnder;
           });
           const field = yield* inspect(step);
           // Only into the challenge it was found or chosen for; a limit or a check that appeared
@@ -1122,7 +1128,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               options.codes &&
               claimedUnder !== undefined
             ) {
-              const entered = yield* enterCode(chosen.code, false, claimedUnder);
+              const entered = yield* enterCode(chosen.code, false, claimedUnder, chosen);
               if (entered === "refused") return entered;
               if (entered !== "spent") {
                 yield* options.codes.used(chosen);
@@ -1178,7 +1184,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               if (claimedId !== undefined && claimed && !offered.has(claimedId))
                 offered.set(claimedId, claimed);
               if (look.automatic) {
-                const entered = yield* enterCode(look.automatic.code, true, lookedUnder);
+                const entered = yield* enterCode(
+                  look.automatic.code,
+                  true,
+                  lookedUnder,
+                  look.automatic,
+                );
                 if (entered === "refused") return entered;
                 if (entered !== "spent") {
                   yield* sources.used(look.automatic);

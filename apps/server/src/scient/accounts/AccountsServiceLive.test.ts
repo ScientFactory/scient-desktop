@@ -1050,15 +1050,14 @@ describe("AccountsService code sources", () => {
           whatsapp: true,
         });
         expect(yield* restarted.service.macCodesOn).toBe(false);
-        // Switched on, but the mailbox's connector is gone and WhatsApp isn't linked: no source.
+        // The switches decide, not whether a source answers now: WhatsApp syncing or a connector
+        // that flips status leaves a code already shown usable.
         yield* restarted.service.registerCodeReader({
           sources: Effect.succeed([
             { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
           ]),
           read: () => Effect.succeed([]),
         });
-        expect(yield* restarted.service.codeSourcesOn).toBe(false);
-        yield* restarted.service.registerCodeReader(connectedReader([]));
         expect(yield* restarted.service.codeSourcesOn).toBe(true);
         // One source's switch at a time: a code from a source turned off is that source's alone.
         expect(yield* restarted.service.codeSourceOn("mailbox:con_outlook")).toBe(true);
@@ -6260,6 +6259,40 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
       (yield* service.insertHandoffCode("switched-off", SAVED_KEY_CODE_ID).pipe(Effect.flip))
         .reason,
     ).toBe("not-found");
+  }),
+);
+
+it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", () =>
+  Effect.gen(function* () {
+    // Linux: no Mac codes; WhatsApp is on but, mid-sync, isn't listed as ready.
+    const { service } = yield* makeHarness({ storage: memoryStore() });
+    yield* service.registerCodeReader({
+      sources: Effect.succeed([
+        { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+      ]),
+      read: () => Effect.never,
+    });
+    yield* service.setCodeSources({ messages: true, whatsapp: true });
+    const { accountId } = yield* service.save(website());
+    yield* service.setHandoff(
+      {
+        handoffId: "syncing",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          { codeId: "chat", source: "messages", app: "whatsapp", at: "2026-10-27T00:00:10Z" },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      },
+      Effect.void,
+    );
+    yield* service.insertHandoffCode("syncing", "chat");
+    expect(yield* service.chosenHandoffCode("syncing")).toBe("chat");
+    expect(yield* service.codeSourceOn("whatsapp")).toBe(true);
   }),
 );
 
