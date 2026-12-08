@@ -18,6 +18,7 @@ import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
+import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
@@ -74,6 +75,9 @@ vi.mock("../scient/conversationImport/openedConversationFiles.ts", () => ({
   captureConversationFileOpens: () => {},
   installConversationFileOpening: Effect.void,
 }));
+
+// One identity, so the recorded protocol registrations compare equal.
+const noCustomFrontend = () => undefined;
 
 const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
   Effect.gen(function* () {
@@ -218,6 +222,10 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, {
         installIntoProcess: Effect.succeed(true),
       }),
+      Layer.mock(DesktopCustomFrontend.DesktopCustomFrontend, {
+        current: noCustomFrontend,
+        start: Effect.void,
+      }),
       Layer.mock(DesktopLifecycle.DesktopLifecycle, { register: Effect.void }),
       Layer.mock(DesktopClerk.DesktopClerk, {
         isPrimaryInstance: true,
@@ -300,6 +308,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
 const assertBuiltAssets = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
   assert.deepEqual(result.registrations, [
     {
+      custom: noCustomFrontend,
       scheme: ElectronProtocol.getDesktopScheme(result.environment.isDevelopment),
       assetDirectory: result.environment.clientAssetsDir,
       clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
@@ -344,6 +353,7 @@ describe("DesktopApp bootstrap renderer and backend selection", () => {
       assertSuccessfulStartup(result);
       assert.deepEqual(result.registrations, [
         {
+          custom: noCustomFrontend,
           scheme: ElectronProtocol.getDesktopScheme(true),
           targetOrigin: new URL("http://localhost:5173"),
           clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,

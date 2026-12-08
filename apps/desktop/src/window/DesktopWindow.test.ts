@@ -339,6 +339,7 @@ function layerTest(input: {
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     // SCIENT-FORK:END scient-window
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+    setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     // SCIENT-FORK: Scient background running.
     setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),

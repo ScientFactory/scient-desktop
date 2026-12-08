@@ -36,6 +36,7 @@ import type {
 } from "../Orchestrator.ts";
 import type { ProjectionStoreV2Shape } from "../ProjectionStore.ts";
 import { isForkableSourceRunStatus, type ThreadForkServiceV2Shape } from "../ThreadForkService.ts";
+import { newGroupFor } from "../threadGroups.ts";
 import { conversationForkBoundaryItem } from "./ConversationForkBoundaryItem.ts";
 import {
   conversationForkHistoryEvents,
@@ -154,6 +155,8 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
     readonly reject: (cause: unknown) => OrchestratorCommandRejectedError;
     /** Upstream's failure for a T3 source point, so callers see what a T3 fork returns. */
     readonly fail: (cause: string) => OrchestratorDispatchError;
+    /** Labs → Thread groups, read when the fork plans its group as T3's fork does. */
+    readonly threadGroupsEnabled: Effect.Effect<boolean>;
     /** The folder T3 gives a fork of this run; a mobile or MCP fork falls back to it. */
     readonly runtimeCwd: (
       projection: OrchestrationV2ThreadProjection,
@@ -231,6 +234,14 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
     boundaryRun !== null && isForkableSourceRunStatus(boundaryRun.status) ? boundaryRun : null;
   const now = command.createdAt ?? (yield* DateTime.now);
   const transferId = yield* deps.allocateTransferId;
+  // As T3's fork: the fork joins its source's group, and an ungrouped source joins a new one
+  // with it. The source's lock is held, so its current row is the one to regroup.
+  const groupSource = (yield* deps.threadGroupsEnabled)
+    ? yield* projectionStore.findThread(command.sourceThreadId).pipe(mapDispatchError(command))
+    : null;
+  const madeGroup =
+    groupSource !== null && groupSource.group == null ? newGroupFor(groupSource) : undefined;
+  const group = groupSource?.group ?? madeGroup;
   const planned = yield* deps.threadForkService
     .plan({
       sourceProjection: admission.projection,
@@ -245,6 +256,7 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
       transferId,
       targetThreadId: command.targetThreadId,
       ...(command.title === undefined ? {} : { title: command.title }),
+      ...(group == null ? {} : { group }),
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       createdAt: now,
@@ -268,6 +280,14 @@ export const dispatchConversationFork = Effect.fn("ConversationForkDispatch.disp
     occurredAt: now,
     payload: targetThread,
   });
+  if (groupSource !== null && madeGroup !== undefined)
+    yield* emitEvent({
+      type: "thread.tags-updated",
+      threadId: groupSource.id,
+      providerInstanceId: groupSource.providerInstanceId,
+      occurredAt: now,
+      payload: { ...groupSource, group: madeGroup },
+    });
   // An empty prefix (a fork from the first message) has no context to carry.
   if (admission.plan.history.length > 0)
     yield* emitEvent({

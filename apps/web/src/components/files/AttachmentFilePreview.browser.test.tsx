@@ -785,8 +785,12 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
+  // The match styles in index.css apply only under this marker.
+  const marked = () => document.querySelector("[data-file-find-highlights]");
+  expect(marked()?.textContent).toContain("A second quartermaster waits.");
   await userEvent.keyboard("{Escape}");
   await expect.element(find).not.toBeInTheDocument();
+  expect(marked()).toBeNull();
 });
 
 // Scient PDF rendering/asset guards live in scient/pdf/pdfRendering.scient.browser.test.tsx and pdfAssetDelivery.scient.test.ts.

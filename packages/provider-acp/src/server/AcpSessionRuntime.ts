@@ -1219,6 +1219,10 @@ export class AcpSessionRuntime extends Context.Service<
     readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
     /** The current configuration options, then each later change. */
     readonly configOptionChanges: Stream.Stream<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    /** Opens another session on the running connection; the agent process stays up. */
+    readonly newSession: (
+      options?: AcpSessionActivationOptions,
+    ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -2990,6 +2994,33 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Stream.map(resolveConfigOptions),
     ),
     // SCIENT-FORK:END
+    newSession: (activationOptions) =>
+      start.pipe(
+        Effect.tap(() => cancelLateSessionLoad),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            const mcpServers = yield* sessionMcpServers(
+              started.initializeResult,
+              activationOptions,
+            );
+            const requestPayload = {
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers,
+            } satisfies EffectAcpSchema.NewSessionRequest;
+            const response = yield* runLoggedRequest(
+              "session/new",
+              requestPayload,
+              acp.agent.createSession(requestPayload),
+            );
+            return yield* adoptSession(
+              response.sessionId,
+              response,
+              connectorNames(mcpServers, activationOptions),
+            );
+          }),
+        ),
+      ),
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
         Effect.flatMap(

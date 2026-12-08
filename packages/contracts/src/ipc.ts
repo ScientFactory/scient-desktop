@@ -1222,6 +1222,13 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 // SCIENT-FORK:START — Scient members live in ScientDesktopBridge (scient/desktopBridge.ts).
 export interface DesktopBridge extends ScientDesktopBridge {
   // SCIENT-FORK:END
+  isCustomFrontend?: () => boolean;
+  restoreBundledFrontend?: () => Promise<void>;
+  readonly connectConfig?: {
+    readonly clerkPublishableKey: string;
+    readonly clerkJwtTemplate: string;
+    readonly relayUrl: string;
+  } | null;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
