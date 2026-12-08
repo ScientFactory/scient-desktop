@@ -17,7 +17,7 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
-import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
+import { answerTabCode, codeAccepted, tabCodeLogin } from "./tabCodes.ts";
 
 const profileId = BrowserProfileId.make("default");
 const threadId = ThreadId.make("thread-fixture");
@@ -170,3 +170,12 @@ it.effect("with no sign-in seen, only a page that says it's a sign-in's code is 
     ).toBeUndefined();
   }),
 );
+
+it("a found code's sender is learned once the site took it, signed in or past the step", () => {
+  expect(codeAccepted({ outcome: "signed-in" })).toBe(true);
+  expect(codeAccepted({ outcome: "needs-user", sourcedCodeTaken: true })).toBe(true);
+  // Past the step on a backup or key code (`codeTaken` alone): the found code before it wasn't
+  // what the site took.
+  expect(codeAccepted({ outcome: "needs-user" })).toBe(false);
+  expect(codeAccepted({ outcome: "failed" })).toBe(false);
+});

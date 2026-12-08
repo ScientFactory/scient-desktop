@@ -174,7 +174,8 @@ export interface SignInOptions {
   /**
    * Only the code step of a sign-in the person makes in their own tab: anything else ends the run
    * where the tab is, never navigating or typing elsewhere. `codeTaken` when a code Scient typed
-   * there took the page past the step, still on the site and asking nothing.
+   * there took the page past the step, still on the site and asking nothing; `sourcedCodeTaken`
+   * too when that last code came from the sources.
    */
   readonly codeOnly?: true;
 }
@@ -753,11 +754,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           !page.refused &&
           anySiteMatches(details.sites, page.origin);
         if (codeTaken) clearFilled = false;
+        const lastCode = submissions.findLast(({ fields }) => fields.includes("otp"));
         return {
           outcome: "needs-user" as const,
           message: "Finish signing in on the site's page.",
           tabId: target,
           ...(codeTaken ? { codeTaken: true as const } : {}),
+          ...(codeTaken && lastCode?.sourced ? { sourcedCodeTaken: true as const } : {}),
         };
       }
       if (action.type === "needs-user") {
@@ -903,6 +906,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             fields: ["otp"],
             otpPeriod: undefined,
             ...(found ? { found: true as const, challenge: challengeId() } : {}),
+            ...(fromSources ? { sourced: true as const } : {}),
           });
           if (yield* stopBeforeSubmit) {
             ({ page, timestamp } = yield* inspect(step));

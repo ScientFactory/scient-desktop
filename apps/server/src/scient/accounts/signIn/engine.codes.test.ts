@@ -1424,8 +1424,22 @@ it.effect("in the person's own tab only the code step is answered, and past it t
     // Past it, the code is cleared wherever it still shows, only while the box holds it.
     expect(past.typed).toEqual(["111222", ""]);
     expect(past.typedInputs[1]).toMatchObject({ text: "", expected: "111222" });
-    expect(past.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect(past.result).toMatchObject({
+      outcome: "needs-user",
+      codeTaken: true,
+      sourcedCodeTaken: true,
+    });
     expect(found.used).toEqual(["messages:111222"]);
+    // A wrong code brings the box back: no code was taken, so its sender learns nothing.
+    const refused = yield* run(
+      { ...own, person: { ...own.person, waitMs: 10_000 }, codes: finding(sure("111222")).codes },
+      "111222",
+      undefined,
+      scope,
+    );
+    expect(refused.typed[0]).toBe("111222");
+    expect("codeTaken" in refused.result).toBe(false);
+    expect("sourcedCodeTaken" in refused.result).toBe(false);
     // A clear that fails keeps nothing: the tab is not held private for it.
     const stuck = yield* run(
       { ...own, codes: finding(sure("111222")).codes },
@@ -1554,6 +1568,8 @@ it.effect("in the person's own tab the saved key's code is offered, and typed on
     expect(plain.typed[0]).toMatch(/^\d{6}$/);
     expect(plain.typedInputs[0]).toMatchObject({ mode: "explicit" });
     expect(plain.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    // The saved key's code teaches no sender.
+    expect("sourcedCodeTaken" in plain.result).toBe(false);
     // A box whose code was texted: no offer, and a tap that raced it reads no key.
     const texted = yield* offering({ otpSent: "text" });
     expect(texted.shown).toBeDefined();

@@ -137,7 +137,14 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
   }).pipe(
     Effect.ensuring(codes.codes.release.pipe(Effect.andThen(accounts.removeAttempt(attemptId)))),
   );
-  // Past the code step is not yet signed in: a site can refuse it on the next page.
-  if (ran.outcome === "signed-in") yield* codes.codes.worked;
+  if (codeAccepted(ran)) yield* codes.codes.worked;
   return ran;
 });
+
+/**
+ * The site took the code Scient found: signed in, or past the code step on the site asking nothing
+ * (a wrong code brings the box back). A follow-up such as "Stay signed in?" or a sign-out hidden
+ * in a menu never reads as signed in, so the step being past is what counts.
+ */
+export const codeAccepted = (ran: { readonly outcome: string; readonly sourcedCodeTaken?: true }) =>
+  ran.outcome === "signed-in" || ran.sourcedCodeTaken === true;
