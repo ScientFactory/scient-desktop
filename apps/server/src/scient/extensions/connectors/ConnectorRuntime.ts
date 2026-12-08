@@ -3335,9 +3335,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ? credentialSet(applied)
         : localConnectors.credentialsFor(record.connectorId);
     const listed = yield* Effect.tryPromise({
-      try: async () => {
+      try: async (signal) => {
+        // Cut off (a code read's time limit), the request in flight stops too.
         const transport = new StreamableHTTPClientTransport(new URL(record.url), {
-          fetch: authorizedFetch,
+          fetch: (url, init) =>
+            authorizedFetch(url, {
+              ...init,
+              signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+            }),
         });
         const client = new Client({ name: "Scient", version: "1" });
         try {

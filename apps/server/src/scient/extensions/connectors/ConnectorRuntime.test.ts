@@ -3968,4 +3968,25 @@ describe("connectors read for sign-in codes", () => {
       expect(gone).toBeUndefined();
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("stops the request in flight when a read is cut off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const arrived = Promise.withResolvers<NodeHttp.ServerResponse>();
+      vendor.heldArrived = () => arrived.resolve(vendor.held.at(-1)!);
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "hang",
+        arguments: {},
+      }).pipe(Effect.forkScoped);
+      const response = yield* Effect.promise(() => arrived.promise);
+      const closed = new Promise<void>((resolve) => response.once("close", () => resolve()));
+      yield* Fiber.interrupt(read);
+      // The connector sees its request end, rather than answering into a read no one awaits.
+      yield* Effect.promise(() => closed);
+      expect(response.writableEnded).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
