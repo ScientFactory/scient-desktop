@@ -184,6 +184,7 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { sharedSignInHost } from "@t3tools/shared/scientUniversityGroups";
 import {
   attemptKeys,
   automaticSignInBlocks,
@@ -599,7 +600,64 @@ const sharedSite = (site: string) => {
 /** A sign-in attempt in the person's tab answers once, within this long. */
 const ATTEMPT_FOR_MS = 30 * 60_000;
 const ATTEMPTS_KEPT = 500;
-
+/**
+ * Tab autofill's hour on `origin`'s registrable domain: a failed or limited sign-in of any login
+ * there, else a submit by itself there not proven signed in.
+ */
+const tabHour = (state: AccountsState, origin: string, atMs: number) => {
+  const site = sharedSite(origin);
+  const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
+  if ((state.signInFailures ?? []).some((entry) => entry.site === site && recent(entry.at)))
+    return "site-failed" as const;
+  if (
+    (state.autoSubmits ?? []).some(
+      (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
+    )
+  )
+    return "site-busy" as const;
+  return undefined;
+};
+/**
+ * The hour that holds each login's sign-ins by itself, and when it ends: a failed sign-in of the
+ * login since its newest success, or a network-level limit any login met on its sites' registrable
+ * domains, never on a sign-in host many organizations share; else the login's own submit by itself
+ * in a tab not settled, for ATTEMPT_FOR_MS.
+ */
+const loginHours = (state: AccountsState, atMs: number) => {
+  const failures = (state.signInFailures ?? []).flatMap((entry) => {
+    const until = Date.parse(entry.at) + FAILURE_WINDOW_MS;
+    return until > atMs ? [{ ...entry, until }] : [];
+  });
+  const submits = (state.autoSubmits ?? []).flatMap((entry) => {
+    const until = Date.parse(entry.at) + ATTEMPT_FOR_MS;
+    return until > atMs && entry.outcome !== "signed-in" ? [{ ...entry, until }] : [];
+  });
+  const none = () => undefined;
+  if (failures.length === 0 && submits.length === 0) return none;
+  const rows = state.accounts.map((row) => row.summary);
+  const keyOf = attemptKeys(rows);
+  const owner = new Map(rows.map((row) => [row.accountId, keyOf(row)]));
+  return (accountId: AccountId) => {
+    const account = rows.find((row) => row.accountId === accountId);
+    if (account?.details.kind !== "website") return undefined;
+    const key = keyOf(account);
+    const { newest } = loginSignIn(rows, account);
+    const since = newest?.state === "signed-in" ? Date.parse(newest.at) : Number.NEGATIVE_INFINITY;
+    const domains = new Set(account.details.sites.map(sharedSite));
+    const failed = failures
+      .filter((entry) =>
+        entry.key === key
+          ? Date.parse(entry.at) >= since
+          : entry.outcome === "limited" && domains.has(entry.site) && !sharedSignInHost(entry.site),
+      )
+      .map((entry) => entry.until);
+    if (failed.length) return { block: "site-failed" as const, until: Math.max(...failed) };
+    const busy = submits
+      .filter((entry) => owner.get(entry.accountId) === key && Date.parse(entry.at) >= since)
+      .map((entry) => entry.until);
+    return busy.length ? { block: "site-busy" as const, until: Math.max(...busy) } : undefined;
+  };
+};
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
   kind: "website" as const,
@@ -4605,23 +4663,6 @@ export const layer = Layer.effect(
     const versionIdOf = (ref: string) =>
       NodeCrypto.createHash("sha256").update(ref).digest("hex").slice(0, 16);
     /**
-     * The hour every sign-in by itself shares on the registrable domains of `sites`: a failed or
-     * limited sign-in there (`signInFailures`), else a submit by itself not proven signed in.
-     */
-    const siteBudget = (sites: ReadonlyArray<string>, atMs: number) => {
-      const shared = new Set(sites.map(sharedSite));
-      const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
-      if ((state.signInFailures ?? []).some((entry) => shared.has(entry.site) && recent(entry.at)))
-        return "site-failed" as const;
-      if (
-        (state.autoSubmits ?? []).some(
-          (entry) => shared.has(entry.site) && recent(entry.at) && entry.outcome !== "signed-in",
-        )
-      )
-        return "site-busy" as const;
-      return undefined;
-    };
-    /**
      * Whether a fill of `ref` on `origin` may be submitted by itself, counted in the same write if
      * so: a password that worked or was saved on a site's word, not refused, and nothing that
      * stops a sign-in by itself (`automaticSignInBlocks`). After any refusal the person submits.
@@ -4650,7 +4691,7 @@ export const layer = Layer.effect(
         renewAutomatically: state.renewAutomatically ?? true,
         caller: "tab",
         nowMs: atMs,
-        siteBudget: siteBudget([origin], atMs) ?? (running ? "site-busy" : undefined),
+        siteBudget: tabHour(state, origin, atMs) ?? (running ? "site-busy" : undefined),
       });
       if (!tryable || blocks.length > 0) return false;
       yield* commit(
@@ -7331,13 +7372,13 @@ export const layer = Layer.effect(
           ),
         ),
       ),
+      // A store that can't be read holds nothing here: the hour only spaces attempts out, and the
+      // login's own last sign-in (`signInHeld`, on the snapshot the engine read) still holds it.
       signInBudget: Effect.fn("AccountsService.signInBudget")((accountId) =>
         locked(
-          Effect.gen(function* () {
-            const details = findAccount(accountId)?.summary.details;
-            if (details?.kind !== "website") return undefined;
-            return siteBudget(details.sites, yield* Clock.currentTimeMillis);
-          }),
+          Clock.currentTimeMillis.pipe(
+            Effect.map((atMs) => loginHours(state, atMs)(accountId)?.block),
+          ),
         ).pipe(Effect.orElseSucceed(() => undefined)),
       ),
       takeFallback: Effect.fn("AccountsService.takeFallback")((key) =>
@@ -9192,11 +9233,14 @@ export const layer = Layer.effect(
                 // observed now, by registrable domain. A submit by itself is settled once, by a
                 // result for its own login, and a success only by a live attempt.
                 const atMs = yield* Clock.currentTimeMillis;
-                const failed =
+                const failedOutcome =
                   logged.signInOutcome === "password-rejected" ||
                   logged.signInOutcome === "code-rejected" ||
                   logged.signInOutcome === "limited" ||
-                  logged.signInOutcome === "failed";
+                  logged.signInOutcome === "failed"
+                    ? logged.signInOutcome
+                    : undefined;
+                const failed = failedOutcome !== undefined;
                 const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
                 const auto =
                   attempt === undefined
@@ -9215,6 +9259,11 @@ export const layer = Layer.effect(
                     : undefined;
                 // A result for a fill counts on the site it was typed on, whatever its login
                 // is now (edited, or removed); any other on the login's sites.
+                // Whose it was: only a network-level limit holds the site's other logins too.
+                const failedKey =
+                  before === undefined
+                    ? undefined
+                    : attemptKeys(state.accounts.map((row) => row.summary))(before.summary);
                 const sites = !failed
                   ? []
                   : opened?.accountId === accountId
@@ -9237,6 +9286,8 @@ export const layer = Layer.effect(
                           ...sites.map((site) => ({
                             site,
                             at: DateTime.formatIso(DateTime.makeUnsafe(atMs)),
+                            ...(failedKey === undefined ? {} : { key: failedKey }),
+                            outcome: failedOutcome,
                           })),
                         ],
                       }

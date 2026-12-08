@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AccountSignInOutcome,
   type AccountSummary,
   AccountId,
   AccountsError,
@@ -3420,65 +3421,81 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
-  it.effect("tab autofill and Scient's own sign-ins spend one budget per site", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const login = (origin: string) =>
-        Effect.gen(function* () {
-          const accountId = (yield* service.save({
-            name: "Site",
-            details: { kind: "website", sites: [origin], username: "ada" },
-            secrets: { password: { type: "scient", value: "working-A" } },
-          })).accountId;
-          yield* service.recordUse(
+  it.effect(
+    "an hour holds a login's own sign-ins by itself; only a site's limit holds others",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const result = (accountId: AccountId, signInOutcome: AccountSignInOutcome) =>
+          service.recordUse(
             {
               target: { type: "account", accountId },
               action: "sign-in",
-              signInOutcome: "signed-in",
-              outcome: "ok",
-              savedPasswordUsed: true,
+              signInOutcome,
+              outcome: signInOutcome === "signed-in" ? "ok" : "error",
+              ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
             },
             undefined,
             true,
           );
-          return accountId;
-        });
-      const fill = (accountId: AccountId, origin: string) =>
-        service.fillValues(accountId, origin, undefined, undefined, true);
-      // While Scient signs in to the login, its tab waits for that sign-in's result.
-      const shopOrigin = "https://shop.example.com";
-      const shop = yield* login(shopOrigin);
-      const rows = (yield* service.snapshot).accounts;
-      const attempts = yield* service.signInAttempts;
-      const during = yield* attempts.exclusive(
-        attemptKeys(rows)(rows.find((row) => row.accountId === shop)!),
-        fill(shop, shopOrigin),
-      );
-      expect(during.submit).toBeUndefined();
-      // A tab's submit by itself, not settled yet: renewal and agents wait on its whole site.
-      const mailOrigin = "https://mail.example.com";
-      const mail = yield* login(mailOrigin);
-      const sent = yield* fill(shop, shopOrigin);
-      expect(sent.submit).toBe(true);
-      expect(yield* service.signInBudget(mail)).toBe("site-busy");
-      yield* personSaw(service, shop)("signed-in", sent.attempt);
-      expect(yield* service.signInBudget(mail)).toBeUndefined();
-      // Scient's own sign-in fails there: tabs and Scient alike wait out the hour.
-      yield* service.recordUse(
-        {
-          target: { type: "account", accountId: mail },
-          action: "sign-in",
-          signInOutcome: "failed",
-          outcome: "error",
-        },
-        undefined,
-        true,
-      );
-      expect(yield* service.signInBudget(shop)).toBe("site-failed");
-      expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
-      yield* TestClock.adjust("61 minutes");
-      expect(yield* service.signInBudget(shop)).toBeUndefined();
-    }),
+        const login = (origin: string, username = "ada") =>
+          Effect.gen(function* () {
+            const accountId = (yield* service.save({
+              name: "Site",
+              details: { kind: "website", sites: [origin], username },
+              secrets: { password: { type: "scient", value: "working-A" } },
+            })).accountId;
+            yield* result(accountId, "signed-in");
+            return accountId;
+          });
+        const fill = (accountId: AccountId, origin: string) =>
+          service.fillValues(accountId, origin, undefined, undefined, true);
+        // While Scient signs in to the login, its tab waits for that sign-in's result.
+        const shopOrigin = "https://shop.example.com";
+        const shop = yield* login(shopOrigin);
+        const rows = (yield* service.snapshot).accounts;
+        const attempts = yield* service.signInAttempts;
+        const during = yield* attempts.exclusive(
+          attemptKeys(rows)(rows.find((row) => row.accountId === shop)!),
+          fill(shop, shopOrigin),
+        );
+        expect(during.submit).toBeUndefined();
+        // A tab's submit by itself, not settled: that login's sign-ins wait, for half an hour at
+        // most; another login on the domain doesn't, though its tab keeps the site's rule.
+        const mailOrigin = "https://mail.example.com";
+        const mail = yield* login(mailOrigin, "bob");
+        const sent = yield* fill(shop, shopOrigin);
+        expect(sent.submit).toBe(true);
+        expect(yield* service.signInBudget(shop)).toBe("site-busy");
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        expect((yield* fill(mail, mailOrigin)).submit).toBeUndefined();
+        yield* TestClock.adjust("31 minutes");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        yield* personSaw(service, shop)("signed-in", sent.attempt);
+        yield* TestClock.adjust("30 minutes");
+        // Another login's refused password on the domain holds only that login.
+        yield* result(mail, "password-rejected");
+        expect(yield* service.signInBudget(mail)).toBe("site-failed");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
+        // A success of the same login lifts its hour.
+        yield* TestClock.adjust("1 minute");
+        yield* result(mail, "signed-in");
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        // A network-level limit holds every login on the domain, for the hour.
+        yield* result(mail, "limited");
+        expect(yield* service.signInBudget(shop)).toBe("site-failed");
+        yield* TestClock.adjust("61 minutes");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        // A sign-in host many universities share carries no other login's hold, a limit included.
+        const tenant = "https://login.microsoftonline.com";
+        const ours = yield* login(tenant);
+        const theirs = yield* login(tenant, "grace");
+        yield* result(theirs, "password-rejected");
+        yield* result(theirs, "limited");
+        expect(yield* service.signInBudget(theirs)).toBe("site-failed");
+        expect(yield* service.signInBudget(ours)).toBeUndefined();
+      }),
   );
 
   it.effect(

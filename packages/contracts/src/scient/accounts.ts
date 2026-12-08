@@ -399,8 +399,9 @@ export type AccountSignInOutcome = typeof AccountSignInOutcome.Type;
 
 /**
  * Why Scient won't sign in to a login by itself now (`automaticSignInBlocks`), in its order: what
- * the site said last, the person's choices, then the site's hour: a failed sign-in on its
- * registrable domain (`site-failed`) or one by itself not settled yet (`site-busy`).
+ * the site said last, the person's choices, then the hour: a failed sign-in of the login or a
+ * network-level limit on its site (`site-failed`; for tab autofill, any failed sign-in on the
+ * site), or a submit by itself not settled yet (`site-busy`).
  */
 export const AutomaticSignInBlock = Schema.Literals([
   "limited",

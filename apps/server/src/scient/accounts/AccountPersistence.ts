@@ -279,7 +279,15 @@ const AutoSubmit = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.optional(Schema.Literals(["signed-in", "failed"])),
 });
-const SignInFailure = Schema.Struct({ site: Schema.String, at: IsoDateTime });
+const SignInFailure = Schema.Struct({
+  site: Schema.String,
+  at: IsoDateTime,
+  /** The login it was (`attemptKeys`) and what the site said; absent from older entries. */
+  key: Schema.optional(Schema.String),
+  outcome: Schema.optional(
+    Schema.Literals(["password-rejected", "code-rejected", "limited", "failed"]),
+  ),
+});
 /** Round 6's one kept password per login (its last proven), moved into its history on load. */
 const Unconfirmed = Schema.Struct({
   accountId: AccountId,

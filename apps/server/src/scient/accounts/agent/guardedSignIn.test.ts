@@ -25,10 +25,15 @@ import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
-import { fakeAccounts } from "../Accounts.testkit.ts";
+import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import { CODE_COMING } from "../signInCodes.ts";
-import { guardedSignIn, keepTyped, type SignInCaller } from "./guardedSignIn.ts";
+import {
+  guardedSignIn,
+  keepTyped,
+  type SignInAttempt,
+  type SignInCaller,
+} from "./guardedSignIn.ts";
 
 const scope = {
   threadId: ThreadId.make("thread-fixture"),
@@ -360,7 +365,7 @@ it.effect("never ends the person's own session on a one-session site; asks them 
   }),
 );
 
-it.effect("shares the site's hour with tab autofill: no caller nobody watches signs in", () =>
+it.effect("the login's hour: no caller nobody watches signs in, and none goes on unnamed", () =>
   Effect.gen(function* () {
     for (const budget of ["site-failed", "site-busy"] as const) {
       const spent = (service: AccountsService["Service"]) =>
@@ -377,6 +382,7 @@ it.effect("shares the site's hour with tab autofill: no caller nobody watches si
         const result = yield* asked.run(rows[0]!, caller, spent(asked.service));
         expect(result).toMatchObject({
           outcome: "failed",
+          block: budget,
           message: expect.stringContaining(
             budget === "site-failed" ? "failed within the hour" : "still finishing",
           ),
@@ -394,6 +400,156 @@ it.effect("shares the site's hour with tab autofill: no caller nobody watches si
       yield* person.run(pressed[0]!, check, spent(person.service));
       expect(person.operations).toContain("accountType");
     }
+  }),
+);
+
+it.effect("a failure Accounts records holds that login's sign-ins by itself, not another's", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const save = (username: string) =>
+      service
+        .save({
+          name: "Synthetic",
+          details: { kind: "website", sites: ["https://example.com"], username },
+          secrets: { password: { type: "scient", value: "synthetic-password" } },
+        })
+        .pipe(Effect.map(({ accountId }) => accountId));
+    const result = (accountId: AccountId, signInOutcome: "failed" | "limited" | "signed-in") =>
+      service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome,
+          outcome: signInOutcome === "signed-in" ? "ok" : "error",
+          ...(signInOutcome === "signed-in" ? { byPerson: true } : {}),
+        },
+        undefined,
+        true,
+      );
+    const operations: string[] = [];
+    const broker = PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: { readonly operation: string }) =>
+        Effect.sync(() => {
+          operations.push(request.operation);
+          if (request.operation === "evaluate") return { ...signInPage(), url } as A;
+          return {
+            tabId: "tab-fixture",
+            tabs: [{ tabId: "tab-fixture", url, profileId: "default", ownedByCaller: true }],
+          } as A;
+        }),
+    });
+    const signIn = (accountId: AccountId) =>
+      Effect.gen(function* () {
+        operations.length = 0;
+        const account = (yield* service.snapshot).accounts.find(
+          (entry) => entry.accountId === accountId,
+        )!;
+        return yield* withFixture(
+          guardedSignIn({ page: { tabId: "tab-fixture" }, signIn: account, caller: paper("user") }),
+          service,
+          broker,
+        );
+      });
+    const ours = yield* save("ada");
+    const theirs = yield* save("grace");
+    // Past the failure's own half hour, its login's hour still holds it.
+    yield* result(ours, "failed");
+    yield* TestClock.adjust("31 minutes");
+    expect(yield* signIn(ours)).toMatchObject({ outcome: "failed", block: "site-failed" });
+    expect(operations).not.toContain("accountType");
+    // The site's other login signs in by itself.
+    expect((yield* signIn(theirs)).block).toBeUndefined();
+    expect(operations).toContain("accountType");
+    // Its success lifts the hour of the login that failed.
+    yield* result(ours, "signed-in");
+    yield* TestClock.adjust("16 minutes");
+    expect((yield* signIn(ours)).block).toBeUndefined();
+    expect(operations).toContain("accountType");
+    // A network-level limit holds every login on the site.
+    const third = yield* save("kim");
+    yield* result(theirs, "limited");
+    expect(yield* signIn(third)).toMatchObject({ outcome: "failed", block: "site-failed" });
+    expect(operations).not.toContain("accountType");
+  }),
+);
+
+it.effect("names the one rule's reason on every sign-in it stops, the real one first", () =>
+  Effect.gen(function* () {
+    const renewal: SignInCaller = { kind: "renewal" };
+    const stopped = (
+      patch: Partial<AccountSummary>,
+      caller: SignInCaller = renewal,
+      change: Partial<AccountsService["Service"]> = {},
+    ) =>
+      Effect.gen(function* () {
+        const rows = [row("rule", patch)];
+        const asked = world(rows);
+        // A named row's sign-in is always an attempt.
+        const result = (yield* asked.run(
+          rows[0]!,
+          caller,
+          AccountsService.of({ ...asked.service, ...change }),
+        )) as SignInAttempt;
+        expect(asked.operations).not.toContain("accountType");
+        return result;
+      });
+    expect((yield* stopped(at("password-rejected"))).block).toBe("password-rejected");
+    expect((yield* stopped(at("limited"))).block).toBe("limited");
+    const oneSession = {
+      details: {
+        kind: "website" as const,
+        sites: ["example.com"],
+        username: "Fixture-User",
+        oneSession: true as const,
+      },
+    };
+    expect((yield* stopped(oneSession)).block).toBe("one-session");
+    const signedOut = {
+      signIn: { state: "signed-out" as const, at: iso(0), by: "action" as const },
+    };
+    expect((yield* stopped(signedOut)).block).toBe("signed-out");
+    const off = { renewAutomatically: Effect.succeed(false) };
+    expect((yield* stopped({}, renewal, off)).block).toBe("renewal-off");
+    // The person's own sign-out and a row's access outrank the hour, which says only "wait".
+    const hour = { signInBudget: () => Effect.succeed("site-failed" as const) };
+    expect((yield* stopped(signedOut, renewal, hour)).block).toBe("signed-out");
+    const asks = { controls: { ...defaultAccountControls("website"), access: "ask" as const } };
+    expect(yield* stopped(asks, page, hour)).toMatchObject({
+      outcome: "needs-user",
+      message: expect.stringContaining("access doesn't let"),
+    });
+    expect((yield* stopped(asks, page, hour)).block).toBeUndefined();
+    expect((yield* stopped({}, renewal, hour)).block).toBe("site-failed");
+  }),
+);
+
+it.effect("a login's one fallback still runs within the hour its first refusal started", () =>
+  Effect.gen(function* () {
+    const copy = (id: string, profileId: string) =>
+      row(id, {
+        details: { kind: "website", sites: ["example.com"], username: "Fixture-User", profileId },
+      });
+    const rows = [copy("lab", "profile-lab"), copy("home", "profile-home")];
+    const [lab, home] = rows.map((account) => account.accountId);
+    const asked = world(rows, undefined, new Set(), {
+      [lab!]: "synthetic-one",
+      [home!]: "synthetic-two",
+    });
+    // The first refusal starts the login's hour; its fallback to the other copy goes on.
+    let reads = 0;
+    const result = yield* asked.run(
+      rows[0]!,
+      paper("user"),
+      AccountsService.of({
+        ...asked.service,
+        signInBudget: () => Effect.sync(() => (reads++ === 0 ? undefined : "site-failed")),
+      }),
+    );
+    expect(reads).toBe(2);
+    expect(result).toMatchObject({ outcome: "password-rejected", accountId: home });
   }),
 );
 
@@ -850,10 +1006,13 @@ const codeSite = (rows: Array<AccountSummary>) => {
     goesAtCode: false,
     /** The tab goes, and its close is told, while the sign-in registers keeping it. */
     goesWhileKept: false,
+    /** The login's hour, as Accounts would report it. */
+    hour: undefined as "site-failed" | "site-busy" | undefined,
   };
   const fake = fakeAccounts({ accounts: rows, values: { password: "synthetic-password" } });
   const service = AccountsService.of({
     ...fake.service,
+    signInBudget: () => Effect.sync(() => site.hour),
     snapshot: Effect.sync(
       () => ({ accounts: rows, agentAccess: true }) as unknown as AccountsSnapshot,
     ),
@@ -963,8 +1122,10 @@ const codeSite = (rows: Array<AccountSummary>) => {
             ) as A;
           }),
   });
-  const run = (signIn: AccountSummary, caller: SignInCaller) =>
-    guardedSignIn({ signIn, caller }).pipe((effect) => withFixture(effect, service, broker));
+  const run = (signIn: AccountSummary, caller: SignInCaller, code?: string) =>
+    guardedSignIn({ signIn, caller, ...(code === undefined ? {} : { code }) }).pipe((effect) =>
+      withFixture(effect, service, broker),
+    );
   return {
     run,
     site,
@@ -999,6 +1160,24 @@ it.effect("a paper stopped at a code waits there; the press resumes it, one pass
     expect(site.opens).toBe(0);
     expect(attempts.size).toBe(0);
     expect(needs.size).toBe(0);
+  }),
+);
+
+it.effect("a step an agent resumes with its code ends the same within the login's hour", () =>
+  Effect.gen(function* () {
+    const agent: SignInCaller = { kind: "agent", scope: { ...scope, unattended: true } };
+    const resumed = (hour: "site-busy" | undefined) =>
+      Effect.gen(function* () {
+        const rows = [row("code")];
+        const { run, site } = codeSite(rows);
+        expect(yield* run(rows[0]!, agent)).toMatchObject({ outcome: "needs-user", pending: true });
+        site.hour = hour;
+        site.phase = "done";
+        return yield* run(rows[0]!, agent, "123456");
+      });
+    const within = yield* resumed("site-busy");
+    expect(within.block).toBeUndefined();
+    expect(within).toEqual(yield* resumed(undefined));
   }),
 );
 
