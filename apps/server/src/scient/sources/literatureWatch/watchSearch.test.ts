@@ -114,6 +114,38 @@ describe("watchSearch & probeWatchQueries", () => {
     expect(seenUrls[1]).toContain("cursor=next-tok");
   });
 
+  it("keeps an OpenAlex day owed when it sends fewer records than it counted", async () => {
+    const request = async (url: URL) => ({
+      url,
+      status: 200,
+      body: JSON.stringify({
+        meta: { count: 2 },
+        results: [
+          {
+            id: "https://openalex.org/W1",
+            title: "Only OpenAlex work on hippocampal replay",
+            publication_date: "2026-11-28",
+          },
+        ],
+      }),
+    });
+
+    const result = await searchWatchService(
+      "openalex",
+      "hippocampal replay",
+      {
+        window: { from: "2026-11-28", to: "2026-11-28" },
+        spans: [{ from: "2026-11-28", to: "2026-11-28", lane: "regular" }],
+        retryFirst: false,
+      },
+      { request, keys: {}, pace: noPace },
+    );
+
+    expect(result.run.status).toBe("failed");
+    expect(result.run.error).toBe("OpenAlex sent 1 of 2 records.");
+    expect(result.run.read).toEqual([]);
+  });
+
   it("probes PubMed, OpenAlex, and arXiv in parallel and returns counts + sample titles", async () => {
     const request = async (url: URL) => {
       if (url.hostname.includes("ncbi.nlm.nih.gov") && url.pathname.includes("esearch")) {

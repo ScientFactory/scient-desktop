@@ -454,7 +454,10 @@ async function searchOpenAlex(
       if (results.length < OPENALEX_PAGE || page * OPENALEX_PAGE >= count) break;
     }
   }
-  return { found, total: Math.max(total ?? 0, found.length), capped: false };
+  if (found.length !== total) {
+    throw new WatchResponseError(`OpenAlex sent ${found.length} of ${total} records.`);
+  }
+  return { found, total, capped: false };
 }
 
 async function searchArxiv(query: string, window: Window, limit: number, options: SearchOptions) {
