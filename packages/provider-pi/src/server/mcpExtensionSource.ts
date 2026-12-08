@@ -492,6 +492,8 @@ type SettingsServer =
       readonly serverName: string;
       readonly command: string;
       readonly args: ReadonlyArray<string>;
+      // Scient resolved the command for this host: on Windows a shim runs as one cmd.exe line.
+      readonly shell: boolean;
       readonly env: Record<string, string>;
       readonly secrets: ReadonlyArray<string>;
     };
@@ -543,6 +545,7 @@ function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
         args: Array.isArray(server.args)
           ? server.args.filter((arg): arg is string => typeof arg === "string")
           : [],
+        shell: server.shell === true,
         env: stringRecord(server.env),
         secrets,
       }];
@@ -622,6 +625,7 @@ function createStdioMcpClient(
     buffer = "";
     const started = NodeChildProcess.spawn(server.command, [...server.args], {
       env: settingsServerChildEnvironment(process.env, server.env),
+      shell: server.shell,
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });

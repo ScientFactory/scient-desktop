@@ -234,6 +234,7 @@ ${settingsServerChildEnvironment.toString()}
 const scientConnectStdio = async (server, label, connectSignal) => {
   const child = scientSpawn(server.command, server.args, {
     env: settingsServerChildEnvironment(process.env, server.env),
+    shell: server.shell,
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
@@ -403,6 +404,8 @@ const scientSettingsServers = (value) =>
             serverName: server.serverName,
             command: server.command,
             args: Array.isArray(server.args) ? server.args.filter((arg) => typeof arg === "string") : [],
+            // Scient resolved the command for this host: on Windows a shim runs as one cmd.exe line.
+            shell: server.shell === true,
             env: scientStrings(server.env),
             secrets,
           }];

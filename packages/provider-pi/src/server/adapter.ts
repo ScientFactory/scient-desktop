@@ -722,9 +722,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const launchScope = yield* Scope.fork(transportScope, "sequential");
         return yield* Effect.gen(function* () {
           // SCIENT-FORK:START — Scient Extensions: each launch reads its own settings servers file.
-          const settingsServersPath = yield* writePiSettingsServersBootstrap(mcpSession).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-          );
+          const settingsServersPath = yield* writePiSettingsServersBootstrap(
+            mcpSession,
+            launchEnvironment,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
           // SCIENT-FORK:END
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,

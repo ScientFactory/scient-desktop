@@ -4,6 +4,9 @@ import {
   type McpServerVariable,
   type ResolvedMcpServer,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import { resolveSpawnCommand } from "./shell.ts";
 
 /** Agents that take every settings server natively. */
 const NATIVE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "cursor", "opencode"]);
@@ -58,8 +61,10 @@ export type ExtensionSettingsServer =
   | {
       readonly type: "stdio";
       readonly serverName: string;
+      /** With `shell`, the whole escaped command line, as `resolveSpawnCommand` gives it. */
       readonly command: string;
       readonly args: ReadonlyArray<string>;
+      readonly shell: boolean;
       readonly env: Readonly<Record<string, string>>;
       readonly secrets: ReadonlyArray<string>;
     };
@@ -98,6 +103,7 @@ export const extensionSettingsServers = (
             serverName: name,
             command: transport.command,
             args: transport.args,
+            shell: false,
             env: mcpServerVariableRecord(transport.env),
             secrets: variableSecrets(transport.env),
           },
@@ -113,6 +119,29 @@ export const settingsServerSecrets = (
       variable.sensitive && variable.value.length > 0 ? [variable.value] : [],
     ),
   );
+
+/**
+ * Command servers resolved for this host, as Local Connectors are: on Windows a `.cmd` or `.bat`
+ * shim becomes one escaped cmd.exe line. `environment` is the agent's, whose PATH finds them.
+ */
+export const resolveExtensionSettingsServers = Effect.fn(
+  "settingsServerDelivery.resolveExtensionSettingsServers",
+)(function* (servers: ReadonlyArray<ExtensionSettingsServer>, environment: NodeJS.ProcessEnv) {
+  return yield* Effect.forEach(servers, (server) =>
+    server.type === "http"
+      ? Effect.succeed(server)
+      : resolveSpawnCommand(server.command, server.args, {
+          env: { ...environment, ...server.env },
+        }).pipe(
+          Effect.map((spawn): ExtensionSettingsServer => ({
+            ...server,
+            command: spawn.command,
+            args: spawn.args,
+            shell: spawn.shell,
+          })),
+        ),
+  );
+});
 
 // The functions below run inside the agents' extensions, which embed their source: each is
 // self-contained, with no import or outer name.

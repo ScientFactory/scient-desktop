@@ -18,6 +18,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   extensionSettingsServers,
+  resolveExtensionSettingsServers,
   settingsServerSecrets,
 } from "@t3tools/shared/settingsServerDelivery";
 import * as Schema from "effect/Schema";
@@ -287,7 +288,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
       const mcp =
         input.configureMcp === false ? undefined : yield* mcpSessions.read(input.threadId);
       const settingsServers = mcp?.tools?.servers ?? [];
-      const reachedSettingsServers = extensionSettingsServers(target.driverKind, settingsServers);
+      // Command servers resolved against the environment OMP runs with, so it finds Windows shims.
+      const reachedSettingsServers = yield* resolveExtensionSettingsServers(
+        extensionSettingsServers(target.driverKind, settingsServers),
+        withAgentDeviceEnvironment(options.environment, mcp),
+      );
       const secrets = [mcp?.authorizationHeader, ...settingsServerSecrets(settingsServers)];
       let redaction = makeOmpRedaction(options.environment, secrets);
       const safeFailure = (cause: unknown) => {

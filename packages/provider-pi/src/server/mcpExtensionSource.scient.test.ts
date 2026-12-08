@@ -618,7 +618,12 @@ describe("Pi settings servers", () => {
       script,
       "process.stderr.write(process.env.LAB_KEY + '\\n'); process.exit(1);",
     );
-    const spawned: Array<{ readonly stdio: unknown; readonly env: Record<string, string> }> = [];
+    const spawned: Array<{
+      readonly command: string;
+      readonly shell: unknown;
+      readonly stdio: unknown;
+      readonly env: Record<string, string>;
+    }> = [];
     const childProcess = {
       ...NodeChildProcess,
       spawn: (
@@ -626,7 +631,12 @@ describe("Pi settings servers", () => {
         args: ReadonlyArray<string>,
         options: NodeChildProcess.SpawnOptions,
       ) => {
-        spawned.push({ stdio: options.stdio, env: options.env as Record<string, string> });
+        spawned.push({
+          command,
+          shell: options.shell,
+          stdio: options.stdio,
+          env: options.env as Record<string, string>,
+        });
         return NodeChildProcess.spawn(command, args, options);
       },
     } as typeof NodeChildProcess;
@@ -642,7 +652,8 @@ describe("Pi settings servers", () => {
       modern: true,
       childProcess,
       settingsServers: [
-        stdio("leaky", process.execPath, [script]),
+        // As Scient resolves a Windows shim: one command line, run through the shell.
+        { ...stdio("leaky", `"${process.execPath}" "${script}"`, []), shell: true },
         // Never starts, so it has no pid: stopping it must not signal Pi's process group.
         stdio("missing", NodePath.join(directory, "no-such-program"), []),
       ],
@@ -657,6 +668,7 @@ describe("Pi settings servers", () => {
       );
       assert.isAtLeast(spawned.length, 2);
       for (const entry of spawned) {
+        assert.equal(entry.shell, entry.command.startsWith('"'));
         assert.deepEqual(entry.stdio, ["pipe", "pipe", "ignore"]);
         assert.equal(entry.env.LAB_KEY, key);
         // Pi holds the session's bearer; a settings server never sees it or Scient's other values.

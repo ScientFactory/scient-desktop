@@ -1,7 +1,10 @@
 import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 // SCIENT-FORK:START — Scient Extensions: settings servers reach Pi through its extension.
-import { extensionSettingsServers } from "@t3tools/shared/settingsServerDelivery";
+import {
+  extensionSettingsServers,
+  resolveExtensionSettingsServers,
+} from "@t3tools/shared/settingsServerDelivery";
 // SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -273,12 +276,13 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
 /**
  * Writes the session's settings servers, keys included, to a 0600 file in a new private
  * directory, both removed when the scope closes; the extension deletes the file once read.
- * Undefined when the session has none.
+ * Command servers are resolved against Pi's `environment`. Undefined when the session has none.
  */
 export const writePiSettingsServersBootstrap = Effect.fn("writePiSettingsServersBootstrap")(
-  function* (mcpSession: McpProviderSessionConfig | undefined) {
-    const servers = extensionSettingsServers("pi", mcpSession?.tools?.servers ?? []);
-    if (servers.length === 0) return undefined;
+  function* (mcpSession: McpProviderSessionConfig | undefined, environment: NodeJS.ProcessEnv) {
+    const delivered = extensionSettingsServers("pi", mcpSession?.tools?.servers ?? []);
+    if (delivered.length === 0) return undefined;
+    const servers = yield* resolveExtensionSettingsServers(delivered, environment);
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-pi-" });
     const file = `${directory.replace(/\\/g, "/")}/settings-servers.json`;

@@ -2748,7 +2748,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
               name: McpServerName.make("papers"),
               transport: {
                 type: "stdio",
-                command: "uvx",
+                command: "/opt/papers/bin/papers",
                 args: ["papers"],
                 env: [{ name: "PAPERS_KEY", value: papersKey, sensitive: true }],
               },
@@ -2818,8 +2818,9 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             {
               type: "stdio",
               serverName: "papers",
-              command: "uvx",
+              command: "/opt/papers/bin/papers",
               args: ["papers"],
+              shell: false,
               env: { PAPERS_KEY: papersKey },
               secrets: [papersKey],
             },

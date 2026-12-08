@@ -1,7 +1,15 @@
+import { it as effectIt } from "@effect/vitest";
 import { McpServerName } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { extensionSettingsServers, maskSettingsServerSecrets } from "./settingsServerDelivery.ts";
+import * as HostProcess from "./HostProcess.ts";
+import {
+  extensionSettingsServers,
+  maskSettingsServerSecrets,
+  resolveExtensionSettingsServers,
+} from "./settingsServerDelivery.ts";
+import { CommandResolutionCache, SpawnExecutableResolution } from "./shell.ts";
 
 describe("extensionSettingsServers", () => {
   it("lists only sensitive values as secrets, with a header's token without its scheme", () => {
@@ -45,4 +53,67 @@ describe("maskSettingsServerSecrets", () => {
     expect(maskSettingsServerSecrets(value, [])).toBe(value);
     expect(maskSettingsServerSecrets(value, ["absent"])).toEqual(value);
   });
+});
+
+describe("resolveExtensionSettingsServers", () => {
+  const servers = extensionSettingsServers("omp", [
+    {
+      name: McpServerName.make("papers"),
+      transport: {
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "my server", "a&b"],
+        env: [{ name: "PAPERS_KEY", value: "k", sensitive: true }],
+      },
+    },
+    {
+      name: McpServerName.make("lab"),
+      transport: { type: "http", url: "https://lab.example/mcp", headers: [] },
+    },
+  ]);
+
+  effectIt.effect("runs a Windows command shim as one escaped cmd.exe line", () =>
+    Effect.gen(function* () {
+      const lookups: Array<string | undefined> = [];
+      const [papers, lab] = yield* resolveExtensionSettingsServers(servers, {
+        PATH: "C:\\Program Files\\nodejs",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideService(SpawnExecutableResolution, (command, _platform, env) => {
+          lookups.push(env.PATH);
+          return command === "npx" ? "C:\\Program Files\\nodejs\\npx.cmd" : undefined;
+        }),
+      );
+      expect(lookups).toEqual(["C:\\Program Files\\nodejs"]);
+      // Each argument stays one argument: the space and the & are escaped, not split or run.
+      expect(papers).toMatchObject({
+        type: "stdio",
+        command: [
+          String.raw`^"C:\Program^ Files\nodejs\npx.cmd^"`,
+          String.raw`^"-y^"`,
+          String.raw`^"my^ server^"`,
+          String.raw`^"a^&b^"`,
+        ].join(" "),
+        args: [],
+        shell: true,
+        env: { PAPERS_KEY: "k" },
+      });
+      expect(lab).toBe(servers[1]);
+    }),
+  );
+
+  effectIt.effect("leaves a command as it is elsewhere", () =>
+    Effect.gen(function* () {
+      const [papers] = yield* resolveExtensionSettingsServers(servers, { PATH: "/usr/bin" }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+      expect(papers).toMatchObject({
+        command: "npx",
+        args: ["-y", "my server", "a&b"],
+        shell: false,
+      });
+    }),
+  );
 });

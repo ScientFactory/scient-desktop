@@ -154,7 +154,7 @@ describe("pi settings servers", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* writePiSettingsServersBootstrap(session);
+        const path = yield* writePiSettingsServersBootstrap(session, {});
         assert.isDefined(path);
         const json = yield* fs.readFileString(path!);
         assert.deepEqual(JSON.parse(json), [
@@ -170,6 +170,7 @@ describe("pi settings servers", () => {
             serverName: "papers",
             command: "/usr/local/bin/papers",
             args: ["--serve"],
+            shell: false,
             env: { PAPERS_KEY: "papers-secret" },
             secrets: ["papers-secret"],
           },
@@ -179,7 +180,7 @@ describe("pi settings servers", () => {
           assert.equal(NodeFS.statSync(path!).mode & 0o777, 0o600);
           assert.equal(NodeFS.statSync(NodePath.dirname(path!)).mode & 0o777, 0o700);
         }
-        assert.isUndefined(yield* writePiSettingsServersBootstrap(mcpSession));
+        assert.isUndefined(yield* writePiSettingsServersBootstrap(mcpSession, {}));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
