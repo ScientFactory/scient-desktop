@@ -3708,6 +3708,27 @@ describe("same-origin connector moves", () => {
         expect(reached("/gh/mcp")).toEqual([]);
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("rejects a sign-in for the old address that finishes after the move", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      const { callback } = yield* harness.authorize(connectorId);
+      yield* harness.runtime.update({ connectorId, url: `${vendor.base}/gh/mcp` });
+      const revoked = Promise.withResolvers<void>();
+      vendor.revoked = () => revoked.resolve();
+      const finished = yield* harness.send(new Request(callback.href));
+      expect(yield* Effect.promise(() => finished.text())).toContain("moved while signing in");
+      // The superseded grant is revoked, and the connector still waits for a new sign-in.
+      yield* Effect.promise(() => revoked.promise);
+      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+        url: `${vendor.base}/gh/mcp`,
+        status: "needs-auth",
+      });
+      yield* harness.proxy(connectorId, toolCall(1));
+      expect(reached("/gh/mcp")).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 // SCIENT-FORK:END
 

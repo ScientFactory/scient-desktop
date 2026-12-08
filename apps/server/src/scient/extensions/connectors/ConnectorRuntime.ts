@@ -473,6 +473,9 @@ const egressFailed = (
 const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `${record.displayName} is no longer connected in Scient. Ask the user to reconnect it in Scient Settings → Extensions, then retry.`;
 
+const movedSignInMessage = (record: Pick<ConnectorRecord, "displayName">) =>
+  `Sign in again to use ${record.displayName} at its new address.`;
+
 /** The method and tool name of a buffered request body, for the credential-use audit. */
 const parseRpcRequest = (
   body: Uint8Array | undefined,
@@ -1542,6 +1545,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     Effect.forkScoped,
   );
 
+  /** A grant whose RFC 8707 resource does not cover the connector's address is never sent there. */
+  const outsideResource = (record: ConnectorRecord) =>
+    markStatus(record, "needs-auth", movedSignInMessage(record)).pipe(
+      Effect.as({ type: "lost", message: lostGrantMessage(record) } satisfies Credential),
+    );
+
   const credentialFor = Effect.fn("ConnectorRuntime.credentialFor")(function* (
     record: ConnectorRecord,
     scope?: McpInvocationScope,
@@ -1656,6 +1665,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           session = refreshed.session;
         }
+        if (!sessionServes(session, record.url)) return yield* outsideResource(record);
         return {
           type: "ok",
           headers: { authorization: `Bearer ${session.accessToken}` },
@@ -2023,6 +2033,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       } satisfies SendOutcome;
     }
     if (!isLive(record.connectorId)) return gone;
+    if (!sessionServes(refreshed.session, record.url)) {
+      return (yield* outsideResource(record)) satisfies SendOutcome;
+    }
     const replay = yield* send({ authorization: `Bearer ${refreshed.session.accessToken}` });
     if (Exit.isFailure(replay)) {
       if (!isLive(record.connectorId)) return gone;
@@ -2955,6 +2968,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* revokeLater(record, result.session);
           return signInFailed(undefined, removedMessage, "removed");
         }
+        // Started before the address moved: its grant is for the old address.
+        if (!sessionServes(result.session, current.url)) {
+          yield* revokeLater(current, result.session);
+          return signInFailed(
+            current.displayName,
+            `${current.displayName} moved while signing in. Sign in again from Scient.`,
+            "superseded",
+            current,
+          );
+        }
         const previousRef = current.auth.credentialRef;
         const stored = yield* readStoredOAuth(current).pipe(Effect.orElseSucceed(() => undefined));
         const base =
@@ -3152,12 +3175,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         target.pathname = typed.pathname;
         const url = yield* checkUrl(target.href, policyOf(record));
         if (url === record.url) return;
-        const session =
-          record.auth.type === "oauth"
-            ? (yield* loadOAuth(record).pipe(Effect.orElseSucceed(() => undefined)))?.material
-                .session
-            : undefined;
-        const signInLost = session !== undefined && !sessionServes(session, url);
+        // A sign-in that can't be read can't be shown to cover the new address.
+        const signInLost =
+          record.auth.type === "oauth" &&
+          (yield* loadOAuth(record).pipe(
+            Effect.map((entry) => entry?.material.session),
+            Effect.map((session) => session !== undefined && !sessionServes(session, url)),
+            Effect.orElseSucceed(() => true),
+          ));
         yield* updateRecord(connectorId, (latest, updatedAt) => ({
           ...latest,
           url,
@@ -3165,7 +3190,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ...(signInLost
             ? {
                 status: "needs-auth" as const,
-                lastError: `Sign in again to use ${record.displayName} at its new address.`,
+                lastError: movedSignInMessage(record),
               }
             : { lastError: undefined }),
           updatedAt,
