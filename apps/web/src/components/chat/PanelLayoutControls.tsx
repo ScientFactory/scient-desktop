@@ -215,7 +215,7 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
   return (
     <div
       className={cn(
-        "absolute top-[var(--workspace-controls-top)] end-[calc(env(safe-area-inset-right)+0.75rem)] z-50 flex h-[var(--workspace-topbar-height)] items-center [-webkit-app-region:no-drag]",
+        "absolute top-[var(--workspace-controls-top)] end-[calc(env(safe-area-inset-right)+0.75rem)] rtl:end-[calc(env(safe-area-inset-left)+0.75rem)] z-50 flex h-[var(--workspace-topbar-height)] items-center [-webkit-app-region:no-drag]",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls

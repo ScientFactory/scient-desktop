@@ -377,7 +377,10 @@ function Sidebar({
             <div
               className={cn(
                 "flex h-full w-full flex-col pb-safe pt-safe",
-                side === "left" ? "pl-safe" : "pr-safe",
+                // SCIENT-FORK:START — the sheet's side is its inline side, which right to left is the
+                // screen's other edge; the safe area belongs to the screen edge it touches.
+                side === "left" ? "ltr:pl-safe rtl:pr-safe" : "ltr:pr-safe rtl:pl-safe",
+                // SCIENT-FORK:END
               )}
               {...props}
             >

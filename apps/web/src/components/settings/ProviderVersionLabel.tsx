@@ -9,7 +9,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
  * an ellipsis, so the visible part of a long version keeps its own text.
  */
 const OVERFLOW_FADE_MASK_CLASS =
-  "[mask-image:linear-gradient(to_right,black_calc(100%-2.5ch),transparent)]";
+  "ltr:[mask-image:linear-gradient(to_right,black_calc(100%-2.5ch),transparent)] rtl:[mask-image:linear-gradient(to_left,black_calc(100%-2.5ch),transparent)]";
 
 /**
  * A provider version that stays on one line. When the row is too narrow the

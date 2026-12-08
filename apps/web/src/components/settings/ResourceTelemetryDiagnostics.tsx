@@ -493,7 +493,7 @@ function ProcessTreeName({
   return (
     <div
       className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
-      style={{ paddingLeft: `${Math.min(process.depth, 7) * 10}px` }}
+      style={{ paddingInlineStart: `${Math.min(process.depth, 7) * 10}px` }}
     >
       {hasChildren ? (
         <Button

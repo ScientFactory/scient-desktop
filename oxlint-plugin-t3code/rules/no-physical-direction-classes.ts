@@ -1,5 +1,7 @@
-// Rejects Tailwind classes tied to the left or right side and offers their logical form, which
-// follows the interface direction: identical in a left-to-right interface, mirrored in Hebrew.
+// Rejects Tailwind classes and inline spacing tied to the left or right side and offers their
+// logical form, which follows the interface direction: identical in a left-to-right interface,
+// mirrored in Hebrew. Classes with no logical form (a transform origin, a mask fade) get an
+// ltr:/rtl: pair.
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
 // Physical utility prefix to its logical equivalent.
@@ -33,8 +35,8 @@ const LOGICAL: ReadonlyArray<readonly [string, string]> = [
 // Values a spacing, inset or radius utility takes; keeps words such as "right-click" out.
 const SIZE_VALUE =
   /^(?:\d+(?:\.\d+)?(?:\/\d+)?|px|auto|full|none|xs|sm|md|lg|\d?xl|\[.+\]|\(.+\))$/u;
-// A border side also takes a colour: `border-l-transparent`, `border-r-border/70`.
-const COLOR_VALUE = /^[a-z]+(?:-\d+)?(?:\/\d+)?$/u;
+// A border side also takes a colour: `border-l-transparent`, `border-r-muted-foreground/70`.
+const COLOR_VALUE = /^[a-z]+(?:-[a-z]+)*(?:-\d+)?(?:\/(?:\d+|\[[^\]]+\]))?$/u;
 // Prefixes that are a complete class on their own, as `text-left` or `border-l`.
 const BARE = new Set([
   "text-left",
@@ -55,7 +57,38 @@ const BARE = new Set([
 // A class inside a string or template part: bounded by spaces, quotes or `${…}`.
 const CLASS_IN_SOURCE = /(^|[\s"'`}])([^\s"'`${}]+)(?=$|[\s"'`$])/gu;
 
-const WINDOW_EDGE = /workspace-controls|native-controls|titlebar|safe-area/u;
+// Variables measured from the window's or the screen's own edges, which do not mirror: the macOS
+// window buttons stay top left, and safe areas and the title bar overlay follow the hardware.
+const PHYSICAL_EDGE =
+  /--workspace(?:-native)?-controls-(?:left|right)\b|safe-area-inset-(?:left|right)|titlebar-area-(?:x|width)/u;
+
+// Utilities with no logical form, which mirror by swapping left and right under an `rtl:` variant:
+// a transform origin and a horizontal mask fade.
+const MIRRORED = [
+  /^origin-(?:(?:top|bottom)-)?(left|right)$/u,
+  /^\[(?:-webkit-)?mask-image:linear-gradient\(to_(?:(?:top|bottom)_)?(left|right)[,_)]/u,
+];
+
+/** The utility with its side swapped, when it is one that has no logical form. */
+function mirroredUtility(utility: string) {
+  for (const pattern of MIRRORED) {
+    const match = pattern.exec(utility);
+    if (!match) continue;
+    const side = match[1]!;
+    const at = match.index + match[0].lastIndexOf(side);
+    return `${utility.slice(0, at)}${side === "left" ? "right" : "left"}${utility.slice(at + side.length)}`;
+  }
+  return undefined;
+}
+
+// Inline spacing tied to a side, with its logical form. An inline `left` is nearly always a
+// coordinate measured from the left (a pointer, a rect), so only spacing is checked.
+const LOGICAL_STYLE = new Map([
+  ["paddingLeft", "paddingInlineStart"],
+  ["paddingRight", "paddingInlineEnd"],
+  ["marginLeft", "marginInlineStart"],
+  ["marginRight", "marginInlineEnd"],
+]);
 
 /** Splits `md:hover:-ml-2` into its variants and `-ml-2`, ignoring colons inside brackets. */
 function splitVariants(token: string) {
@@ -106,9 +139,13 @@ export function logicalClass(token: string): string | undefined {
   }
   // The window's own edges do not mirror: macOS window buttons stay top left, the Windows title
   // bar overlay (`wco:`) and the screen's safe areas are physical.
-  if (variants.includes("wco") || WINDOW_EDGE.test(token)) return undefined;
+  if (variants.includes("wco") || PHYSICAL_EDGE.test(token)) return undefined;
   const important = utility.startsWith("!") ? "!" : "";
   const unprefixed = utility.slice(important.length);
+  const mirrored = mirroredUtility(unprefixed);
+  if (mirrored) {
+    return `${["ltr", ...variants, utility].join(":")} ${["rtl", ...variants, `${important}${mirrored}`].join(":")}`;
+  }
   const negative = unprefixed.startsWith("-") ? "-" : "";
   const body = unprefixed.slice(negative.length);
   for (const [physical, logical] of LOGICAL) {
@@ -162,6 +199,27 @@ export default defineRule({
       },
       TemplateElement(node) {
         check(node, node.value.cooked ?? node.value.raw);
+      },
+      JSXAttribute(node) {
+        if (node.name.type !== "JSXIdentifier" || node.name.name !== "style") return;
+        if (node.value?.type !== "JSXExpressionContainer") return;
+        const style = node.value.expression;
+        if (style.type !== "ObjectExpression") return;
+        for (const property of style.properties) {
+          if (property.type !== "Property" || property.computed) continue;
+          const key =
+            property.key.type === "Identifier"
+              ? property.key.name
+              : property.key.type === "Literal"
+                ? String(property.key.value)
+                : "";
+          const logical = LOGICAL_STYLE.get(key);
+          if (!logical) continue;
+          context.report({
+            node: property,
+            message: `Physical style ${key}: use ${logical}, or allow it with a reason when the side must stay fixed.`,
+          });
+        }
       },
     };
   },

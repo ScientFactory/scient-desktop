@@ -1,32 +1,26 @@
 import { cn } from "../../lib/utils";
 import type { ThemeCardPreviewColors } from "./ThemePreviewCircles";
 
+// The two halves of a split preview, in reading order: right to left the first half is on the right.
+const CLIP_HALF = {
+  start: "ltr:[clip-path:inset(0_calc(50%+1px)_0_0)] rtl:[clip-path:inset(0_0_0_calc(50%+1px))]",
+  end: "ltr:[clip-path:inset(0_0_0_calc(50%+1px))] rtl:[clip-path:inset(0_calc(50%+1px)_0_0)]",
+} as const;
+
 function ThemeWireframePane({
   colors,
   clip,
 }: {
   colors: ThemeCardPreviewColors;
-  clip?: "left" | "right" | undefined;
+  clip?: "start" | "end" | undefined;
 }) {
   const line = "rgb(127 127 127 / 0.25)";
   return (
-    <span
-      className="absolute inset-0"
-      style={
-        clip === undefined
-          ? undefined
-          : {
-              clipPath:
-                clip === "left"
-                  ? "polygon(0 0, calc(50% - 1px) 0, calc(50% - 1px) 100%, 0 100%)"
-                  : "polygon(calc(50% + 1px) 0, 100% 0, 100% 100%, calc(50% + 1px) 100%)",
-            }
-      }
-    >
+    <span className={cn("absolute inset-0", clip && CLIP_HALF[clip])}>
       <span className="absolute inset-0" style={{ backgroundColor: colors.canvas }} />
       <span
-        className="absolute inset-y-0 start-0 w-[22%]"
-        style={{ backgroundColor: colors.sidebar, boxShadow: `inset -1px 0 0 ${line}` }}
+        className="absolute inset-y-0 start-0 w-[22%] border-e"
+        style={{ backgroundColor: colors.sidebar, borderColor: line }}
       />
 
       <span
@@ -110,7 +104,7 @@ export function ThemeWireframe({
   panes,
 }: {
   className?: string;
-  panes: ReadonlyArray<{ colors: ThemeCardPreviewColors; clip?: "left" | "right" }>;
+  panes: ReadonlyArray<{ colors: ThemeCardPreviewColors; clip?: "start" | "end" }>;
 }) {
   return (
     <span

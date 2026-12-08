@@ -342,7 +342,7 @@ export function RelatedExtension({ name }: { readonly name: string }) {
       <span className="transition-colors group-hover:text-foreground/75">{name}</span>
       <ArrowRightIcon
         aria-hidden
-        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1"
+        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1 rtl:group-hover:-translate-x-1"
       />
     </>
   );

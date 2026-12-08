@@ -709,8 +709,8 @@ export function ThemeLibrary({
       panes={
         mode === "system"
           ? [
-              { clip: "left", colors: wireframeColors("light") },
-              { clip: "right", colors: wireframeColors("dark") },
+              { clip: "start", colors: wireframeColors("light") },
+              { clip: "end", colors: wireframeColors("dark") },
             ]
           : [{ colors: wireframeColors(mode === "dark" ? "dark" : "light") }]
       }

@@ -1054,6 +1054,7 @@ function FleetCanvas({
         {view === null ? null : (
           <div
             data-fleet-scene
+            // oxlint-disable-next-line t3code/no-physical-direction-classes -- the map canvas is dir=ltr, a drawing in left-to-right coordinates
             className="absolute top-0 start-0 origin-top-left in-data-dragging:will-change-transform in-data-glide:transition-transform in-data-glide:duration-200 in-data-glide:ease-out motion-reduce:transition-none"
             style={{
               width: layout.width,

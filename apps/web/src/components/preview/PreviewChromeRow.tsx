@@ -369,7 +369,7 @@ export function PreviewChromeRow({
       <div
         aria-hidden
         data-loading={loading}
-        className="preview-loading-progress pointer-events-none absolute bottom-0 start-0 z-10 h-0.5 w-full origin-left rounded-e-full bg-primary"
+        className="preview-loading-progress pointer-events-none absolute bottom-0 start-0 z-10 h-0.5 w-full ltr:origin-left rtl:origin-right rounded-e-full bg-primary"
         style={{ boxShadow: "0 0 6px 1px var(--color-ring)" }}
       />
     </div>

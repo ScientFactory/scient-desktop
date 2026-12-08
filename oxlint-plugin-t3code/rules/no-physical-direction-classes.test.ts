@@ -44,6 +44,21 @@ describe("t3code/no-physical-direction-classes", () => {
     },
   );
 
+  rule.invalid(
+    "reports inline spacing tied to a side",
+    "const row = <li style={{ paddingLeft: depth, top: 0 }} />;",
+    (output) => assert.include(output, "Physical style paddingLeft: use paddingInlineStart"),
+  );
+
+  rule.valid(
+    "allows logical inline spacing, measured coordinates and side names outside a style attribute",
+    `
+      const row = <li style={{ paddingInlineStart: depth, insetInlineEnd: 0 }} />;
+      const ghost = <div style={{ left: pointer.x, top: pointer.y }} />;
+      const rect = { left: 0, right: 10 };
+    `,
+  );
+
   it.each([
     ["ml-2", "ms-2"],
     ["-mr-1", "-me-1"],
@@ -57,6 +72,20 @@ describe("t3code/no-physical-direction-classes", () => {
     ["rounded-br", "rounded-ee"],
     ["scroll-pl-4", "scroll-ps-4"],
     ["float-left", "float-start"],
+    ["border-l-muted-foreground/40", "border-s-muted-foreground/40"],
+    [
+      "ml-[var(--workspace-titlebar-content-start)]",
+      "ms-[var(--workspace-titlebar-content-start)]",
+    ],
+    ["origin-left", "ltr:origin-left rtl:origin-right"],
+    [
+      "data-checked:origin-top-right",
+      "ltr:data-checked:origin-top-right rtl:data-checked:origin-top-left",
+    ],
+    [
+      "[mask-image:linear-gradient(to_right,black_90%,transparent)]",
+      "ltr:[mask-image:linear-gradient(to_right,black_90%,transparent)] rtl:[mask-image:linear-gradient(to_left,black_90%,transparent)]",
+    ],
   ])("converts %s to %s", (physical, logical) => {
     assert.strictEqual(logicalClass(physical), logical);
   });
@@ -65,6 +94,10 @@ describe("t3code/no-physical-direction-classes", () => {
     "ltr:ml-2",
     "wco:pr-(--workspace-native-controls-inset)",
     "left-[var(--workspace-controls-left)]",
+    "right-[env(safe-area-inset-right)]",
+    "rtl:origin-right",
+    "origin-center",
+    "[mask-image:linear-gradient(to_bottom,transparent,black)]",
     "[:root[dir=rtl]_&]:text-right",
     "rounded-lg",
     "border-red-500",
