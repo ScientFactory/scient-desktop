@@ -83,7 +83,13 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
-  | { id: `browser:${string}`; kind: "preview"; resourceId: string }
+  | {
+      id: `browser:${string}`;
+      kind: "preview";
+      resourceId: string;
+      // SCIENT-FORK: the tab the person pressed Sign in from, shown again when this one closes.
+      returnTo?: string;
+    }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
   | {
@@ -267,7 +273,7 @@ interface RightPanelStoreState {
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
-  openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
+  openBrowser: (ref: ScopedThreadRef, tabId: string | null, returnTo?: string) => void;
   /**
    * A renamed file's tab follows it to the new path, in the same place. A tab
    * already open on the new path takes over instead. `keepState` keeps the
@@ -450,6 +456,22 @@ const singletonSurface = (
       return { id: "device", kind };
   }
 };
+
+// SCIENT-FORK:START — a closed sign-in tab returns to the tab it was started from.
+const returnSurface = (
+  current: ThreadRightPanelState,
+  remaining: ReadonlyArray<RightPanelSurface>,
+) => {
+  const shown = current.surfaces.find((surface) => surface.id === current.activeSurfaceId);
+  const returnTo =
+    shown?.kind === "preview" && shown.resourceId !== null ? shown.returnTo : undefined;
+  return returnTo !== undefined &&
+    !remaining.some((surface) => surface.id === shown?.id) &&
+    remaining.some((surface) => surface.id === returnTo)
+    ? returnTo
+    : undefined;
+};
+// SCIENT-FORK:END
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId
@@ -1251,15 +1273,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           })),
         ),
-      openBrowser: (ref, tabId) =>
+      openBrowser: (ref, tabId, returnTo) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            return upsertSurface(
-              current,
-              browserSurface(tabId),
-              true,
-              tabId ? "browser:new" : undefined,
-            );
+            const surface = browserSurface(tabId);
+            const next = upsertSurface(current, surface, true, tabId ? "browser:new" : undefined);
+            // SCIENT-FORK: remembers where a sign-in was started from.
+            if (!tabId || returnTo === undefined || returnTo === surface.id) return next;
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) =>
+                entry.id === surface.id && entry.kind === "preview" && entry.resourceId !== null
+                  ? { ...entry, returnTo }
+                  : entry,
+              ),
+            };
           }),
         ),
       openPullRequest: (ref, target) =>
@@ -1548,7 +1576,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
             if (surfaces.length === current.surfaces.length) return current;
             let activeSurfaceId = current.activeSurfaceId;
-            if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
+            // SCIENT-FORK: a sign-in tab goes back where it was started from.
+            const returnTo = returnSurface(current, surfaces);
+            if (returnTo) activeSurfaceId = returnTo;
+            else if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
               const activeIndex = current.surfaces.findIndex(
                 (surface) => surface.id === activeSurfaceId,
               );
@@ -1685,6 +1716,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces.find(
               (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
             ) ?? surfaces.find((surface) => surface.kind === "preview");
+          // SCIENT-FORK: a sign-in tab goes back where it was started from.
+          const returnTo = activeStillExists ? undefined : returnSurface(current, surfaces);
           // A closed session tab was the last surface: hide the panel rather than leave it on
           // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
           const closedLastSessionTab =
@@ -1696,7 +1729,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces,
             activeSurfaceId: activeStillExists
               ? nextActiveSurfaceId
-              : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
+              : (returnTo ?? fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
           };
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);

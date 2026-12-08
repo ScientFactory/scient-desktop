@@ -584,3 +584,48 @@ describe("Scient right panel surfaces", () => {
     },
   );
 });
+
+describe("a sign-in started from a panel tab", () => {
+  const signInFromLibrary = () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.openScient(refA, scientSourcesSurface());
+    const startedFrom = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refA,
+    ).activeSurfaceId!;
+    // The server lists the tab before the press's answer opens it.
+    store.reconcileBrowserSurfaces(refA, ["sign-in"]);
+    store.openBrowser(refA, "sign-in", startedFrom);
+    return startedFrom;
+  };
+  const active = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId;
+
+  it("returns to the Library when the server closes the sign-in tab", () => {
+    const startedFrom = signInFromLibrary();
+    expect(startedFrom).toBe("scient:sources");
+    expect(active()).toBe("browser:sign-in");
+    useRightPanelStore.getState().reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("scient:sources");
+  });
+
+  it("returns to the Library when the person closes the sign-in tab", () => {
+    signInFromLibrary();
+    useRightPanelStore.getState().closeSurface(refA, "browser:sign-in");
+    expect(active()).toBe("scient:sources");
+  });
+
+  it("keeps the tab the person moved to, and falls back when the Library is gone", () => {
+    signInFromLibrary();
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("file:notes/reading.md");
+
+    signInFromLibrary();
+    store.closeSurface(refA, "scient:sources");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).not.toBe("scient:sources");
+  });
+});
