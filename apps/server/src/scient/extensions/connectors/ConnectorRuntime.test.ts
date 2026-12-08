@@ -3595,6 +3595,8 @@ describe("same-origin connector moves", () => {
 
       const tested = yield* harness.runtime.test({ connectorId });
       expect(tested).toMatchObject({ movedTo: `${vendor.base}/secure/mcp/` });
+      // Offered beside Test, never kept as the connector's error.
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
       const called = yield* harness.proxy(connectorId, toolCall(1));
       expect(JSON.stringify(yield* readJson(called))).toContain(
         `moved to ${vendor.base}/secure/mcp/. Test it in Settings`,

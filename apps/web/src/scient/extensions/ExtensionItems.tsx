@@ -131,12 +131,14 @@ export function ActionFeedback({
         </p>
       ) : null}
       {testResult ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {testResult.outcome === "ok"
-            ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${plural({ count: testResult.tools.length }, { one: part`${{ count: testResult.tools.length }} tool`, other: part`${{ count: testResult.tools.length }} tools` })}`
-            : testResult.message
-              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
-              : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
+        <p role="status" className="text-xs break-words text-muted-foreground">
+          {testResult.movedTo !== undefined
+            ? gt`Moved to ${{ url: testResult.movedTo }}.`
+            : testResult.outcome === "ok"
+              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${plural({ count: testResult.tools.length }, { one: part`${{ count: testResult.tools.length }} tool`, other: part`${{ count: testResult.tools.length }} tools` })}`
+              : testResult.message
+                ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
+                : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
         </p>
       ) : null}
       {testResult?.movedTo !== undefined && onSaveAddress !== undefined ? (

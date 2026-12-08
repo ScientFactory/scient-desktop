@@ -500,9 +500,11 @@ function ToolsSection({
         {testResult ? (
           <div className="grid gap-2 px-4 py-3">
             <p className="text-sm break-words text-muted-foreground">
-              {testResult.message
-                ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
-                : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
+              {testResult.movedTo !== undefined
+                ? gt`Moved to ${{ url: testResult.movedTo }}.`
+                : testResult.message
+                  ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
+                  : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
             </p>
             {testResult.movedTo !== undefined && onSaveAddress !== undefined ? (
               <SaveAddressButton
