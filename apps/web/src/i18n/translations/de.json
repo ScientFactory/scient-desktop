@@ -11335,7 +11335,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     " und wähle dann „Aktualisieren“."
   ],
-  "dda73321942b5d52": "Scient Connect erneut versuchen",
+  "6fc2d6bf8f646a2d": "Dieser Computer ist weiterhin in Scient Connect.",
+  "47babb20650b2da3": "Dein Scient-Konto konnte nicht geladen werden. Erneut versuchen",
+  "737c7f38874fb804": "Bei deinem Scient-Konto anmelden",
   "cda5b6fd4f22cb6b": "Bei Scient Connect anmelden",
   "f9c4c1dfd1505e1f": "Scient Connect erneut versuchen",
   "91d67b91520348cc": "Bei Scient Connect anmelden",

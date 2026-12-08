@@ -11085,7 +11085,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     ", puis sélectionnez Actualiser."
   ],
-  "dda73321942b5d52": "Réessayer Scient Connect",
+  "6fc2d6bf8f646a2d": "Cet ordinateur est toujours sur Scient Connect.",
+  "47babb20650b2da3": "Impossible de charger votre compte Scient. Réessayer",
+  "737c7f38874fb804": "Se connecter à votre compte Scient",
   "cda5b6fd4f22cb6b": "Se connecter à Scient Connect",
   "f9c4c1dfd1505e1f": "Réessayer Scient Connect",
   "91d67b91520348cc": "Se connecter à Scient Connect",

@@ -7834,7 +7834,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     " 上确认，然后选择“刷新”。"
   ],
-  "dda73321942b5d52": "重试 Scient Connect",
+  "6fc2d6bf8f646a2d": "这台电脑仍在 Scient Connect 上。",
+  "47babb20650b2da3": "无法加载你的 Scient 账户。重试",
+  "737c7f38874fb804": "登录你的 Scient 账户",
   "cda5b6fd4f22cb6b": "登录 Scient Connect",
   "f9c4c1dfd1505e1f": "重试 Scient Connect",
   "91d67b91520348cc": "登录 Scient Connect",

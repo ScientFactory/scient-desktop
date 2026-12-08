@@ -10856,7 +10856,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     " och välj sedan Uppdatera."
   ],
-  "dda73321942b5d52": "Försök igen med Scient Connect",
+  "6fc2d6bf8f646a2d": "Den här datorn är fortfarande ansluten till Scient Connect.",
+  "47babb20650b2da3": "Det gick inte att läsa in ditt Scient-konto. Försök igen",
+  "737c7f38874fb804": "Logga in på ditt Scient-konto",
   "cda5b6fd4f22cb6b": "Logga in på Scient Connect",
   "f9c4c1dfd1505e1f": "Försök med Scient Connect igen",
   "91d67b91520348cc": "Logga in på Scient Connect",

@@ -9296,7 +9296,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     " で確認してから、[更新] を選択してください。"
   ],
-  "dda73321942b5d52": "Scient Connect を再試行",
+  "6fc2d6bf8f646a2d": "このコンピュータは引き続き Scient Connect に接続されています。",
+  "47babb20650b2da3": "Scient アカウントを読み込めませんでした。再試行",
+  "737c7f38874fb804": "Scient アカウントにサインイン",
   "cda5b6fd4f22cb6b": "Scient Connect にサインイン",
   "f9c4c1dfd1505e1f": "Scient Connect を再試行",
   "91d67b91520348cc": "Scient Connect にサインイン",

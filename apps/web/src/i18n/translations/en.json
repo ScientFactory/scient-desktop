@@ -10655,7 +10655,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     ", then select Refresh."
   ],
-  "dda73321942b5d52": "Retry Scient Connect",
+  "6fc2d6bf8f646a2d": "This computer is still on Scient Connect.",
+  "47babb20650b2da3": "Couldn't load your Scient account. Retry",
+  "737c7f38874fb804": "Sign in to your Scient account",
   "cda5b6fd4f22cb6b": "Sign in to Scient Connect",
   "f9c4c1dfd1505e1f": "Retry Scient Connect",
   "91d67b91520348cc": "Sign in to Scient Connect",

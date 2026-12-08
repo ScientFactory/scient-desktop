@@ -2,11 +2,19 @@ import { UserButton, useAuth } from "@clerk/react";
 // SCIENT-FORK:START — the icon rail's account item labels itself with gt().
 import { T, useGT, useMessages } from "gt-react";
 // SCIENT-FORK:END
-import { LogInIcon, RotateCwIcon } from "lucide-react";
+// SCIENT-FORK:START — the icon rail's signed-out account item is an account, not a disconnect.
+import { CircleUserRoundIcon, LogInIcon, RotateCwIcon } from "lucide-react";
+// SCIENT-FORK:END
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 // SCIENT-FORK:START — the icon rail's account item.
+import { isElectron } from "../../env";
+import {
+  describeScientConnectHostWhileSignedOut,
+  useScientConnectHost,
+} from "../../scient/connect/connectHost";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 // SCIENT-FORK:END
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
@@ -63,8 +71,10 @@ function ConfiguredT3ConnectSidebarAvatar({ compact = false }: { compact?: boole
 
 // SCIENT-FORK:START — the icon rail's account item.
 /**
- * The sidebar icon rail's account item: the avatar when signed in, otherwise an icon that
- * signs in to Scient Connect. Renders a menu item for the rail's own list.
+ * The sidebar icon rail's account item: the avatar when signed in, otherwise an account icon that
+ * signs in. The window's sign-in can lapse while this computer stays on Scient Connect (its server
+ * keeps its own link), so the signed-out item says what the computer is doing instead of looking
+ * like a disconnect. Renders a menu item for the rail's own list.
  */
 export function T3ConnectRailAccount() {
   if (!hasCloudPublicConfig()) return null;
@@ -82,6 +92,10 @@ function ConfiguredT3ConnectRailAccount() {
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const gt = useGT();
+  const messages = useMessages();
+  // Only the desktop app's own computer has a Scient Connect host; elsewhere this stays null.
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const host = useScientConnectHost(isElectron ? primaryEnvironmentId : null);
 
   if (!loadFailed && isSignedIn) {
     return (
@@ -92,7 +106,10 @@ function ConfiguredT3ConnectRailAccount() {
     );
   }
   if (!loadFailed && !isLoaded) return null;
-  const label = loadFailed ? gt`Retry Scient Connect` : gt`Sign in to Scient Connect`;
+  const label = loadFailed
+    ? gt`Couldn't load your Scient account. Retry`
+    : gt`Sign in to your Scient account`;
+  const hostNote = host === null ? null : describeScientConnectHostWhileSignedOut(host, messages);
   return (
     <SidebarMenuItem className="flex shrink-0 flex-col items-center">
       {RAIL_ACCOUNT_DIVIDER}
@@ -101,14 +118,20 @@ function ConfiguredT3ConnectRailAccount() {
           render={
             <SidebarMenuButton
               aria-label={label}
+              aria-description={hostNote ?? undefined}
               onClick={loadFailed ? retryClerkLoad : openAuthPrompt}
               size="icon"
             >
-              {loadFailed ? <RotateCwIcon /> : <LogInIcon />}
+              {loadFailed ? <RotateCwIcon /> : <CircleUserRoundIcon />}
             </SidebarMenuButton>
           }
         />
-        <TooltipPopup side="right">{label}</TooltipPopup>
+        <TooltipPopup side="right">
+          <div className="flex max-w-64 flex-col gap-0.5">
+            <span>{label}</span>
+            {hostNote === null ? null : <span className="text-muted-foreground">{hostNote}</span>}
+          </div>
+        </TooltipPopup>
       </Tooltip>
     </SidebarMenuItem>
   );
