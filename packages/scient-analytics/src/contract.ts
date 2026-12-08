@@ -1090,12 +1090,12 @@ function optionalBucket(
   return value === "unknown" ? {} : { [name]: value };
 }
 
-// Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host,
-// a bracketed IPv6 address, or `local`, `file` or `internal`. Anything else, such as a link, a
-// path or a single private network name, is dropped, never sent.
+// Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host
+// name, or `local`, `file`, `internal` or `ip` (any public IP address). Anything else, such as a
+// link, a path, an IP address or a single private network name, is dropped, never sent.
 const BROWSER_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
 const BROWSER_SITE_PATTERN = new RegExp(
-  `^(?:local|file|internal|(?:${BROWSER_HOST_LABEL}\\.)+${BROWSER_HOST_LABEL}|\\[[0-9a-f:.]{2,45}\\])$`,
+  `^(?:local|file|internal|ip|(?![0-9.]+$)(?:${BROWSER_HOST_LABEL}\\.)+${BROWSER_HOST_LABEL})$`,
   "u",
 );
 const MAX_BROWSER_SITE_LENGTH = 253;
@@ -1113,7 +1113,17 @@ const BROWSER_TOOL_GROUPS = [
 ];
 /** Call-time buckets per tool group: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower. */
 const BROWSER_CALL_MS_BUCKET_COUNT = 7;
-const BROWSER_ACTION_PATTERN = /^[A-Za-z]{1,32}$/u;
+/** `preview_act` actions (`PreviewAutomationActInput` in contracts). */
+const BROWSER_ACT_ACTIONS = new Set([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+]);
 const CHROMIUM_ERROR_NAME_PATTERN = /^ERR_[A-Z0-9_]{1,60}$/u;
 const BROWSER_OWNERS = new Set(["user", "agent"]);
 const BROWSER_RUNTIMES = new Set(["desktop", "server"]);
@@ -1129,7 +1139,76 @@ const BROWSER_BLOCKS = new Set([
   "refused",
 ]);
 const BROWSER_DOWNLOAD_OUTCOMES = new Set(["saved", "failed", "too_large", "discarded"]);
-const TURN_OUTCOMES = new Set(["completed", "failed", "interrupted", "stopped"]);
+/** The terminal run states a turn summary carries. */
+const TURN_OUTCOMES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+/**
+ * Codes a failed browser tool call can end with: Scient's browser errors, the orchestrator's and
+ * Accounts' failures, and a call with no result. Producers name them with `closedErrorCode`.
+ */
+export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
+  "client_disconnected",
+  "control_interrupted",
+  "debugger_attached",
+  "dev_tools_open",
+  "execution",
+  "invalid_selector",
+  "malformed_response",
+  "no_host",
+  "recording_deadline_expired",
+  "recording_desktop_update_required",
+  "recording_not_active",
+  "recording_too_large",
+  "recording_transfer",
+  "remote_unavailable",
+  "request_queue_closed",
+  "result_too_large",
+  "tab_not_found",
+  "target_not_editable",
+  "timeout",
+  "unavailable",
+  "unknown_profile",
+  "unsupported_client",
+  "accounts",
+  "preview_account_check_timeout",
+  "capability_denied",
+  "parent_not_active",
+  "provider_unavailable",
+  "model_unavailable",
+  "runtime_mode_escalation_denied",
+  "interaction_mode_escalation_denied",
+  "task_not_found",
+  "task_not_cancellable",
+  "thread_not_found",
+  "run_not_found",
+  "thread_not_sendable",
+  "thread_not_interruptible",
+  "invalid_request",
+  "orchestration_error",
+  "thread_credential_required",
+  "target_required",
+  "invalid_params",
+  "cancelled",
+  "exception",
+  "unknown",
+]);
+
+/** A value from `allowed` only; any other value, however code-like, is not a browser value. */
+function listedValue(value: unknown, allowed: ReadonlySet<string>): string | undefined {
+  return typeof value === "string" && allowed.has(value) ? value : undefined;
+}
+
+/** Copies each field whose value is listed for it; unlisted values leave the field absent. */
+function listedProperties(
+  input: Readonly<Record<string, unknown>>,
+  rules: Readonly<Record<string, ReadonlySet<string>>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(rules).flatMap(([key, allowed]) => {
+      const value = listedValue(property(input, key), allowed);
+      return value === undefined ? [] : [[key, value]];
+    }),
+  );
+}
 
 function browserSiteValue(value: unknown): string | undefined {
   return typeof value === "string" &&
@@ -1160,15 +1239,24 @@ function optionalErrorCode(input: Readonly<Record<string, unknown>>): { errorCod
 
 /** Who opened a tab and where it runs, shared by every tab-level browser event. */
 function browserTabProperties(input: Readonly<Record<string, unknown>>) {
-  return optionalProperties(input, {
-    owner: BROWSER_OWNERS,
+  const flags = optionalProperties(input, {
     takenOver: "boolean",
     popup: "boolean",
+    headless: "boolean",
+  });
+  const listed = listedProperties(input, {
+    owner: BROWSER_OWNERS,
     openedFor: BROWSER_FEATURES,
     runtime: BROWSER_RUNTIMES,
-    headless: "boolean",
     profile: BROWSER_PROFILES,
   });
+  const fields = ["owner", "takenOver", "popup", "openedFor", "runtime", "headless", "profile"];
+  return Object.fromEntries(
+    fields.flatMap((key) => {
+      const value = listed[key] ?? flags[key];
+      return value === undefined ? [] : [[key, value] as const];
+    }),
+  );
 }
 
 /** Visible time of one site in one tab. */
@@ -1255,8 +1343,8 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
     provider: normalizedProvider(property(input, "provider")),
     modelKey: modelKey(property(input, "modelKey")),
     ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
     ...optionalProperties(input, {
-      turnOutcome: TURN_OUTCOMES,
       calls: "count",
       failures: "count",
       recoveredFailures: "count",
@@ -1272,15 +1360,12 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
     }),
     ...Object.fromEntries(groups),
     ...alignedCounts(input, "sites", browserSiteValue, ["siteCalls", "siteFailures"]),
-    ...alignedCounts(
-      input,
-      "actActions",
-      (value) =>
-        typeof value === "string" && BROWSER_ACTION_PATTERN.test(value) ? value : undefined,
-      ["actActionCalls", "actActionFailures"],
-    ),
+    ...alignedCounts(input, "actActions", (value) => listedValue(value, BROWSER_ACT_ACTIONS), [
+      "actActionCalls",
+      "actActionFailures",
+    ]),
     ...optionalList(input, "failedSites", browserSiteValue),
-    ...optionalList(input, "errorCodes", (value) => (isIdentifier(value) ? value : undefined)),
+    ...optionalList(input, "errorCodes", (value) => listedValue(value, BROWSER_ERROR_CODES)),
     ...optionalList(input, "loadErrorCodes", (value) =>
       typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
         ? value
@@ -2203,7 +2288,7 @@ function normalizeEvent(
       return event(name, "product", "core", {
         ...browserTabProperties(input),
         ...optionalSite(input),
-        outcome: normalizedEnum(property(input, "outcome"), BROWSER_LOAD_OUTCOMES),
+        outcome: listedValue(property(input, "outcome"), BROWSER_LOAD_OUTCOMES) ?? "unknown",
         ...optionalProperties(input, { loadMs: "count" }),
         ...optionalErrorCode(input),
         ...(typeof errorName === "string" && CHROMIUM_ERROR_NAME_PATTERN.test(errorName)
@@ -2227,14 +2312,14 @@ function normalizeEvent(
       return event(name, "product", "core", {
         ...browserTabProperties(input),
         ...optionalSite(input),
-        block: normalizedEnum(property(input, "block"), BROWSER_BLOCKS),
+        block: listedValue(property(input, "block"), BROWSER_BLOCKS) ?? "unknown",
       });
     case "browser.download.finished":
       closedEvent(input);
       return event(name, "product", "core", {
         ...browserTabProperties(input),
         ...optionalSite(input),
-        outcome: normalizedEnum(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES),
+        outcome: listedValue(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES) ?? "unknown",
         ...optionalBucket(input, "sizeBytes", "downloadSize", byteBucket),
       });
     case "browser.site.viewed":

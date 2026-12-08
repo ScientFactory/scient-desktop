@@ -2207,7 +2207,7 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "outcome": "completed",
+        "outcome": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -2277,7 +2277,7 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "outcome": "completed",
+        "outcome": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -3920,6 +3920,36 @@
       }
     },
     {
+      "case": "browser.page.blocked:identifier-shaped",
+      "name": "browser.page.blocked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "block": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.page.loaded:ip-site",
+      "name": "browser.page.loaded",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "agent",
+        "takenOver": true,
+        "runtime": "server",
+        "headless": false,
+        "profile": "main",
+        "site": "ip",
+        "outcome": "loaded",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "browser.download.finished:saved",
       "name": "browser.download.finished",
       "privacyLevel": "product",
@@ -4038,6 +4068,25 @@
         "failedSites": ["journals.example.org"],
         "errorCodes": ["timeout"],
         "loadErrorCodes": [-105],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "browser.turn.summary:identifier-shaped",
+      "name": "browser.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "codex",
+        "modelKey": "gpt-5",
+        "calls": 2,
+        "sites": ["journals.example.org"],
+        "siteCalls": [1],
+        "actActions": ["click"],
+        "actActionCalls": [1],
+        "errorCodes": ["timeout"],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

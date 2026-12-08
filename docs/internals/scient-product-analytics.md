@@ -709,13 +709,16 @@ Calls to an agent's own MCP servers do not pass through Scient, so their use is 
 ### Built-in browser
 
 Browser events report a site as its host only
-([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private and
-single-label hosts are `local`, file pages `file`, other schemes `internal`), never the path,
+([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private, loopback,
+link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts are `local`, any other IP
+address `ip`, file pages `file`, other schemes `internal`), never the path,
 query, title, page text, form values or user names. Each browser event has a closed normalizer in
-`contract.ts` that drops any other field and any site that is not a host name. Tab-level events
-share the tab's `owner` (agent when an agent opened the tab), `takenOver` (a person then took
-control of that agent tab), `popup` (another tab's page opened it), `runtime`, `headless` and
-`profile` (main, incognito or another profile, never its name).
+`contract.ts` that drops any other field and any site that is not a host name; its enum fields,
+`errorCodes` and `actActions` keep listed values only, never another code-shaped string. Tab-level
+events share the tab's `owner` (agent when an agent opened the tab), `takenOver` (a person then
+took control of that agent tab; only server-browser tabs report takeovers), `popup` (another
+tab's page opened it), `runtime`, `headless` and `profile` (main, incognito or another profile,
+never its name).
 
 From the server ([`BrowserPageAnalytics.ts`](../../apps/server/src/telemetry/BrowserPageAnalytics.ts)),
 for tabs people and agents drive:
@@ -729,8 +732,8 @@ for tabs people and agents drive:
   200), and `openedFor` when a Scient feature opened it (`papers` for paper fetching). The feature
   names its tab once it has opened, so `openedFor` is on the tab's close, not on its first load.
 - `browser.page.blocked`: a page that stopped a feature, as the feature's own page check names
-  it (`sign_in`, `bot_check`, `paywall`, `terms`, `institution`, `refused`), once per check and
-  address in a fetch. Paper fetching is the only reporter today.
+  it (`sign_in`, `bot_check`, `paywall`, `terms`, `institution`, `refused`), only when that check
+  ended the fetch, with the page it stopped on. Paper fetching is the only reporter today.
 - `browser.download.finished`: how a server-browser download ended (`saved`, `failed`,
   `too_large`, `discarded` when its tab was closing) with a `downloadSize` bucket. Its `site` is
   the file's host, or the page's when the file has no web address (a paper fetched inside the
@@ -753,9 +756,10 @@ wire limits of 64 fields and 16 KiB.
 From the desktop renderer, `browser.site.viewed`
 ([`browserVisibleTime.ts`](../../apps/web/src/scient/analytics/browserVisibleTime.ts)) gives one
 tab's on-screen time on one site as a `visibleTime` bucket (under 10 s up to over 1 h): the time
-it was the shown tab of a window that was not hidden, at most 16 sites per tab, sent when the
-tab's view goes away (it closes, its thread leaves the window, or the window unloads). Only the
-desktop app's hosted tabs report it.
+it was the shown tab of a window that was not hidden, at most 16 sites per tab. Each event is one
+on-screen stretch, sent when the tab stops being shown, the window is hidden or the view goes
+away, so a quit or reload loses at most the stretch in progress. Only the desktop app's hosted
+tabs report it.
 
 Successful tool calls are still not recorded one by one. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's

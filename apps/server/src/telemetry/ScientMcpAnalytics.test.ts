@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  PreviewAutomationError,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { BROWSER_ERROR_CODES } from "@scientfactory/analytics";
 import { McpSchema } from "effect/ai";
 
 import {
@@ -77,6 +84,22 @@ describe("Scient MCP analytics input", () => {
         new McpSchema.CallToolResult({ structuredContent: { _tag: "Ready" }, content: [] }),
       ),
     ).toEqual({ outcome: "ok" });
+  });
+
+  it("names every failure a browser tool declares with a code the contract lets through", () => {
+    const codes = [
+      ...[
+        ...PreviewAutomationError.members.map((member) => member.identifier),
+        "AccountsError",
+        "PreviewAccountCheckTimeoutError",
+      ].map(closedErrorCode),
+      ...OrchestratorMcpFailure.fields.code.literals,
+      "invalid_params",
+      "cancelled",
+      "exception",
+      "unknown",
+    ];
+    expect(codes.filter((code) => !BROWSER_ERROR_CODES.has(code))).toEqual([]);
   });
 
   it("counts a thread's browser calls up to its turn's end and keeps later ones for the next", () => {

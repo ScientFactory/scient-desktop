@@ -1,6 +1,8 @@
 /**
- * A built-in browser tab's time on screen per site, sent once per site as `browser.site.viewed`
- * when the tab's view goes away. Host names only, never the address, title or page.
+ * A built-in browser tab's time on screen per site. Each `browser.site.viewed` is one on-screen
+ * stretch: sent when the tab stops being shown, the window is hidden or the view goes away, so
+ * a quit or reload loses at most the stretch in progress. Host names only, never the address,
+ * title or page.
  */
 import {
   DEFAULT_BROWSER_PROFILE_ID,
@@ -53,7 +55,7 @@ export function createBrowserVisibleTime() {
   };
 }
 
-/** Reports a hosted tab's on-screen time per site when its view goes away. */
+/** Reports a hosted tab's on-screen time per site each time it leaves the screen. */
 export function useBrowserVisibleTime(
   threadRef: ScopedThreadRef,
   tabId: string,
@@ -89,10 +91,14 @@ export function useBrowserVisibleTime(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the tab's shown state and address to its on-screen time
   useEffect(() => {
     tracker.update(shown && document.visibilityState !== "hidden", url, Date.now());
+    if (!shown) report();
   }, [tracker, shown, url]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows window visibility and reports the tab's on-screen time when its view goes away
   useEffect(() => {
-    const onVisibility = () => refresh();
+    const onVisibility = () => {
+      refresh();
+      if (document.visibilityState === "hidden") report();
+    };
     const onPageHide = () => report();
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);

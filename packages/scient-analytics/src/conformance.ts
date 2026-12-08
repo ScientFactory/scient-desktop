@@ -761,6 +761,16 @@ export function buildAnalyticsConformanceFixture() {
       openedFor: "papers",
     }),
     fixtureCase("hostile", "browser.page.blocked", { ...browserHostile, block: "PRIVATE text" }),
+    // Code-shaped names in closed fields, and an address as a site: none is a listed value.
+    fixtureCase("identifier-shaped", "browser.page.blocked", {
+      owner: "john.smith",
+      runtime: "Lab-JaneDoe",
+      profile: "Lab-JaneDoe",
+      openedFor: "grant_proposal_2027",
+      block: "grant_proposal_2027",
+      site: "8.8.8.8",
+    }),
+    fixtureCase("ip-site", "browser.page.loaded", { ...browserTab, site: "ip", outcome: "loaded" }),
     fixtureCase("saved", "browser.download.finished", {
       ...browserTab,
       openedFor: "papers",
@@ -834,6 +844,17 @@ export function buildAnalyticsConformanceFixture() {
       errorCodes: ["PRIVATE CONTENT", "timeout"],
       loadErrorCodes: [-105, 1.5],
       title: "PRIVATE-CONTENT",
+    }),
+    fixtureCase("identifier-shaped", "browser.turn.summary", {
+      provider: "codex",
+      modelKey: "gpt-5",
+      turnOutcome: "Lab-JaneDoe",
+      calls: 2,
+      sites: ["[2001:db8::1]", "journals.example.org"],
+      siteCalls: [1, 1],
+      actActions: ["JaneDoe", "click"],
+      actActionCalls: [1, 1],
+      errorCodes: ["grant_proposal_2027", "timeout"],
     }),
   );
   for (const { name, properties } of passThroughCases) {

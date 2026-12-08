@@ -75,6 +75,8 @@ export interface BrowserPageObservation {
 /** Turns preview events and tab notes into observations; pure, so tests drive it directly. */
 export function createBrowserPageMapper() {
   const tabs = new Map<string, TabState>();
+  /** Tabs already closed, so a late note does not bring one back. */
+  const closedTabs = new Map<string, true>();
   const tabOf = (tabId: string, now: number) => {
     let state = tabs.get(tabId);
     if (state === undefined) {
@@ -130,6 +132,7 @@ export function createBrowserPageMapper() {
     switch (event.type) {
       case "opened":
       case "navigated": {
+        if (event.type === "opened") closedTabs.delete(event.tabId);
         const state = tabOf(event.tabId, now);
         describe(state, event.snapshot);
         const status = event.snapshot.navStatus;
@@ -161,6 +164,7 @@ export function createBrowserPageMapper() {
       case "closed": {
         const state = tabs.get(event.tabId);
         tabs.delete(event.tabId);
+        rememberBounded(closedTabs, event.tabId, true, MAX_TRACKED_TABS);
         if (state === undefined) return [];
         return [
           {
@@ -193,7 +197,7 @@ export function createBrowserPageMapper() {
         return [];
       }
       case "opened-for":
-        tabOf(note.tabId, now).openedFor = note.feature;
+        if (!closedTabs.has(note.tabId)) tabOf(note.tabId, now).openedFor = note.feature;
         return [];
       case "blocked": {
         const state = tabs.get(note.tabId);
@@ -230,7 +234,14 @@ export function createBrowserPageMapper() {
       }
     }
   };
-  return { observe, observeNote, clear: () => tabs.clear() };
+  return {
+    observe,
+    observeNote,
+    clear: () => {
+      tabs.clear();
+      closedTabs.clear();
+    },
+  };
 }
 
 export const layer = Layer.effectDiscard(

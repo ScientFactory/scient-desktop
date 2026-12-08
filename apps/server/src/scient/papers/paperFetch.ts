@@ -16,13 +16,7 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
 import { BrowserTabNotes, type BrowserBlock } from "../../telemetry/BrowserTabNotes.ts";
 import { isPdf } from "./paperLookup.ts";
-import {
-  PaperPage,
-  type PageState,
-  pageState,
-  paperPageScript,
-  pdfAddressFor,
-} from "./paperPage.ts";
+import { PaperPage, pageState, paperPageScript, pdfAddressFor } from "./paperPage.ts";
 
 const MAX_STEPS = 6;
 const DOWNLOAD_WAIT_MS = 60_000;
@@ -34,7 +28,9 @@ const SETTLE_MS = 2_000;
 
 const decodePage = Schema.decodeUnknownOption(PaperPage);
 /** The page checks that stop a paper, as browser analytics names them per site. */
-const PAGE_BLOCKS: Partial<Record<PageState["state"], BrowserBlock>> = {
+const STOP_BLOCKS: Partial<
+  Record<Extract<FetchResult, { reason: unknown }>["reason"], BrowserBlock>
+> = {
   "sign-in": "sign_in",
   "bot-check": "bot_check",
   paywall: "paywall",
@@ -257,24 +253,24 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   let kept = false;
   const run = Effect.gen(function* () {
     const tried = new Set<string>();
-    /** Each page check is noted once per address, however often the steps come back to it. */
-    const noted = new Set<string>();
     let signedIn = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
       yield* invoke("accountWaitForLoad", { settleMs: SETTLE_MS }, tab);
       const page = yield* afterBotCheck;
       if (page === undefined) break;
       const state = pageState(page);
-      const block = PAGE_BLOCKS[state.state];
-      if (block !== undefined && !noted.has(`${block} ${page.url}`)) {
-        noted.add(`${block} ${page.url}`);
-        tabNotes.note({ type: "blocked", tabId: tab, url: page.url, block, feature: "papers" });
-      }
+      /** A stop on this page; a check that stopped the paper is noted with the page's address. */
+      const stop: typeof stopped = (outcome, reason, message) => {
+        const block = STOP_BLOCKS[reason];
+        if (block !== undefined)
+          tabNotes.note({ type: "blocked", tabId: tab, url: page.url, block, feature: "papers" });
+        return stopped(outcome, reason, message);
+      };
       switch (state.state) {
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));
           if (bytes) return { status: "saved" as const, bytes };
-          return stopped("no-access", "not-a-paper", "The PDF on the page wasn't this paper.");
+          return stop("no-access", "not-a-paper", "The PDF on the page wasn't this paper.");
         }
         case "pdf-link": {
           // The link many publishers name opens their reader; this address is the file itself.
@@ -291,7 +287,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           kept = heldTermsTab === undefined;
           if (kept) termsTabs.set(tab, { environmentId: invocation.environmentId, profileId });
           return {
-            ...stopped(
+            ...stop(
               "blocked",
               "terms",
               `${new URL(page.url).hostname} needs the user to review and accept its terms.`,
@@ -299,14 +295,14 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             tabId: heldTermsTab ?? tab,
           };
         case "bot-check":
-          return stopped(
+          return stop(
             "blocked",
             "bot-check",
             `${new URL(page.url).hostname} wants a person to pass its check.`,
           );
         case "sign-in": {
           const asks = `${new URL(page.url).hostname} asks for a sign-in.`;
-          if (signedIn) return stopped("needs-sign-in", "sign-in", asks);
+          if (signedIn) return stop("needs-sign-in", "sign-in", asks);
           const result = yield* guardedSignIn({
             page: { tabId: tab, url: page.url },
             profileId,
@@ -314,27 +310,19 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             caller,
           });
           if (result.outcome === "none" || result.outcome === "choose")
-            return stopped("needs-sign-in", "sign-in", asks);
+            return stop("needs-sign-in", "sign-in", asks);
           // A sign-in waiting at a second factor keeps this tab, for the person to finish there.
           if (result.pending) kept = true;
           if (result.outcome !== "signed-in")
             return {
-              ...stopped(
-                "needs-sign-in",
-                "sign-in",
-                result.message ?? "The sign-in did not finish.",
-              ),
+              ...stop("needs-sign-in", "sign-in", result.message ?? "The sign-in did not finish."),
               ...(result.accountId ? { signInAccountId: result.accountId } : {}),
             };
           signedIn = true;
           continue;
         }
         case "refused":
-          return stopped(
-            "blocked",
-            "refused",
-            `${new URL(page.url).hostname} refused this request.`,
-          );
+          return stop("blocked", "refused", `${new URL(page.url).hostname} refused this request.`);
         case "institution":
         case "paywall":
         case "unclear":
@@ -350,7 +338,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       }
       return state.state === "institution"
         ? {
-            ...stopped(
+            ...stop(
               "no-access",
               "institution",
               "The publisher asks which institution you're from.",
@@ -358,8 +346,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             institutionUrl: state.url,
           }
         : state.state === "paywall"
-          ? stopped("no-access", "paywall", "The publisher offers it for sale here.")
-          : stopped("no-access", "unclear", "The page has no PDF.");
+          ? stop("no-access", "paywall", "The publisher offers it for sale here.")
+          : stop("no-access", "unclear", "The page has no PDF.");
     }
     return stopped("no-access", "unclear", "The page has no PDF.");
   });

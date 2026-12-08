@@ -38,7 +38,8 @@ it.
   or offered the paper for sale; and whether downloads finished, with their
   size in ranges. For an agent's turn: how many browser actions of each kind it
   took on each site, how long they took (also in ranges), which failed, why,
-  and whether it got past them. Local addresses are reported only as "local".
+  and whether it got past them. Local addresses are reported only as "local",
+  and other IP addresses only as "ip".
   Never page contents, titles, file names, screenshots or what you type.
 - When something fails, whether the cause was Scient, the code or document being
   run, a missing package or program, or a network service. Never the error

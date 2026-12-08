@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { durationBucket, modelKey, normalizedKeys, normalizeInheritedEvent } from "./contract.ts";
+import {
+  BROWSER_ERROR_CODES,
+  durationBucket,
+  modelKey,
+  normalizedKeys,
+  normalizeInheritedEvent,
+} from "./contract.ts";
 import { ANALYTICS_CONTRACT_REVISION, eventContractViolation } from "./wireContract.ts";
 
 const context = {
@@ -849,10 +855,7 @@ describe("Scient analytics contract", () => {
     it("keeps a turn with every tool group and many long sites within the wire limits", () => {
       // Producers already cap lists at 16; the normalizer caps them again whatever it is given.
       const sites = Array.from({ length: 40 }, (_, index) => longHost(index));
-      const actions = Array.from(
-        { length: 40 },
-        (_, index) => `action${"x".repeat(20)}${String.fromCharCode(65 + (index % 26))}`,
-      );
+      const actions = ["click", "type", "hover", "select", "drag", "upload", "press", "scroll"];
       const input: Record<string, unknown> = {
         provider: "claudeAgent",
         modelKey: "claude-opus-5",
@@ -877,7 +880,7 @@ describe("Scient analytics contract", () => {
         actActions: actions,
         actActionCalls: actions.map(() => 999_999_999),
         actActionFailures: actions.map(() => 999_999_999),
-        errorCodes: Array.from({ length: 40 }, (_, index) => `${"e".repeat(60)}${index}`),
+        errorCodes: [...BROWSER_ERROR_CODES],
         loadErrorCodes: Array.from({ length: 40 }, (_, index) => -100_000 + index),
       };
       for (const group of groups) {
@@ -890,7 +893,8 @@ describe("Scient analytics contract", () => {
       expect(event.properties.sites).toEqual(sites.slice(0, 16));
       expect(event.properties.siteCalls).toHaveLength(16);
       expect(event.properties.failedSites).toHaveLength(16);
-      expect(event.properties.actActions).toHaveLength(16);
+      expect(event.properties.actActions).toEqual(actions);
+      expect(event.properties.errorCodes).toHaveLength(16);
       expect(event.properties.actMsBuckets).toHaveLength(7);
       expect(Object.keys(event.properties).length).toBeLessThanOrEqual(64);
       expect(
@@ -973,10 +977,66 @@ describe("Scient analytics contract", () => {
       expect(
         normalizeInheritedEvent(
           "browser.download.finished",
-          { site: "[2001:db8::1]", outcome: "saved", sizeBytes: 2_400_000 },
+          { site: "ip", outcome: "saved", sizeBytes: 2_400_000 },
           context,
         )?.properties,
-      ).toMatchObject({ site: "[2001:db8::1]", outcome: "saved", downloadSize: "under-10mb" });
+      ).toMatchObject({ site: "ip", outcome: "saved", downloadSize: "under-10mb" });
+    });
+
+    it("sends only listed values in closed browser fields and no IP address as a site", () => {
+      const names = ["john.smith", "Lab-JaneDoe", "grant_proposal_2027"];
+      for (const name of names) {
+        const tabFields = {
+          owner: name,
+          profile: name,
+          openedFor: name,
+          runtime: name,
+          block: name,
+          outcome: name,
+        };
+        for (const event of [
+          "browser.page.loaded",
+          "browser.tab.closed",
+          "browser.page.blocked",
+          "browser.download.finished",
+          "browser.site.viewed",
+        ]) {
+          const properties = normalizeInheritedEvent(event, tabFields, context)!.properties;
+          expect(JSON.stringify(properties), `${event} ${name}`).not.toContain(name);
+        }
+        const summary = normalizeInheritedEvent(
+          "browser.turn.summary",
+          {
+            turnOutcome: name,
+            errorCodes: [name, "timeout"],
+            actActions: [name, "click"],
+            actActionCalls: [1, 2],
+          },
+          context,
+        )!.properties;
+        expect(JSON.stringify(summary), name).not.toContain(name);
+        expect(summary).toMatchObject({
+          errorCodes: ["timeout"],
+          actActions: ["click"],
+          actActionCalls: [2],
+        });
+      }
+      // The producer reports a cancelled turn as `cancelled`.
+      expect(
+        normalizeInheritedEvent("browser.turn.summary", { turnOutcome: "cancelled" }, context)
+          ?.properties,
+      ).toMatchObject({ turnOutcome: "cancelled" });
+      // A site is a host name: a file name or an address is not one unless it looks like a host.
+      const site = (value: string) =>
+        normalizeInheritedEvent("browser.site.viewed", { site: value }, context)?.properties.site;
+      expect(site("Lab-JaneDoe")).toBeUndefined();
+      expect(site("grant_proposal_2027")).toBeUndefined();
+      expect(site("8.8.8.8")).toBeUndefined();
+      expect(site("[2001:db8::1]")).toBeUndefined();
+      expect(site("ip")).toBe("ip");
+      // Dotted names are host-shaped, so they pass as sites; the browser only reports real hosts.
+      expect(site("thesis-draft.pdf")).toBe("thesis-draft.pdf");
+      expect(site("john.smith")).toBe("john.smith");
     });
   });
 });

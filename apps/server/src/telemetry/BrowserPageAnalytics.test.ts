@@ -1,8 +1,18 @@
 import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import { describe, expect, it } from "vite-plus/test";
 
+import { PreviewManager } from "../preview/Manager.ts";
+import { AnalyticsService } from "./AnalyticsService.ts";
+import * as BrowserPageAnalytics from "./BrowserPageAnalytics.ts";
 import { createBrowserPageMapper } from "./BrowserPageAnalytics.ts";
+import { BrowserTabNoteBoard, BrowserTabNotes } from "./BrowserTabNotes.ts";
+import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 
 const base = {
   threadId: "thread",
@@ -40,11 +50,21 @@ describe("browserSite", () => {
       "http://localhost:3000/",
       "http://127.0.0.1:8080/x",
       "http://192.168.1.4/",
+      "http://100.101.2.3/",
       "http://[::1]:5173/",
+      "http://[fd12::1]/",
       "http://devbox/",
       "http://printer.local/",
     ])
       expect(browserSite(local)).toBe("local");
+    // Public addresses are one site, whichever the address.
+    for (const address of [
+      "http://8.8.8.8/",
+      "http://100.128.0.1/",
+      "https://[2001:db8::1]:8443/x",
+      "http://0x08080808/",
+    ])
+      expect(browserSite(address)).toBe("ip");
     expect(browserSite("file:///Users/someone/report.html")).toBe("file");
     expect(browserSite("about:blank")).toBe("internal");
     expect(browserSite("not a url")).toBeUndefined();
@@ -260,5 +280,60 @@ describe("createBrowserPageMapper", () => {
     );
     expect(ownClosed[0]?.properties).not.toHaveProperty("takenOver");
     expect(JSON.stringify([loaded, closed])).not.toMatch(/private|token|article/iu);
+    // A note that arrives after its tab closed does not bring the tab back.
+    mapper.observeNote({ type: "opened-for", tabId: "own", feature: "papers" }, 140);
+    const late = mapper.observeNote(
+      { type: "blocked", tabId: "own", url: page.url, block: "paywall", feature: "papers" },
+      150,
+    );
+    expect(late[0]?.properties).not.toHaveProperty("owner");
   });
+});
+
+describe("BrowserPageAnalytics.layer", () => {
+  effectIt.effect("records a tab note sent on the board", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const recorded = yield* Deferred.make<{
+          readonly name: string;
+          readonly properties: unknown;
+        }>();
+        const board = new BrowserTabNoteBoard();
+        const events = yield* PubSub.unbounded<PreviewEvent>();
+        yield* Layer.build(
+          BrowserPageAnalytics.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(
+                  AnalyticsService,
+                  AnalyticsService.of({
+                    recordOwners: () => Effect.void,
+                    record: (name, properties) =>
+                      Deferred.succeed(recorded, { name, properties }).pipe(Effect.as(true)),
+                    flush: Effect.void,
+                  }),
+                ),
+                Layer.succeed(ScientAnalyticsAvailability, { available: true }),
+                Layer.succeed(PreviewManager, {
+                  subscribeEvents: PubSub.subscribe(events),
+                } as unknown as PreviewManager["Service"]),
+                Layer.succeed(BrowserTabNotes, board),
+              ),
+            ),
+          ),
+        );
+        board.note({
+          type: "blocked",
+          tabId: "tab",
+          url: "https://journals.example.org/article/private",
+          block: "sign_in",
+          feature: "papers",
+        });
+        expect(yield* Deferred.await(recorded)).toEqual({
+          name: "browser.page.blocked",
+          properties: { site: "journals.example.org", block: "sign_in", openedFor: "papers" },
+        });
+      }),
+    ),
+  );
 });
