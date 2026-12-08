@@ -22796,6 +22796,7 @@
   "b52b3494c8521c77": "Nombre de la cabecera",
   "4fb1cb70618c4301": "Clave",
   "291fd488fd8c8aef": "Se envía una vez y se guarda en el servidor. No se vuelve a mostrar.",
+  "d37a8a2b0d0d7e10": "Usar esta dirección",
   "2f2655a37e19d359": "Todavía conectando. Un servidor alojado puede tardar hasta 30 segundos en activarse.",
   "f05f6817d1f32e62": ["Añadir ", ["name"], " desde ", ["app"]],
   "030ad041af481f33": [
@@ -22975,6 +22976,7 @@
   "ef29c03ad10fe7ce": ["De ", ["developer"]],
   "6b6a927301044a88": "Listando las herramientas…",
   "ee78c9b366e9cc5c": "Ver herramientas",
+  "e6b6f4beef5fa4df": ["Se trasladó a ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Dónde está disponible ", ["name"]],
   "92bab51fd3c52a35": "Proyectos seleccionados",
@@ -23067,6 +23069,7 @@
   "0bff1a853802d61d": "Desactivado en Codex",
   "28a8d1708316a4d0": "Conectar en ChatGPT",
   "ad0e272232f1af73": "Termina de iniciar sesión en tu navegador. Esto se actualiza cuando el servicio lo confirma.",
+  "6fe4aed034e1c5b9": "Guardar la nueva dirección",
   "b89b65bf54d450be": "Mejorar con un agente",
   "b3dd865a998ef4bb": "Exportar",
   "cc0e82d6578ff61e": "Desinstalar",
@@ -23492,7 +23495,7 @@
   "ccc355cb72096481": "MCP Registry, se ejecuta localmente",
   "de988b69531b242c": "Introduce la URL del servidor.",
   "77ffa0f6bbe9de36": "Introduce una URL completa, por ejemplo https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Usa una URL https://. Solo se permite http:// sin cifrar para este equipo.",
+  "313e3023c7f79a64": "Usa una URL https://, o http:// para un servidor en este equipo o en esta red.",
   "fc26b529b6610b95": "Introduce el nombre de la cabecera.",
   "d1b845e30338ff7c": "Los nombres de cabecera usan letras, dígitos y guiones.",
   "1ada89d872e6fabf": "Usa la propia cuenta de ChatGPT de Codex",
@@ -31936,5 +31939,18 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "2c9fe5d16838766f": "Añadir servidor",
+  "a12f9e60e80cc125": "Conectores eliminados recientemente",
+  "29ff07ecc30ddfec": "Eliminados recientemente",
+  "88c0ad2e034a5b1f": [
+    "Eliminado por un agente el ",
+    ["on"],
+    ". Puedes recuperarlo hasta el ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Eliminado el ", ["on"], ". Puedes recuperarlo hasta el ", ["until"], "."],
+  "97b361940ec85f17": "Recuperando…",
+  "ea4e5494fe61ff45": ["No se pudo recuperar ", ["name"]]
 }

@@ -45,7 +45,15 @@ agents over the internet.
 
 To add a service that is not listed, choose **Add** at the top of **Extensions**, then
 **Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
-**Open**, and, optionally, enter a name. Under **Authentication**, keep **Sign in if the server asks**, or choose
+**Open**, and, optionally, enter a name. Online services use `https://`. A server on this
+computer or your local network or tailnet, such as `http://192.168.1.20:8080/mcp`, can use
+`http://` too; Scient reaches only that exact address, and only while its name still points
+inside your network. Link-local and cloud metadata addresses are never reachable. If a
+server on your network uses a self-signed certificate, Scient says the certificate isn't
+trusted: use `http://` for it, or install its certificate on this computer. If the server
+says it moved to another path on the same site, Scient shows the new address and
+**Use this address** puts it in the form; for a service already added, its **Test** offers
+**Save new address**. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.
@@ -168,8 +176,11 @@ service; Scient groups the answer into tools that change things, tools that
 only read, and others. The list is cleared when the service's sign-in changes.
 
 **About** shows where the service came from, its website, its URL, the name
-agents see, and **Works with**. Use **Remove** at the top of the page to delete
-the service and its stored sign-in or key. A key from Accounts stays in Accounts.
+agents see, and **Works with**. Use **Remove** at the top of the page to remove
+the service. Agents stop getting it from your next message. Agents can remove a
+service too. For 30 days a removed service is listed under **Recently removed**
+in **Installed**, where **Undo** brings it back with its sign-in or key. After
+that its stored sign-in or key is deleted. A key from Accounts stays in Accounts.
 
 ## Works with
 

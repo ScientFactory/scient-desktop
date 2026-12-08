@@ -21,6 +21,7 @@ import {
   ExtensionsError,
   type GrantScope,
   isReservedConnectorServerName,
+  matchesExtensionAddressTemplate,
   type ProjectId,
   type ProviderInstanceId,
   type VaultSecretRef,
@@ -90,9 +91,12 @@ import {
   normalizeCallbackOrigin,
   refreshConnectorSession,
   revokeConnectorSession,
+  sessionServes,
 } from "./ConnectorOAuth.ts";
 import {
   checkConnectorUrl,
+  classifyTypedAddress,
+  type ConnectorAddressClass,
   type ConnectorEgressPolicy,
   isConnectorEgressRejected,
   CONNECTOR_CONTROL_TIMEOUT_MS,
@@ -100,21 +104,29 @@ import {
   controlFetch,
   describeEgressFailure,
   egressPolicyFor,
+  isConnectorMoved,
+  ConnectorMoved,
+  REDIRECT_REFUSED_MESSAGE,
   type ConnectorFetch,
   makeConnectorFetch,
   proxyFetch,
+  signInEgressPolicy,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
-import { probeConnector } from "./ConnectorProbe.ts";
+import {
+  type ExchangeTimers,
+  startExchangeDeadline,
+  systemExchangeTimers,
+} from "./ConnectorExchangeDeadline.ts";
+import { type ConnectorProbeResult, probeConnector } from "./ConnectorProbe.ts";
 import { bundleFetch } from "./LocalBundleDownload.ts";
 import {
   agentRequestIds,
   requestIdToken,
   credentialSet,
   type CredentialSet,
+  isTainted,
   type RedactionContext,
-  isProtectableCredential,
-  MIN_CREDENTIAL_LENGTH,
   redactEventStream,
   redactJsonStream,
   redactText,
@@ -125,11 +137,17 @@ import {
   isCredentialDestination,
 } from "./GitHubSourceControlCredential.ts";
 import type { SourceControlCredential } from "@t3tools/source-control-core/server/driver";
-import { curatedServerForUrl } from "../discover/curatedCatalog.ts";
+import {
+  CURATED_NAME_PREFIX,
+  CURATED_SERVERS,
+  type CuratedServer,
+  curatedServerForUrl,
+} from "../discover/curatedCatalog.ts";
 import {
   type ConnectorAuthRecord,
   type ConnectorRecord,
   type ConnectorStateData,
+  type RemovedConnectorRecord,
   makeConnectorStateStore,
 } from "./ConnectorStateStore.ts";
 import type { McpInvocationScope } from "../../../mcp/McpInvocationContext.ts";
@@ -190,8 +208,12 @@ export interface ConnectorRuntimeOptions {
   readonly runTool?: RunTool;
   /** Stands in for the network when a registry bundle is downloaded (tests). */
   readonly bundleFetch?: ConnectorFetch;
+  /** Stands in for Scient's catalog (tests). */
+  readonly catalogServers?: ReadonlyArray<CuratedServer>;
   /** Told when a change reaches a connector's lock, before it waits there (tests). */
   readonly onConnectorLock?: (connectorId: string) => void;
+  /** A controlled clock for hosted exchange deadlines (tests). */
+  readonly exchangeTimers?: ExchangeTimers;
   /** This app's environment id, recorded in each sign-in it makes. */
   readonly environmentId?: Effect.Effect<string | undefined>;
 }
@@ -236,7 +258,8 @@ type SendOutcome =
       readonly forbidden?: ForbiddenClassification;
     }
   | { readonly type: "lost"; readonly message: string }
-  | { readonly type: "failed"; readonly message: string }
+  /** `movedTo`: a same-origin move, never followed. */
+  | { readonly type: "failed"; readonly message: string; readonly movedTo?: string }
   | CredentialRejected;
 
 type RefreshOutcome =
@@ -258,8 +281,26 @@ class ConnectorUnavailableError extends Schema.TaggedError<ConnectorUnavailableE
 
 const isConnectorUnavailableError = Schema.is(ConnectorUnavailableError);
 
-const policyOf = (record: Pick<ConnectorRecord, "source" | "url">): ConnectorEgressPolicy =>
-  egressPolicyFor(record.url, record.source);
+/** A catalog entry's address, from Scient's own catalog; a templated one only as the user filled it. */
+const catalogAddress = (
+  servers: ReadonlyArray<CuratedServer>,
+  name: string,
+  url: string,
+): string | undefined => {
+  if (!name.startsWith(CURATED_NAME_PREFIX)) return undefined;
+  const server = servers.find((entry) => entry.id === name.slice(CURATED_NAME_PREFIX.length));
+  if (server === undefined || server.registry !== undefined || server.url === undefined)
+    return undefined;
+  if (server.address === undefined) return server.url;
+  return matchesExtensionAddressTemplate(url, server.address.urlTemplate) ? url.trim() : undefined;
+};
+
+const policyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
+  egressPolicyFor(record.url, record.source, record.addressClass);
+
+/** That connector's own OAuth traffic: discovery, token, refresh and revocation. */
+const signInPolicyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
+  signInEgressPolicy(policyOf(record));
 
 /** Availability alone; the grant also requires the connector to be enabled. */
 const isAvailableIn = (record: ConnectorRecord, projectId: ProjectId | undefined) =>
@@ -383,14 +424,9 @@ const enteredSecrets = (strategy: string, value: string): ReadonlyArray<string> 
   return strategy === "basic" ? [value, separator >= 0 ? value.slice(separator + 1) : ""] : [value];
 };
 
-/** Every secret a session applies or holds is long enough to be told apart from text. */
-const sessionProtectable = (session: ConnectorOAuthSession): boolean =>
-  sessionSecrets(session).every(
-    (secret) => secret === undefined || isProtectableCredential(secret),
-  );
-
-const UNPROTECTABLE_GRANT =
-  "The service issued a credential shorter than Scient can keep out of agent output (16 characters), so Scient will not use it.";
+/** An empty secret cannot be told apart from none, so every entered part must have a value. */
+const hasEverySecret = (strategy: string, value: string) =>
+  enteredSecrets(strategy, value).every((secret) => secret.length > 0);
 
 const clientSecretOf = (client: Readonly<Record<string, unknown>> | undefined) =>
   typeof client?.client_secret === "string" ? client.client_secret : undefined;
@@ -413,8 +449,32 @@ const sessionSecrets = (session: ConnectorOAuthSession | undefined) => [
 const extensionsError = (reason: ExtensionsError["reason"], message: string) =>
   new ExtensionsError({ reason, message });
 
+/** A same-origin move to offer, unless the server's address carries a credential that was sent. */
+const offeredMove = (url: string, secrets: ReadonlyArray<string | undefined>) =>
+  isTainted(url, credentialSet(secrets)) ? undefined : url;
+
+/** A hosted request that could not be sent: what to say, and a same-origin move to offer. */
+const egressFailed = (
+  record: Pick<ConnectorRecord, "displayName">,
+  cause: unknown,
+  secrets: ReadonlyArray<string | undefined>,
+): Extract<SendOutcome, { type: "failed" }> => {
+  if (!isConnectorMoved(cause)) return { type: "failed", message: describeEgressFailure(cause) };
+  const movedTo = offeredMove(cause.url, secrets);
+  return movedTo === undefined
+    ? { type: "failed", message: REDIRECT_REFUSED_MESSAGE }
+    : {
+        type: "failed",
+        message: `${record.displayName} moved to ${movedTo}. Test it in Settings → Extensions to save the new address.`,
+        movedTo,
+      };
+};
+
 const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `${record.displayName} is no longer connected in Scient. Ask the user to reconnect it in Scient Settings → Extensions, then retry.`;
+
+const movedSignInMessage = (record: Pick<ConnectorRecord, "displayName">) =>
+  `Sign in again to use ${record.displayName} at its new address.`;
 
 /** The method and tool name of a buffered request body, for the credential-use audit. */
 const parseRpcRequest = (
@@ -455,6 +515,23 @@ const errorMessageFor = (body: Uint8Array | undefined, message: string): string 
   `{"jsonrpc":"2.0","id":${
     body === undefined ? "null" : requestIdToken(new TextDecoder().decode(body))
   },"error":${JSON.stringify({ code: CONNECTOR_UNAVAILABLE_CODE, message })}}`;
+
+/** Whether a redacted payload is the response to the agent's request `idToken`. */
+const answers = (document: string, idToken: string): boolean => {
+  try {
+    const parsed: unknown = JSON.parse(document);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      !("method" in parsed) &&
+      ("result" in parsed || "error" in parsed) &&
+      requestIdToken(document) === idToken
+    );
+  } catch {
+    return false;
+  }
+};
 
 const jsonBody = (value: unknown) => Stream.make(new TextEncoder().encode(JSON.stringify(value)));
 
@@ -665,6 +742,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   options: ConnectorRuntimeOptions,
 ) {
   const credentials = yield* ConnectorCredentialStore;
+  const catalogServers = options.catalogServers ?? CURATED_SERVERS;
   const accounts = yield* Effect.serviceOption(AccountsService);
   const github = yield* Effect.serviceOption(GitHubSourceControlCredential);
   const pluginHttp = new Map<
@@ -879,10 +957,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ? `GitHub refused Source Control's credential for ${record.auth.account}. Check the sign-in in Settings → Source Control.`
         : `${record.displayName} rejected the credential stored in Scient. Ask the user to update it in Scient Settings → Extensions.`;
   const revokeLater = (record: ConnectorRecord, session: ConnectorOAuthSession) =>
-    Effect.promise(() => revokeConnectorSession(session, controlFetch(policyOf(record)))).pipe(
-      Effect.forkDetach,
-      Effect.asVoid,
-    );
+    Effect.promise(() =>
+      revokeConnectorSession(session, controlFetch(signInPolicyOf(record))),
+    ).pipe(Effect.forkDetach, Effect.asVoid);
 
   const publishChange = Ref.updateAndGet(revision, (value) => value + 1).pipe(
     Effect.flatMap((next) => PubSub.publish(changes, { revision: next })),
@@ -1123,8 +1200,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return {
       type: "response",
       response,
-      // A program may echo its own key back; agents never receive one long enough to matter.
-      secrets: localConnectors.secretsFor(record.connectorId).filter(isProtectableCredential),
+      // A program may echo its own key back; every key it holds stays out of agent output.
+      secrets: localConnectors.secretsFor(record.connectorId),
       // A new sign-in during the exchange adds cookies; each answer is checked against all of them.
       live: () => localConnectors.credentialsFor(record.connectorId),
     } satisfies SendOutcome;
@@ -1270,7 +1347,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const borrowed = Option.getOrUndefined(lent.success);
     const token = borrowed === undefined ? "" : Redacted.value(borrowed.token);
-    if (borrowed === undefined || !isProtectableCredential(token)) {
+    if (borrowed === undefined || token.length === 0) {
       yield* markStatus(record, "needs-credential", accountGone(auth.account));
       return lost;
     }
@@ -1394,7 +1471,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           try: () =>
             refreshConnectorSession(
               session,
-              controlFetch(policyOf(record), lifetimeOf(record.connectorId)),
+              controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
               now(),
             ),
           catch: (cause) => new ConnectorUpstreamError({ cause }),
@@ -1430,10 +1507,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* markStatus(record, "needs-auth", lastError, refusal);
           return { type: "lost", message: lostGrantMessage(record) } satisfies RefreshOutcome;
         });
-        if (Exit.isSuccess(refreshed) && !sessionProtectable(refreshed.value)) {
-          yield* revokeLater(record, refreshed.value);
-          return yield* loseGrant(UNPROTECTABLE_GRANT);
-        }
         if (Exit.isSuccess(refreshed)) return yield* commitRefresh(record, entry, refreshed.value);
         const failure = Option.getOrUndefined(Exit.findErrorOption(refreshed))?.cause;
         if (isGrantLost(failure)) {
@@ -1472,6 +1545,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     Effect.forkScoped,
   );
 
+  /** A grant whose RFC 8707 resource does not cover the connector's address is never sent there. */
+  const outsideResource = (record: ConnectorRecord) =>
+    markStatus(record, "needs-auth", movedSignInMessage(record)).pipe(
+      Effect.as({ type: "lost", message: lostGrantMessage(record) } satisfies Credential),
+    );
+
   const credentialFor = Effect.fn("ConnectorRuntime.credentialFor")(function* (
     record: ConnectorRecord,
     scope?: McpInvocationScope,
@@ -1484,9 +1563,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const resolved = yield* plugin.authorize(scope).pipe(Effect.result);
       if (
         resolved._tag === "Failure" ||
-        !resolved.success.secrets.every(
-          (secret) => isProtectableCredential(secret) && !/[\r\n\0]/.test(secret),
-        )
+        !resolved.success.secrets.every((secret) => secret.length > 0 && !/[\r\n\0]/.test(secret))
       )
         return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
       return { type: "ok", ...resolved.success, accessToken: undefined } satisfies Credential;
@@ -1540,11 +1617,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
         const value = stored.value;
-        if (!enteredSecrets(auth.strategy, value).every(isProtectableCredential)) {
+        if (!hasEverySecret(auth.strategy, value)) {
           yield* markStatus(
             record,
             "needs-credential",
-            `The stored credential is shorter than ${MIN_CREDENTIAL_LENGTH} characters, so Scient will not use it. Remove the service and add it again with a longer key.`,
+            "The stored credential has an empty password. Add the service again with its password.",
           );
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
@@ -1578,10 +1655,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
         }
         const held = oauthSecrets(entry?.material);
-        if (!held.every((secret) => secret === undefined || isProtectableCredential(secret))) {
-          yield* markGrantLost(record.connectorId, session.grantId, UNPROTECTABLE_GRANT);
-          return { type: "lost", message: lostGrantMessage(record) } satisfies Credential;
-        }
         if (
           sessionNeedsRefresh(session, yield* Clock.currentTimeMillis) &&
           session.refreshToken !== undefined
@@ -1592,6 +1665,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           session = refreshed.session;
         }
+        if (!sessionServes(session, record.url)) return yield* outsideResource(record);
         return {
           type: "ok",
           headers: { authorization: `Bearer ${session.accessToken}` },
@@ -1637,7 +1711,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return { type: "failed", message: refusedBorrowedSignInMessage(record) } satisfies Credential;
     }
-    if (lease.status !== "ok" || !isProtectableCredential(lease.accessToken)) {
+    if (lease.status !== "ok" || lease.accessToken.length === 0) {
       return {
         type: "failed",
         message:
@@ -1703,10 +1777,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const replay = yield* send(next.headers);
     if (Exit.isFailure(replay)) {
-      return {
-        type: "failed",
-        message: describeEgressFailure(Option.getOrUndefined(Exit.findErrorOption(replay))?.cause),
-      } satisfies SendOutcome;
+      return egressFailed(record, Option.getOrUndefined(Exit.findErrorOption(replay))?.cause, [
+        ...refused.secrets,
+        ...next.secrets,
+      ]) satisfies SendOutcome;
     }
     const verdict = yield* refusedCredential(replay.value, next.secrets);
     if (verdict.refused) {
@@ -1834,10 +1908,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const first = yield* send(credential.headers);
     if (Exit.isFailure(first)) {
       if (!isLive(record.connectorId)) return gone;
-      return {
-        type: "failed",
-        message: describeEgressFailure(Option.getOrUndefined(Exit.findErrorOption(first))?.cause),
-      } satisfies SendOutcome;
+      return egressFailed(
+        record,
+        Option.getOrUndefined(Exit.findErrorOption(first))?.cause,
+        credential.secrets,
+      ) satisfies SendOutcome;
     }
     const firstVerdict = yield* refusedCredential(first.value, credential.secrets);
     if (Option.isSome(boundKey) && Option.isSome(accounts) && accounts.value.reportKeyUse) {
@@ -1924,12 +1999,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
       const borrowedReplay = yield* send(leased.headers);
       if (Exit.isFailure(borrowedReplay)) {
-        return {
-          type: "failed",
-          message: describeEgressFailure(
-            Option.getOrUndefined(Exit.findErrorOption(borrowedReplay))?.cause,
-          ),
-        } satisfies SendOutcome;
+        return egressFailed(
+          record,
+          Option.getOrUndefined(Exit.findErrorOption(borrowedReplay))?.cause,
+          [...credential.secrets, ...leased.secrets],
+        ) satisfies SendOutcome;
       }
       const borrowedVerdict = yield* refusedCredential(borrowedReplay.value, leased.secrets);
       if (borrowedVerdict.refused) {
@@ -1959,13 +2033,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       } satisfies SendOutcome;
     }
     if (!isLive(record.connectorId)) return gone;
+    if (!sessionServes(refreshed.session, record.url)) {
+      return (yield* outsideResource(record)) satisfies SendOutcome;
+    }
     const replay = yield* send({ authorization: `Bearer ${refreshed.session.accessToken}` });
     if (Exit.isFailure(replay)) {
       if (!isLive(record.connectorId)) return gone;
-      return {
-        type: "failed",
-        message: describeEgressFailure(Option.getOrUndefined(Exit.findErrorOption(replay))?.cause),
-      } satisfies SendOutcome;
+      return egressFailed(record, Option.getOrUndefined(Exit.findErrorOption(replay))?.cause, [
+        ...credential.secrets,
+        ...sessionSecrets(refreshed.session),
+      ]) satisfies SendOutcome;
     }
     const replaySecrets = [...credential.secrets, ...sessionSecrets(refreshed.session)];
     const replayVerdict = yield* refusedCredential(replay.value, replaySecrets);
@@ -2037,22 +2114,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   };
 
   const probeFailure = (
-    result: {
-      readonly type: "not-an-mcp-server" | "unreachable" | "busy";
-      readonly message: string;
-    },
+    result: Exclude<ConnectorProbeResult, { type: "open" | "auth-required" }>,
     name = "This service",
+    secrets: ReadonlyArray<string | undefined> = [],
   ) =>
-    extensionsError(
-      result.type === "busy" ? "unreachable" : result.type,
-      result.type === "busy" ? `${name} is busy right now. Try again in a minute.` : result.message,
-    );
+    result.type !== "moved"
+      ? extensionsError(
+          result.type === "busy" ? "unreachable" : result.type,
+          result.type === "busy"
+            ? `${name} is busy right now. Try again in a minute.`
+            : result.message,
+        )
+      : offeredMove(result.url, secrets) === undefined
+        ? extensionsError("unreachable", REDIRECT_REFUSED_MESSAGE)
+        : new ExtensionsError({
+            reason: "unreachable",
+            message: `${name} moved to ${result.url}.`,
+            movedTo: result.url,
+          });
 
-  const tooShort = (what: string) =>
-    extensionsError(
-      "invalid-input",
-      `The ${what} is too short to be a credential (at least ${MIN_CREDENTIAL_LENGTH} characters).`,
-    );
+  const emptySecret = (what: string) =>
+    extensionsError("invalid-input", `Enter the ${what}; it cannot be empty.`);
 
   /** GitHub with Source Control's account. Adding it again repoints the one already there. */
   const connectSourceControl = Effect.fn("ConnectorRuntime.connectSourceControl")(
@@ -2060,6 +2142,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly url: string;
       readonly policy: ConnectorEgressPolicy;
       readonly source: ConnectorRecord["source"];
+      readonly addressClass: ConnectorAddressClass | undefined;
       readonly displayName: string;
       readonly description: string | undefined;
       readonly account: string | undefined;
@@ -2098,7 +2181,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "GitHub refused Source Control's credential. Check the sign-in in Settings → Source Control.",
         );
       }
-      if (probe.type !== "open") return yield* probeFailure(probe, input.displayName);
+      if (probe.type !== "open")
+        return yield* probeFailure(probe, input.displayName, [Redacted.value(lent.value.token)]);
       const auth = {
         type: "source-control",
         host: "github.com",
@@ -2112,6 +2196,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ...(input.description === undefined ? {} : { description: input.description }),
         url: input.url,
         source: input.source,
+        ...(input.addressClass === undefined ? {} : { addressClass: input.addressClass }),
         auth,
         status: "connected",
         enabled: true,
@@ -2221,22 +2306,37 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return yield* addLocal(input, target);
     }
-    const policy = egressPolicyFor(target.url, { type: target.type });
-    const url = yield* checkUrl(target.url, policy);
+    const address =
+      target.type === "catalog"
+        ? catalogAddress(catalogServers, target.name, target.url)
+        : target.url;
+    if (address === undefined)
+      return yield* extensionsError("invalid-input", "That catalog entry has no such address.");
+    const source: ConnectorRecord["source"] =
+      target.type === "registry"
+        ? { type: "registry", name: target.name, version: target.version }
+        : target.type === "catalog"
+          ? { type: "catalog", name: target.name }
+          : { type: "url" };
+    // Only a typed address is classed, on this server and before the first request to it.
+    let addressClass: ConnectorAddressClass | undefined;
+    if (source.type === "url") {
+      const classified = yield* Effect.promise(() => classifyTypedAddress(address));
+      if (isConnectorEgressRejected(classified))
+        return yield* extensionsError("invalid-input", classified.message);
+      addressClass = classified;
+    }
+    const policy = egressPolicyFor(address, source, addressClass);
+    const url = yield* checkUrl(address, policy);
     if (
       input.credential?.type === "entered" &&
-      !enteredSecrets(input.credential.strategy, input.credential.value).every(
-        isProtectableCredential,
-      )
+      !hasEverySecret(input.credential.strategy, input.credential.value)
     ) {
-      return yield* tooShort(
+      return yield* emptySecret(
         input.credential.strategy === "basic" ? "password (after the colon)" : "credential",
       );
     }
-    const ownClientSecret = input.oauthClient?.clientSecret;
-    if (ownClientSecret !== undefined && !isProtectableCredential(ownClientSecret)) {
-      return yield* tooShort("client secret");
-    }
+    if (input.oauthClient?.clientSecret === "") return yield* emptySecret("client secret");
     const snapshot = yield* store.read;
     if (snapshot.connectors.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
@@ -2267,10 +2367,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return yield* connectSourceControl({
         url,
         policy,
-        source:
-          target.type === "registry"
-            ? { type: "registry", name: target.name, version: target.version }
-            : { type: "url" },
+        source,
+        addressClass,
         displayName,
         description,
         account: input.credential.account,
@@ -2328,11 +2426,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               )
             : yield* extensionsError("unsupported", "Accounts is unavailable on this server.")
           : entered.value;
-      if (
-        entered.type === "bound" &&
-        !enteredSecrets(entered.strategy, value).every(isProtectableCredential)
-      )
-        return yield* tooShort("credential");
+      if (entered.type === "bound" && !hasEverySecret(entered.strategy, value))
+        return yield* emptySecret("credential");
       const probe = yield* Effect.promise((signal) =>
         probeConnector({
           signal,
@@ -2344,7 +2439,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (probe.type === "auth-required") {
         return yield* extensionsError("sign-in-failed", "The service rejected this credential.");
       }
-      if (probe.type !== "open") return yield* probeFailure(probe, displayName);
+      if (probe.type !== "open")
+        return yield* probeFailure(probe, displayName, enteredSecrets(entered.strategy, value));
       // A typed key goes into Accounts, Allowed like any new key, and the connector binds it.
       const keptId =
         entered.type === "entered" && Option.isSome(accounts) && new URL(url).protocol === "https:"
@@ -2419,10 +2515,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       displayName,
       ...(description === undefined ? {} : { description }),
       url,
-      source:
-        target.type === "registry"
-          ? { type: "registry", name: target.name, version: target.version }
-          : { type: "url" },
+      source,
+      ...(addressClass === undefined ? {} : { addressClass }),
       auth,
       status,
       enabled: true,
@@ -2452,10 +2546,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
+  /** The connector's own vault entry, deleted with it; Accounts' and Source Control's stay. */
+  const ownedRefOf = (record: ConnectorRecord) =>
+    record.auth.type === "none" ||
+    record.auth.type === "source-control" ||
+    (record.auth.type === "credential" && record.auth.storage === "bound")
+      ? undefined
+      : record.auth.credentialRef;
+
+  // SCIENT-FORK: Decision 9 (2026-12-07): the person's and agents' removals keep the credential
+  // and sign-in for Undo (`removedBy`); plugin uninstall and failed-authoring rollback discard now.
   const removeRecord = Effect.fn("ConnectorRuntime.removeRecord")(function* (
     record: ConnectorRecord,
-    options: { readonly keepCopy?: boolean } = {},
+    options: { readonly keepCopy?: boolean; readonly removedBy?: "you" | "agent" } = {},
   ) {
+    const retained = options.removedBy;
+    const removedAt = yield* isoNow;
     const connectorId = record.connectorId;
     // Fence first: in-flight refreshes, exchanges and proxied requests are
     // aborted and can no longer send, persist or keep what they obtain.
@@ -2468,11 +2574,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       .withPermits(1)(
         Effect.gen(function* () {
           const oauth =
-            oauthCache.get(connectorId) ??
-            (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined)));
+            retained !== undefined
+              ? undefined
+              : (oauthCache.get(connectorId) ??
+                (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined))));
           // Commit the removal before cleanup: the connector stops being
           // delivered and granted even if credential cleanup or revocation fails.
           // Removing GitHub, in the same write, keeps Source Control's account from coming back.
+          // A kept removal is recorded in the same write, so its credential is never orphaned.
           yield* store.update((current) =>
             Effect.succeed([
               undefined,
@@ -2480,17 +2589,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 connectors: current.connectors.filter((entry) => entry.connectorId !== connectorId),
                 githubFromSourceControlDeclined:
                   current.githubFromSourceControlDeclined || isGitHubDestination(record.url),
+                ...(retained === undefined
+                  ? {}
+                  : {
+                      removed: [
+                        ...(current.removed ?? []).filter(
+                          (entry) => entry.record.connectorId !== connectorId,
+                        ),
+                        { record, removedAt, removedBy: retained },
+                      ],
+                    }),
               } satisfies ConnectorStateData,
             ] as const),
           );
           publishOAuth(connectorId, undefined);
           yield* publishChange;
-          const ref =
-            record.auth.type === "none" ||
-            record.auth.type === "source-control" ||
-            (record.auth.type === "credential" && record.auth.storage === "bound")
-              ? undefined
-              : record.auth.credentialRef;
+          const ref = retained === undefined ? ownedRefOf(record) : undefined;
           if (ref !== undefined) {
             yield* credentials
               .remove(ref)
@@ -2521,6 +2635,187 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifecycleLocks.delete(connectorId);
     inFlight.delete(connectorId);
     refusedSignIns.delete(connectorId);
+  });
+
+  const REMOVED_WINDOW_MS = REMOVED_HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  const expiresAtMs = (entry: RemovedConnectorRecord) =>
+    Date.parse(entry.removedAt) + REMOVED_WINDOW_MS;
+  const tombstoneOf = (connectorId: string) =>
+    Effect.map(store.read, (state) =>
+      state.removed?.find((entry) => entry.record.connectorId === connectorId),
+    );
+  const changeTombstone = (
+    connectorId: string,
+    change: (entry: RemovedConnectorRecord) => RemovedConnectorRecord | undefined,
+  ) =>
+    store.update((current) => {
+      const removedNow = current.removed ?? [];
+      if (!removedNow.some((entry) => entry.record.connectorId === connectorId))
+        return Effect.succeed([undefined, current] as const);
+      return Effect.succeed([
+        undefined,
+        {
+          ...current,
+          removed: removedNow.flatMap((entry) => {
+            if (entry.record.connectorId !== connectorId) return [entry];
+            const next = change(entry);
+            return next === undefined ? [] : [next];
+          }),
+        },
+      ] as const);
+    });
+
+  /**
+   * Ends a removed connector's Undo window: deletes its own credential and revokes its sign-in.
+   * The caller holds its lifecycle lock, so Undo and expiry never interleave. Cleanup is marked
+   * pending first and the entry stays until the credential is gone, so a crash retries it.
+   */
+  const expireNow = Effect.fn("ConnectorRuntime.expireRemoved")(function* (connectorId: string) {
+    const entry = yield* tombstoneOf(connectorId);
+    if (entry === undefined) return;
+    const record = entry.record;
+    const live = (yield* store.read).connectors;
+    // Brought back already (its entry outlived the write that restored it): its credential is live.
+    if (live.some((current) => current.connectorId === connectorId))
+      return yield* changeTombstone(connectorId, () => undefined);
+    if (entry.cleanup === undefined)
+      yield* changeTombstone(connectorId, (current) => ({ ...current, cleanup: "pending" }));
+    const ref = ownedRefOf(record);
+    if (ref !== undefined && !live.some((current) => ownedRefOf(current) === ref)) {
+      const oauth = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+      const deleted = yield* credentials.remove(ref).pipe(Effect.result);
+      if (deleted._tag === "Failure") {
+        yield* Effect.logWarning("removed connector credential could not be deleted yet", {
+          connectorId,
+        });
+        return;
+      }
+      // Some services end the whole grant on revocation, so not while the same one is connected again.
+      const session = oauth?.material.session;
+      if (session !== undefined && !live.some((current) => current.url === record.url))
+        yield* revokeLater(record, session);
+    }
+    yield* changeTombstone(connectorId, () => undefined);
+  });
+
+  const sweepRemoved = Effect.fn("ConnectorRuntime.sweepRemoved")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const due = ((yield* store.read).removed ?? []).filter(
+      (entry) => entry.cleanup !== undefined || expiresAtMs(entry) <= now,
+    );
+    for (const entry of due) {
+      const connectorId = entry.record.connectorId;
+      yield* lifecycle(connectorId)
+        .withPermits(1)(expireNow(connectorId))
+        .pipe(
+          Effect.catch(() =>
+            Effect.logWarning("removed connector cleanup will be retried", { connectorId }),
+          ),
+        );
+    }
+  });
+
+  /** A brought-back connector shows the sign-in or key it still has; the service may have ended it. */
+  const restoredStatus = Effect.fn("ConnectorRuntime.restoredStatus")(function* (
+    record: ConnectorRecord,
+  ) {
+    if (record.auth.type === "oauth") {
+      const stored = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
+      return stored?.material.session === undefined ? ("needs-auth" as const) : record.status;
+    }
+    if (record.auth.type === "credential") {
+      const resolved = yield* credentialFor(record);
+      return resolved.type === "ok" ? record.status : ("needs-credential" as const);
+    }
+    return record.status;
+  });
+
+  const expiredRemoval = (record: ConnectorRecord) =>
+    extensionsError(
+      "not-found",
+      `${record.displayName} was removed over ${REMOVED_HISTORY_DAYS} days ago, so it can't be brought back. Add it again.`,
+    );
+
+  /** Undo of a removal within its window: the record, its credential and sign-in, and its on/off. */
+  const restoreRemoved = Effect.fn("ConnectorRuntime.restoreRemoved")(function* (
+    entry: RemovedConnectorRecord,
+  ) {
+    const connectorId = entry.record.connectorId;
+    const lapsed = (current: RemovedConnectorRecord) =>
+      Effect.map(
+        Clock.currentTimeMillis,
+        (now) => current.cleanup !== undefined || expiresAtMs(current) <= now,
+      );
+    if (entry.record.local !== undefined) {
+      // Its folder comes back from history; its keys are Accounts keys that never left.
+      if (yield* lapsed(entry)) {
+        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
+        return yield* expiredRemoval(entry.record);
+      }
+      const undone = yield* authoring.undo(connectorId).pipe(Effect.result);
+      // No copy to bring back, or it is already here: the entry has nothing left to offer.
+      if (undone._tag === "Success" || undone.failure.reason !== "unsupported")
+        yield* changeTombstone(connectorId, () => undefined);
+      if (undone._tag === "Failure") return yield* undone.failure;
+      return;
+    }
+    yield* lifecycle(connectorId).withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* tombstoneOf(connectorId);
+        if (current === undefined)
+          return yield* extensionsError(
+            "not-found",
+            `${entry.record.displayName} was already brought back, or its ${REMOVED_HISTORY_DAYS} days ended.`,
+          );
+        if (yield* lapsed(current)) {
+          yield* expireNow(connectorId);
+          return yield* expiredRemoval(current.record);
+        }
+        const record = current.record;
+        if (!(yield* isPluginEligible(record)))
+          return yield* extensionsError(
+            "unsupported",
+            `${record.displayName} belongs to a Scient plugin that is off or needs reinstalling. Turn the plugin on, then Undo again.`,
+          );
+        removed.delete(connectorId);
+        const committed = yield* Effect.gen(function* () {
+          const status = yield* restoredStatus(record);
+          const updatedAt = yield* isoNow;
+          // A newer connection to the same service stays; this one is not brought back over it.
+          yield* store.update((state) =>
+            Effect.map(
+              withNewRecord(state, {
+                ...record,
+                status,
+                authRevision: record.authRevision + 1,
+                lastError: undefined,
+                updatedAt,
+              }),
+              ([created, next]) =>
+                [
+                  created,
+                  {
+                    ...next,
+                    removed: (state.removed ?? []).filter(
+                      (other) => other.record.connectorId !== connectorId,
+                    ),
+                  },
+                ] as const,
+            ),
+          );
+        }).pipe(Effect.exit);
+        if (Exit.isFailure(committed)) {
+          removed.add(connectorId);
+          return yield* committed;
+        }
+        // A new lifetime, and no session from before the removal.
+        lifetimes.delete(connectorId);
+        publishOAuth(connectorId, undefined);
+        sessions.dropConnector(connectorId);
+        rejectedCredentialFingerprints.delete(connectorId);
+        yield* publishChange;
+      }),
+    );
   });
 
   const startSignInSteps: ConnectorRuntimeShape["startSignIn"] = Effect.fn(
@@ -2564,7 +2859,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           serverUrl: record.url,
           callbackOrigin,
           material: entry?.material ?? emptyOAuthMaterial,
-          fetch,
+          fetch: controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
+          policy: signInPolicyOf(record),
           resourceMetadataUrl: probe.resourceMetadataUrl,
           scope: probe.scope,
         }),
@@ -2663,13 +2959,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     const result = exchanged.value;
-    if (!sessionProtectable(result.session)) {
-      // The service now issues credentials Scient cannot protect: the connector
-      // needs a new sign-in whatever its previous status, and the grant is revoked.
-      yield* revokeLater(record, result.session);
-      yield* markStatus(record, "needs-auth", UNPROTECTABLE_GRANT);
-      return signInFailed(record.displayName, UNPROTECTABLE_GRANT, "unprotectable", record);
-    }
     // Commit under the lifecycle lock, so a refresh of the previous grant or a
     // disconnect cannot interleave; anything that loses the race is revoked.
     return yield* lifecycle(record.connectorId).withPermits(1)(
@@ -2678,6 +2967,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         if (current === undefined || current.auth.type !== "oauth" || !isLive(record.connectorId)) {
           yield* revokeLater(record, result.session);
           return signInFailed(undefined, removedMessage, "removed");
+        }
+        // Started before the address moved: its grant is for the old address.
+        if (!sessionServes(result.session, current.url)) {
+          yield* revokeLater(current, result.session);
+          return signInFailed(
+            current.displayName,
+            `${current.displayName} moved while signing in. Sign in again from Scient.`,
+            "superseded",
+            current,
+          );
         }
         const previousRef = current.auth.credentialRef;
         const stored = yield* readStoredOAuth(current).pipe(Effect.orElseSucceed(() => undefined));
@@ -2843,6 +3142,65 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     );
 
+  /**
+   * Saves a same-origin move the person chose. Nothing is sent at the new path here. A sign-in
+   * keeps working only where its RFC 8707 resource covers the new address; otherwise the
+   * connector waits for a new sign-in, so its token never goes there.
+   */
+  const moveTo = Effect.fn("ConnectorRuntime.moveTo")(function* (
+    connectorId: ConnectorId,
+    raw: string,
+  ) {
+    yield* lifecycle(connectorId).withPermits(1)(
+      Effect.gen(function* () {
+        const record = yield* requireRecord(connectorId);
+        const target = new URL(record.url);
+        const typed = URL.canParse(raw) ? new URL(raw) : undefined;
+        if (
+          record.local !== undefined ||
+          pluginHttp.has(connectorId) ||
+          record.auth.type === "source-control" ||
+          typed === undefined ||
+          typed.origin !== target.origin ||
+          typed.username !== "" ||
+          typed.password !== "" ||
+          typed.search !== "" ||
+          typed.hash !== ""
+        )
+          return yield* extensionsError(
+            "invalid-input",
+            `Only a new path on ${target.origin} can be saved for ${record.displayName}. Add the service again for another address.`,
+          );
+        // The record's own query stays.
+        target.pathname = typed.pathname;
+        const url = yield* checkUrl(target.href, policyOf(record));
+        if (url === record.url) return;
+        // A sign-in that can't be read can't be shown to cover the new address.
+        const signInLost =
+          record.auth.type === "oauth" &&
+          (yield* loadOAuth(record).pipe(
+            Effect.map((entry) => entry?.material.session),
+            Effect.map((session) => session !== undefined && !sessionServes(session, url)),
+            Effect.orElseSucceed(() => true),
+          ));
+        yield* updateRecord(connectorId, (latest, updatedAt) => ({
+          ...latest,
+          url,
+          authRevision: latest.authRevision + 1,
+          ...(signInLost
+            ? {
+                status: "needs-auth" as const,
+                lastError: movedSignInMessage(record),
+              }
+            : { lastError: undefined }),
+          updatedAt,
+        }));
+      }),
+    );
+    sessions.dropConnector(connectorId);
+    rejectedCredentialFingerprints.delete(connectorId);
+  });
+
   const test: ConnectorRuntimeShape["test"] = Effect.fn("ConnectorRuntime.test")(function* (input) {
     const record = yield* requireRecord(input.connectorId);
     const checkedAt = yield* isoNow;
@@ -2890,7 +3248,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const fetch = makeConnectorFetch({
       policy: policyOf(record),
-      redirect: "error",
+      // As the proxy, so Test reports a same-origin move.
+      redirect: "same-origin-get",
       timeoutMs: CONNECTOR_CONTROL_TIMEOUT_MS,
       maxResponseBytes: CONNECTOR_CONTROL_MAX_RESPONSE_BYTES * 8,
     });
@@ -2954,6 +3313,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           message: outcome.message,
         });
       }
+      if (outcome.type === "failed" && outcome.movedTo !== undefined)
+        throw new ConnectorMoved({ url: outcome.movedTo, message: outcome.message });
       throw new ConnectorUnavailableError({ kind: outcome.type, message: outcome.message });
     };
     // Server-provided text reaches the settings UI and agents; a reflected credential must not.
@@ -2994,6 +3355,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ? result("needs-auth", "Sign in again to use this service.")
           : result("unreachable", error.message);
       }
+      // Offered beside Test, saved only when the person chooses. "unreachable" is for clients
+      // that predate `movedTo`.
+      if (isConnectorMoved(error))
+        return {
+          ...result("unreachable", `${record.displayName} moved to ${error.url}.`),
+          movedTo: error.url,
+        };
       if (isConnectorEgressRejected(error) || error instanceof TypeError) {
         return result("unreachable", describeEgressFailure(error));
       }
@@ -3259,10 +3627,25 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
       // @effect-diagnostics-next-line abortControllerInEffect:off - The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
       const exchange = new AbortController();
+      // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
+      const deadline =
+        record.local === undefined
+          ? startExchangeDeadline({
+              kind:
+                request.method === "GET"
+                  ? "stream"
+                  : rpc.method === "tools/call"
+                    ? "call"
+                    : "request",
+              timers: options.exchangeTimers ?? systemExchangeTimers,
+              abort: (reason) => exchange.abort(reason),
+            })
+          : undefined;
       let released = false;
       const release = Effect.suspend(() => {
         if (released) return Effect.void;
         released = true;
+        deadline?.dispose();
         exchange.abort();
         return Semaphore.release(permits, 1).pipe(Effect.asVoid);
       });
@@ -3384,6 +3767,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
       }
       const body = response.body;
+      const withheld = errorMessageFor(
+        request.body,
+        `${record.displayName} sent a response Scient could not verify, so it was withheld.`,
+      );
+      const agentIdToken =
+        request.body === undefined
+          ? "null"
+          : requestIdToken(new TextDecoder().decode(request.body));
+      let answered = false;
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
         get credentials() {
@@ -3393,15 +3785,34 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           request.body === undefined
             ? new Set()
             : agentRequestIds(new TextDecoder().decode(request.body)),
-        refusal: errorMessageFor(
-          request.body,
-          `${record.displayName} sent a response Scient could not verify, so it was withheld.`,
-        ),
+        // A cut JSON answer is never complete, so it ends with the timeout as its error.
+        get refusal() {
+          const timedOut = deadline?.expired();
+          return timedOut === undefined
+            ? withheld
+            : errorMessageFor(request.body, timedOut.message);
+        },
         finish: discoveryFinisher(discoveryRequestOf(request.body), {
           displayName: record.displayName,
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
+        onMessage: (document) => {
+          if (!answered && agentIdToken !== "null") answered = answers(document, agentIdToken);
+        },
       };
+      /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */
+      const timeoutTail = new TransformStream<Uint8Array, Uint8Array>({
+        flush(controller) {
+          const timedOut = deadline?.expired();
+          if (timedOut === undefined || agentIdToken === "null" || answered) return;
+          const document = errorMessageFor(request.body, timedOut.message);
+          controller.enqueue(
+            new TextEncoder().encode(
+              `event: message\ndata: ${redaction.finish?.(document) ?? document}\n\n`,
+            ),
+          );
+        },
+      });
       return {
         status: response.status,
         headers,
@@ -3409,8 +3820,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           body === null
             ? Stream.empty.pipe(Stream.ensuring(release))
             : Stream.fromReadableStream({
-                evaluate: () =>
-                  streamed ? redactEventStream(body, redaction) : redactJsonStream(body, redaction),
+                evaluate: () => {
+                  const watched = deadline?.watch(body) ?? body;
+                  return streamed
+                    ? redactEventStream(watched, redaction).pipeThrough(timeoutTail)
+                    : redactJsonStream(watched, redaction);
+                },
                 onError: (error) => error,
               }).pipe(
                 Stream.onError(() =>
@@ -3420,7 +3835,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 ),
                 Stream.ignore,
                 // The permit and the upstream exchange live as long as the body.
-                Stream.ensuring(release),
+                Stream.ensuring(
+                  Effect.suspend(() =>
+                    deadline?.expired() === undefined
+                      ? Effect.void
+                      : Effect.logWarning("connector exchange cut after its answer began", {
+                          connectorId: record.connectorId,
+                          answered,
+                        }),
+                  ).pipe(Effect.andThen(release)),
+                ),
               ),
       } satisfies ConnectorForwardResponse;
     },
@@ -3485,6 +3909,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
   });
 
+  // At startup, then daily: a removal whose window ended while Scient was closed is cleaned up now.
+  yield* sweepRemoved().pipe(Effect.repeat(Schedule.spaced("1 day")), Effect.forkScoped);
+
   return ConnectorRuntime.of({
     pluginKeyRefusals: Effect.fn("ConnectorRuntime.pluginKeyRefusals")(() =>
       Effect.sync(() =>
@@ -3546,12 +3973,30 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     list: Effect.fn("ConnectorRuntime.list")(function* () {
       yield* followSourceControlNow;
       const state = yield* store.read;
+      const now = yield* Clock.currentTimeMillis;
+      const live = new Set<string>(state.connectors.map((record) => record.connectorId));
       return {
         revision: yield* Ref.get(revision),
         connectors: yield* Effect.forEach(
           state.connectors,
           summarizeWith(yield* keyNamesFor(state.connectors)),
         ),
+        removed: (state.removed ?? [])
+          .filter(
+            (entry) =>
+              entry.cleanup === undefined &&
+              expiresAtMs(entry) > now &&
+              !live.has(entry.record.connectorId),
+          )
+          .map((entry) => ({
+            connectorId: entry.record.connectorId,
+            displayName: entry.record.displayName,
+            serverName: entry.record.serverName,
+            kind: entry.record.local === undefined ? ("hosted" as const) : ("local" as const),
+            removedAt: entry.removedAt,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs(entry))),
+            removedBy: entry.removedBy,
+          })),
         diagnostics: state.diagnostics,
       };
     }),
@@ -3592,11 +4037,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         (record) => record.source.type === "plugin" && record.source.pluginId === pluginId,
       );
       for (const record of records) yield* removeRecord(record);
+      // An uninstalled plugin's connectors can't come back, so their kept credentials go now.
+      for (const entry of (yield* store.read).removed ?? []) {
+        if (entry.record.source.type !== "plugin" || entry.record.source.pluginId !== pluginId)
+          continue;
+        const connectorId = entry.record.connectorId;
+        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
+      }
     }),
     startSignIn,
     completeSignIn,
     signInEnded,
     update: Effect.fn("ConnectorRuntime.update")(function* (input) {
+      if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
         const record = yield* requireRecord(input.connectorId);
         if (!(yield* isPluginEligible(record))) {
@@ -3646,8 +4099,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                         "Accounts is unavailable on this server.",
                       )
                   : input.credentialValue!;
-              if (!enteredSecrets(auth.strategy, value).every(isProtectableCredential))
-                return yield* tooShort("credential");
+              if (!hasEverySecret(auth.strategy, value)) return yield* emptySecret("credential");
               const probe = yield* Effect.promise((signal) =>
                 probeConnector({
                   signal,
@@ -3658,7 +4110,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               );
               if (probe.type === "auth-required")
                 return yield* extensionsError("sign-in-failed", "The service rejected this key.");
-              if (probe.type !== "open") return yield* probeFailure(probe, record.displayName);
+              if (probe.type !== "open")
+                return yield* probeFailure(
+                  probe,
+                  record.displayName,
+                  enteredSecrets(auth.strategy, value),
+                );
               const ref =
                 input.credentialRef ??
                 (origin.startsWith("https://") && Option.isSome(accounts)
@@ -3789,7 +4246,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(
-        Effect.flatMap(requireRecord(input.connectorId), (record) => removeRecord(record)),
+        Effect.flatMap(requireRecord(input.connectorId), (record) =>
+          removeRecord(record, { removedBy: input.removedBy ?? "you" }),
+        ),
       );
     }),
     copyForAgent: Effect.fn("ConnectorRuntime.copyForAgent")(function* (input) {
@@ -3821,10 +4280,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return { connector: saved.summary, tools: saved.tools };
     }),
     undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
+      const entry = yield* tombstoneOf(input.connectorId);
+      if (entry !== undefined && !(yield* findRecord(input.connectorId))) {
+        yield* observed("connectors.undo", { variant: "removed" })(restoreRemoved(entry));
+        return;
+      }
       yield* observed("connectors.undo")(authoring.undo(input.connectorId), (undone) => ({
         variant: undone.kind,
       }));
     }),
+    sweepRemoved,
     exportLocal: Effect.fn("ConnectorRuntime.exportLocal")(function* (input) {
       return yield* observed("connectors.export")(authoring.exportBundle(input.connectorId));
     }),

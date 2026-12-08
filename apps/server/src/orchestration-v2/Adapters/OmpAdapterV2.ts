@@ -16,6 +16,11 @@ import {
 } from "@t3tools/shared/model";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import {
+  extensionSettingsServers,
+  resolveExtensionSettingsServers,
+  settingsServerSecrets,
+} from "@t3tools/shared/settingsServerDelivery";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as Effect from "effect/Effect";
@@ -282,7 +287,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
     open: Effect.fn("OmpAdapterV2.open")(function* (input, onUpdate) {
       const mcp =
         input.configureMcp === false ? undefined : yield* mcpSessions.read(input.threadId);
-      let redaction = makeOmpRedaction(options.environment, [mcp?.authorizationHeader]);
+      const settingsServers = mcp?.tools?.servers ?? [];
+      // Command servers resolved against the environment OMP runs with, so it finds Windows shims.
+      const reachedSettingsServers = yield* resolveExtensionSettingsServers(
+        extensionSettingsServers(target.driverKind, settingsServers),
+        withAgentDeviceEnvironment(options.environment, mcp),
+      );
+      const secrets = [mcp?.authorizationHeader, ...settingsServerSecrets(settingsServers)];
+      let redaction = makeOmpRedaction(options.environment, secrets);
       const safeFailure = (cause: unknown) => {
         const failure = nativeSessionFailure(cause);
         return new NativeSessionOperationError({
@@ -405,6 +417,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     url,
                   })),
                 }),
+            ...(reachedSettingsServers.length === 0
+              ? {}
+              : { settingsServers: reachedSettingsServers }),
           },
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
@@ -445,7 +460,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             env: withAgentDeviceEnvironment(options.environment, mcp),
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
-            secrets: [mcp?.authorizationHeader],
+            secrets,
             ...(options.nativeEventLogger
               ? {
                   onFrame: ({ direction, frame }: OmpRpcFrameTrace) =>

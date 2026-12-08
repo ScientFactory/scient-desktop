@@ -8,13 +8,6 @@ import { makeSseParser, type SseEvent, type SseSink } from "./ConnectorSse.ts";
 export const REDACTED = "[redacted by Scient]";
 const REDACTED_TOKEN = JSON.stringify(REDACTED);
 
-/**
- * Shorter credentials could not be told apart from ordinary text, so Scient
- * refuses to hold or apply them at all (entered keys, Basic passwords, issued
- * OAuth tokens and client secrets).
- */
-export const MIN_CREDENTIAL_LENGTH = 16;
-
 /** One SSE event may not exceed this many upstream bytes. */
 export const MAX_SSE_EVENT_BYTES = 4 * 1024 * 1024;
 
@@ -28,51 +21,30 @@ const PERCENT_DECODE_ROUNDS = 3;
 /** Base64 of `length` bytes holds a run at least this long at any alignment. */
 const base64RunFor = (length: number) => Math.ceil((length * 4) / 3) - 3;
 
-export const isProtectableCredential = (value: string): boolean =>
-  value.length >= MIN_CREDENTIAL_LENGTH;
-
-/** A signed-in connector's cookie values this short or longer are hidden, as whole tokens. */
-const MIN_COOKIE_LENGTH = 6;
-
 /** The credentials one exchange applied or held, as matched against decoded text. */
 export interface CredentialSet {
+  /** Keys, tokens, passwords and cookie values: each nonempty one, matched anywhere. */
   readonly secrets: ReadonlyArray<string>;
   /** The same secrets as latin1 byte strings, for matching decoded base64. */
   readonly secretBytes: ReadonlyArray<string>;
-  /** Session cookie values: shorter than keys, so matched only as whole tokens, never in words. */
-  readonly tokens: ReadonlyArray<string>;
-  /** The same cookie values as latin1 byte strings, for matching decoded base64. */
-  readonly tokenBytes: ReadonlyArray<string>;
 }
 
+/** Every nonempty secret and cookie value, each hidden wherever it appears, however short. */
 export const credentialSet = (
   secrets: Iterable<string | undefined>,
-  tokens: Iterable<string> = [],
+  cookies: Iterable<string> = [],
 ): CredentialSet => {
   const unique = [
-    ...new Set([...secrets].filter((secret): secret is string => secret !== undefined)),
+    ...new Set(
+      [...secrets, ...cookies].filter(
+        (secret): secret is string => secret !== undefined && secret.length > 0,
+      ),
+    ),
   ];
-  const cookies = [...new Set(tokens)].filter((token) => token.length >= MIN_COOKIE_LENGTH);
-  const bytes = (value: string) => Buffer.from(value, "utf8").toString("latin1");
   return {
     secrets: unique,
-    secretBytes: unique.map(bytes),
-    tokens: cookies,
-    tokenBytes: cookies.map(bytes),
+    secretBytes: unique.map((value) => Buffer.from(value, "utf8").toString("latin1")),
   };
-};
-
-const isWordChar = (code: number) =>
-  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-
-/** Whether `token` appears in `text` with no letter or digit right before or after it. */
-const containsToken = (text: string, token: string) => {
-  for (let at = text.indexOf(token); at !== -1; at = text.indexOf(token, at + 1)) {
-    const before = at === 0 ? -1 : text.charCodeAt(at - 1);
-    const after = at + token.length >= text.length ? -1 : text.charCodeAt(at + token.length);
-    if ((before === -1 || !isWordChar(before)) && (after === -1 || !isWordChar(after))) return true;
-  }
-  return false;
 };
 
 const containsAny = (text: string, values: ReadonlyArray<string>) =>
@@ -119,16 +91,20 @@ const percentDecode = (text: string): string => {
   return parts.join("");
 };
 
-/** Percent decoding repeated until stable (at most three rounds), plain and form-encoded. */
-const decodedVariants = (text: string): ReadonlyArray<string> => {
+/**
+ * Percent decoding repeated until stable, plain and form-encoded; `undefined` when text is
+ * still percent-encoded after three rounds, so it cannot be checked.
+ */
+const decodedVariants = (text: string): ReadonlyArray<string> | undefined => {
   const variants = new Set<string>([text]);
   const starts = text.includes("+") ? [text, text.replaceAll("+", " ")] : [text];
   for (const start of starts) {
     let current = start;
     variants.add(current);
-    for (let round = 0; round < PERCENT_DECODE_ROUNDS; round += 1) {
+    for (let round = 0; ; round += 1) {
       const next = percentDecode(current);
       if (next === current) break;
+      if (round === PERCENT_DECODE_ROUNDS) return undefined;
       variants.add(next);
       current = next;
     }
@@ -151,7 +127,6 @@ const base64RunCarries = (run: string, credentials: CredentialSet): boolean => {
     // Node decodes an unpadded final group, so the run's tail is not lost.
     const decoded = Buffer.from(normalized.slice(shift), "base64").toString("latin1");
     if (containsAny(decoded, credentials.secretBytes)) return true;
-    if (credentials.tokenBytes.some((token) => containsToken(decoded, token))) return true;
   }
   return false;
 };
@@ -162,9 +137,7 @@ const base64RunCarries = (run: string, credentials: CredentialSet): boolean => {
  * single linear scan.
  */
 const base64Carries = (text: string, credentials: CredentialSet): boolean => {
-  const shortest = Math.min(
-    ...[...credentials.secretBytes, ...credentials.tokenBytes].map((value) => value.length),
-  );
+  const shortest = Math.min(...credentials.secretBytes.map((value) => value.length));
   const minRun = base64RunFor(shortest);
   let start = -1;
   for (let index = 0; index <= text.length; index += 1) {
@@ -180,12 +153,21 @@ const base64Carries = (text: string, credentials: CredentialSet): boolean => {
   return false;
 };
 
-/** Whether decoded text carries a credential in any supported encoding. */
-const isTainted = (text: string, credentials: CredentialSet): boolean => {
-  if ((credentials.secrets.length === 0 && credentials.tokens.length === 0) || text.length === 0)
-    return false;
-  for (const variant of decodedVariants(text)) {
-    if (credentials.tokens.some((token) => containsToken(variant, token))) return true;
+/**
+ * Whether text carries a credential in any supported encoding, or holds encoding too deep to
+ * check. The marker itself is not checked, but text that splits a secret around it is.
+ */
+export const isTainted = (text: string, credentials: CredentialSet): boolean => {
+  if (credentials.secrets.length === 0 || text.length === 0) return false;
+  if (text.includes(REDACTED)) {
+    const parts = text.split(REDACTED);
+    return (
+      parts.some((part) => isTainted(part, credentials)) || isTainted(parts.join(""), credentials)
+    );
+  }
+  const variants = decodedVariants(text);
+  if (variants === undefined) return true;
+  for (const variant of variants) {
     if (containsAny(variant, credentials.secrets)) return true;
     if (base64Carries(variant, credentials)) return true;
   }
@@ -196,27 +178,16 @@ const isTainted = (text: string, credentials: CredentialSet): boolean => {
 export const redactString = (text: string, credentials: CredentialSet): string =>
   isTainted(text, credentials) ? REDACTED : text;
 
-/** A local program's credentials: long keys hide anywhere; short keys and cookies as whole tokens. */
-export const programCredentials = (
-  keys: Iterable<string>,
-  cookies: Iterable<string> = [],
-): CredentialSet => {
-  const given = [...keys].filter((key) => key.length > 0);
-  const base = credentialSet(given.filter(isProtectableCredential), cookies);
-  // Every key it was given stays hidden, however short; the cookie minimum is not for keys.
-  const short = given.filter((key) => !isProtectableCredential(key));
-  const tokens = [...new Set([...base.tokens, ...short])];
-  const bytes = (value: string) => Buffer.from(value, "utf8").toString("latin1");
-  return { ...base, tokens, tokenBytes: tokens.map(bytes) };
-};
-
 /** Each word carrying a credential in any encoding becomes the marker; one across words hides all. */
 const redactWords = (text: string, credentials: CredentialSet): string => {
-  if (credentials.secrets.length === 0 && credentials.tokens.length === 0) return text;
-  const parts = text.split(/(\s+)/u);
-  for (let index = 0; index < parts.length; index += 2)
-    if (parts[index] !== "" && isTainted(parts[index]!, credentials)) parts[index] = REDACTED;
-  const joined = parts.join("");
+  if (credentials.secrets.length === 0) return text;
+  const words = (segment: string) => {
+    const parts = segment.split(/(\s+)/u);
+    for (let index = 0; index < parts.length; index += 2)
+      if (parts[index] !== "" && isTainted(parts[index]!, credentials)) parts[index] = REDACTED;
+    return parts.join("");
+  };
+  const joined = text.split(REDACTED).map(words).join(REDACTED);
   return isTainted(joined, credentials) ? REDACTED : joined;
 };
 
@@ -227,7 +198,7 @@ const redactWords = (text: string, credentials: CredentialSet): string => {
  */
 export const redactText = (text: string, credentials: CredentialSet, limit?: number): string => {
   if (limit === undefined || text.length <= limit) return redactWords(text, credentials);
-  if ([...credentials.secrets, ...credentials.tokens].some((value) => /\s/u.test(value)))
+  if (credentials.secrets.some((value) => /\s/u.test(value)))
     return redactWords(text, credentials).slice(0, limit);
   const cut = text.slice(0, limit);
   return redactWords(/\s/u.test(text[limit]!) ? cut : cut.replace(/\S+$/u, ""), credentials);
@@ -312,7 +283,15 @@ interface JsonToken {
   readonly raw: string;
   /** The value of a JSON-RPC message's top-level `id` (a message is the document or a batch element). */
   readonly messageId: boolean;
+  /**
+   * JSON-RPC framing: `keep` for the envelope's fixed keys (also those of its `error`) and its
+   * `"2.0"`, `refuse` for a `method` name, which cannot be replaced and stay a message.
+   */
+  readonly framing: "keep" | "refuse" | undefined;
 }
+
+const ENVELOPE_KEYS = new Set(["jsonrpc", "id", "method", "params", "result", "error"]);
+const ERROR_KEYS = new Set(["code", "message", "data"]);
 
 /** What to do with a token: copy it, replace it with the redaction marker, or refuse the document. */
 type TokenAction = "keep" | "redact" | "refuse";
@@ -329,13 +308,33 @@ const rewriteJson = (
   const stack: Array<"{" | "["> = [];
   /** The most recent key of each open object (aligned with `stack`). */
   const keys: Array<string | undefined> = [];
+  /** Whether an open object already has a key equal to the marker (aligned with `stack`). */
+  const markedKeys: boolean[] = [];
   let expect: Expect = "value";
   let copyFrom = 0;
   let index = 0;
   const afterValue = (): Expect => (stack.length === 0 ? "done" : "commaOrEnd");
-  const inMessage = () =>
-    (stack.length === 1 && stack[0] === "{") ||
-    (stack.length === 2 && stack[0] === "[" && stack[1] === "{");
+  const messageDepth = () =>
+    stack[0] === "{" ? 1 : stack[0] === "[" && stack[1] === "{" ? 2 : undefined;
+  const inMessage = () => stack.length === messageDepth() && stack.at(-1) === "{";
+  const inMessageError = () => {
+    const depth = messageDepth();
+    return (
+      depth !== undefined &&
+      stack.length === depth + 1 &&
+      stack.at(-1) === "{" &&
+      keys[depth - 1] === "error"
+    );
+  };
+  const framingOf = (isKey: boolean, decoded: string): JsonToken["framing"] => {
+    if (isKey) {
+      if (inMessage() && ENVELOPE_KEYS.has(decoded)) return "keep";
+      return inMessageError() && ERROR_KEYS.has(decoded) ? "keep" : undefined;
+    }
+    if (!inMessage()) return undefined;
+    if (keys.at(-1) === "jsonrpc" && decoded === "2.0") return "keep";
+    return keys.at(-1) === "method" ? "refuse" : undefined;
+  };
   const apply = (action: TokenAction, start: number, end: number): boolean => {
     if (action === "refuse") return false;
     if (action === "redact") {
@@ -358,6 +357,7 @@ const rewriteJson = (
         if (stack.length >= MAX_JSON_DEPTH) return undefined;
         stack.push(char);
         keys.push(undefined);
+        markedKeys.push(false);
         expect = char === "{" ? "keyOrEnd" : "valueOrEnd";
         index += 1;
         continue;
@@ -370,6 +370,7 @@ const rewriteJson = (
         }
         stack.pop();
         keys.pop();
+        markedKeys.pop();
         expect = afterValue();
         index += 1;
         continue;
@@ -396,7 +397,13 @@ const rewriteJson = (
           content: lexed.decoded,
           raw: text.slice(index, lexed.end),
           messageId,
+          framing: framingOf(isKey, lexed.decoded),
         });
+        if (isKey && (action === "redact" || lexed.decoded === REDACTED)) {
+          // Two keys turned into the marker would collapse into one.
+          if (markedKeys.at(-1) === true) return undefined;
+          markedKeys[markedKeys.length - 1] = true;
+        }
         if (!apply(action, index, lexed.end)) return undefined;
         if (isKey) keys[keys.length - 1] = lexed.decoded;
         index = lexed.end;
@@ -421,6 +428,7 @@ const rewriteJson = (
           content: number[0],
           raw: number[0],
           messageId: inMessage() && keys.at(-1) === "id",
+          framing: undefined,
         });
         if (!apply(action, index, end)) return undefined;
         index = end;
@@ -465,9 +473,9 @@ export const requestIdToken = (body: string): string => {
 };
 
 /**
- * Never change numeric types or unknown message identity to redact a credential. Preserve only an
- * ID the agent sent; tainted strings become markers, tainted numbers/other IDs refuse the document.
- * Untainted input stays byte-identical.
+ * Never change numeric types, framing or unknown message identity to redact a credential. Preserve
+ * only an ID the agent sent; tainted strings become markers, tainted numbers, method names and
+ * other IDs refuse the document. Untainted input stays byte-identical.
  */
 export const redactJsonText = (
   text: string,
@@ -477,6 +485,7 @@ export const redactJsonText = (
   rewriteJson(text, (token) => {
     if (!isTainted(token.content, credentials)) return "keep";
     if (token.messageId) return agentIds.has(idKey(token)) ? "keep" : "refuse";
+    if (token.framing !== undefined) return token.framing;
     return token.kind === "number" ? "refuse" : "redact";
   });
 
@@ -502,6 +511,8 @@ export interface RedactionContext {
   readonly refusal: string;
   /** Applied to each redacted JSON-RPC document, the refusal included (`discoveryFinisher`). */
   readonly finish?: ((document: string) => string) | undefined;
+  /** Sees each redacted SSE payload, so the exchange knows which requests were answered. */
+  readonly onMessage?: ((document: string) => void) | undefined;
 }
 
 const finished = (document: string, context: RedactionContext) =>
@@ -539,7 +550,7 @@ const SSE_KEEPALIVE_INTERVAL_MS = 1_000;
 /**
  * Re-renders one dispatched event. Data must be JSON (or empty, as in a
  * resumption priming event) and is redacted; a tainted event name or id is
- * dropped; `retry` passes only as an integer within `MAX_SSE_RETRY_MS`.
+ * dropped; `retry` passes only as an untainted integer within `MAX_SSE_RETRY_MS`.
  * Returns `undefined` when non-empty data is not verifiable JSON.
  */
 const renderEvent = (event: SseEvent, context: RedactionContext): string | undefined => {
@@ -550,8 +561,14 @@ const renderEvent = (event: SseEvent, context: RedactionContext): string | undef
   }
   if (event.id !== undefined && !isTainted(event.id, credentials)) lines.push(`id: ${event.id}`);
   if (event.retry !== undefined && /^\d{1,6}$/.test(event.retry)) {
-    const retry = Number(event.retry);
-    if (retry <= MAX_SSE_RETRY_MS) lines.push(`retry: ${retry}`);
+    const retry = String(Number(event.retry));
+    if (
+      Number(retry) <= MAX_SSE_RETRY_MS &&
+      !isTainted(event.retry, credentials) &&
+      !isTainted(retry, credentials)
+    ) {
+      lines.push(`retry: ${retry}`);
+    }
   }
   if (event.data !== undefined) {
     const data = event.data.join("\n");
@@ -560,6 +577,7 @@ const renderEvent = (event: SseEvent, context: RedactionContext): string | undef
     } else {
       const redacted = safelyRedactJson(data, credentials, context.agentIds);
       if (redacted === undefined) return undefined;
+      context.onMessage?.(redacted);
       // JSON keeps line breaks only in whitespace; each becomes its own data line.
       for (const line of finished(redacted, context).split(/\r\n|\r|\n/))
         lines.push(`data: ${line}`);

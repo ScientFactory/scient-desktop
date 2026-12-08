@@ -440,6 +440,18 @@ it.effect.each(
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("ProviderSessionManagerV2 grants device tools by default once device support is on", () =>
+  Effect.gen(function* () {
+    const enabled = yield* runBrowserAccessScenario({
+      enableAgentBrowserAccess: false,
+      enableDeviceSupport: true,
+    });
+    assert.isTrue(enabled?.capabilities.has("device"));
+    const supportOff = yield* runBrowserAccessScenario({ enableAgentBrowserAccess: false });
+    assert.isFalse(supportOff?.capabilities.has("device"));
+  }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 withholds only the overridden capability for a missing project",
   () =>

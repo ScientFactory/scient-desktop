@@ -1951,7 +1951,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         // The user's own value stays on disk, ready for when the policy is removed.
         const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
-        assert.isTrue(stored.enableAgentDeviceAccess);
+        // SCIENT-FORK:START — Scient's default for this key is on, so the user's on is stored as omitted.
+        assert.notStrictEqual(stored.enableAgentDeviceAccess, false);
+        assert.isTrue(stored.projectSettingsOverrides[projectId].enableAgentDeviceAccess);
+        // SCIENT-FORK:END
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
 

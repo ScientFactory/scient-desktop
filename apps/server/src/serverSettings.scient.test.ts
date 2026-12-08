@@ -210,6 +210,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("removed agent ke
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "agent device access default",
+  (it) => {
+    it.effect("reads an older file with no stored value as on and keeps a stored off", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ enableDeviceSupport: true }),
+        );
+        assert.isTrue((yield* service.getSettings).enableAgentDeviceAccess);
+
+        yield* service.updateSettings({ enableAgentDeviceAccess: false });
+        yield* service.updateSettings({ defaultAutoPull: true });
+        assert.isFalse((yield* service.getSettings).enableAgentDeviceAccess);
+        assert.isFalse(
+          JSON.parse(yield* fs.readFileString(config.settingsPath)).enableAgentDeviceAccess,
+        );
+      }).pipe(Effect.provide(layerSettings)),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "continue threads after restarts",
   (it) => {
     const projectOff = ProjectId.make("project-off");

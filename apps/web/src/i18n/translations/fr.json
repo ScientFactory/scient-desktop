@@ -22852,6 +22852,7 @@
   "b52b3494c8521c77": "Nom de l’en-tête",
   "4fb1cb70618c4301": "Clé",
   "291fd488fd8c8aef": "Envoyé une fois et stocké sur le serveur. Il n’est plus jamais affiché.",
+  "d37a8a2b0d0d7e10": "Utiliser cette adresse",
   "2f2655a37e19d359": "Connexion toujours en cours. Un serveur hébergé peut mettre jusqu’à 30 secondes à se réveiller.",
   "f05f6817d1f32e62": ["Ajouter ", ["name"], " depuis ", ["app"]],
   "030ad041af481f33": [
@@ -23027,6 +23028,7 @@
   "ef29c03ad10fe7ce": ["Par ", ["developer"]],
   "6b6a927301044a88": "Liste des outils…",
   "ee78c9b366e9cc5c": "Voir les outils",
+  "e6b6f4beef5fa4df": ["Déplacé vers ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Où ", ["name"], " est disponible"],
   "92bab51fd3c52a35": "Projets sélectionnés",
@@ -23115,6 +23117,7 @@
   "0bff1a853802d61d": "Désactivé dans Codex",
   "28a8d1708316a4d0": "Connecter dans ChatGPT",
   "ad0e272232f1af73": "Terminez la connexion dans votre navigateur. Ceci se met à jour quand le service confirme.",
+  "6fe4aed034e1c5b9": "Enregistrer la nouvelle adresse",
   "b89b65bf54d450be": "Améliorer avec un agent",
   "b3dd865a998ef4bb": "Exporter",
   "cc0e82d6578ff61e": "Désinstaller",
@@ -23544,7 +23547,7 @@
   "ccc355cb72096481": "Registre MCP, exécuté en local",
   "de988b69531b242c": "Saisissez l’URL du serveur.",
   "77ffa0f6bbe9de36": "Saisissez une URL complète, par exemple https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Utilisez une URL https://. Le http:// simple n’est autorisé que pour cet ordinateur.",
+  "313e3023c7f79a64": "Utilisez une URL https://, ou http:// pour un serveur sur cet ordinateur ou ce réseau.",
   "fc26b529b6610b95": "Saisissez le nom de l’en-tête.",
   "d1b845e30338ff7c": "Les noms d’en-tête utilisent des lettres, des chiffres et des tirets.",
   "1ada89d872e6fabf": "Utilise le propre compte ChatGPT de Codex",
@@ -32146,5 +32149,24 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
-  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement."
+  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
+  "2c9fe5d16838766f": "Ajouter un serveur",
+  "a12f9e60e80cc125": "Connecteurs supprimés récemment",
+  "29ff07ecc30ddfec": "Supprimés récemment",
+  "88c0ad2e034a5b1f": [
+    "Supprimé par un agent le ",
+    ["on"],
+    ". Vous pouvez le rétablir jusqu’au ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": [
+    "Supprimé le ",
+    ["on"],
+    ". Vous pouvez le rétablir jusqu’au ",
+    ["until"],
+    "."
+  ],
+  "97b361940ec85f17": "Rétablissement…",
+  "ea4e5494fe61ff45": ["Impossible de rétablir ", ["name"]]
 }

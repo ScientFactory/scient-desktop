@@ -21800,6 +21800,7 @@
   "b52b3494c8521c77": "Header name",
   "4fb1cb70618c4301": "Key",
   "291fd488fd8c8aef": "Sent once and stored on the server. It is never shown again.",
+  "d37a8a2b0d0d7e10": "Use this address",
   "2f2655a37e19d359": "Still connecting. A hosted server can take up to 30 seconds to wake up.",
   "f05f6817d1f32e62": ["Add ", ["name"], " from ", ["app"]],
   "030ad041af481f33": [
@@ -21971,6 +21972,7 @@
   "ef29c03ad10fe7ce": ["By ", ["developer"]],
   "6b6a927301044a88": "Listing tools…",
   "ee78c9b366e9cc5c": "See tools",
+  "e6b6f4beef5fa4df": ["Moved to ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Where ", ["name"], " is available"],
   "92bab51fd3c52a35": "Selected projects",
@@ -22059,6 +22061,7 @@
   "0bff1a853802d61d": "Disabled in Codex",
   "28a8d1708316a4d0": "Connect in ChatGPT",
   "ad0e272232f1af73": "Finish signing in in your browser. This updates when the service confirms.",
+  "6fe4aed034e1c5b9": "Save new address",
   "b89b65bf54d450be": "Improve with an agent",
   "b3dd865a998ef4bb": "Export",
   "cc0e82d6578ff61e": "Uninstall",
@@ -22480,7 +22483,7 @@
   "ccc355cb72096481": "MCP Registry, runs locally",
   "de988b69531b242c": "Enter the server URL.",
   "77ffa0f6bbe9de36": "Enter a full URL, for example https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Use an https:// URL. Plain http:// is allowed only for this computer.",
+  "313e3023c7f79a64": "Use an https:// URL, or http:// for a server on this computer or network.",
   "fc26b529b6610b95": "Enter the header name.",
   "d1b845e30338ff7c": "Header names use letters, digits and dashes.",
   "1ada89d872e6fabf": "Uses Codex's own ChatGPT account",
@@ -30653,5 +30656,18 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment."
+  "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
+  "2c9fe5d16838766f": "Add server",
+  "a12f9e60e80cc125": "Recently removed connectors",
+  "29ff07ecc30ddfec": "Recently removed",
+  "88c0ad2e034a5b1f": [
+    "Removed by an agent on ",
+    ["on"],
+    ". You can bring it back until ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Removed on ", ["on"], ". You can bring it back until ", ["until"], "."],
+  "97b361940ec85f17": "Bringing back…",
+  "ea4e5494fe61ff45": ["Couldn't bring back ", ["name"]]
 }

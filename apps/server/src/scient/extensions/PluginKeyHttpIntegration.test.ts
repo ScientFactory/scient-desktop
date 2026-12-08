@@ -49,7 +49,7 @@ vi.mock("./connectors/ConnectorOutbound.ts", async (original) => {
   return {
     ...actual,
     proxyFetch: () => (url: string, init: RequestInit) =>
-      actual.proxyFetch({ loopbackOrigin: new URL(local.url).origin })(
+      actual.proxyFetch(actual.egressPolicyFor(local.url, { type: "url" }))(
         local.url + new URL(url).pathname,
         init,
       ),

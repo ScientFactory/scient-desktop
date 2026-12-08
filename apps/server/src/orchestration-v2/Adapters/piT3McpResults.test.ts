@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -37,6 +39,8 @@ async function loadBridge(result: unknown, mode = "full-access", cwd = process.c
   let extension = makePiMcpExtensionSource(SCIENT_ORCHESTRATION_INSTRUCTIONS);
   for (const declaration of [
     'import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";',
+    'import * as NodeChildProcess from "node:child_process";',
+    'import * as NodeFS from "node:fs";',
     'import * as NodeCrypto from "node:crypto";',
     'import * as NodeFSP from "node:fs/promises";',
     'import * as NodeOS from "node:os";',
@@ -55,6 +59,8 @@ async function loadBridge(result: unknown, mode = "full-access", cwd = process.c
     AbortSignal,
     TextDecoder,
     TextEncoder,
+    NodeChildProcess,
+    NodeFS,
     NodeCrypto,
     NodeFSP,
     NodeOS,

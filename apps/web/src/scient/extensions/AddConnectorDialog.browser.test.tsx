@@ -269,6 +269,53 @@ describe("AddConnectorDialog validation", () => {
     expect(state.onOpenChange).not.toHaveBeenCalled();
   });
 
+  it("shows why Scient's store is closed without telling the person to retry the key", async () => {
+    await using fixture = setup();
+    const away =
+      "Scient Accounts opens only with the person at this computer. Try again once they're back.";
+    state.add.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new ExtensionsError({ reason: "state-unavailable", message: away })),
+    });
+    await fixture.render();
+    await fillApiKey("sk-away");
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(away);
+    expect(field<HTMLInputElement>("connector-key").value).toBe("");
+  });
+
+  it("offers the address a typed server moved to, keeping the typed query, and adds nothing", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ExtensionsError({
+          reason: "unreachable",
+          message: "Lab moved to https://mcp.example.com/mcp/.",
+          movedTo: "https://mcp.example.com/mcp/",
+        }),
+      ),
+    });
+    await fixture.render();
+    await userEvent.fill(
+      field<HTMLInputElement>("connector-url"),
+      "https://mcp.example.com/mcp?team=7",
+    );
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "Lab moved to https://mcp.example.com/mcp/.",
+    );
+    expect(state.add).toHaveBeenCalledOnce();
+
+    await press("Use this address");
+    expect(field<HTMLInputElement>("connector-url").value).toBe(
+      "https://mcp.example.com/mcp/?team=7",
+    );
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(state.add).toHaveBeenCalledOnce();
+    expect(state.onOpenChange).not.toHaveBeenCalled();
+  });
+
   async function fillApiKey(key: string) {
     await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
     await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
@@ -416,7 +463,7 @@ describe("curated connector setup", () => {
     await page.getByLabelText("Data Commons API key", { exact: true }).fill("synthetic-key");
     await submit();
     expect(state.add.mock.calls[0]?.[0].input).toMatchObject({
-      target: { type: "url", url: "https://api.example.com/mcp" },
+      target: { type: "catalog", name: "scient.curated/test", url: "https://api.example.com/mcp" },
       credential: {
         type: "entered",
         value: "synthetic-key",
@@ -449,7 +496,8 @@ describe("curated connector setup", () => {
     await address.fill("https://lab.mcp.benchling.com/mcp");
     await submit();
     expect(state.add.mock.calls[0]?.[0].input.target).toEqual({
-      type: "url",
+      type: "catalog",
+      name: "scient.curated/test",
       url: "https://lab.mcp.benchling.com/mcp",
     });
     expect(document.body.textContent).toContain("Sign in to Linear");

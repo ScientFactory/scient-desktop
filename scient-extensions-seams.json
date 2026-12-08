@@ -53,7 +53,8 @@
     "apps/server/src/telemetry/ExtensionAnalytics.test.ts",
     "scripts/dev-identity.mjs",
     "apps/server/src/mcpApps/ThreadMcpStatusRegistry.ts",
-    "apps/mobile/src/features/threads/ThreadMcpStatusRequests.tsx"
+    "apps/mobile/src/features/threads/ThreadMcpStatusRequests.tsx",
+    "packages/shared/src/settingsServerDelivery.ts"
   ],
   "extensionsDiffSignals": [
     "ConnectorRuntime",
@@ -343,6 +344,16 @@
       "path": "apps/server/src/textGeneration/CodexTextGeneration.ts",
       "anchor": "features.connectors=false",
       "purpose": "T3 turns Codex's own connectors (apps) feature off during text generation, which uses no Scient connectors."
+    },
+    {
+      "path": "apps/server/src/mcpApps/McpSignIn.ts",
+      "anchor": "mcpServerUnchanged",
+      "purpose": "Refuse a sign-out from an edit form read before a newer edit of the same settings server, so it never revokes that edit's sign-in."
+    },
+    {
+      "path": "packages/provider-pi/src/server/adapter.ts",
+      "anchor": "writePiSettingsServersBootstrap",
+      "purpose": "Write each Pi launch's settings MCP servers to a private one-read file, so their keys stay out of Pi's environment."
     }
   ],
   "scientMounts": [

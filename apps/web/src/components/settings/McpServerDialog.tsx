@@ -45,6 +45,9 @@ export function useMcpServerDialog(options: {
   readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  // SCIENT-FORK:START — Extensions saves only while the server is as this form opened it.
+  readonly refusesStaleChanges?: boolean;
+  // SCIENT-FORK:END
 }) {
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
@@ -65,6 +68,8 @@ export function useMcpServerDialog(options: {
             environmentId={options.environmentId}
             names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
+            // SCIENT-FORK
+            refusesStaleChanges={options.refusesStaleChanges === true}
             // A save that finishes after this dialog was replaced leaves the new one open.
             onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
           />
@@ -97,12 +102,16 @@ function McpServerForm({
   names,
   onAdded,
   onClose,
+  // SCIENT-FORK
+  refusesStaleChanges,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
+  // SCIENT-FORK
+  readonly refusesStaleChanges: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -138,13 +147,33 @@ function McpServerForm({
     const moved =
       previous?.type === "http" &&
       (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
+    // SCIENT-FORK:START — the server refuses a sign-out from a form read before a newer edit.
+    const signedOut = moved
+      ? await signOut({
+          environmentId,
+          input: {
+            server: name,
+            ...(refusesStaleChanges && mode.kind === "edit" ? { expected: mode.config } : {}),
+          },
+        })
+      : undefined;
+    // SCIENT-FORK:END
     const result =
       signedOut?._tag === "Failure"
         ? signedOut
         : await save({
             environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
+            // SCIENT-FORK:START — saved only while the server is as this form read it; an add
+            // expects no server of this name.
+            input: {
+              patch: {
+                mcpServers: { [name]: config },
+                ...(refusesStaleChanges
+                  ? { mcpServersExpected: mode.kind === "edit" ? { [name]: mode.config } : {} }
+                  : {}),
+              },
+            },
+            // SCIENT-FORK:END
           });
     setSaving(false);
     if (result._tag === "Failure") {

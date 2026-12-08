@@ -127,6 +127,42 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   content or an agent below full access, which write inside a workspace without
   holding the OS account.
 
+<!-- SCIENT-FORK:START — Scient's connector and skill boundaries. -->
+
+## Scient connectors and skills
+
+- **Typed private destinations.** A connector address a user or agent types may
+  be a loopback or private (LAN, tailnet) address, reached only at that exact
+  origin and only while its addresses stay in the class pinned when it was
+  added. An agent that can already run commands reaches the same network, so
+  this is intended. It is a finding when a catalog, registry or plugin address,
+  connector-supplied metadata, or a redirect reaches a non-public address; when
+  a public name reaches one after rebinding; or when anything reaches a
+  link-local or cloud metadata address.
+- **Short credentials.** Scient accepts any nonempty key, password, token or
+  cookie and masks it as a substring in the forms the proxy decodes (plain,
+  JSON escapes, percent up to three rounds, base64 of those), withholding what
+  it cannot check or rewrite in shape. A short secret can garble output; that
+  is the user's choice. It is a finding when an applied credential reaches an
+  agent in one of those forms, or when text still percent-encoded after three
+  rounds passes. Other encodings, and a deliberately obfuscated echo by a
+  server that holds the credential, are outside this boundary.
+- **Same-origin moves.** A connector's same-origin 307/308 to a new path is
+  offered to the person and followed only by a bare proxied `GET`. It is a
+  finding when a body, credential, session or resume ID, cookie or custom
+  header reaches the new path before the person saves it, when a sign-in's
+  token reaches a path its resource does not cover, or when a move offers
+  another origin, user info, a fragment or a credential it was sent.
+- **Retained credentials, immediate revocation of delivery.** The person or an
+  agent can remove a connector; its credential and sign-in stay for 30 days so
+  Undo can restore them, and are deleted (and revoked where the service
+  supports it) when the window ends. It is a finding when a removed connector
+  reaches an agent or a provider in that window, when Undo restores it after its
+  window or over a newer connection, or when expiry deletes or revokes a
+  credential a live connector uses.
+
+<!-- SCIENT-FORK:END -->
+
 ## Where enforcement lives
 
 - Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)

@@ -2927,6 +2927,35 @@ These stricter checks in code T3 also has stay for now, each for a concrete reas
 `SessionAuthority.withProviderWorkAdmission` is not an agent limit. It keeps work that a provider
 starts by itself out of the wrong session.
 
+## Connector system and the MCP gateway (Decision A)
+
+The owner decided on 2026-12-07 that Scient's connector system is the product feature, always on
+and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. T3's Labs MCP
+gateway (#47943) stays forced off, with no Labs switch: `ScientMcpGatewayGate.ts` forces routing off
+at the server command/RPC boundary and in session routing even if a saved setting reads `true`, with
+a regression test. The Labs toggle, settings navigation and settings search entries for
+`/settings/tools` stay hidden while the gateway is off. T3's own Settings → Tools servers (#47948)
+stay supported. T3's gateway includes a destination guard, instance binding, and settings
+re-checks, but lacks Scient's address egress policy, per-agent grants, delivery receipts,
+empty-server fallback, local stdio transport, and support for Muse, Pi, and Scient Agent. Pure
+upstream trust helpers may be reused; never instantiate a second token store or OAuth broker. RFC
+9207 `iss` callback validation is a separate follow-up for `ConnectorOAuth` (upstream does not
+check `iss` in callback either).
+
+## Agent device access on by default
+
+The owner decided on 2026-12-07 that agents get device tools by default. T3 defaults
+`enableAgentDeviceAccess` to `false` and turns it off whenever the device hub is switched off;
+Scient defaults it to `true` and leaves it alone when the hub is switched off. The SCIENT-FORK lines
+are in `packages/contracts/src/settings.ts` (the default), `IntegrationsSettings.tsx` and
+`DeviceSetup.tsx` (the hub switch). `enableDeviceSupport`, the Device panel itself, stays off by
+default, and `ProviderSessionManager` still grants device tools only when both are on, so turning on
+device support is the one switch a user needs. The settings writer omits values equal to the
+default, so a global Off that an older version never stored now reads as on; an explicit stored
+`false`, a project Off and a managed `false` keep their effect. When T3 changes these settings, keep
+the default on and the hub switch independent. Tests: the device default cases in
+`serverSettings.scient.test.ts` and `ProviderSessionManager.scient.test.ts`.
+
 ## Security policy
 
 `.github/SECURITY.md` is Scient's: reports go to Scient's address or a private advisory on

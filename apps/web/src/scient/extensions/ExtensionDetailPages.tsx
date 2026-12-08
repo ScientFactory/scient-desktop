@@ -4,7 +4,6 @@ import { PluginContents } from "./PluginContents";
 import {
   AccountId,
   type ConnectorSummary,
-  type ConnectorTestResult,
   type DiscoverCatalog,
   type DiscoverEntry,
   type ExtensionComponent,
@@ -58,6 +57,7 @@ import {
   connectorProblem,
   LocalConnectorMenuItems,
   mcpServerSummary,
+  SaveAddressButton,
 } from "./ExtensionItems";
 import {
   fixConnectorPrompt,
@@ -454,19 +454,14 @@ const TOOLS_AFTER_SIGN_IN = msg("Tools appear after you add and sign in.");
 /**
  * "See tools" runs one test before displaying the connector's tools.
  */
-function ToolsSection({
+export function ConnectorToolsSection({
   canTest,
-  locked,
-  testing,
-  testResult,
-  onTest,
+  actions,
 }: {
   readonly canTest: boolean;
-  readonly locked: boolean;
-  readonly testing: boolean;
-  readonly testResult: ConnectorTestResult | null;
-  readonly onTest: () => void;
+  readonly actions: ConnectorActionsState;
 }) {
+  const { locked, testResult } = actions;
   const gt = useGT();
   const messages = useMessages();
   const { environmentId } = useExtensionsEnvironment();
@@ -486,20 +481,35 @@ function ToolsSection({
         <button
           type="button"
           disabled={locked}
-          onClick={onTest}
+          onClick={() => void actions.test()}
           className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
         >
           <span className="font-medium text-foreground">
-            {testing ? gt`Listing tools…` : testResult ? gt`Try again` : gt`See tools`}
+            {actions.busy === "test"
+              ? gt`Listing tools…`
+              : testResult
+                ? gt`Try again`
+                : gt`See tools`}
           </span>
           <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
         </button>
         {testResult ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            {testResult.message
-              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
-              : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
-          </p>
+          <div className="grid gap-2 px-4 py-3">
+            <p className="text-sm break-words text-muted-foreground">
+              {testResult.movedTo !== undefined
+                ? gt`Moved to ${{ url: testResult.movedTo }}.`
+                : testResult.message
+                  ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
+                  : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
+            </p>
+            {testResult.movedTo !== undefined ? (
+              <SaveAddressButton
+                url={testResult.movedTo}
+                locked={locked}
+                onSaveAddress={(url) => void actions.saveAddress(url)}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </DetailSection>
@@ -944,13 +954,7 @@ function ConnectorDetail({
         </div>
       </DetailSection>
       <OwnWhatsAppLink entryName={entry?.name} />
-      <ToolsSection
-        canTest={allowed.canTest}
-        locked={actions.locked}
-        testing={actions.busy === "test"}
-        testResult={actions.testResult}
-        onTest={() => void actions.test()}
-      />
+      <ConnectorToolsSection canTest={allowed.canTest} actions={actions} />
       <AboutCard
         rows={[
           fact(gt`Added on`, formatDate(connector.createdAt)),

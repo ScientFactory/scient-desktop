@@ -22831,6 +22831,7 @@
   "b52b3494c8521c77": "Nome do cabeçalho",
   "4fb1cb70618c4301": "Chave",
   "291fd488fd8c8aef": "Enviado uma vez e guardado no servidor. Ele nunca é mostrado novamente.",
+  "d37a8a2b0d0d7e10": "Usar este endereço",
   "2f2655a37e19d359": "Ainda conectando. Um servidor hospedado pode levar até 30 segundos para despertar.",
   "f05f6817d1f32e62": ["Adicionar ", ["name"], " de ", ["app"]],
   "030ad041af481f33": [
@@ -23006,6 +23007,7 @@
   "ef29c03ad10fe7ce": ["Por ", ["developer"]],
   "6b6a927301044a88": "Listando ferramentas…",
   "ee78c9b366e9cc5c": "Ver ferramentas",
+  "e6b6f4beef5fa4df": ["Mudou para ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Onde ", ["name"], " está disponível"],
   "92bab51fd3c52a35": "Projetos selecionados",
@@ -23094,6 +23096,7 @@
   "0bff1a853802d61d": "Desativado no Codex",
   "28a8d1708316a4d0": "Conectar no ChatGPT",
   "ad0e272232f1af73": "Conclua o login no seu navegador. Isto é atualizado quando o serviço confirmar.",
+  "6fe4aed034e1c5b9": "Salvar novo endereço",
   "b89b65bf54d450be": "Melhorar com um agente",
   "b3dd865a998ef4bb": "Exportar",
   "cc0e82d6578ff61e": "Desinstalar",
@@ -23523,7 +23526,7 @@
   "ccc355cb72096481": "MCP Registry, executa localmente",
   "de988b69531b242c": "Digite a URL do servidor.",
   "77ffa0f6bbe9de36": "Digite uma URL completa, por exemplo https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Use uma URL https://. http:// simples só é permitido para este computador.",
+  "313e3023c7f79a64": "Use uma URL https://, ou http:// para um servidor neste computador ou nesta rede.",
   "fc26b529b6610b95": "Digite o nome do cabeçalho.",
   "d1b845e30338ff7c": "Nomes de cabeçalho usam letras, dígitos e hifens.",
   "1ada89d872e6fabf": "Usa a própria conta do ChatGPT do Codex",
@@ -31930,5 +31933,24 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
-  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente."
+  "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
+  "2c9fe5d16838766f": "Adicionar servidor",
+  "a12f9e60e80cc125": "Conectores removidos recentemente",
+  "29ff07ecc30ddfec": "Removidos recentemente",
+  "88c0ad2e034a5b1f": [
+    "Removido por um agente em ",
+    ["on"],
+    ". Você pode trazê-lo de volta até ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": [
+    "Removido em ",
+    ["on"],
+    ". Você pode trazê-lo de volta até ",
+    ["until"],
+    "."
+  ],
+  "97b361940ec85f17": "Trazendo de volta…",
+  "ea4e5494fe61ff45": ["Não foi possível trazer de volta ", ["name"]]
 }

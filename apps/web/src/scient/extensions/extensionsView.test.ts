@@ -152,10 +152,11 @@ it("validates typed server URLs and HTTP header names", () => {
   expect(validateConnectorUrl("mcp.example.com")).toBe(
     "Enter a full URL, for example https://mcp.example.com/mcp.",
   );
-  expect(validateConnectorUrl("http://mcp.example.com/mcp")).toBe(
-    "Use an https:// URL. Plain http:// is allowed only for this computer.",
+  // The environment server decides which hosts may use plain http.
+  expect(validateConnectorUrl("http://192.168.1.20:8080/mcp")).toBeNull();
+  expect(validateConnectorUrl("ftp://mcp.example.com/mcp")).toBe(
+    "Use an https:// URL, or http:// for a server on this computer or network.",
   );
-  expect(validateConnectorUrl("http://127.0.0.1:8080/mcp")).toBeNull();
   expect(validateHeaderName("")).toBe("Enter the header name.");
   expect(validateHeaderName("X API Key")).toBe("Header names use letters, digits and dashes.");
   expect(validateHeaderName("X-API-Key")).toBeNull();

@@ -23196,6 +23196,7 @@
   "b52b3494c8521c77": "Header-Name",
   "4fb1cb70618c4301": "Schlüssel",
   "291fd488fd8c8aef": "Einmal gesendet und auf dem Server gespeichert. Es wird nie wieder angezeigt.",
+  "d37a8a2b0d0d7e10": "Diese Adresse verwenden",
   "2f2655a37e19d359": "Verbindet noch. Ein gehosteter Server kann bis zu 30 Sekunden zum Aufwachen brauchen.",
   "f05f6817d1f32e62": [["name"], " aus ", ["app"], " hinzufügen"],
   "030ad041af481f33": [
@@ -23375,6 +23376,7 @@
   "ef29c03ad10fe7ce": ["Von ", ["developer"]],
   "6b6a927301044a88": "Tools werden aufgelistet…",
   "ee78c9b366e9cc5c": "Tools anzeigen",
+  "e6b6f4beef5fa4df": ["Umgezogen nach ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Wo ", ["name"], " verfügbar ist"],
   "92bab51fd3c52a35": "Ausgewählte Projekte",
@@ -23463,6 +23465,7 @@
   "0bff1a853802d61d": "In Codex deaktiviert",
   "28a8d1708316a4d0": "In ChatGPT verbinden",
   "ad0e272232f1af73": "Schließe die Anmeldung in deinem Browser ab. Dies wird aktualisiert, sobald der Dienst bestätigt.",
+  "6fe4aed034e1c5b9": "Neue Adresse speichern",
   "b89b65bf54d450be": "Mit einem Agenten verbessern",
   "b3dd865a998ef4bb": "Exportieren",
   "cc0e82d6578ff61e": "Deinstallieren",
@@ -23885,7 +23888,7 @@
   "ccc355cb72096481": "MCP Registry, läuft lokal",
   "de988b69531b242c": "Gib die Server-URL ein.",
   "77ffa0f6bbe9de36": "Gib eine vollständige URL ein, zum Beispiel https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Verwende eine https://-URL. Einfaches http:// ist nur für diesen Computer erlaubt.",
+  "313e3023c7f79a64": "Verwende eine https://-URL oder http:// für einen Server auf diesem Computer oder in diesem Netzwerk.",
   "fc26b529b6610b95": "Gib den Header-Namen ein.",
   "d1b845e30338ff7c": "Header-Namen bestehen aus Buchstaben, Ziffern und Bindestrichen.",
   "1ada89d872e6fabf": "Verwendet das eigene ChatGPT-Konto von Codex",
@@ -32435,5 +32438,18 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "2c9fe5d16838766f": "Server hinzufügen",
+  "a12f9e60e80cc125": "Kürzlich entfernte Connectors",
+  "29ff07ecc30ddfec": "Kürzlich entfernt",
+  "88c0ad2e034a5b1f": [
+    "Am ",
+    ["on"],
+    " von einem Agenten entfernt. Du kannst ihn bis ",
+    ["until"],
+    " zurückholen."
+  ],
+  "3ea0fa6aea160bf4": ["Am ", ["on"], " entfernt. Du kannst ihn bis ", ["until"], " zurückholen."],
+  "97b361940ec85f17": "Wird zurückgeholt…",
+  "ea4e5494fe61ff45": [["name"], " konnte nicht zurückgeholt werden"]
 }

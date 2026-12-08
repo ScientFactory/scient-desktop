@@ -1,5 +1,11 @@
 import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+// SCIENT-FORK:START — Scient Extensions: settings servers reach Pi through its extension.
+import {
+  extensionSettingsServers,
+  resolveExtensionSettingsServers,
+} from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -12,6 +18,7 @@ import {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Extensions: connectors ride the session's MCP credential.
   T3_MCP_CONNECTORS_ENV,
+  T3_MCP_SETTINGS_SERVERS_FILE_ENV,
   // SCIENT-FORK:END
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
@@ -265,11 +272,34 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
   return dest;
 });
 
+// SCIENT-FORK:START — Scient Extensions: settings servers reach Pi through a private file.
+/**
+ * Writes the session's settings servers, keys included, to a 0600 file in a new private
+ * directory, both removed when the scope closes; the extension deletes the file once read.
+ * Command servers are resolved against Pi's `environment`. Undefined when the session has none.
+ */
+export const writePiSettingsServersBootstrap = Effect.fn("writePiSettingsServersBootstrap")(
+  function* (mcpSession: McpProviderSessionConfig | undefined, environment: NodeJS.ProcessEnv) {
+    const delivered = extensionSettingsServers("pi", mcpSession?.tools?.servers ?? []);
+    if (delivered.length === 0) return undefined;
+    const servers = yield* resolveExtensionSettingsServers(delivered, environment);
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-pi-" });
+    const file = `${directory.replace(/\\/g, "/")}/settings-servers.json`;
+    // @effect-diagnostics-next-line globalJsonInEffect:off
+    yield* fs.writeFileString(file, JSON.stringify(servers), { mode: 0o600, flag: "wx" });
+    return file;
+  },
+);
+// SCIENT-FORK:END
+
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
+  // SCIENT-FORK: from writePiSettingsServersBootstrap; only its path reaches Pi's environment.
+  readonly settingsServersPath?: string | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
   // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
@@ -318,6 +348,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   // SCIENT-FORK:START — Scient Extensions: the connector list belongs to the current session too.
   delete environment[T3_MCP_CONNECTORS_ENV];
+  delete environment[T3_MCP_SETTINGS_SERVERS_FILE_ENV];
   // SCIENT-FORK:END
 
   return {
@@ -348,6 +379,10 @@ export function buildPiRpcLaunch(input: {
               input.mcpSession.connectors.map(({ serverName, url }) => ({ serverName, url })),
             ),
           }
+        : {}),
+      // Settings servers carry their own keys, never the bearer; the extension deletes the file.
+      ...(hasT3Mcp && input.settingsServersPath !== undefined
+        ? { [T3_MCP_SETTINGS_SERVERS_FILE_ENV]: input.settingsServersPath }
         : {}),
       // SCIENT-FORK:END
     },

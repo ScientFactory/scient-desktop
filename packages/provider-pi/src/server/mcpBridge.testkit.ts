@@ -1,6 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// SCIENT-FORK:START — Scient Extensions: settings servers run as commands.
+import * as NodeChildProcess from "node:child_process";
+// SCIENT-FORK:END
 import * as NodeCrypto from "node:crypto";
+// SCIENT-FORK
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+// SCIENT-FORK
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
@@ -86,6 +93,12 @@ export async function loadMcpBridge(
     readonly connectors?: ReadonlyArray<FixtureConnector>;
     /** Pi's process arguments, read by the project trust notice. */
     readonly argv?: ReadonlyArray<string>;
+    /** The settings servers passed to Pi in its bootstrap file, and fixture servers answering at their URLs. */
+    readonly settingsServers?: ReadonlyArray<unknown>;
+    readonly servers?: ReadonlyArray<FixtureConnector>;
+    readonly childProcess?: typeof NodeChildProcess;
+    /** Sends a request over the network instead of to the fixtures; undefined keeps the fixtures. */
+    readonly network?: (url: string, init: RequestInit) => Promise<Response> | undefined;
     /** Encodes a JSON-RPC response; undefined keeps the plain `application/json` reply. */
     readonly respond?: (
       message: { readonly jsonrpc: "2.0"; readonly id: number; readonly result: unknown },
@@ -104,7 +117,13 @@ export async function loadMcpBridge(
     readonly url: string;
     readonly authorization: string;
     readonly signal: AbortSignal | undefined;
+    // SCIENT-FORK
+    readonly headers: Record<string, string>;
   }> = [];
+  // SCIENT-FORK:START — Scient Extensions: Pi's environment and exit hooks, as the extension sees them.
+  let piEnv: Record<string, string | undefined> = {};
+  const exitHooks: Array<() => void> = [];
+  // SCIENT-FORK:END
   const servers: Array<{ readonly name: string; readonly config: Record<string, unknown> }> = [];
   const catalog = [
     {
@@ -124,6 +143,19 @@ export async function loadMcpBridge(
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
+  // SCIENT-FORK:START — Scient Extensions: settings servers arrive in a private file, as Scient writes it.
+  const settingsServersPath =
+    options.settingsServers === undefined
+      ? undefined
+      : NodePath.join(
+          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-bootstrap-")),
+          "settings-servers.json",
+        );
+  if (settingsServersPath !== undefined)
+    NodeFS.writeFileSync(settingsServersPath, JSON.stringify(options.settingsServers), {
+      mode: 0o600,
+    });
+  // SCIENT-FORK:END
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -134,8 +166,10 @@ export async function loadMcpBridge(
     process: {
       // SCIENT-FORK:START — the project trust notice reads Pi's arguments.
       argv: options.argv ?? [],
+      once: (_event: string, hook: () => void) => exitHooks.push(hook),
       // SCIENT-FORK:END
-      env: {
+      // SCIENT-FORK: read back after the extension runs.
+      env: (piEnv = {
         T3_MCP_URL: "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: "fixture-token",
         ...(options.toolNameMap === undefined
@@ -149,11 +183,18 @@ export async function loadMcpBridge(
                 options.connectors.map(({ serverName, url }) => ({ serverName, url })),
               ),
             }),
+        ...(settingsServersPath === undefined
+          ? {}
+          : { T3_MCP_SETTINGS_SERVERS_FILE: settingsServersPath }),
         // SCIENT-FORK:END
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
-      },
+        // SCIENT-FORK
+      }),
     },
+    // SCIENT-FORK
+    NodeChildProcess: options.childProcess ?? NodeChildProcess,
+    NodeFS,
     AbortSignal,
     // SCIENT-FORK: Scient Extensions connectors: streamed responses.
     TextDecoder,
@@ -165,10 +206,15 @@ export async function loadMcpBridge(
       transport: { body: string; headers: Record<string, string>; signal?: AbortSignal },
     ) => {
       transport.signal?.throwIfAborted();
+      // SCIENT-FORK
+      const sent = options.network?.(url, transport as RequestInit);
+      if (sent !== undefined) return sent;
       transports.push({
         url,
         authorization: transport.headers.authorization!,
         signal: transport.signal,
+        // SCIENT-FORK
+        headers: transport.headers,
       });
       const request = JSON.parse(transport.body) as {
         id: number;
@@ -177,7 +223,9 @@ export async function loadMcpBridge(
       };
       requests.push(request);
       // SCIENT-FORK:START — Scient Extensions connectors: fixture servers answer their own requests.
-      const connector = options.connectors?.find((candidate) => candidate.url === url);
+      const connector = [...(options.connectors ?? []), ...(options.servers ?? [])].find(
+        (candidate) => candidate.url === url,
+      );
       if (connector?.fail === true) {
         return new Response("connector unavailable", { status: 502 });
       }
@@ -306,6 +354,11 @@ export async function loadMcpBridge(
     requests,
     servers,
     transports,
+    // SCIENT-FORK:START — Scient Extensions: Pi's environment, and Pi exiting.
+    env: () => piEnv,
+    settingsServersPath,
+    exit: () => exitHooks.forEach((hook) => hook()),
+    // SCIENT-FORK:END
     getActiveTools: () => activeTools,
     restoreActiveTools: (names: string[]) => {
       activeTools = names;

@@ -1,22 +1,25 @@
 import type {
   McpServerConfig,
   ProviderInstanceId,
+  RemovedConnectorSummary,
   ScientPluginSummary,
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
+import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
 import { SettingsSearchTarget } from "../../components/settings/settingsLayout";
 import type { SettingsSearchItemId } from "../../components/settings/settingsSearch";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { actOnProviderPlugin } from "./extensionsState";
+import { actOnProviderPlugin, undoConnector } from "./extensionsState";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
 import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
+import { useCanAddSettingsServer } from "./extensionActions";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -24,6 +27,7 @@ import {
   ProviderPluginItem,
   ProviderServerItem,
 } from "./ExtensionItems";
+import { ActionError, commandFailureMessage } from "./ExtensionsFeedback";
 import {
   ExtensionsPage,
   ExtensionsSection,
@@ -34,16 +38,17 @@ import {
   useExtensionsEnvironment,
   useRememberListPage,
 } from "./ExtensionsPage";
-import { ExtensionTable } from "./ExtensionRow";
+import { ExtensionRow, ExtensionTable } from "./ExtensionRow";
 import {
   collectProviderExtensionGroups,
   connectorsReach,
   type ExtensionKind,
   type ProviderExtensionGroup,
+  canEditSettingsServer,
   providerAvailable,
   providerExtensionAudience,
   showsKind,
-  takesSettingsServers,
+  takesSettingsServer,
   worksWithOptions,
 } from "./extensionsView";
 import { useInstalledEntries } from "./installedEntries";
@@ -168,6 +173,14 @@ function YoursTable({
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
   const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
+  const canAddServer = useCanAddSettingsServer();
+  // T3's full form, for adding and for what the one-line form can't keep: headers, sign-in
+  // settings and environment values.
+  const serverDialog = useMcpServerDialog({
+    environmentId,
+    names: new Set(Object.keys(settingsServers)),
+    refusesStaleChanges: true,
+  });
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   const waitingForConnection = useRef(false);
   const refreshAgents = () => {
@@ -199,13 +212,15 @@ function YoursTable({
           entry={curated.find((entry) => entry.installedConnectorId === connector.connectorId)}
         />
       )),
-    ...(selected === null ||
-    providers.some(
-      (provider) => provider.instanceId === selected && takesSettingsServers(provider.driver),
-    )
-      ? Object.entries(settingsServers)
-      : []
-    )
+    ...Object.entries(settingsServers)
+      .filter(
+        ([, server]) =>
+          selected === null ||
+          providers.some(
+            (provider) =>
+              provider.instanceId === selected && takesSettingsServer(provider.driver, server),
+          ),
+      )
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, server]) => (
         <SettingsServerItem
@@ -213,7 +228,11 @@ function YoursTable({
           name={name}
           server={server}
           editing={edited?.name === name}
-          onEdit={() => setEdited({ name, server })}
+          onEdit={() =>
+            canEditSettingsServer(server)
+              ? setEdited({ name, server })
+              : serverDialog.edit(name, server)
+          }
         />
       )),
     ...plugins
@@ -248,6 +267,11 @@ function YoursTable({
         title={gt({ context: "the user's own extensions" })`Yours`}
         action={
           <div className="flex items-center gap-2">
+            {canAddServer ? (
+              <SectionAction icon={PlusIcon} onClick={serverDialog.add}>
+                {gt`Add server`}
+              </SectionAction>
+            ) : null}
             <SectionAction icon={RefreshCwIcon} disabled={!canWrite} onClick={refreshAgents}>
               {gt`Refresh`}
             </SectionAction>
@@ -294,6 +318,7 @@ function YoursTable({
         {edited !== null ? (
           <EditSettingsServerDialog {...edited} onClose={() => setEdited(null)} />
         ) : null}
+        {serverDialog.dialog}
         {chatGptApps || claudeConnectors ? (
           <div className="flex flex-wrap gap-2">
             {chatGptApps ? (
@@ -326,6 +351,78 @@ function YoursTable({
         </ExtensionsSection>
       ) : null}
     </SettingsSearchTarget>
+  );
+}
+
+const REMOVED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+// SCIENT-FORK: Decision 9 (2026-12-07): removals by the person or an agent stay undoable here.
+/** Connectors removed in the last 30 days, the person's or an agent's, each with its Undo. */
+export function RecentlyRemoved({
+  removed,
+  canWrite,
+}: {
+  readonly removed: ReadonlyArray<RemovedConnectorSummary>;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId } = useExtensionsEnvironment();
+  const undo = useAtomCommand(undoConnector, { reportFailure: true });
+  const [pending, setPending] = useState<string | null>(null);
+  // The server's reason when an Undo is refused (connected again, the plugin off, too late).
+  const [refused, setRefused] = useState<{
+    readonly connectorId: string;
+    readonly message: string;
+  } | null>(null);
+  return (
+    <ExtensionsSection
+      id={"extensions-recently-removed" satisfies SettingsSearchItemId}
+      title={gt`Recently removed`}
+    >
+      <ul aria-label={gt`Recently removed`} className="grid gap-1">
+        {removed.map((entry) => {
+          const on = REMOVED_DATE_FORMAT.format(Date.parse(entry.removedAt));
+          const until = REMOVED_DATE_FORMAT.format(Date.parse(entry.expiresAt));
+          return (
+            <ExtensionRow
+              key={entry.connectorId}
+              target={null}
+              name={entry.displayName}
+              feedback={
+                refused?.connectorId === entry.connectorId ? (
+                  <ActionError message={refused.message} />
+                ) : undefined
+              }
+              tagline={
+                entry.removedBy === "agent"
+                  ? gt`Removed by an agent on ${{ on }}. You can bring it back until ${{ until }}.`
+                  : gt`Removed on ${{ on }}. You can bring it back until ${{ until }}.`
+              }
+              trailing={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canWrite || pending !== null}
+                  onClick={() => {
+                    setPending(entry.connectorId);
+                    setRefused(null);
+                    void undo({ environmentId, input: { connectorId: entry.connectorId } })
+                      .then((result) => {
+                        const message = commandFailureMessage(result);
+                        if (message !== null)
+                          setRefused({ connectorId: entry.connectorId, message });
+                      })
+                      .finally(() => setPending(null));
+                  }}
+                >
+                  {pending === entry.connectorId ? gt`Bringing back…` : gt`Undo`}
+                </Button>
+              }
+            />
+          );
+        })}
+      </ul>
+    </ExtensionsSection>
   );
 }
 
@@ -419,6 +516,9 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
           curated={curated}
           plugins={plugins}
         />
+      ) : null}
+      {showsKind(kind, "plugins") && (inventory?.removed?.length ?? 0) > 0 ? (
+        <RecentlyRemoved removed={inventory?.removed ?? []} canWrite={canWrite} />
       ) : null}
 
       {showsKind(kind, "skills") ? (

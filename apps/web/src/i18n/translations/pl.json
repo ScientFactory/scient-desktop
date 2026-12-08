@@ -25306,6 +25306,7 @@
   "b52b3494c8521c77": "Nazwa nagłówka",
   "4fb1cb70618c4301": "Klucz",
   "291fd488fd8c8aef": "Klucz jest wysyłany raz i zapisywany na serwerze. Nie pojawi się już ponownie.",
+  "d37a8a2b0d0d7e10": "Użyj tego adresu",
   "2f2655a37e19d359": "Nadal się łączy. Serwer hostowany może wybudzać się nawet przez 30 sekund.",
   "f05f6817d1f32e62": ["Dodaj ", ["name"], " z ", ["app"]],
   "030ad041af481f33": [
@@ -25503,6 +25504,7 @@
   "ef29c03ad10fe7ce": ["Od ", ["developer"]],
   "6b6a927301044a88": "Wyświetlanie narzędzi…",
   "ee78c9b366e9cc5c": "Zobacz narzędzia",
+  "e6b6f4beef5fa4df": ["Przeniesiono pod ", ["url"], "."],
   "f03ea624cec8f395": [["outcome"], " · ", ["message"]],
   "d241a1bcd7414857": ["Dostępność: ", ["name"]],
   "92bab51fd3c52a35": "Wybrane projekty",
@@ -25600,6 +25602,7 @@
   "0bff1a853802d61d": "Wyłączone w Codex",
   "28a8d1708316a4d0": "Połącz w ChatGPT",
   "ad0e272232f1af73": "Dokończ logowanie w przeglądarce. To się zaktualizuje, gdy usługa potwierdzi.",
+  "6fe4aed034e1c5b9": "Zapisz nowy adres",
   "b89b65bf54d450be": "Ulepsz z agentem",
   "b3dd865a998ef4bb": "Eksportuj",
   "cc0e82d6578ff61e": "Odinstaluj",
@@ -26020,7 +26023,7 @@
   "ccc355cb72096481": "Rejestr MCP, działa lokalnie",
   "de988b69531b242c": "Wpisz adres URL serwera.",
   "77ffa0f6bbe9de36": "Wpisz pełny adres URL, na przykład https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Użyj adresu URL https://. Zwykłe http:// jest dozwolone tylko dla tego komputera.",
+  "313e3023c7f79a64": "Użyj adresu URL https:// albo http:// dla serwera na tym komputerze lub w tej sieci.",
   "fc26b529b6610b95": "Wpisz nazwę nagłówka.",
   "d1b845e30338ff7c": "Nazwy nagłówków mogą zawierać litery, cyfry i myślniki.",
   "1ada89d872e6fabf": "Używa własnego konta ChatGPT w Codex",
@@ -35588,5 +35591,18 @@
     ]
   ],
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
-  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
+  "2c9fe5d16838766f": "Dodaj serwer",
+  "a12f9e60e80cc125": "Ostatnio usunięte łączniki",
+  "29ff07ecc30ddfec": "Ostatnio usunięte",
+  "88c0ad2e034a5b1f": [
+    "Usunięty przez agenta ",
+    ["on"],
+    ". Możesz go przywrócić do ",
+    ["until"],
+    "."
+  ],
+  "3ea0fa6aea160bf4": ["Usunięty ", ["on"], ". Możesz go przywrócić do ", ["until"], "."],
+  "97b361940ec85f17": "Przywracanie…",
+  "ea4e5494fe61ff45": ["Nie udało się przywrócić ", ["name"]]
 }

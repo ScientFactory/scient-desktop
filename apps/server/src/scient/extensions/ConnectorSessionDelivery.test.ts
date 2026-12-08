@@ -136,7 +136,10 @@ describe("ConnectorSessionDelivery.make", () => {
       const delivery = yield* ConnectorSessionDelivery.make;
       for (const [driver, reserves] of [
         ["codex", true],
-        ["scient", false],
+        // A same-name settings server wins on Scient Agent and Pi too, which now receive it.
+        ["scient", true],
+        ["pi", true],
+        ["muse", false],
       ] as const) {
         const result = yield* delivery.plan({
           driver: ProviderDriverKind.make(driver),
@@ -272,8 +275,11 @@ describe("ConnectorSessionDelivery.make", () => {
         ["opencode", "skipped"],
         // HTTP settings servers reach an ACP agent only once it accepts HTTP MCP.
         ["grok", "negotiated"],
-        // Scient Agent receives no settings servers.
-        ["scient", "delivered"],
+        // Scient Agent receives them through its extension.
+        ["scient", "skipped"],
+        ["pi", "skipped"],
+        // Muse takes an HTTP server natively.
+        ["muse", "skipped"],
       ] as const) {
         const result = yield* delivery.plan({
           driver: ProviderDriverKind.make(driver),
