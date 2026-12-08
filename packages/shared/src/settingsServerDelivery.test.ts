@@ -168,6 +168,10 @@ describe("settingsServerMasker", () => {
     const image = { content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] };
     expect(mask.result(image)).toEqual(image);
     expect((mask.error({ "lab-secret": 1 }) as Error).message).toBe(withheld.content[0]!.text);
+    const marked = settingsServerMasker(["key[REDACTED]tail"]);
+    expect(marked.result({ content: [], structuredContent: { "key[REDACTED]tail": 1 } })).toEqual(
+      withheld,
+    );
   });
 
   it("leaves out a tool whose schema still holds a secret in a property name", () => {

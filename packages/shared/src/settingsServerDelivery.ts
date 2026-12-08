@@ -218,7 +218,11 @@ function settingsServerMasker(secrets) {
       if (field in item) masked[field] = item[field];
     return masked;
   };
-  const piece = (input) => !words.has(input) && input.split(marker).some(holds);
+  // Text the masker inserted is skipped, unless a secret itself contains the marker: then every
+  // string is checked whole, which can only withhold more.
+  const markedSecret = ordered.some((secret) => secret.includes(marker));
+  const piece = (input) =>
+    !words.has(input) && (markedSecret ? holds(input) : input.split(marker).some(holds));
   const residue = (current, depth = 0) => {
     if (typeof current === "string") return piece(current);
     if (typeof current === "number" || typeof current === "bigint") return piece(String(current));
