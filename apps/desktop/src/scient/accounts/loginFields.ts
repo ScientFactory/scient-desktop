@@ -366,8 +366,14 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
         ...Array.from(codeBox.labels ?? [], (label) => label.textContent),
       ].join(" ")
     : "";
+  // Only real autofill names of other data count: sites set made-up values ("nope", "chrome-off")
+  // or "new-password" to stop browser autofill on their own code boxes.
   const otherData =
-    purposes.some((token) => !/^(one-time-code|on|off|section-.*|shipping|billing)$/.test(token)) ||
+    purposes.some((token) =>
+      /^(postal-code|cc-.*|street-address|address-.*|country.*|tel.*|email|bday.*|transaction-.*)$/.test(
+        token,
+      ),
+    ) ||
     /zip|postal|post.?code|card|cvv|cvc|csc|promo|coupon|voucher|gift|discount|referral|redeem/i.test(
       codeWords,
     );

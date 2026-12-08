@@ -508,11 +508,19 @@ it("reports a code step on its own, as a code and never as a form to fill", () =
   );
   expect(plain).toMatchObject({ code: true });
   expect(plain?.oneTimeCode).toBeUndefined();
+  // Autocomplete values a site sets only to stop autofill hide no code step.
+  for (const purpose of ["nope", "off", "chrome-off"])
+    expect(
+      reports(
+        `<form><label for="c">Verification code</label><input id="c" autocomplete="${purpose}"><button>Verify</button></form>`,
+      )?.code,
+    ).toBe(true);
   // A checkout: a ZIP, a card's 4-digit security code and a promo box are no sign-in's code.
   for (const box of [
     '<label for="z">ZIP code</label><input id="z" inputmode="numeric" maxlength="5">',
     '<label for="s">Security code (CVV)</label><input id="s" inputmode="numeric" maxlength="4">',
     '<input name="csc" autocomplete="cc-csc" inputmode="numeric" maxlength="4">',
+    '<label for="d">Code</label><input id="d" autocomplete="shipping postal-code">',
     '<label for="p">Promo code</label><input id="p">',
     '<label for="g">Gift card code</label><input id="g">',
   ])
