@@ -249,11 +249,12 @@ the Mac through Text Message Forwarding on your iPhone.
 
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
 Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
-that site under way, and either a text that ends with the site's own address (`@example.com
+that site under way, and either a text that ends with the page's own address (`@example.com
 #123456`), or a message that names that service alone, from a sender whose code the site accepted
 before (remembered across restarts), mailed to your login's address when it is mail. The first
 code from a sender, and one
-from a sender many services share, is one click. A text bound to another site is never offered.
+from a sender many services share, is one click, as is a card payment's code. A text bound to
+another site is never offered.
 Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code
@@ -264,9 +265,11 @@ reach, until you clear it or the tab closes. Scient never types a code while the
 any of your devices, phone included; agents never see a code Scient found.
 
 The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
-one saved login: when the site asks for a code, **Insert code** shows in that tab's toolbar, in
-**Needs you** and on the phone, and a code Scient is sure of goes in by itself. Scient types nothing
-else there and leaves the page where it is. While it waits for the code, agents can't see that tab.
+one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
+in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+started typing in the box. Scient types nothing else there and leaves the page where it is. While
+it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+gift card box is not a sign-in code, and Scient leaves it alone.
 When the login has a saved two-factor key and the page asks for an authenticator's code,
 **Insert authenticator code** shows there too; it types the key's current code into that box, and
 never into one that says the code was texted or mailed.

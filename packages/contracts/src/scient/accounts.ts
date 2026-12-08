@@ -1823,7 +1823,11 @@ export const ACCOUNTS_PROTOCOL_1 = 1;
  * Undo (`accounts.passwords.undo`).
  */
 export const ACCOUNTS_PROTOCOL_2 = 2;
-/** 4: codes in the person's own tabs (`accounts.tabCode`). */
+/**
+ * 4: codes in the person's own tabs: `accounts.tabCode` and its `evidence`, answered in a tab the
+ * server runs no sign-in in, and the hand-off's `savedKey`, which `SAVED_KEY_CODE_ID` inserts. A
+ * client sends `tabCode` only to a server at 4 or above.
+ */
 export const ACCOUNTS_PROTOCOL_4 = 4;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
