@@ -284,10 +284,15 @@ It returns every closed reason (`AutomaticSignInBlock`) in order: what the site 
 the person's choices (`one-session`, not for `attended`; `signed-out` on purpose; `renewal-off`),
 then the hour (not for `attended`). For the tab it is the site's, as above: any failed, limited
 or unsettled sign-in on the origin's registrable domain. For the engine it is the login's
-(`AccountsService.signInBudget`, `loginHours`): a failed sign-in of the same login
-(`signInFailures` entries carry its `attemptKeys` key and outcome) since its newest success, or a
-`limited` one any login met on a registrable domain of its sites (`site-failed`), for the hour;
-else its own tab submit by itself not settled (`site-busy`), for `ATTEMPT_FOR_MS`. A domain of
+(`AccountsService.signInBudget`, `loginHours` in `signInHours.ts`, built once per state): a failed
+sign-in of the same login since its newest success, or a `limited` one any login met on a
+registrable domain of its sites (`site-failed`), for the hour; and its own tab submit by itself not
+settled (`site-busy`), for `ATTEMPT_FOR_MS`; with both, the row names the later end.
+`signInFailures` entries carry the row's `accountId`, its `attemptKeys` key then and the outcome; an
+entry is its row's login while the row exists (copies regroup and keys move), else its key's. A
+login's non-stale success strips its own entries down to site and time, so a later look that finds
+it signed out doesn't revive them while the tab keeps the site's hour; entries older builds wrote
+(site and time only) hold the tab alone. A domain of
 `sharedSignInHost` (`microsoftonline.com`, `google.com`, `openathens.net`…) carries no other
 login's hold, a limit included, and a store that can't be read holds nothing. A tab's submit also
 waits while `guardedSignIn` holds the login's attempt lock. `guardedSignIn` checks the reasons in
