@@ -9213,10 +9213,28 @@ export const layer = Layer.effect(
                 // A result for a fill counts on the site it was typed on, whatever its login
                 // is now (edited, or removed); any other on the login's sites.
                 // Whose it was: only a network-level limit holds the site's other logins too.
-                const failedKey =
-                  before === undefined
-                    ? undefined
-                    : attemptKeys(state.accounts.map((row) => row.summary))(before.summary);
+                const keyOf = attemptKeys(state.accounts.map((row) => row.summary));
+                const failedKey = before === undefined ? undefined : keyOf(before.summary);
+                // The login's success ends its own failures' hold on its sign-ins for good (a later
+                // look that finds it signed out doesn't revive them); the tab keeps the site's hour.
+                const loginOf = (failure: NonNullable<AccountsState["signInFailures"]>[number]) => {
+                  const row =
+                    failure.accountId === undefined ? undefined : findAccount(failure.accountId);
+                  return row ? keyOf(row.summary) : failure.key;
+                };
+                const succeededKey =
+                  entry.signInOutcome === "signed-in" && account
+                    ? keyOf(account.summary)
+                    : undefined;
+                const lifted =
+                  succeededKey !== undefined &&
+                  (state.signInFailures ?? []).some((failure) => loginOf(failure) === succeededKey)
+                    ? (state.signInFailures ?? []).map((failure) =>
+                        loginOf(failure) === succeededKey
+                          ? { site: failure.site, at: failure.at }
+                          : failure,
+                      )
+                    : undefined;
                 const sites = !failed
                   ? []
                   : opened?.accountId === accountId
@@ -9245,7 +9263,9 @@ export const layer = Layer.effect(
                           })),
                         ],
                       }
-                    : {}),
+                    : lifted
+                      ? { signInFailures: lifted }
+                      : {}),
                 };
                 if (account) {
                   const at = yield* now;

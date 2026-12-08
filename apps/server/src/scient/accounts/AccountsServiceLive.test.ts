@@ -3494,6 +3494,12 @@ describe("AccountsService profiles and evidence", () => {
         yield* TestClock.adjust("1 minute");
         yield* result(mail, "signed-in");
         expect(yield* service.signInBudget(mail)).toBeUndefined();
+        // A later look that finds it signed out doesn't bring that failure back.
+        yield* TestClock.adjust("1 minute");
+        yield* service.recordCheck(mail, { state: "signed-out" });
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        // The tab still keeps the site's hour.
+        expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
         // A network-level limit holds every login on the domain, for the hour.
         yield* result(mail, "limited");
         expect(yield* service.signInBudget(shop)).toBe("site-failed");
