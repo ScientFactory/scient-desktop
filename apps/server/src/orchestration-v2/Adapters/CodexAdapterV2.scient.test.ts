@@ -5497,3 +5497,70 @@ describe("CodexAdapterV2 sign-in expiry", () => {
       ),
   );
 });
+
+// A rejected sign-in arrives as a stream error with status 401; analytics reads the status.
+it.effect.each([{ notification: true }, { notification: false }])(
+  "keeps the HTTP status of a Codex failure (notification $notification)",
+  ({ notification }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "native-auth-status";
+        const nativeTurnId = "turn-auth-status";
+        const message = "Provider rejected this request.";
+        const codexErrorInfo = { responseStreamConnectionFailed: { httpStatusCode: 401 } };
+        const transcript = makeCodexReplayTranscript({
+          scenario: `codex-auth-status-${notification}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
+            ...(notification
+              ? [
+                  {
+                    type: "emit_inbound" as const,
+                    label: "error",
+                    frame: {
+                      method: "error",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId: nativeTurnId,
+                        willRetry: false,
+                        error: { message, codexErrorInfo, additionalDetails: null },
+                      },
+                    },
+                  },
+                ]
+              : []),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: {
+                    ...makeCodexReplayTurn({ id: nativeTurnId, status: "failed" }),
+                    error: { message, ...(notification ? {} : { codexErrorInfo }) },
+                  },
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript, () => Effect.void);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            text: "Continue.",
+            attemptId: RunAttemptId.make(`attempt-auth-status-${notification}`),
+          }),
+        );
+        yield* harness.firstTerminal;
+        const terminal = harness.terminalEvents()[0];
+        assert.equal(terminal?.status, "failed");
+        if (terminal?.status !== "failed") return;
+        assert.equal(terminal.failure.code, "responseStreamConnectionFailed");
+        assert.equal(terminal.failure.httpStatus, 401);
+      }).pipe(Effect.provide(adapterServices)),
+    ),
+);
