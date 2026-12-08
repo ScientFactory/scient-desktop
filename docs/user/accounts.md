@@ -272,8 +272,8 @@ was sent to. Turning a source off stops its codes, including one already shown i
 
 Scient reads codes from an Outlook connector that has Outlook's mail search, such as Outlook MCP.
 It searches every folder, Junk Email included. Other connected mailboxes, and Outlook connectors
-without that search, show **Scient can't read codes from this mailbox yet**. Gmail can't be reached this way: the Gmail an AI app offers
-belongs to that app, not to Scient, so Scient can't read it. Reading Gmail would need a Gmail
+without that search, show **Scient can't read codes from this mailbox yet**. Gmail can't be reached
+this way: the Gmail an AI app offers belongs to that app, not to Scient, so Scient can't read it. Reading Gmail would need a Gmail
 connector added to Scient itself, or IMAP access with an app password. On a Mac, Mail with your
 Gmail account already counts under **Codes from this Mac**.
 
