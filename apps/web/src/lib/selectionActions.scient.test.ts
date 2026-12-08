@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { observeSelectionActions } from "./selectionActions";
+import { observeSelectionActions, resolveSelectionToolbarPosition } from "./selectionActions";
 
 function event(type: string, values: Record<string, unknown> = {}) {
   return Object.assign(new Event(type, { cancelable: true }), values);
@@ -45,6 +45,25 @@ function finishPreventedGesture() {
 
 describe("selection action gestures", () => {
   it("allows an explicitly trusted text surface to finish a prevented selection gesture", () => {
-    expect(finishPreventedGesture()).toHaveBeenCalledOnce();
+    expect(finishPreventedGesture()).toHaveBeenCalledExactlyOnceWith(240);
+  });
+});
+
+describe("selection toolbar placement", () => {
+  const place = (selection: { top: number; bottom: number }) =>
+    resolveSelectionToolbarPosition({
+      bounds: { left: 0, top: 0, right: 800, bottom: 600 },
+      viewport: { width: 800, height: 600 },
+      selection,
+      anchorLeft: 300,
+      size: { width: 200, height: 40 },
+    });
+
+  it("opens below the selection, where the mouse let go", () => {
+    expect(place({ top: 100, bottom: 140 })).toEqual({ x: 300, y: 146 });
+  });
+
+  it("opens above the selection when there is no room below", () => {
+    expect(place({ top: 500, bottom: 560 })).toEqual({ x: 300, y: 454 });
   });
 });

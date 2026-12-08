@@ -15,9 +15,10 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
- * Places a selection toolbar above the selection at `anchorLeft`, an edge that stays put
- * whichever way the selection was dragged and wherever its lines end. The toolbar goes below
- * the selection when there is no room above, and stays inside `bounds` and the window.
+ * Places a selection toolbar below the selection, starting at `anchorLeft`. SCIENT-FORK: below,
+ * starting where the mouse let go, keeps the actions next to the hand that made the selection and
+ * clear of the Markdown editor's formatting bar, which sits above it. The toolbar goes above the
+ * selection when there is no room below, and stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
@@ -36,7 +37,7 @@ export function resolveSelectionToolbarPosition(
   return {
     x: Math.max(minLeft, Math.min(anchorLeft, maxLeft)),
     // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
-    y: above >= minTop ? above : below <= maxTop ? below : minTop,
+    y: below <= maxTop ? below : above >= minTop ? above : minTop,
   };
 }
 
@@ -75,7 +76,8 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  onSelection: () => void;
+  /** `releaseX` is where the mouse let go of the selection; null for a keyboard selection. */
+  onSelection: (releaseX: number | null) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -84,6 +86,7 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let releaseX: number | null = null;
   let timer: number | null = null;
   let frame: number | null = null;
 
@@ -116,7 +119,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection();
+        onSelection(releaseX);
       });
     }, delay);
   };
@@ -152,6 +155,7 @@ export function observeSelectionActions({
     if (event.button !== 0) return;
     pointerDown = false;
     if (!gestureActive) return;
+    releaseX = event.clientX;
     gestureActive = false;
     schedule(event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
   };
@@ -169,6 +173,7 @@ export function observeSelectionActions({
       cancelPending();
       gestureActive = false;
       dismissed = false;
+      releaseX = null;
     }
   };
   const onFocusIn = (event: FocusEvent) => {

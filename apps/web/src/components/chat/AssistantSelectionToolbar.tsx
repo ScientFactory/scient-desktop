@@ -93,7 +93,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = () => {
+    const update = (releaseX: number | null) => {
       const captured = capture();
       if (!captured) {
         clear();
@@ -170,8 +170,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
             top: Math.min(...selectionLines.map((line) => line.top)),
             bottom: Math.max(...selectionLines.map((line) => line.bottom)),
           },
-          // The source's own edge, so every selection in it shows the actions in one column.
-          anchorLeft: captured.sourceAnchor.source.getBoundingClientRect().left,
+          // SCIENT-FORK: where the mouse let go; a keyboard selection uses the source's own edge.
+          anchorLeft: releaseX ?? captured.sourceAnchor.source.getBoundingClientRect().left,
         },
       });
     };

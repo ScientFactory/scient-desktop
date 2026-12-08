@@ -304,14 +304,14 @@ which can differ from Word's own pagination. Text in a slide's pictures cannot b
 ## Quote an assistant response
 
 On web and desktop, select text in an assistant response or an expanded proposed plan, then choose
-**Ask in chat** from the menu that appears when you release the selection. The menu sits above the
-selection, or below it when there is no room above, lined up with the response's left edge, so it
-stays in the same place however you drag. **Ask in side chat** sends the quote to a side chat
-instead (see [Side chats](./thread-sidebar.md#side-chats)). **Ask in chat** inserts an inline quote
-chip at your cursor and opens an optional comment bubble beside the selected text; press `Enter` or
-choose **Save** to attach the comment, or leave it blank to keep just the quote. You can type before
-and after the chip, such as a quote followed by "what do you mean?". A selection must stay within
-one response and fit in 8,000 characters.
+**Ask in chat** from the menu that appears when you release the selection. The menu sits below the
+selection, starting where you released the mouse, or above it when there is no room below. A
+keyboard selection lines it up with the response's left edge. **Ask in side chat** sends the quote
+to a side chat instead (see [Side chats](./thread-sidebar.md#side-chats)). **Ask in chat** inserts
+an inline quote chip at your cursor and opens an optional comment bubble beside the selected text;
+press `Enter` or choose **Save** to attach the comment, or leave it blank to keep just the quote.
+You can type before and after the chip, such as a quote followed by "what do you mean?". A
+selection must stay within one response and fit in 8,000 characters.
 
 The chip shows your comment when it has one, or a short quote preview otherwise. Use the pencil
 button to add or change the comment, and the remove button to delete the quote and its comment from
