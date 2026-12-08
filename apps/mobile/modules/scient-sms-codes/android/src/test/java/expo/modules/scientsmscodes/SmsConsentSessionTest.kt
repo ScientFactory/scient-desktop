@@ -47,9 +47,8 @@ class SmsConsentSessionTest {
       true
     },
     close = { closed += it },
-    done = { outcome, text -> outcomes += outcome to text },
-    foreground = foreground
-  ).also { it.start() }
+    done = { outcome, text -> outcomes += outcome to text }
+  ).also { it.start(foreground) }
 
   private fun prompt(packageName: String): Intent {
     val intent = Intent("com.google.android.gms.auth.api.phone.CONSENT").setComponent(

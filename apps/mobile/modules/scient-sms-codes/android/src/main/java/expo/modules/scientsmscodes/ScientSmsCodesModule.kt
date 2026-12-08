@@ -45,11 +45,10 @@ class ScientSmsCodesModule : Module() {
         done = { outcome, text ->
           val result = mapOf("outcome" to outcome)
           promise.resolve(if (text == null) result else result + ("text" to text))
-        },
-        foreground = foreground
+        }
       )
       session = next
-      next.start()
+      next.start(foreground)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("stop") {

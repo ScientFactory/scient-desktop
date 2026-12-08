@@ -24,10 +24,10 @@ internal class SmsConsentSession(
   private val launch: (prompt: Intent, requestCode: Int) -> Boolean,
   /** Closes the prompt shown for [requestCode]. */
   private val close: (requestCode: Int) -> Unit,
-  private val done: (outcome: String, text: String?) -> Unit,
-  /** Android 10+ silently drops an activity started from the background. */
-  private var foreground: Boolean = true
+  private val done: (outcome: String, text: String?) -> Unit
 ) {
+  /** Android 10+ silently drops an activity started from the background. */
+  private var foreground = false
   private var finished = false
   private var registered = false
   private var pendingPrompt: Intent? = null
@@ -49,7 +49,8 @@ internal class SmsConsentSession(
     }
   }
 
-  fun start() {
+  fun start(foreground: Boolean) {
+    this.foreground = foreground
     ContextCompat.registerReceiver(
       context,
       receiver,
@@ -74,8 +75,8 @@ internal class SmsConsentSession(
   }
 
   private fun showPrompt() {
-    val prompt = pendingPrompt ?: return
-    if (finished || !foreground) return
+    val prompt = pendingPrompt
+    if (prompt == null || finished || !foreground) return
     // Play services' prompt no longer starts: the listen ends instead of waiting on nothing.
     val shown = runCatching { launch(prompt, requestCode) }
       .getOrElse { return finish("unavailable") }
