@@ -87,6 +87,7 @@ import { variableKeyFits } from "./VariableAccountKey";
 import type { AccountsLink } from "./accountsLink";
 import { useOverleafTokenSaved } from "../overleaf/overleafStore";
 import { useChatGptDictation } from "../voice/chatGptDictation";
+import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton";
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
@@ -645,7 +646,11 @@ function GitHubIdentityRow({ identity }: { identity: GitHubIdentity }) {
       <span className="grid min-w-0 flex-1 gap-1">
         <span className="truncate text-sm font-medium">{identity.login}</span>
         <span className="flex flex-wrap gap-1">
-          {identity.sourceControl ? (
+          {identity.sourceControl?.signedOut ? (
+            <Badge variant="warning" render={<Link to="/settings/source-control" />}>
+              {gt`Source Control · Sign in again`}
+            </Badge>
+          ) : identity.sourceControl ? (
             <Badge variant="success" render={<Link to="/settings/source-control" />}>
               {via
                 ? gt`Source Control · ${{ via: messages(SOURCE_CONTROL_VIA[via]) }}`
@@ -1668,7 +1673,8 @@ function AccountsContent({
           },
         ]
       : []),
-    ...(chatGpt.choices.length
+    // A signed-out dictation is repaired below, where its Reconnect signs the agent in again.
+    ...(chatGpt.choices.length && chatGpt.signInNeeded === undefined
       ? [
           {
             kind: "chatgpt" as const,
@@ -2025,12 +2031,29 @@ function AccountsContent({
               title={provider.displayName ?? provider.instanceId}
               description={gt`Signed out`}
               control={
-                <Button size="xs" variant="outline" render={<Link to="/settings/providers" />}>
-                  {gt`Reconnect`}
-                </Button>
+                <ProviderSignInButton
+                  appearance="reconnect"
+                  displayName={provider.displayName ?? provider.instanceId}
+                  environmentId={environmentId}
+                  provider={provider}
+                />
               }
             />
           ))}
+          {chatGpt.signInNeeded ? (
+            <SettingsRow
+              title={gt`ChatGPT dictation`}
+              description={gt`Signed out`}
+              control={
+                <ProviderSignInButton
+                  appearance="reconnect"
+                  displayName={chatGpt.signInNeeded.displayName ?? chatGpt.signInNeeded.instanceId}
+                  environmentId={environmentId}
+                  provider={chatGpt.signInNeeded}
+                />
+              }
+            />
+          ) : null}
           {githubRows.map((identity) => (
             <GitHubIdentityRow key={identity.id} identity={identity} />
           ))}

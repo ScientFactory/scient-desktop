@@ -40,6 +40,14 @@ it.effect(
               account: "signed-out",
               active: false,
               authenticated: false,
+              error: "The token in keyring is invalid.",
+            },
+            {
+              host: "github.example.test",
+              account: "unreachable",
+              active: false,
+              authenticated: false,
+              error: "timeout trying to log in to github.example.test account unreachable",
             },
           ],
         },
@@ -104,6 +112,16 @@ it.effect(
             detail: "github.example.test",
             href: "/settings/source-control",
             via: "gh",
+          },
+          // GitHub refused this login's token; one that only timed out is left out.
+          {
+            kind: "github",
+            id: "github.example.test:signed-out",
+            name: "signed-out",
+            detail: "github.example.test",
+            href: "/settings/source-control",
+            via: "gh",
+            signedOut: true,
           },
         ],
       });

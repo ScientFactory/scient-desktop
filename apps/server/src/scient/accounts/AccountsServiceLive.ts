@@ -842,6 +842,19 @@ export const layer = Layer.effect(
             : undefined;
           const githubAccounts =
             github?.auth.accounts?.filter((account) => account.authenticated) ?? [];
+          // gh still lists a login whose token GitHub refused; it is shown as needing a sign-in.
+          // A check that timed out says nothing about the sign-in, so it is left out.
+          const refusedAccounts =
+            github?.auth.accounts?.filter(
+              (account) =>
+                !account.authenticated &&
+                !/time(?:d)? ?out/i.test(account.error ?? "") &&
+                !githubAccounts.some(
+                  (signedIn) =>
+                    signedIn.host.toLowerCase() === account.host.toLowerCase() &&
+                    signedIn.account.toLowerCase() === account.account.toLowerCase(),
+                ),
+            ) ?? [];
           if (
             github &&
             githubAccounts.length === 0 &&
@@ -892,6 +905,21 @@ export const layer = Layer.effect(
                   ),
               )
               .map((account) => ({ ...account, via: "gh" as const })),
+            ...refusedAccounts
+              .filter(
+                (account) =>
+                  !Option.exists(
+                    effective,
+                    (credential) =>
+                      account.host.toLowerCase() === "github.com" &&
+                      account.account.toLowerCase() === credential.login.toLowerCase(),
+                  ),
+              )
+              .map((account) => ({
+                ...account,
+                via: "gh" as const,
+                signedOut: true,
+              })),
           ];
           return {
             complete,
@@ -902,6 +930,7 @@ export const layer = Layer.effect(
               detail: account.host,
               href: "/settings/source-control" as const,
               via: account.via,
+              ...("signedOut" in account ? { signedOut: true } : {}),
             })) satisfies NonNullable<AccountsSnapshot["managedElsewhere"]>,
           };
         }),
