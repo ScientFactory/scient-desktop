@@ -68,7 +68,7 @@ function ProjectHistory(props: ComputeProjectHistoryProps) {
   const { environmentId } = threadRef;
   const verify = useResultPackagePaletteItem(environmentId, cwd);
   return (
-    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" dir="ltr">
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" dir="ltr" lang="en">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 @min-[480px]:flex-nowrap">
         <ToggleGroup
           aria-label={gt`Compute view`}

@@ -433,6 +433,7 @@ function ComputeFileSurfaceContent(
       ref={observeWidth}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       dir="ltr"
+      lang="en"
     >
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-muted/20 px-2 py-1">
         {showViews ? (

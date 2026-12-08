@@ -2259,6 +2259,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       className="scient-latex-surface"
       data-latex-layout={mode}
       dir="ltr"
+      lang="en"
       onInput={(event) => {
         // Let controlled fields retain native input before refreshing the surface.
         // A capture-phase refresh can restore their previous value before onChange.

@@ -376,6 +376,7 @@ function ComputePanelContent(props: {
       className="@container flex min-h-0 flex-1 flex-col bg-background"
       aria-label={gt`Scientific results`}
       dir="ltr"
+      lang="en"
     >
       {selectedSession?.closedAt != null && selectedSession.lostReason !== null ? (
         <p className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground">
