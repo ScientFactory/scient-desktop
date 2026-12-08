@@ -944,6 +944,115 @@ describe("AccountsService code sources", () => {
       expect(yield* service.codeSourcesVersion).toBe(0);
     }),
   );
+
+  const look = { sinceMs: 0, service: ["example"], sites: ["https://example.com"] };
+  const connectedReader = (read: Array<string>) => ({
+    sources: Effect.succeed([
+      {
+        id: "mailbox:con_outlook",
+        kind: "mailbox" as const,
+        name: "Outlook",
+        state: "ready" as const,
+      },
+      {
+        id: "mailbox:con_gmail",
+        kind: "mailbox" as const,
+        name: "Gmail",
+        state: "unsupported" as const,
+      },
+      { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "ready" as const },
+    ]),
+    read: (sourceId: string) =>
+      Effect.sync(() => {
+        read.push(sourceId);
+        return [
+          {
+            key: `${sourceId}:1`,
+            code: "482913",
+            source: "mail" as const,
+            at: 1,
+            sender: "no-reply@example.com",
+            toAccount: true,
+          },
+        ];
+      }),
+  });
+
+  it.effect("reads a mailbox or WhatsApp only once the person turns it on, on any computer", () =>
+    Effect.gen(function* () {
+      // Linux: no Messages, but mailboxes and WhatsApp.
+      const { service } = yield* makeHarness();
+      const read: Array<string> = [];
+      yield* service.registerCodeReader(connectedReader(read));
+      expect((yield* service.snapshot).connectedCodeSources?.map(({ id, on }) => [id, on])).toEqual(
+        [
+          ["mailbox:con_outlook", false],
+          ["mailbox:con_gmail", false],
+          ["whatsapp", false],
+        ],
+      );
+      expect(yield* service.codeSourcesOn).toBe(false);
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+
+      const onMac = yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook", "mailbox:con_gmail"],
+      });
+      expect(onMac).toBe(false);
+      expect(yield* service.codeSourcesOn).toBe(true);
+      expect(yield* service.macCodesOn).toBe(false);
+      expect(yield* service.codeSourcesVersion).toBe(1);
+      // A mailbox Scient can't read is never asked, though it was switched on.
+      expect((yield* service.readConnectedCodes(look)).map(({ key }) => key)).toEqual([
+        "mailbox:con_outlook:1",
+      ]);
+      expect(read).toEqual(["mailbox:con_outlook"]);
+
+      // Off again: nothing is read, and a wait holding a code picked before sees the change.
+      yield* service.setCodeSources({ messages: true, mailboxes: [] });
+      expect(yield* service.codeSourcesVersion).toBe(2);
+      expect(yield* service.codeSourcesOn).toBe(false);
+      read.length = 0;
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "keeps mailboxes and WhatsApp when a client that predates them sets the Mac's switch",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStore();
+        const { service } = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect(
+          yield* service.setCodeSources({
+            messages: true,
+            mailboxes: ["mailbox:con_outlook"],
+            whatsapp: true,
+          }),
+        ).toBe(true);
+        yield* service.setCodeSources({ messages: false });
+        const restarted = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect((yield* restarted.service.snapshot).codeSources).toEqual({
+          messages: false,
+          mailboxes: ["mailbox:con_outlook"],
+          whatsapp: true,
+        });
+        expect(yield* restarted.service.macCodesOn).toBe(false);
+        expect(yield* restarted.service.codeSourcesOn).toBe(true);
+      }),
+  );
 });
 
 describe("AccountsService saves during a refresh", () => {

@@ -1,9 +1,10 @@
 import { AccountId, ThreadId, type AccountSummary } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import { TestClock } from "effect/testing";
 import { AccountsService } from "../AccountsService.ts";
-import { fakeAccounts } from "../Accounts.testkit.ts";
+import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import type { CodeCandidate } from "../signIn/messageCodes.ts";
 import { signInCodes } from "./signInCodes.ts";
 
@@ -51,7 +52,7 @@ const withCodes = <A, E>(
   return effect.pipe(
     Effect.provideService(
       AccountsService,
-      AccountsService.of({ ...kit.service, codeSourcesOn: Effect.succeed(true) }),
+      AccountsService.of({ ...kit.service, macCodesOn: Effect.succeed(true) }),
     ),
   );
 };
@@ -109,6 +110,67 @@ it.effect("a sender is trusted for the site once its code worked", () => {
       found.splice(0, found.length, text({ key: "messages:2", code: "118822" }));
       const again = yield* signInCodes(scope, one, "login|acc_fixture1");
       expect((yield* again.codes.look(look)).automatic?.code).toBe("118822");
+    }),
+  );
+});
+
+const account = {
+  name: "Example",
+  details: {
+    kind: "website" as const,
+    sites: ["https://example.com"],
+    username: "me@example.org",
+  },
+};
+
+describe("sign-in codes from a connected mailbox", () => {
+  it.effect("stops reading a mailbox the moment it is turned off, mid-wait", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const reads: Array<string> = [];
+      yield* service.registerCodeReader({
+        sources: Effect.succeed([
+          { id: "mailbox:con_outlook", kind: "mailbox", name: "Outlook", state: "ready" },
+          { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" },
+        ]),
+        read: (sourceId) =>
+          Effect.sync(() => {
+            reads.push(sourceId);
+            if (sourceId === "whatsapp") return [];
+            return [
+              {
+                key: `${sourceId}:1`,
+                code: "482913",
+                source: "mail" as const,
+                at: 5_000,
+                sender: "no-reply@example.com",
+                toAccount: true,
+              },
+            ];
+          }),
+      });
+      yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook"],
+        whatsapp: true,
+      });
+      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+      const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
+      expect((yield* lookNow).offered.map(({ code }) => code)).toEqual(["482913"]);
+      // A service is asked again only after a while, not at every look of the wait.
+      yield* TestClock.adjust("2 seconds");
+      yield* lookNow;
+      expect(reads.toSorted()).toEqual(["mailbox:con_outlook", "whatsapp"]);
+      // Turned off: the next look no longer offers its code, without waiting out the gap.
+      yield* service.setCodeSources({ messages: true, mailboxes: [] });
+      reads.length = 0;
+      expect(yield* lookNow).toEqual({ automatic: undefined, offered: [] });
+      yield* TestClock.adjust("20 seconds");
+      yield* lookNow;
+      expect(reads).toEqual(["whatsapp", "whatsapp"]);
+      yield* codes.release;
     }),
   );
 });

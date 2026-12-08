@@ -453,6 +453,11 @@
       "purpose": "Read Extensions connector summaries as read-only Accounts rows linked to their owning Settings page."
     },
     {
+      "path": "apps/server/src/scient/accounts/mailboxCodeSource.ts",
+      "anchor": "runtime.callForCodes",
+      "purpose": "Read sign-in codes from a connected mailbox the person allowed in Accounts, through the connector runtime's own call."
+    },
+    {
       "path": "apps/server/src/scient/accounts/AccountsConnectorCredentials.ts",
       "anchor": "AccountsConnectorCredentials.readOwned",
       "purpose": "Keep the Extensions credential port on the Accounts encrypted-envelope implementation."

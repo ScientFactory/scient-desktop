@@ -16,14 +16,16 @@ import { serviceIdentity, type CodeCandidate } from "../signIn/messageCodes.ts";
 
 /** A texted code is stamped by the phone, whose clock may run a little behind; only for offering. */
 const CLOCK_SLACK_MS = 10_000;
+/** A mailbox or WhatsApp is asked at most this often during one wait. */
+const CONNECTED_LOOK_GAP_MS = 10_000;
 /** A message whose code went into a page is not used again for an hour. */
 const USED_FOR_MS = 60 * 60_000;
 
 /**
  * The engine's ways of getting a code, for every sign-in. The private card reaches every device the
  * user has, and never completes when no one can answer, so the page and the sources keep the
- * sign-in going. Codes from this Mac are on unless the user turned them off; macOS still has to
- * give Scient Full Disk Access before any is read.
+ * sign-in going. This Mac's codes are on unless turned off (after Full Disk Access); a mailbox or
+ * WhatsApp only once the person turned it on.
  */
 export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
   scope: AccountSessionScope,
@@ -70,6 +72,11 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         (sitesOf.get(kept.accountId) ?? own).some((site) => own.includes(site)),
     );
   let inserted: CodeCandidate | undefined;
+  let connected: {
+    readonly at: number;
+    readonly version: number;
+    readonly found: ReadonlyArray<CodeCandidate>;
+  } = { at: -Infinity, version: -1, found: [] };
   return {
     askCode: (asked: string): Effect.Effect<string> => {
       const { projectId } = scope;
@@ -111,14 +118,25 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         const now = yield* Clock.currentTimeMillis;
         for (const [used, until] of attempts.usedCodes)
           if (until <= now) attempts.usedCodes.delete(used);
-        // Every code in Messages and Mail since then, read by a new process each look.
-        const found = yield* readCodesFresh({
+        const codeLook = {
           sinceMs: look.since - CLOCK_SLACK_MS,
           service,
           ...(shared ? { shared } : {}),
           sites,
           username,
-        });
+        };
+        // Every code in Messages and Mail since then, read by a new process each look.
+        const onMac = (yield* accounts.macCodesOn) ? yield* readCodesFresh(codeLook) : [];
+        // Mailboxes and WhatsApp are services: asked less often, and again at once after any
+        // switch changes, so a source turned off offers nothing more.
+        const version = yield* accounts.codeSourcesVersion;
+        if (connected.version !== version || now - connected.at >= CONNECTED_LOOK_GAP_MS)
+          connected = {
+            at: now,
+            version,
+            found: yield* accounts.readConnectedCodes(codeLook),
+          };
+        const found = [...onMac, ...connected.found];
         return chooseCodeFor(found, {
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),

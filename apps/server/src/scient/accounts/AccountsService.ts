@@ -212,6 +212,9 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
+import type { ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
+import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
+import type { CodeCandidate } from "./signIn/messageCodes.ts";
 
 /**
  * Who uses a bound account key. A plugin key may have no site (local servers); then the
@@ -606,7 +609,11 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<void, AccountsError>;
   /** Remembers the profile the user chose for a conversation (and its page's site) or project. */
   readonly chooseProfile: (input: BrowserProfileChoiceInput) => Effect.Effect<void, AccountsError>;
-  readonly setCodeSources: (sources: AccountCodeSources) => Effect.Effect<void, AccountsError>;
+  /**
+   * Sets the code sources given; a field left out keeps its value. True when the server is a Mac,
+   * where the Messages switch applies; elsewhere only mailboxes and WhatsApp change.
+   */
+  readonly setCodeSources: (sources: AccountCodeSources) => Effect.Effect<boolean, AccountsError>;
   /**
    * Asks a new reader whether Messages or Mail opens, and shows the answer on every client's row.
    * Writes nothing, so it never turns reading back on. Fails on a server that isn't a Mac.
@@ -624,10 +631,16 @@ export interface AccountsServiceShape {
     },
     AccountsError
   >;
-  /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
+  /** Some code source is on now: this Mac's, a mailbox or WhatsApp. Cheap. */
   readonly codeSourcesOn: Effect.Effect<boolean>;
-  /** Advances with every change to the codes switch, in this process. */
+  /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
+  readonly macCodesOn: Effect.Effect<boolean>;
+  /** Advances with every change to any code source switch, in this process. */
   readonly codeSourcesVersion: Effect.Effect<number>;
+  /** A mailbox's or WhatsApp's owner offers its sources; read only once the person turns one on. */
+  readonly registerCodeReader: (reader: ConnectedCodeReader) => Effect.Effect<void>;
+  /** The codes in the mailboxes and WhatsApp switched on now, for one look. */
+  readonly readConnectedCodes: (look: CodeLook) => Effect.Effect<ReadonlyArray<CodeCandidate>>;
   /**
    * A row's sign-in was copied into Main: Main's row for it gains its sites and username, or a
    * passwordless one is made, saying "Copied from …" until Main is seen signed in.

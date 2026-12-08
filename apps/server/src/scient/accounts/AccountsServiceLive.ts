@@ -111,6 +111,11 @@ import {
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
 import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
 import { codeSenderSites } from "./signIn/mailCodes.ts";
+import {
+  type ConnectedCodeReader,
+  listConnectedSources,
+  readConnectedSources,
+} from "./signIn/connectedCodeSources.ts";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
 import { withNeedsYouSettled } from "./needsYou.ts";
 import {
@@ -1142,6 +1147,7 @@ export const layer = Layer.effect(
             ]
           : [];
       });
+      const connectedSources = yield* listConnectedSources(codeReaders);
       const managedElsewhere: NonNullable<AccountsSnapshot["managedElsewhere"]> = customModelKeys
         .filter(({ connectionId }) => !migratedIds.has(connectionId))
         .map((connection) => ({
@@ -1215,6 +1221,14 @@ export const layer = Layer.effect(
         ...(signInHours.length ? { signInHours } : {}),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
+        ...(connectedSources.length
+          ? {
+              connectedCodeSources: connectedSources.map((source) => ({
+                ...source,
+                on: connectedOn(source.id),
+              })),
+            }
+          : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
         ...(state.cards && Object.keys(state.cards).length
           ? {
@@ -1856,6 +1870,18 @@ export const layer = Layer.effect(
       return lock;
     };
     let codeSourcesVersion = 0;
+    const codeReaders: Array<ConnectedCodeReader> = [];
+    const macCodesOn = () =>
+      sources.codesHost !== undefined && state.codeSources?.messages !== false;
+    /** A mailbox or WhatsApp is read only once the person turned it on. */
+    const connectedOn = (sourceId: string) =>
+      sourceId === "whatsapp"
+        ? state.codeSources?.whatsapp === true
+        : state.codeSources?.mailboxes?.includes(sourceId) === true;
+    const anyCodeSourceOn = () =>
+      macCodesOn() ||
+      state.codeSources?.whatsapp === true ||
+      (state.codeSources?.mailboxes?.length ?? 0) > 0;
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
     let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
@@ -5304,13 +5330,10 @@ export const layer = Layer.effect(
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code and the saved key are the person's own; the switch is about found ones.
-            if (
-              !backup &&
-              !key &&
-              !(sources.codesHost !== undefined && state.codeSources?.messages !== false)
-            )
-              return yield* fail("denied", "Codes from this Mac are off.");
+            // A backup code and the saved key are the person's own; the codes switches are about
+            // found ones. One turned off since the code was found stops it when it would go in.
+            if (!backup && !key && !anyCodeSourceOn())
+              return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
@@ -7522,10 +7545,17 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      codeSourcesOn: Effect.sync(
-        () => sources.codesHost !== undefined && state.codeSources?.messages !== false,
-      ),
+      codeSourcesOn: Effect.sync(anyCodeSourceOn),
+      macCodesOn: Effect.sync(macCodesOn),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
+      registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
+        Effect.sync(() => {
+          codeReaders.push(reader);
+        }),
+      ),
+      readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
+        readConnectedSources(codeReaders, connectedOn, look),
+      ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(
           Effect.gen(function* () {
@@ -7718,16 +7748,33 @@ export const layer = Layer.effect(
         yield* publish(false);
         return readable;
       }),
-      setCodeSources: Effect.fn("AccountsService.setCodeSources")((codeSources) =>
+      setCodeSources: Effect.fn("AccountsService.setCodeSources")((input) =>
         locked(
           Effect.suspend(() => {
-            // Only a Mac has Messages and Mail to read: elsewhere nothing is set, nothing starts.
-            if (sources.codesHost === undefined)
+            const mac = sources.codesHost !== undefined;
+            const mailboxesGiven = input.mailboxes !== undefined;
+            const whatsappGiven = input.whatsapp !== undefined;
+            // Only a Mac has Messages and Mail to read; elsewhere only the others can change.
+            if (!mac && !mailboxesGiven && !whatsappGiven)
               return fail("unavailable", "Sign-in codes come from a Mac's Messages and Mail.");
-            // The same switch again (the row's re-check) changes nothing, and stops no code wait.
-            if ((state.codeSources?.messages ?? true) === codeSources.messages) return Effect.void;
+            const current = state.codeSources ?? { messages: true };
+            const mailboxes = mailboxesGiven
+              ? [...new Set(input.mailboxes)].toSorted()
+              : current.mailboxes;
+            const next = {
+              messages: mac ? input.messages : current.messages,
+              ...(mailboxes?.length ? { mailboxes } : {}),
+              ...((whatsappGiven ? input.whatsapp : current.whatsapp) ? { whatsapp: true } : {}),
+            };
+            // The same switches again (the row's re-check) change nothing, and stop no code wait.
+            if (
+              next.messages === current.messages &&
+              (next.mailboxes ?? []).join("\n") === (current.mailboxes ?? []).join("\n") &&
+              (next.whatsapp ?? false) === (current.whatsapp ?? false)
+            )
+              return Effect.succeed(mac);
             codeSourcesVersion++;
-            return commit({ ...state, codeSources }, true);
+            return commit({ ...state, codeSources: next }, true).pipe(Effect.as(mac));
           }),
         ),
       ),

@@ -11,6 +11,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   resolveBrowserProfiles,
   type AccountCodeSources,
+  type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
   type AccountsSnapshot,
@@ -1409,29 +1410,78 @@ function ApiKeysDialog({
   );
 }
 
-/** Enabled, Off or needing Full Disk Access, on the computer that reads the codes. */
+/** Enabled, Off or needing Full Disk Access on the Mac, then the mailboxes and WhatsApp on. */
 function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof useGT>) {
   const host = snapshot.codeSourcesHost;
+  const connected = (snapshot.connectedCodeSources ?? [])
+    .filter((source) => source.on && source.state === "ready")
+    .map((source) => source.name);
+  if (!host && connected.length) return connected.join(" · ");
   if (!host)
     return snapshot.codeSources?.messages
       ? gt({ context: "the macOS Messages app" })`Messages`
       : gt`You type them in`;
-  if (!snapshot.codeSources?.messages) return gt`Off on ${{ computer: host.computer }}`;
-  return host.readable
-    ? gt`Enabled on ${{ computer: host.computer }}`
-    : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+  const mac = !snapshot.codeSources?.messages
+    ? gt`Off on ${{ computer: host.computer }}`
+    : host.readable
+      ? gt`Enabled on ${{ computer: host.computer }}`
+      : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+  return [mac, ...connected].join(" · ");
+}
+
+/** A mailbox or WhatsApp: its own consent, separate from what agents may use. */
+function ConnectedCodeSourceRow({
+  source,
+  on,
+  canWrite,
+  onChange,
+}: {
+  source: AccountConnectedCodeSource;
+  on: boolean;
+  canWrite: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const gt = useGT();
+  const description =
+    source.state === "unsupported"
+      ? gt`Scient can't read codes from this mailbox yet`
+      : source.state === "needs-sign-in"
+        ? gt`Sign in again in Settings → Extensions`
+        : source.state === "not-linked"
+          ? gt`Link WhatsApp in Settings → Extensions`
+          : source.kind === "whatsapp"
+            ? gt`Use WhatsApp for sign-in codes`
+            : gt`Use this mailbox for sign-in codes`;
+  return (
+    <SettingsRow
+      title={source.name}
+      description={description}
+      control={
+        source.state === "unsupported" ? null : (
+          <Switch
+            aria-label={source.name}
+            checked={on}
+            disabled={!canWrite}
+            onCheckedChange={onChange}
+          />
+        )
+      }
+    />
+  );
 }
 
 /** Codes from Messages and Mail on the server's Mac, where sign-ins run. */
 export function SignInCodesDialog({
   sources,
   host,
+  connected = [],
   environmentId,
   canWrite,
   onClose,
 }: {
   sources: AccountCodeSources;
   host: AccountsSnapshot["codeSourcesHost"];
+  connected?: ReadonlyArray<AccountConnectedCodeSource>;
   environmentId: EnvironmentId;
   canWrite: boolean;
   onClose: () => void;
@@ -1483,21 +1533,46 @@ export function SignInCodesDialog({
   };
   const relaunch = window.desktopBridge?.accounts?.relaunch;
   const title = host ? gt`Codes from ${{ computer: host.computer }}` : gt`Codes from this Mac`;
+  const mailboxOn = (id: string) => chosen.mailboxes?.includes(id) === true;
+  const switchConnected = (source: AccountConnectedCodeSource, on: boolean) =>
+    void change(
+      source.kind === "whatsapp"
+        ? { ...chosen, whatsapp: on }
+        : {
+            ...chosen,
+            mailboxes: on
+              ? [...(chosen.mailboxes ?? []), source.id]
+              : (chosen.mailboxes ?? []).filter((id) => id !== source.id),
+          },
+    );
+  // A server that predates the others, or a Mac without them, has only the Mac's row.
+  const macRow = host !== undefined || connected.length === 0;
   return (
     <ListDialog title={gt`Sign-in codes`} onClose={onClose}>
-      <SettingsRow
-        title={title}
-        description={gt`Messages and Mail. Needs Full Disk Access.`}
-        control={
-          <Switch
-            aria-label={title}
-            checked={chosen.messages}
-            disabled={!canWrite}
-            onCheckedChange={(messages) => void change({ messages })}
-          />
-        }
-      />
-      {needsAccess && chosen.messages ? (
+      {macRow ? (
+        <SettingsRow
+          title={title}
+          description={gt`Messages and Mail. Needs Full Disk Access.`}
+          control={
+            <Switch
+              aria-label={title}
+              checked={chosen.messages}
+              disabled={!canWrite}
+              onCheckedChange={(messages) => void change({ ...chosen, messages })}
+            />
+          }
+        />
+      ) : null}
+      {connected.map((source) => (
+        <ConnectedCodeSourceRow
+          key={source.id}
+          source={source}
+          on={source.kind === "whatsapp" ? chosen.whatsapp === true : mailboxOn(source.id)}
+          canWrite={canWrite}
+          onChange={(on) => switchConnected(source, on)}
+        />
+      ))}
+      {macRow && needsAccess && chosen.messages ? (
         <SettingsRow
           title={
             remote
@@ -1899,6 +1974,7 @@ function AccountsContent({
           />
         ) : null}
         {snapshot.codeSourcesHost ||
+        snapshot.connectedCodeSources?.length ||
         // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
         ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
           isMacPlatform(navigator.platform)) ? (
@@ -2041,6 +2117,7 @@ function AccountsContent({
         <SignInCodesDialog
           sources={snapshot.codeSources ?? { messages: false }}
           host={snapshot.codeSourcesHost}
+          {...(snapshot.connectedCodeSources ? { connected: snapshot.connectedCodeSources } : {})}
           environmentId={environmentId}
           canWrite={canWrite}
           onClose={() => setDialog(null)}
