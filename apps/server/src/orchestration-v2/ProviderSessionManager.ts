@@ -1124,10 +1124,10 @@ export const layerWithOptions = (
             // SCIENT-FORK:END
             // SCIENT-FORK:START Scient Extensions connector delivery
             // Scient Agent loads the Codex plugins Codex keeps out of its config.toml from this list.
-            const codexRemotePlugins = yield* scientAgentCodexRemotePlugins(
-              providerRegistry,
-              providerInstanceId,
-            );
+            const codexRemotePlugins =
+              adapter.driver === "scient"
+                ? yield* scientAgentCodexRemotePlugins(providerRegistry, providerInstanceId)
+                : [];
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
