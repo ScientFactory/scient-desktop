@@ -17,17 +17,24 @@ const environmentId = EnvironmentId.make("environment-fixture");
 const tabId = JSON.stringify([environmentId, "thread-fixture", 1, "tab-fixture"]);
 
 /** The saved login the snapshot lists: ada's, with no sign-in seen yet. */
-const listed = vi.hoisted(() => ({ accounts: [] as unknown[] }));
+const listed = vi.hoisted(() => ({ accounts: [] as unknown[], protocol: 3 }));
 // Mocks are hoisted above the imports, so each factory loads what it needs itself.
 vi.mock("./accountsState", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
     accountsState: {
       snapshot: () =>
-        Atom.make(() => AsyncResult.success({ accounts: listed.accounts, agentAccess: true })),
+        Atom.make(() =>
+          AsyncResult.success({
+            accounts: listed.accounts,
+            agentAccess: true,
+            accountsProtocol: listed.protocol,
+          }),
+        ),
       readSnapshot: "readSnapshot",
       fillValues: "fillValues",
       signInSeen: "signInSeen",
+      tabCode: "tabCode",
     },
   };
 });
@@ -356,4 +363,23 @@ it("answers the person's own submit only for the username and password Scient ty
   expect(results()).toEqual([
     { accountId: "acc_shop_ada01", outcome: "password-rejected", attempt: "attempt-2" },
   ]);
+});
+
+it("hands a code step to the server at once, even while a submit awaits its result, never filling it", async () => {
+  vi.useFakeTimers();
+  server.passwords = ["working-A"];
+  const tab = shopTab();
+  await tab.shows(form("doc-1"));
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  // A server that can't answer it is never asked.
+  await tab.shows(code);
+  expect(server.sent.some(([command]) => command === "tabCode")).toBe(false);
+  listed.protocol = 4;
+  await tab.shows(code);
+  expect(server.sent.filter(([command]) => command === "tabCode")).toEqual([
+    ["tabCode", { threadId: "thread-fixture", tabId: "tab-fixture", origin }],
+  ]);
+  expect(tab.fills).toHaveLength(1);
+  listed.protocol = 3;
 });

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque request ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary, PreviewTabId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -36,6 +36,8 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
   account: Pick<AccountSummary, "name" | "details">,
   /** The attempt's site and identity (`attemptKey`). */
   key: string,
+  /** The tab it signs in on, when it is the person's own: a sign-in kept in another is a rival. */
+  tabId?: PreviewTabId,
 ) {
   const accounts = yield* AccountsService;
   const attempts = yield* accounts.signInAttempts;
@@ -56,7 +58,11 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
   /** Another sign-in on the site, running or kept at a code, could be waiting for any code. */
   const alone = () =>
     waiting.size === 1 &&
-    ![...attempts.pending.keys()].some((other) => other !== key && siteOfKey(other) === site);
+    ![...attempts.pending].some(
+      ([other, kept]) =>
+        (other !== key || (tabId !== undefined && kept.tabId !== tabId)) &&
+        siteOfKey(other) === site,
+    );
   let inserted: CodeCandidate | undefined;
   return {
     askCode: (asked: string): Effect.Effect<string> => {

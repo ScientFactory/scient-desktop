@@ -478,3 +478,30 @@ it("reads the page right after a change's answer: boxes gone, and its alerts' re
   alert.textContent = "Password changed.";
   expect(window.eval(submitPageLookScript)).toMatchObject({ formGone: true, refusal: false });
 });
+
+it("reports a code step on its own, as a code and never as a form to fill", () => {
+  const reports = (html: string) => {
+    document.body.innerHTML = html;
+    const stack = new DisposableStack();
+    for (const input of document.querySelectorAll("input"))
+      stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+    const sent: Array<{ readonly code?: true; readonly hasPassword: boolean }> = [];
+    stack.defer(
+      installLoginFormDetection(
+        () => true,
+        (form) => void sent.push(form),
+      ),
+    );
+    using _stack = stack;
+    return sent.at(-1);
+  };
+  expect(
+    reports('<form><input autocomplete="one-time-code"><button>Verify</button></form>'),
+  ).toMatchObject({ code: true, hasPassword: false });
+  // A code box beside the password is the sign-in form itself, filled as before.
+  expect(
+    reports('<form><input type="password"><input autocomplete="one-time-code"></form>')?.code,
+  ).toBeUndefined();
+  expect(reports('<main><input type="search" name="q"></main>')).toBeUndefined();
+  document.body.replaceChildren();
+});

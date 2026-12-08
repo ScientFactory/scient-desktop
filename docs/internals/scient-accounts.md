@@ -999,6 +999,18 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
+A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
+a page whose only login box is a code box (`DesktopLoginForm.code`); autofill never fills it and
+sends it to `accounts.tabCode` (protocol 4) at once, even while its own submit awaits a result. The
+server takes it only for a tab no attempt holds, not an agent's or a private window's, on the
+reported https origin, whose profile has logins of exactly one identity there. It runs the engine
+with `codeOnly` on that tab as a resume of the person's submit (`requestedAt` is now): nothing but a
+code is typed, the tab never moves, and the run ends at the first step that isn't a code
+(`codeTaken` when a code Scient typed took the page past it, on the site and asking nothing; nothing
+is cleared then). The tab is a `person` attempt while it waits (ten minutes), so no agent reads it;
+one watch per tab (`AccountAgentService.watchTabCode`). An attempt kept at a code in another tab is a
+rival even on the same login.
+
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
 inserts one with no click only when it is certain: the one distinct unused code, in a message that

@@ -1396,3 +1396,43 @@ it.effect("clears the key and hands off when the accounts world refuses the send
     expect(result.outcome).toBe("needs-user");
   }),
 );
+
+it.effect("in the person's own tab only the code step is answered, and past it the run ends", () =>
+  Effect.gen(function* () {
+    const own = {
+      codeOnly: true as const,
+      userRun: true,
+      personTab: true,
+      person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+      resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+    };
+    // A certain code goes in; the page past it, on the site and asking nothing, took it.
+    const found = finding(sure("111222"));
+    const past = yield* run(
+      { ...own, codes: found.codes },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+    );
+    expect(past.typed).toEqual(["111222"]);
+    expect(past.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect(found.used).toEqual(["messages:111222"]);
+    // A password box is not a code step: nothing is typed, no card shows, the tab stays put.
+    const login = yield* run(
+      { ...own, codes: finding(sure("111222")).codes },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      () => ({
+        otp: null,
+        password: "#password",
+      }),
+    );
+    expect(login.typed).toEqual([]);
+    expect(login.handoffs.size).toBe(0);
+    expect("codeTaken" in login.result).toBe(false);
+  }),
+);

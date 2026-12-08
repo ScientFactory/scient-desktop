@@ -89,6 +89,8 @@ export interface DesktopLoginForm {
   readonly offer?: AccountPageOffer;
   /** A sign-up or change-password form: what it says about the new password it takes. */
   readonly newPassword?: DesktopNewPasswordRules;
+  /** A sign-in's code step: a code box and no login box. Never filled; absent on older desktops. */
+  readonly code?: true;
 }
 
 /**

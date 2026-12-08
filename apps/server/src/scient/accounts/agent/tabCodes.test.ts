@@ -1,0 +1,138 @@
+import {
+  AccountId,
+  BrowserProfileId,
+  EnvironmentId,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  ProviderInstanceId,
+  ThreadId,
+  defaultBrowserProfileRecord,
+  type AccountSummary,
+  type PreviewAutomationStatus,
+} from "@t3tools/contracts";
+import { it } from "@effect/vitest";
+import { expect } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
+import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
+import { AccountsService } from "../AccountsService.ts";
+import { fakeAccounts } from "../Accounts.testkit.ts";
+import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
+
+const profileId = BrowserProfileId.make("default");
+const threadId = ThreadId.make("thread-fixture");
+const login = (accountId: string, username: string): AccountSummary => ({
+  accountId: AccountId.make(accountId),
+  name: "Fixture",
+  details: { kind: "website", sites: ["example.com"], username },
+  secrets: { password: { source: { type: "scient" } } },
+  controls: {
+    access: "allowed",
+    permission: "full",
+    visibility: "hidden",
+    scope: { type: "all-projects" },
+  },
+  status: "ready",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+});
+const input = { threadId, tabId: "tab-person", origin: "https://example.com" };
+
+const inTab = (
+  tab: Partial<NonNullable<PreviewAutomationStatus["tabs"]>[number]>,
+  rows: ReadonlyArray<AccountSummary> = [login("acc_fixture1", "fixture-user")],
+  /** What the page shows the sign-in once it looks. */
+  page: Record<string, unknown> = {},
+) => {
+  const kit = fakeAccounts({ accounts: rows, profiles: [defaultBrowserProfileRecord(profileId)] });
+  /** The tab's sign-in attempts at each look at the page: it is private while it waits. */
+  const covered: boolean[] = [];
+  const status: PreviewAutomationStatus = {
+    available: true,
+    visible: true,
+    tabId: "tab-person",
+    url: "https://example.com/verify",
+    title: null,
+    loading: false,
+    tabs: [{ tabId: "tab-person", url: "https://example.com/verify", profileId, ...tab }],
+  };
+  const broker = PreviewAutomationBroker.of({
+    connect: () => Effect.succeed(Stream.empty),
+    focusHost: () => Effect.void,
+    respond: () => Effect.void,
+    invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+      Effect.sync(() => {
+        if (request.operation !== "evaluate") return status as A;
+        covered.push(kit.attempts.size > 0);
+        return {
+          origin: "https://example.com",
+          username: null,
+          password: null,
+          otp: null,
+          submit: null,
+          challenge: null,
+          signedIn: true,
+          ...page,
+        } as A;
+      }),
+  });
+  const provide = <A, E>(
+    effect: Effect.Effect<A, E, AccountsService | PreviewAutomationBroker | AgentInvocationContext>,
+  ) =>
+    effect.pipe(
+      Effect.provideService(AccountsService, kit.service),
+      Effect.provideService(PreviewAutomationBroker, broker),
+      Effect.provideService(AgentInvocationContext, {
+        threadId,
+        environmentId: EnvironmentId.make("env-fixture"),
+        providerSessionId: `user-run:${threadId}`,
+        providerInstanceId: ProviderInstanceId.make("scient"),
+        capabilities: new Set(["preview", "accounts"] as const),
+        issuedAt: 0,
+      }),
+    );
+  return { kit, covered, provide };
+};
+
+it.effect("a code box is answered only in the person's own tab on a site with one login", () =>
+  Effect.gen(function* () {
+    const found = (...args: Parameters<typeof inTab>) => {
+      const { provide } = inTab(...args);
+      return provide(tabCodeLogin(input)).pipe(Effect.map((login) => login?.account.accountId));
+    };
+    expect(yield* found({})).toBe("acc_fixture1");
+    // An agent's tab, a private window, or a page off the reported origin: none of the person's.
+    expect(yield* found({ owner: "agent" })).toBeUndefined();
+    expect(yield* found({ profileId: INCOGNITO_BROWSER_PROFILE_ID })).toBeUndefined();
+    expect(yield* found({ url: "https://other.example.org/verify" })).toBeUndefined();
+    // Two identities on the site: whose code it is can't be told.
+    expect(
+      yield* found({}, [
+        login("acc_fixture1", "fixture-user"),
+        login("acc_fixture2", "second-user"),
+      ]),
+    ).toBeUndefined();
+    // A tab Scient signs in on already has its own code handler.
+    const busy = inTab({});
+    yield* busy.kit.service.setAttempt({
+      attemptId: "attempt-fixture",
+      threadId,
+      tabId: "tab-person",
+      accountId: AccountId.make("acc_fixture1"),
+      state: "typing",
+    });
+    expect(yield* busy.provide(tabCodeLogin(input))).toBeUndefined();
+  }),
+);
+
+it.effect("the tab is the sign-in's while its code step is answered, and free after", () =>
+  Effect.gen(function* () {
+    const { kit, covered, provide } = inTab({});
+    const login = yield* provide(tabCodeLogin(input));
+    const ended = yield* provide(answerTabCode(input, login!));
+    expect(ended.outcome).toBe("signed-in");
+    expect(covered.length).toBeGreaterThan(0);
+    expect(covered.every(Boolean)).toBe(true);
+    expect(kit.attempts.size).toBe(0);
+  }),
+);

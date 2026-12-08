@@ -163,6 +163,12 @@ export interface SignInOptions {
   readonly handsOff?: boolean;
   /** Whether the site refused the password the person last submitted in the tab. */
   readonly personRefused?: () => boolean;
+  /**
+   * Only the code step of a sign-in the person makes in their own tab: anything else ends the run
+   * where the tab is, never navigating or typing elsewhere. `codeTaken` when a code Scient typed
+   * there took the page past the step, still on the site and asking nothing.
+   */
+  readonly codeOnly?: true;
 }
 
 /** A second factor the person answers; an attempt stopped at one waits for them as it is. */
@@ -221,6 +227,19 @@ const inspected = (page: SignInDetection) =>
 const codeBoxId = (page: SignInDetection, selector: string) =>
   [page.origin, page.document ?? "", page.otpBox ?? `selector ${selector}`].join("|");
 
+/** A step that asks only for a code: a code box to wait at, or the saved key's code to type. */
+const asksOnlyCode = (
+  action:
+    | { readonly type: "needs-user"; readonly kind?: AccountHandoff["kind"] | undefined }
+    | { readonly type: "fill"; readonly fields: ReadonlyArray<{ readonly field: string }> }
+    | { readonly type: "signed-in" },
+) =>
+  action.type === "needs-user"
+    ? action.kind === "code"
+    : action.type === "fill" &&
+      action.fields.length > 0 &&
+      action.fields.every(({ field }) => field === "otp");
+
 export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   session: AccountSessionScope,
   account: AccountSummary,
@@ -253,6 +272,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   });
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, tabId);
   const current = status.tabs?.find((tab) => tab.tabId === (tabId ?? status.tabId));
+  // Only the person's own tab, as it is: never another the thread has open.
+  if (options.codeOnly && current === undefined)
+    return yield* new AccountsError({ reason: "unavailable", message: "The tab is gone." });
   const onSite = current?.url ? anySiteMatches(details.sites, current.url) : false;
   const sameProfile = details.profileId === undefined || current?.profileId === details.profileId;
   // The agent's own tab is used when it is on the account's site (in any profile: the password
@@ -281,7 +303,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ...(details.profileId === undefined ? {} : { profileId: details.profileId }),
     reuseExistingTab: reuse,
     ...(reuse && current ? { tabId: current.tabId } : {}),
-    open: options.person !== undefined,
+    open: options.person !== undefined && options.codeOnly !== true,
   };
   if (details.loginUrl && !anySiteMatches(details.sites, details.loginUrl))
     return yield* new AccountsError({
@@ -671,7 +693,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       }
       // After a submission, an empty page is that sign-in's next step, not a dead address.
       const nextAddress =
-        submissions.length === 0 && pageOffersNoSignIn(page, details.sites)
+        !options.codeOnly && submissions.length === 0 && pageOffersNoSignIn(page, details.sites)
           ? otherAddresses.shift()
           : undefined;
       if (nextAddress !== undefined) {
@@ -698,6 +720,26 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         };
       if (action.type === "signed-in" || action.type === "needs-user") clearFilled = false;
       if (action.type === "signed-in") return { outcome: "signed-in" as const, tabId: target };
+      if (options.codeOnly && !asksOnlyCode(action)) {
+        const codeTaken =
+          submissions.some(({ fields }) => fields.includes("otp")) &&
+          !page.username &&
+          !page.password &&
+          !page.otp &&
+          !page.challenge &&
+          !page.limited &&
+          !page.broken &&
+          !page.blank &&
+          !page.refused &&
+          anySiteMatches(details.sites, page.origin);
+        if (codeTaken) clearFilled = false;
+        return {
+          outcome: "needs-user" as const,
+          message: "Finish signing in on the site's page.",
+          tabId: target,
+          ...(codeTaken ? { codeTaken: true as const } : {}),
+        };
+      }
       if (action.type === "needs-user") {
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
@@ -992,7 +1034,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp, otpPeriod, continuation } = looked.value);
             action = decide(page);
             if (!(yield* tellCodeStep)) return "untold" as const;
-            if (action.type !== "needs-user" || action.kind === undefined)
+            if (
+              action.type !== "needs-user" ||
+              action.kind === undefined ||
+              (options.codeOnly && action.kind !== "code")
+            )
               return "continue" as const;
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
@@ -1344,7 +1390,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     })),
     Effect.tap((result) =>
       Effect.sync(() => {
-        signedInAtEnd = result.outcome === "signed-in";
+        // Past the code step, the codes typed went with the page: there is nothing to clear.
+        signedInAtEnd = result.outcome === "signed-in" || "codeTaken" in result;
       }),
     ),
     Effect.ensuring(

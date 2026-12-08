@@ -404,6 +404,7 @@ it.effect(
           continue: () => Effect.die("unused"),
           list: () => Effect.die("unused"),
           signInAsPerson: () => Effect.die("unused"),
+          tabCode: () => Effect.die("unused"),
           universityBrowse: () => Effect.die("unused"),
           universities: () => Effect.die("unused"),
           universitySignOut: () => Effect.die("unused"),

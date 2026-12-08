@@ -351,7 +351,9 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
       `${location.pathname} ${document.title}`,
     ) &&
     login.recoveryCodes().length > 0;
-  if (fields.username === -1 && fields.password === -1 && !setup && !newPassword && !codes)
+  // A sign-in's code step: a code box and no login box. Never filled; the server answers it.
+  const code = fields.otp !== -1 && fields.username === -1 && fields.password === -1 && !setup;
+  if (fields.username === -1 && fields.password === -1 && !setup && !newPassword && !codes && !code)
     return null;
   const indexes = [fields.username, fields.other, fields.password, fields.otp];
   const inputs = indexes.flatMap((index) => {
@@ -380,6 +382,7 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
         ? { offer: "recovery-codes" as const }
         : {}),
     ...(newPassword ? { newPassword } : {}),
+    ...(code ? { code: true as const } : {}),
   };
 }
 

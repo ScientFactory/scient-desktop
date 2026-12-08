@@ -1803,7 +1803,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
  */
-export const ACCOUNTS_PROTOCOL = 3;
+export const ACCOUNTS_PROTOCOL = 4;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1816,6 +1816,8 @@ export const ACCOUNTS_PROTOCOL_1 = 1;
  * Undo (`accounts.passwords.undo`).
  */
 export const ACCOUNTS_PROTOCOL_2 = 2;
+/** 4: codes in the person's own tabs (`accounts.tabCode`). */
+export const ACCOUNTS_PROTOCOL_4 = 4;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2532,6 +2534,17 @@ export const AccountKeepTypedInput = Schema.Struct({
   password: SecretValue,
 });
 export type AccountKeepTypedInput = typeof AccountKeepTypedInput.Type;
+
+/**
+ * A sign-in code box showed in a tab Scient runs no sign-in in, on a site with a saved login: the
+ * server's code handler answers it there, as in its own sign-ins. Digits never reach the client.
+ */
+export const AccountTabCodeInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  origin: AccountFillValuesInput.fields.origin,
+});
+export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
 
 /**
  * How a sign-in with this saved password on the user's own tab ended. `attempt`, from the fill,

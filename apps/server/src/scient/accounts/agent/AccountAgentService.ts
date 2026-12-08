@@ -10,6 +10,7 @@ import {
   type PreviewTabId,
   type AccountKeepTypedInput,
   type AccountSignInAsPersonInput,
+  type AccountTabCodeInput,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -57,6 +58,7 @@ import {
   type SignInAttempt,
 } from "./guardedSignIn.ts";
 import { recordSignInEnd } from "./signInEnds.ts";
+import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
@@ -685,6 +687,11 @@ export class AccountAgentService extends Context.Service<
       PreviewAutomationBroker | FileSystem.FileSystem | Path.Path
     >;
     readonly keepTyped: (input: AccountKeepTypedInput) => Effect.Effect<{ readonly kept: boolean }>;
+    /** A code box in the person's own tab: its code is answered there, once per tab at a time. */
+    readonly watchTabCode: (
+      input: AccountTabCodeInput,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<{ readonly watching: boolean }, never, PreviewAutomationBroker>;
   }
 >()("t3/scient/accounts/agent/AccountAgentService") {}
 
@@ -700,7 +707,37 @@ export const layer = Layer.effect(
         Effect.provideService(AccountsService, accounts),
         Effect.forkScoped,
       );
+    /** The person's tabs whose code step is being answered, by thread and tab. */
+    const watching = new Set<string>();
     return AccountAgentService.of({
+      watchTabCode: Effect.fn("AccountAgentService.watchTabCode")(function* (
+        input: AccountTabCodeInput,
+        environmentId: EnvironmentId,
+      ) {
+        const tab = `${input.threadId}\u0000${input.tabId}`;
+        if (watching.has(tab)) return { watching: true };
+        watching.add(tab);
+        const done = Effect.sync(() => void watching.delete(tab));
+        const inTab = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(AccountsService, accounts),
+            Effect.provideService(
+              AgentInvocationContext,
+              userRunInvocation(input.threadId, environmentId),
+            ),
+          );
+        const found = yield* inTab(tabCodeLogin(input)).pipe(Effect.orElseSucceed(() => undefined));
+        if (!found) {
+          yield* done;
+          return { watching: false };
+        }
+        yield* inTab(answerTabCode(input, found)).pipe(
+          Effect.ignore,
+          Effect.ensuring(done),
+          Effect.forkIn(scope),
+        );
+        return { watching: true };
+      }),
       signInAsPerson: Effect.fn("AccountAgentService.signInAsPerson")(function* (
         input: AccountSignInAsPersonInput,
         environmentId: EnvironmentId,

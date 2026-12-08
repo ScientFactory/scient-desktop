@@ -1103,6 +1103,7 @@ const FormReport = Schema.Struct({
     }),
   ).check(Schema.isMaxLength(2)),
   offer: Schema.optional(AccountPageOffer),
+  code: Schema.optional(Schema.Literal(true)),
   newPassword: Schema.optional(
     Schema.Struct({
       minLength: Schema.Number,

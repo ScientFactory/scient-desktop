@@ -1,4 +1,5 @@
 import {
+  ACCOUNTS_PROTOCOL_4,
   INCOGNITO_BROWSER_PROFILE_ID,
   ThreadId,
   type AccountId,
@@ -223,6 +224,25 @@ export function watchAccountAutofill(
         await refreshSetupCode(form, kept.pendingId, kept.code, kept.period ?? 30);
       return;
     }
+    // A code step is never filled here: the server's code handler answers it in the tab, and its
+    // digits never reach this app. Only a site with a saved login, never an agent's tab.
+    if (form.code) {
+      const accounts = await snapshot();
+      if (
+        agentTab ||
+        form.profileId === INCOGNITO_BROWSER_PROFILE_ID ||
+        !form.url.startsWith("https://") ||
+        (accounts?.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_4 ||
+        fillableAccounts(accounts?.accounts ?? [], form.url, form.profileId).length === 0
+      )
+        return;
+      await runQuietly(registry, accountsState.tabCode, environmentId, {
+        threadId: ThreadId.make(tab.threadId),
+        tabId: tab.tabId,
+        origin: form.url,
+      });
+      return;
+    }
     // The page reports a form once per set of login boxes, and when the user clicks into one.
     const replacing =
       expected !== undefined &&
@@ -401,7 +421,8 @@ export function watchAccountAutofill(
   // person to submit: over the refused one only where Scient's typing is still there, untouched.
   const onForm = async (form: DesktopLoginForm) => {
     const waiting = sent.get(form.tabId);
-    if (!waiting) return fill(form);
+    // A code step is the submit's own next step: it is answered now, not after its result.
+    if (!waiting || form.code) return fill(form);
     await waiting.settled;
     const typed = typedIn.get(form.tabId);
     await fill(form, typed?.documentId === form.documentId ? { expected: typed.password } : {});

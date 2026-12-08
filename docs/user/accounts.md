@@ -259,6 +259,11 @@ If a code Scient typed can't be cleared from the page, the tab stays with you, o
 reach, until you clear it or the tab closes. Scient never types a code while the site shows a limit or a CAPTCHA. Where nothing arrives, a private card asks you on
 any of your devices, phone included; agents never see a code Scient found.
 
+The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
+one saved login: when the site asks for a code, **Insert code** shows in that tab's toolbar, in
+**Needs you** and on the phone, and a code Scient is sure of goes in by itself. Scient types nothing
+else there and leaves the page where it is. While it waits for the code, agents can't see that tab.
+
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,
 **Enter the code sent to your phone**. While a phone approval waits, Scient keeps watching the page,
