@@ -117,6 +117,10 @@ interface FakeVendor {
   moves: Map<string, { readonly status: number; readonly location: string }>;
   /** Every request: method, path, and whether it carried an authorization header. */
   requests: string[];
+  /** Tools listed beside `search`. */
+  extraTools: string[];
+  /** Every tool called, by name. */
+  called: string[];
 }
 
 let vendor: FakeVendor;
@@ -267,10 +271,12 @@ const handleMcp = async (
               },
               annotations: { readOnlyHint: true },
             },
+            ...vendor.extraTools.map((name) => ({ name, inputSchema: { type: "object" } })),
           ],
         }),
       );
     case "tools/call": {
+      vendor.called.push(message.params?.name ?? "");
       const token = authorization.replace(/^Bearer /, "");
       switch (message.params?.name) {
         case "hang":
@@ -464,6 +470,8 @@ const resetVendor = (base: string): FakeVendor => ({
   issued: [],
   moves: new Map(),
   requests: [],
+  extraTools: [],
+  called: [],
 });
 
 const listen = async (target: NodeHttp.Server) => {
@@ -3921,6 +3929,7 @@ describe("connectors read for sign-in codes", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("long-answer");
       yield* harness.runtime.update({
         connectorId,
         enabled: false,
@@ -3939,7 +3948,17 @@ describe("connectors read for sign-in codes", () => {
         tool: "long-answer",
         arguments: {},
       });
-      expect(read).toBe("m".repeat(6000));
+      expect(read).toEqual({ text: "m".repeat(6000) });
+      // A tool the connector doesn't list is never called: it is no mailbox Scient can read.
+      vendor.called.length = 0;
+      expect(
+        yield* harness.runtime.callForCodes!({
+          connectorId,
+          tool: "outlook_search_mail",
+          arguments: {},
+        }),
+      ).toBe("missing-tool");
+      expect(vendor.called).toEqual([]);
       // A connector that no longer exists reads nothing, and fails nothing.
       const gone = yield* harness.runtime.callForCodes!({
         connectorId: "con_missing" as typeof connectorId,

@@ -213,6 +213,8 @@ export interface CodeCandidate {
   readonly key: string;
   readonly code: string;
   readonly source: "messages" | "mail" | "whatsapp";
+  /** The switch it is read under: `mailbox:<connector>`, `whatsapp`; absent for this Mac's. */
+  readonly sourceId?: string;
   readonly at: number;
   /** Who sent it: a text's handle or a mail's From address, lowercased. */
   readonly sender: string;

@@ -114,6 +114,8 @@ export function mailCandidate(
   service: ReadonlyArray<string>,
   account: { readonly sites: ReadonlyArray<string>; readonly username?: string | undefined },
   shared = false,
+  /** The mailbox it came from; absent for Mail on this Mac. */
+  sourceId?: string,
 ): CodeCandidate | undefined {
   // Named by its sender only: a subject naming the service only offers the code, for the
   // person to tap, never typed; a preview's mention is nothing (rounds 6d, 6e).
@@ -138,6 +140,7 @@ export function mailCandidate(
     key: mail.key,
     code: named.code,
     source: "mail",
+    ...(sourceId === undefined ? {} : { sourceId }),
     at: mail.receivedMs,
     sender,
     toAccount,

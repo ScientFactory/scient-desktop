@@ -25,7 +25,69 @@ const mail = (
   toRecipients: to.map((address) => ({ emailAddress: { address } })),
 });
 
+/**
+ * outlook-mcp 1.32's `outlook_search_mail` answer, as `_format_message_summary` builds each
+ * message: the sender is `from_email`, `received` is Python's `str(datetime)`, and its `$select`
+ * leaves recipients out.
+ */
+const outlookMcpAnswer = (received: string, fromEmail = "no-reply@accounts.example.com") =>
+  JSON.stringify({
+    messages: [
+      {
+        id: "AAMkAGI2TG93AAA=",
+        subject: "Your Example sign-in code",
+        from_email: fromEmail,
+        from_name: "Example",
+        received,
+        is_read: false,
+        importance: "normal",
+        preview: "Use 482913 to sign in to Example. It expires in 10 minutes.",
+        has_attachments: false,
+        categories: [],
+        flag: "notFlagged",
+        conversation_id: "AAQkAGI2TG93",
+        classification: "focused",
+      },
+    ],
+    count: 1,
+    has_more: false,
+    cursor: null,
+  });
+
 describe("codes from a connected mailbox", () => {
+  it("reads outlook-mcp's own answer: its sender, its time, and no recipients", () => {
+    expect(
+      connectorMailCodes(outlookMcpAnswer("2026-12-08 10:00:00+00:00"), "con_outlook", look),
+    ).toEqual([
+      {
+        key: "mailbox:con_outlook:AAMkAGI2TG93AAA=",
+        code: "482913",
+        source: "mail",
+        sourceId: "mailbox:con_outlook",
+        at: now,
+        sender: "no-reply@accounts.example.com",
+        // No recipients in the answer: offered for the person's click, never typed alone.
+        toAccount: undefined,
+      },
+    ]);
+    // Microseconds, and a time with no zone, which Graph's are in UTC.
+    expect(
+      connectorMailCodes(outlookMcpAnswer("2026-12-08 10:00:00.250000+00:00"), "c", look)[0]?.at,
+    ).toBe(now + 250);
+    expect(connectorMailCodes(outlookMcpAnswer("2026-12-08T10:00:00"), "c", look)[0]?.at).toBe(now);
+    // Before the sign-in asked, or from another site: nothing.
+    expect(connectorMailCodes(outlookMcpAnswer("2026-12-08 09:00:00+00:00"), "c", look)).toEqual(
+      [],
+    );
+    expect(
+      connectorMailCodes(
+        outlookMcpAnswer("2026-12-08 10:00:00+00:00", "no-reply@example.net"),
+        "c",
+        look,
+      ),
+    ).toEqual([]);
+  });
+
   it("keeps only the site's codes, after the sign-in asked, saying whether they reached the login", () => {
     const answer = JSON.stringify({
       messages: [
@@ -93,5 +155,17 @@ describe("codes from a connected mailbox", () => {
     ).toBeUndefined();
     expect(mailConnectorKind({ serverName: "gmail", displayName: "Gmail" })).toBe("unsupported");
     expect(mailConnectorKind({ serverName: "github", displayName: "GitHub" })).toBeUndefined();
+    // Services that send an app's mail hold no one's mailbox.
+    for (const [serverName, displayName] of [
+      ["sendgrid", "SendGrid Email API"],
+      ["resend", "Resend email"],
+      ["mailgun", "Mailgun"],
+      ["postmark", "Postmark Mail"],
+      ["smtp-send", "SMTP mail"],
+    ] as const)
+      expect(mailConnectorKind({ serverName, displayName })).toBeUndefined();
+    expect(mailConnectorKind({ serverName: "imap", displayName: "IMAP Mailbox" })).toBe(
+      "unsupported",
+    );
   });
 });

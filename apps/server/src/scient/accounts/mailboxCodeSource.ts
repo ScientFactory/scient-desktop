@@ -14,7 +14,9 @@ import {
 const sourceId = (connectorId: ConnectorId) => `mailbox:${connectorId}`;
 
 /** Connected mail connectors as code sources: one search per look, only candidates kept. */
-const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader => {
+export const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader => {
+  /** Mailboxes whose last read found no mail search: named like one, but Scient can't read it. */
+  const noSearch = new Set<ConnectorId>();
   const mailboxes = runtime.list().pipe(
     Effect.map(({ connectors }) =>
       connectors.flatMap((connector) => {
@@ -31,7 +33,9 @@ const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader 
           kind: "mailbox" as const,
           name: connector.displayName,
           state:
-            kind === "unsupported" || runtime.callForCodes === undefined
+            kind === "unsupported" ||
+            runtime.callForCodes === undefined ||
+            noSearch.has(connector.connectorId)
               ? ("unsupported" as const)
               : connector.status === "connected"
                 ? ("ready" as const)
@@ -47,7 +51,11 @@ const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader 
       if (mailbox?.kind !== "outlook" || search === undefined || !runtime.callForCodes) return [];
       const { connectorId } = mailbox.connector;
       const answer = yield* runtime.callForCodes({ connectorId, ...search });
-      return answer === undefined ? [] : connectorMailCodes(answer, connectorId, look);
+      if (answer === "missing-tool") noSearch.add(connectorId);
+      else if (answer !== undefined) noSearch.delete(connectorId);
+      return answer === undefined || answer === "missing-tool"
+        ? []
+        : connectorMailCodes(answer.text, connectorId, look);
     }),
   };
 };

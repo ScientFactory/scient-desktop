@@ -3353,7 +3353,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 ? undefined
                 : await callTools(
                     client,
-                    input.calls,
+                    // Scient's own read calls only a tool the connector says it has.
+                    forCodes
+                      ? input.calls.filter((call) =>
+                          tools.tools.some((tool) => tool.name === call.tool),
+                        )
+                      : input.calls,
                     credentialsNow,
                     forCodes ? CODES_RESULT_CHARS : undefined,
                   ),
@@ -3457,8 +3462,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       true,
     ).pipe(
       Effect.map((checked: Effect.Success<ReturnType<ConnectorRuntimeShape["test"]>>) => {
-        const call = checked.outcome === "ok" ? checked.calls?.[0] : undefined;
-        return call === undefined || call.isError ? undefined : call.text;
+        if (checked.outcome !== "ok") return undefined;
+        if (!checked.tools.some((tool) => tool.name === input.tool)) return "missing-tool" as const;
+        const call = checked.calls?.[0];
+        return call === undefined || call.isError ? undefined : { text: call.text };
       }),
       Effect.catch(() => Effect.undefined),
     );

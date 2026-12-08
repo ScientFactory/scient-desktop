@@ -11,7 +11,13 @@ export type MailConnectorKind = "outlook" | "unsupported";
 
 const OUTLOOK = /outlook|hotmail|live\.com|microsoft[\s_-]*mail/iu;
 const OTHER_MAIL =
-  /gmail|google[\s_-]*mail|imap|fastmail|proton[\s_-]*mail|yahoo[\s_-]*mail|\bmail\b|mailbox|email/iu;
+  /gmail|google[\s_-]*mail|imap|fastmail|proton[\s_-]*mail|yahoo[\s_-]*mail|icloud[\s_-]*mail|zoho[\s_-]*mail|mailbox|inbox/iu;
+/** Services that send mail for an app: no one's mailbox. */
+const SENDING =
+  /sendgrid|resend|mailgun|postmark|mailchimp|mailjet|sparkpost|brevo|sendinblue|amazon[\s_-]*ses|smtp|newsletter/iu;
+
+/** The one tool Scient asks a mailbox: a connector without it is no mailbox Scient can read. */
+const OUTLOOK_SEARCH_TOOL = "outlook_search_mail";
 
 export function mailConnectorKind(connector: {
   readonly serverName: string;
@@ -19,6 +25,7 @@ export function mailConnectorKind(connector: {
   readonly url?: string | undefined;
 }): MailConnectorKind | undefined {
   const names = `${connector.serverName} ${connector.displayName}`;
+  if (SENDING.test(names)) return undefined;
   // Outlook's calendar isn't its mail.
   if (OUTLOOK.test(names) && !/calendar/iu.test(names)) return "outlook";
   return OTHER_MAIL.test(names) ? "unsupported" : undefined;
@@ -41,7 +48,7 @@ export function outlookCodeSearch(look: CodeLook) {
   const to = address(look.username);
   const from = domains.map((domain) => `from:${domain}`).join(" OR ");
   return {
-    tool: "outlook_search_mail",
+    tool: OUTLOOK_SEARCH_TOOL,
     arguments: {
       query: [
         domains.length > 1 ? `(${from})` : from,
@@ -57,6 +64,17 @@ type Row = Readonly<Record<string, unknown>>;
 const isRow = (value: unknown): value is Row =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+const filled = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+
+/**
+ * ISO 8601, or Python's `str(datetime)` (`2026-12-08 10:00:00+00:00`, as outlook-mcp sends it);
+ * a time with no zone is UTC, as Graph's are.
+ */
+function receivedMs(value: string | undefined) {
+  if (value === undefined) return Number.NaN;
+  const iso = value.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/u, "$1T");
+  return Date.parse(/T[\d:.]+$/u.test(iso) ? `${iso}Z` : iso);
+}
 
 /** `a@b`, `{ address }`, `{ emailAddress: { address } }` or `Name <a@b>`. */
 function addressOf(value: unknown): string | undefined {
@@ -98,6 +116,7 @@ export function connectorMailCodes(
   connectorId: string,
   look: CodeLook,
 ): ReadonlyArray<CodeCandidate> {
+  const sourceId = `mailbox:${connectorId}`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(answer);
@@ -107,12 +126,11 @@ export function connectorMailCodes(
   const account = { sites: look.sites, username: look.username };
   return messagesIn(parsed).flatMap((message) => {
     const id = text(message["id"]) ?? text(message["message_id"]);
-    const received = Date.parse(
-      text(message["receivedDateTime"]) ??
-        text(message["received"]) ??
-        text(message["received_at"]) ??
-        text(message["date"]) ??
-        "",
+    const received = receivedMs(
+      filled(message["received"]) ??
+        filled(message["receivedDateTime"]) ??
+        filled(message["received_at"]) ??
+        filled(message["date"]),
     );
     if (id === undefined || !Number.isFinite(received) || received <= look.sinceMs) return [];
     const recipients = addressesOf(message["toRecipients"] ?? message["to"]);
@@ -122,13 +140,15 @@ export function connectorMailCodes(
         receivedMs: received,
         subject: text(message["subject"]),
         summary:
-          text(message["bodyPreview"]) ?? text(message["preview"]) ?? text(message["snippet"]),
-        sender: addressOf(message["from"] ?? message["sender"]),
+          text(message["preview"]) ?? text(message["bodyPreview"]) ?? text(message["snippet"]),
+        // outlook-mcp's summary; Graph's own shape and others after it.
+        sender: filled(message["from_email"]) ?? addressOf(message["from"] ?? message["sender"]),
         recipients: recipients === undefined ? undefined : () => recipients,
       },
       look.service,
       account,
       look.shared === true,
+      sourceId,
     );
     return candidate === undefined ? [] : [candidate];
   });

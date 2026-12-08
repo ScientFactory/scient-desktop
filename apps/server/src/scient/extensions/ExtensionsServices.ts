@@ -211,14 +211,15 @@ export interface ConnectorRuntimeShape {
   >;
   /**
    * Scient's own read of a connected mailbox for sign-in codes, which the person allowed for it in
-   * Accounts: one tool call, whatever agents may use. The answer's text, or nothing when it failed.
-   * It goes to the code reader only, never to an agent or a log.
+   * Accounts: one tool call, whatever agents may use, made only when the connector lists the tool.
+   * The answer's text, `missing-tool` when it doesn't list it, or nothing when it failed. The text
+   * goes to the code reader only, never to an agent or a log.
    */
   readonly callForCodes?: (input: {
     readonly connectorId: ConnectorId;
     readonly tool: string;
     readonly arguments: Readonly<Record<string, unknown>>;
-  }) => Effect.Effect<string | undefined>;
+  }) => Effect.Effect<{ readonly text: string } | "missing-tool" | undefined>;
   /** Reads a bundle file or folder on this computer for the add form. */
   readonly inspectLocal: (
     input: LocalBundleInspectInput,
