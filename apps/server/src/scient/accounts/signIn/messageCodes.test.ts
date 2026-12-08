@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   attributedText,
   namedCodeInText,
+  normalHost,
   originBoundCode,
   readMessageCodes,
   serviceIdentity,
@@ -45,6 +46,26 @@ describe("sign-in codes in messages", () => {
       originBoundCode("Your code is 482913 @login.example.com #482913 thanks"),
     ).toBeUndefined();
     expect(originBoundCode("@login.example.com 482913")).toBeUndefined();
+  });
+
+  it("binds a code to a host as URL.host names it", () => {
+    // A trailing dot is the same name; the default port is none.
+    expect(originBoundCode("Code 482913\n@login.example.com. #482913")).toEqual({
+      host: "login.example.com",
+      code: "482913",
+    });
+    expect(originBoundCode("Code 482913\n@Login.Example.com:443 #482913")?.host).toBe(
+      "login.example.com",
+    );
+    // A Unicode host is bound as its punycode, which a page's URL.host gives.
+    expect(originBoundCode("Code 482913\n@anmeldung.bücher.example #482913")?.host).toBe(
+      "anmeldung.xn--bcher-kva.example",
+    );
+    // No host at all binds nothing.
+    expect(originBoundCode("Code 482913\n@. #482913")).toBeUndefined();
+    expect(originBoundCode("Code 482913\n@login.example.com #482913 @.")).toBeUndefined();
+    expect(normalHost("example.com.")).toBe("example.com");
+    expect(normalHost("[::1]:8443")).toBe("[::1]:8443");
   });
 
   it("names a service by its sites and account, not by what every site shares", () => {

@@ -147,14 +147,28 @@ function anyCodeInText(text: string) {
  */
 export function originBoundCode(text: string) {
   const last = text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
-  const bound = /^@([a-z0-9.-]+(?::\d{1,5})?) #(\d{4,8})(?: @([a-z0-9.-]+(?::\d{1,5})?))?$/iu.exec(
-    last,
-  );
+  const bound =
+    /^@([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?) #(\d{4,8})(?: @([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?))?$/u.exec(
+      last,
+    );
   if (!bound) return undefined;
-  const frame = bound[3]?.toLowerCase();
+  const top = normalHost(bound[1]!);
+  const frame = bound[3] === undefined ? undefined : normalHost(bound[3]);
+  if (top === undefined || (bound[3] !== undefined && frame === undefined)) return undefined;
   return frame === undefined
-    ? { host: bound[1]!.toLowerCase(), code: bound[2]! }
+    ? { host: top, code: bound[2]! }
     : { host: frame, code: bound[2]!, embedded: true as const };
+}
+
+/**
+ * A host as `URL.host` gives it (lowercase, punycode, no default port), without a trailing dot, so
+ * a text's binding and a page's host compare as the same name. Undefined when it is no host.
+ */
+export function normalHost(host: string) {
+  const url = URL.parse(`https://${host}`);
+  if (url === null || url.hostname === "") return undefined;
+  const name = url.hostname.replace(/\.$/u, "");
+  return name === "" ? undefined : url.port === "" ? name : `${name}:${url.port}`;
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */
@@ -211,7 +225,7 @@ export interface CodeCandidate {
   readonly named?: false | "shared";
   /** The host a text binds its code to (`originBoundCode`): never another site's code. */
   readonly bound?: string;
-  /** Bound to a frame inside another site's page: never typed without the person's click. */
+  /** Bound to a frame inside another site's page (a card's 3-D Secure box): never offered to a sign-in. */
   readonly embedded?: true;
 }
 

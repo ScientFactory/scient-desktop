@@ -75,11 +75,19 @@ describe("which found code goes in by itself", () => {
       undefined,
     );
     expect(chooseCodeFor([mail], { ...scholar, host: "mail.example.edu" }).automatic).toBe(mail);
+    // Bound as URL.host names the page: a Unicode host as its punycode, a trailing dot dropped.
+    const idn = code("messages:2", "222222", { bound: "anmeldung.xn--bcher-kva.example" });
+    const books = { ...sure, sites: new Set(["xn--bcher-kva.example"]) };
+    expect(
+      chooseCodeFor([idn], { ...books, host: new URL("https://anmeldung.bücher.example").host })
+        .automatic,
+    ).toBe(idn);
+    expect(chooseCodeFor([mail], { ...scholar, host: "mail.example.edu." }).automatic).toBe(mail);
     // Before the page is known, nothing bound goes in by itself.
     expect(chooseCodeFor([mail], { ...scholar, host: undefined }).automatic).toBeUndefined();
   });
 
-  it("offers a code for a frame inside another page for a click, and only to the frame's site", () => {
+  it("never offers a code for a frame inside another page: no sign-in asks for one", () => {
     // A card's 3-D Secure text: `@shop #code @bank`, the bank's box inside the shop's checkout.
     const secure = code("messages:1", "111111", {
       bound: "acs.bank.test",
@@ -87,8 +95,13 @@ describe("which found code goes in by itself", () => {
       named: false,
     });
     const bank = { ...sure, sites: new Set(["bank.test"]), host: "acs.bank.test" };
-    expect(chooseCodeFor([secure], bank)).toEqual({ automatic: undefined, offered: [secure] });
-    expect(chooseCodeFor([secure], { ...sure, sites: new Set(["shop.test"]) }).offered).toEqual([]);
+    const none = { automatic: undefined, offered: [] };
+    expect(chooseCodeFor([secure], bank)).toEqual(none);
+    expect(chooseCode([secure], bank)).toEqual(none);
+    expect(chooseCodeFor([secure], { ...sure, sites: new Set(["shop.test"]) })).toEqual(none);
+    // Beside it, the sign-in's own code is still the one unused code, and goes in.
+    const own = code("messages:2", "222222", { bound: "acs.bank.test", named: false });
+    expect(chooseCodeFor([secure, own], bank)).toEqual({ automatic: own, offered: [own] });
   });
 
   it("offers instead whenever any of that is unclear", () => {

@@ -1,5 +1,5 @@
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
-import type { CodeCandidate } from "./messageCodes.ts";
+import { normalHost, type CodeCandidate } from "./messageCodes.ts";
 
 /** A message or its digits already went into a page: neither is offered again. */
 export const usedKeys = (candidate: Pick<CodeCandidate, "key" | "code">) => [
@@ -16,8 +16,12 @@ const boundHere = (candidate: CodeCandidate, sites: ReadonlySet<string>) =>
 /** Bound to the very host of the code's page (`URL.host`), not only to its registrable site. */
 const boundToPage = (candidate: CodeCandidate, host: string | undefined) =>
   host !== undefined &&
-  candidate.embedded !== true &&
-  candidate.bound?.replace(/:443$/u, "") === host.toLowerCase();
+  candidate.bound !== undefined &&
+  normalHost(candidate.bound) === normalHost(host);
+
+/** A code for a frame inside another page (a card's 3-D Secure box): no sign-in asks for one. */
+const forSignIn = (candidates: ReadonlyArray<CodeCandidate>) =>
+  candidates.filter(({ embedded }) => embedded !== true);
 
 /**
  * Automatic only when certain: the one unused code, sent after the request, no rival on the site,
@@ -26,7 +30,7 @@ const boundToPage = (candidate: CodeCandidate, host: string | undefined) =>
  * mail to another address, is never offered; one bound to a sibling host is offered for a click.
  */
 export function chooseCode(
-  candidates: ReadonlyArray<CodeCandidate>,
+  all: ReadonlyArray<CodeCandidate>,
   context: {
     readonly used: ReadonlySet<string>;
     readonly alone: boolean;
@@ -40,6 +44,7 @@ export function chooseCode(
     readonly host: string | undefined;
   },
 ) {
+  const candidates = forSignIn(all);
   // Mail to another known address is another login's code, whichever copy of it was read.
   const elsewhere = new Set(
     candidates.filter(({ toAccount }) => toAccount === false).map(({ code }) => code),
@@ -81,9 +86,10 @@ export function chooseCode(
  * and never typed.
  */
 export function chooseCodeFor(
-  candidates: ReadonlyArray<CodeCandidate>,
+  all: ReadonlyArray<CodeCandidate>,
   context: Parameters<typeof chooseCode>[1],
 ) {
+  const candidates = forSignIn(all);
   const named = candidates.filter(
     (candidate) => candidate.named !== false || boundHere(candidate, context.sites) === true,
   );
