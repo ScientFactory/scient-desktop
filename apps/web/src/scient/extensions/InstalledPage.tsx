@@ -358,7 +358,7 @@ const REMOVED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "med
 
 // SCIENT-FORK: Decision 9 (2026-12-07): removals by the person or an agent stay undoable here.
 /** Connectors removed in the last 30 days, the person's or an agent's, each with its Undo. */
-function RecentlyRemoved({
+export function RecentlyRemoved({
   removed,
   canWrite,
 }: {
