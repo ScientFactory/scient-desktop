@@ -18,6 +18,7 @@ import {
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
   setActivePreviewTab,
+  whenPreviewTabClosed,
 } from "./previewStateStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -127,6 +128,20 @@ describe("previewStateStore (single-tab)", () => {
     expect(Object.keys(state.sessions)).toEqual([first.tabId]);
     expect(state.activeTabId).toBe(first.tabId);
     expect(state.snapshot?.tabId).toBe(first.tabId);
+  });
+
+  it("tells of a tab's close once, and only of a tab it saw open", () => {
+    const closed: string[] = [];
+    const early = whenPreviewTabClosed(ref, "tab_b", () => closed.push("tab_b"));
+    applyPreviewServerSnapshot(ref, makeSnapshot({ tabId: "tab_a" }));
+    whenPreviewTabClosed(ref, "tab_a", () => closed.push("tab_a"));
+    // Another tab's change, and a tab not yet open, tell nothing.
+    applyPreviewServerSnapshot(ref, makeSnapshot({ tabId: "tab_c" }));
+    expect(closed).toEqual([]);
+    beginPreviewSessionClose(ref, "tab_a");
+    beginPreviewSessionClose(ref, "tab_c");
+    expect(closed).toEqual(["tab_a"]);
+    early();
   });
 
   it("does not resurrect an intentionally closed tab from a stale list snapshot", () => {

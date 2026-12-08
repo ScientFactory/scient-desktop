@@ -11,7 +11,7 @@ import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { readThreadPreviewState } from "~/previewStateStore";
+import { readThreadPreviewState, whenPreviewTabClosed } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 import { accountsState } from "./accountsState";
@@ -171,8 +171,22 @@ export function watchAccountAutofill(
   };
   /** What Scient last typed as a password in each tab, and in which document. */
   const typedIn = new Map<string, { documentId: string; password: string }>();
-  /** When each tab last showed a username or password box, and on which site. */
+  /** When each tab last showed a username or password box, and on which site; gone with the tab. */
   const loginShown = new Map<string, { readonly at: number; readonly site: string }>();
+  const loginShownStops = new Map<string, () => void>();
+  const noteLoginShown = (form: DesktopLoginForm) => {
+    loginShown.set(form.tabId, { at: Date.now(), site: siteOfOrigin(form.url) });
+    const tab = runtimeTab(form.tabId);
+    if (loginShownStops.has(form.tabId) || tab?.environmentId !== environmentId) return;
+    const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
+    loginShownStops.set(
+      form.tabId,
+      whenPreviewTabClosed(threadRef, tab.tabId, () => {
+        loginShown.delete(form.tabId);
+        loginShownStops.delete(form.tabId);
+      }),
+    );
+  };
   const siteOfOrigin = (origin: string) => {
     const url = URL.parse(origin);
     return url ? siteOf(url.hostname) : "";
@@ -439,8 +453,7 @@ export function watchAccountAutofill(
   // again) waits too; then it gets the password the result leaves the login holding, for the
   // person to submit: over the refused one only where Scient's typing is still there, untouched.
   const onForm = async (form: DesktopLoginForm) => {
-    if (!form.code && (form.hasPassword || form.boxes.length > 0))
-      loginShown.set(form.tabId, { at: Date.now(), site: siteOfOrigin(form.url) });
+    if (!form.code && (form.hasPassword || form.boxes.length > 0)) noteLoginShown(form);
     const waiting = sent.get(form.tabId);
     // A code step is the submit's own next step: it is answered now, not after its result.
     if (!waiting || form.code) return fill(form);
@@ -452,5 +465,6 @@ export function watchAccountAutofill(
   return () => {
     stopForms();
     stopCaptures();
+    for (const stop of loginShownStops.values()) stop();
   };
 }

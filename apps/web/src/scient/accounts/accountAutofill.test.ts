@@ -38,7 +38,15 @@ vi.mock("./accountsState", async () => {
     },
   };
 });
-vi.mock("~/previewStateStore", () => ({ readThreadPreviewState: () => ({ sessions: {} }) }));
+/** Each tab's close, as the preview store reports it. */
+const closeTab = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("~/previewStateStore", () => ({
+  readThreadPreviewState: () => ({ sessions: {} }),
+  whenPreviewTabClosed: (_ref: unknown, tabId: string, action: () => void) => {
+    closeTab.set(tabId, action);
+    return () => closeTab.delete(tabId);
+  },
+}));
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: { get: () => undefined } }));
 vi.mock("~/state/threads", () => ({
   environmentThreadShells: { threadShellAtom: () => undefined },
@@ -401,6 +409,21 @@ it("hands a code box with no sign-in seen to the server with no evidence, for it
   expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
     { threadId: "thread-fixture", tabId: "tab-fixture", origin },
     { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "one-time-code" },
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+  ]);
+  listed.protocol = 3;
+});
+
+it("forgets a tab's sign-in form once the tab closes", async () => {
+  vi.useFakeTimers();
+  listed.protocol = 4;
+  const tab = shopTab();
+  await tab.shows(form("doc-1"));
+  closeTab.get("tab-fixture")!();
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  await tab.shows(code);
+  expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
     { threadId: "thread-fixture", tabId: "tab-fixture", origin },
   ]);
   listed.protocol = 3;
