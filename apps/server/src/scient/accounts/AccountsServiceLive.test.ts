@@ -3369,6 +3369,56 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
+  it.effect("a tab fills, never submits, a one-session login or with renewal off", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const login = (origin: string, profileId: string, oneSession?: true) =>
+        Effect.gen(function* () {
+          const accountId = (yield* service.save({
+            name: "Site",
+            details: {
+              kind: "website",
+              sites: [origin],
+              username: "ada",
+              profileId,
+              ...(oneSession ? { oneSession } : {}),
+            },
+            secrets: { password: { type: "scient", value: "working-A" } },
+          })).accountId;
+          yield* service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              signInOutcome: "signed-in",
+              outcome: "ok",
+              savedPasswordUsed: true,
+            },
+            undefined,
+            true,
+          );
+          return accountId;
+        });
+      const fill = (accountId: AccountId, origin: string) =>
+        service.fillValues(accountId, origin, undefined, undefined, true);
+      // The copy in Work keeps one session: the page in Home is filled, and Work's session lives.
+      const shared = "https://one.example.com";
+      yield* login(shared, "work", true);
+      const home = yield* login(shared, "home");
+      const kept = yield* fill(home, shared);
+      expect(kept.password).toBe("working-A");
+      expect(kept.submit).toBeUndefined();
+      // Renew sign-ins automatically off: filled for the person, never submitted.
+      const plain = "https://plain.example.org";
+      const other = yield* login(plain, "home");
+      yield* service.setRenewAutomatically(false);
+      const off = yield* fill(other, plain);
+      expect(off.password).toBe("working-A");
+      expect(off.submit).toBeUndefined();
+      yield* service.setRenewAutomatically(true);
+      expect((yield* fill(other, plain)).submit).toBe(true);
+    }),
+  );
+
   it.effect(
     "submits by itself only a first sign-in, none for the hour after any failure on the site",
     () =>

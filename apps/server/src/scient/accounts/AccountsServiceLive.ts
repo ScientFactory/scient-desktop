@@ -184,7 +184,13 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { attemptKeys, refusalCounts, signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
+  refusalCounts,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -4600,9 +4606,8 @@ export const layer = Layer.effect(
       NodeCrypto.createHash("sha256").update(ref).digest("hex").slice(0, 16);
     /**
      * Whether a fill of `ref` on `origin` may be submitted by itself, counted in the same write if
-     * so: a password that worked or was saved on a site's word, not refused, and on the site's
-     * registrable domain no failed or limited sign-in, nor a submit by itself not proven signed
-     * in, within FAILURE_WINDOW_MS. After any refusal the person submits; Scient never retries.
+     * so: a password that worked or was saved on a site's word, not refused, and nothing that
+     * stops a sign-in by itself (`automaticSignInBlocks`). After any refusal the person submits.
      */
     const grantSubmit = Effect.fn("AccountsService.grantSubmit")(function* (
       account: StoredAccount,
@@ -4625,7 +4630,18 @@ export const layer = Layer.effect(
       const unsettled = (state.autoSubmits ?? []).some(
         (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
       );
-      if (!tryable || failed || unsettled) return false;
+      const blocks = automaticSignInBlocks({
+        account: account.summary,
+        ...loginSignIn(
+          state.accounts.map((row) => row.summary),
+          account.summary,
+        ),
+        renewAutomatically: state.renewAutomatically ?? true,
+        caller: "tab",
+        nowMs: atMs,
+        siteBudget: failed ? "site-failed" : unsettled ? "site-busy" : undefined,
+      });
+      if (!tryable || blocks.length > 0) return false;
       yield* commit(
         {
           ...state,

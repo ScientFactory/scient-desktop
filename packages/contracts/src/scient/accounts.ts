@@ -398,6 +398,25 @@ export const AccountSignInOutcome = Schema.Literals([
 export type AccountSignInOutcome = typeof AccountSignInOutcome.Type;
 
 /**
+ * Why Scient won't sign in to a login by itself now (`automaticSignInBlocks`), in its order: what
+ * the site said last, the person's choices, then the site's hour: a failed sign-in on its
+ * registrable domain (`site-failed`) or one by itself not settled yet (`site-busy`).
+ */
+export const AutomaticSignInBlock = Schema.Literals([
+  "limited",
+  "password-rejected",
+  "code-rejected",
+  "needs-you",
+  "failed",
+  "one-session",
+  "signed-out",
+  "renewal-off",
+  "site-failed",
+  "site-busy",
+]);
+export type AutomaticSignInBlock = typeof AutomaticSignInBlock.Type;
+
+/**
  * Where an account's sign-in stands. Besides `signed-in`, a sign-in attempt ends in `needs-you`,
  * `password-rejected`, `code-rejected`, `limited` or `failed`; looking at the site finds
  * `signed-in`, `signed-out` or `unknown`, and can also find `limited` or a session that keeps

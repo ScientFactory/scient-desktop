@@ -264,7 +264,10 @@ cleared, the held version's history entry proven and unrefused; their own sessio
 as they were. A new value clears `doubtedAt` on each copy it reaches. Activity records `refusal: "doubted" | "counted"`. A person's hand-off on a sign-in that typed no saved password offers Use saved,
 which types it through the same attempt (`accounts.handoffs.useSaved`). In the person's own tab,
 `accounts.fillValues` grants a submit by itself (`autoSubmit`), counted once in the same write
-(`autoSubmits`): never with a failed, limited or unsettled sign-in on the site's registrable
+(`autoSubmits`), only when the one rule for automatic sign-ins allows it (`automaticSignInBlocks`,
+caller `tab`): never on a login marked one session or with "Renew sign-ins automatically" off
+(the page is still filled, for the person to submit), and never with a failed, limited or
+unsettled sign-in on the site's registrable
 domain in the past hour, as observed (`signInFailures`); a late result counts on the site its
 fill was typed on, even after the login was edited or removed. A refusal never brings another
 submit by itself: the returning form (a new document, or the same one drawn again, which waits

@@ -791,7 +791,10 @@ export interface AccountsServiceShape {
     tab?: AccountFilledTab,
     /** Recorded in Activity under this client's name: a fill not for this computer's desktop. */
     recordAs?: string,
-    /** The client would submit it by itself: granted (`submit`) only within the site's budget. */
+    /**
+     * The client would submit it by itself: granted (`submit`) only when Scient may sign in to the
+     * login by itself (`automaticSignInBlocks`), within the site's budget.
+     */
     autoSubmit?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
