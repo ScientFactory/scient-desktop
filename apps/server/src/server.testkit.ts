@@ -1156,7 +1156,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({
-            latest: Effect.succeedNone,
+            latest: () => Effect.succeedNone,
           }),
         ),
         Layer.provide(DirectEndpoints.layer),

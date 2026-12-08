@@ -22,6 +22,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
+import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 // SCIENT-FORK: conversation export dialog.
 import { ConversationExportDialogHost } from "../scient/conversationExport/ConversationExportDialog";
 import { ConversationImportDialogHost } from "../scient/conversationImport/ConversationImportDialog";
@@ -269,6 +270,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
+      <ThreadGroupDialogHost />
       {/* SCIENT-FORK: conversation export dialog; imports wait while /welcome is open. */}
       <ConversationExportDialogHost />
       <ConversationImportDialogHost suspended={isWelcome} />
@@ -359,6 +361,9 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
+  const restoreBundledFrontend = window.desktopBridge?.isCustomFrontend?.()
+    ? window.desktopBridge.restoreBundledFrontend
+    : undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the backend on a timer until a transient session outage clears
   useEffect(() => {
@@ -411,6 +416,11 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         <Button size="sm" variant="outline" onClick={() => requestDesktopReload(false)}>
           <T>Reload app</T>
         </Button>
+        {restoreBundledFrontend ? (
+          <Button size="sm" variant="outline" onClick={() => void restoreBundledFrontend()}>
+            <T>Use bundled frontend</T>
+          </Button>
+        ) : null}
         <CopyErrorButton report={report} />
         {/* SCIENT-FORK:START — report the error to the Scient team from the page. */}
         {feedbackAvailable() ? (

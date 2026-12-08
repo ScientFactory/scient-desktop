@@ -2259,6 +2259,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ref={attachTimelineViewportElement}
               className="relative h-full min-h-0"
               data-assistant-citation-viewport="true"
+              // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+              data-thread-find-highlights={findActive ? "" : undefined}
               // SCIENT-FORK:START — Legend coalesces public scroll callbacks into a later frame.
               // Capture the native event now, before a same-frame thread switch can replace rows.
               onScrollCapture={(event) => {

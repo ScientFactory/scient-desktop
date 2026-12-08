@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import type { EnvironmentConnectReachability } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as ConnectReachability from "../../cloud/ConnectReachability.ts";
 import { requireReachableGuestHost } from "./guestLinkReachability.ts";
@@ -22,33 +21,17 @@ const unreachable: EnvironmentConnectReachability = {
   fix: "Restart Scient.",
 };
 
-const withReachability = (
-  latest: EnvironmentConnectReachability | null,
-  checked: EnvironmentConnectReachability,
-) => {
-  const counter = { checks: 0 };
-  const layer = Layer.succeed(ConnectReachability.ConnectReachability)({
-    latest: Effect.succeed(Option.fromNullishOr(latest)),
-    check: Effect.sync(() => {
-      counter.checks += 1;
-      return checked;
-    }),
-  });
-  return { counter, layer };
-};
+const withReachability = (checked: EnvironmentConnectReachability) =>
+  Layer.mock(ConnectReachability.ConnectReachability)({ check: Effect.succeed(checked) });
 
 describe("requireReachableGuestHost", () => {
-  it.effect("checks again before refusing on an earlier unreachable answer", () =>
-    Effect.gen(function* () {
-      const { counter, layer } = withReachability(unreachable, reachable);
-      yield* requireReachableGuestHost().pipe(Effect.provide(layer));
-      expect(counter.checks).toBe(1);
-    }),
+  it.effect("allows a link while other devices can reach the server", () =>
+    requireReachableGuestHost().pipe(Effect.provide(withReachability(reachable))),
   );
 
   it.effect("refuses a link while other devices cannot reach the server", () =>
     Effect.gen(function* () {
-      const { layer } = withReachability(null, unreachable);
+      const layer = withReachability(unreachable);
       const error = yield* requireReachableGuestHost().pipe(Effect.provide(layer), Effect.flip);
       expect(error.reason).toBe("connect_unavailable");
     }),

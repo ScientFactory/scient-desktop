@@ -37,6 +37,7 @@ describe("Scient ElectronProtocol content security policy", () => {
         netFetchMock.mockResolvedValue(new Response("<html>app</html>"));
         const protocol = yield* ElectronProtocol.ElectronProtocol;
         yield* protocol.registerDesktopProtocol({
+          custom: () => undefined,
           scheme: "t3code",
           targetOrigin: new URL("http://127.0.0.1:3773/"),
           clerkFrontendApiHostname: "clerk.t3.codes",

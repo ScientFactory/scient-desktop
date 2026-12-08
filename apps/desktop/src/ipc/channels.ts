@@ -225,3 +225,5 @@ export const FEEDBACK_TAKE_FIXED_NOTICES_CHANNEL = "scient:feedback:take-fixed-n
 // SCIENT-FORK:END
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
+export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";

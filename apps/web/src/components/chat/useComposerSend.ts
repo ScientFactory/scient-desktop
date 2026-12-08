@@ -183,6 +183,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
+import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1965,6 +1966,7 @@ export function useComposerSend(input: ComposerSendInput) {
           let turnStartSucceeded = false;
           let backgroundDraftOpened = false;
           if (failure === null && turnAttachmentsResult._tag === "Success") {
+            const sendGroup = draftSendGroup(draftThread?.group, environmentId);
             // SCIENT-FORK:START — a draft without a project starts no project thread.
             const shouldCreateThread = isLocalDraftThread && activeThread.projectId !== null;
             // SCIENT-FORK:END
@@ -1982,6 +1984,7 @@ export function useComposerSend(input: ComposerSendInput) {
                             branch: activeThreadBranch,
                             worktreePath: activeThread.worktreePath,
                             createdAt: activeThread.createdAt,
+                            ...(sendGroup ? { group: sendGroup } : {}),
                           },
                         }
                       : !isLocalDraftThread && activeProject
