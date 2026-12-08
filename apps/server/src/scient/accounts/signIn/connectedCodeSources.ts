@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Candidate keys are keyed hashes; Node's crypto computes them synchronously inside a reader's pure parse.
 import * as NodeCrypto from "node:crypto";
 import type { AccountConnectedCodeSource } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
