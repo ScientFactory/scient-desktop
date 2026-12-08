@@ -1499,15 +1499,20 @@ webhook-run (`ScheduledRunGate.pinned`); pinning and a trigger edit of one task 
 loaded (`taskPinOf`). Another project's pin is refused inside the same locked
 write. A waiting pin records when the wait began and why. A sign-in seen working after that,
 whoever made it (for a `computer` wait, a look that reached the site; a look that didn't never
-records one), makes `taskResumeLayer` run the task once (`runNow`). Before the run it marks that
+records one), makes `taskResumeLayer` run the task once (`ScheduledTaskService.replay`). Before the run it marks that
 sign-in used on the pin (`replayedFor`, written only if the pin is still as read), and a pin
 replays only on a sign-in newer than both its wait and `replayedFor`: a replay that waits again, a
 restart, or the resume's own and unrelated Accounts changes never replay it on the same sign-in.
 Earlier builds drop `replayedFor` when they rewrite that pin. The replay passes the gate like any run, and only the
 gate settles the wait, `replayedFor` with it: a run that goes through settles it, one that waits
 again keeps it (and its start), so the resume never clears a wait itself. A paused task, or one its
-pin no longer binds, isn't run and keeps the wait with its sign-in unused (`runNow` skips the
-paused check); every scheduler change wakes the resume too, so turning it back on replays it. A
+pin no longer binds, isn't run and keeps the wait with its sign-in unused; every scheduler change
+wakes the resume too, so turning it back on replays it. Unlike Run now, `replay` never starts a
+paused task: it reads the task again once it holds the run slot, before the gate, and starts the
+run with `enabled = 1` in the same write (`markRunning`), so a Pause during the gate's look holds
+too. Then, still holding the slot, the resume puts the pin back as it read it, compare-and-set:
+the claim undone, or the wait the gate had settled for that run restored. The gate's settle had
+already cleared a `computer` or `check` wait's task entry; it isn't set again. A
 run the scheduler refuses as already running (which may be a run still in its gate, deciding on
 what it read before the sign-in) gets its claim undone, compare-and-set, so the sign-in stays
 unused through a restart or a pause; it is retried only when the scheduler's list changes, such as

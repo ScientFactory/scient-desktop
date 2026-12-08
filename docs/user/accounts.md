@@ -185,13 +185,16 @@ when it can. A run it can't make says why in the task: signed out, not allowed, 
 site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
 **Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
 that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
-its **Sign in** tries the site from here. Scient looks at the site again within about twenty
-minutes, then about every hour while the task waits, and runs the task once as soon as it sees the
-sign-in working on this computer. If that run still can't reach the site, the task keeps waiting for
-the next time Scient sees the sign-in work. A run that went through settles the wait, so nothing
-replays it after that. A paused task waits; turned back on, it runs at once if its sign-in was seen
-working meanwhile. If Scient can't open your saved sign-ins at all, tasks still run, but none of
-them can use a saved sign-in or browser profile until it can.
+its **Sign in** tries the site from here. Scient looks at the site again, usually within about
+twenty minutes, then about every hour while the task waits, and runs the task once as soon as it
+sees the sign-in working on this computer. With several tasks waiting it looks at one site at a
+time, so a look can come later, and once a few looks in a row couldn't reach the site, the next
+comes about an hour later. If that run still can't reach the site, the task keeps waiting for the
+next time Scient sees the sign-in work. A run that went through settles the wait, so nothing
+replays it after that. A paused task waits, even one you pause just as it was about to run; turned
+back on, it runs at once if its sign-in was seen working meanwhile. If Scient can't open your saved
+sign-ins at all, tasks still run, but none of them can use a saved sign-in or browser profile until
+it can.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by
 themselves only to sign you back in where they worked before. The toolbar chip picks another.
