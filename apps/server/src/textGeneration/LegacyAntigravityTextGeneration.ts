@@ -1,4 +1,7 @@
-import { investigationUnsupported } from "@t3tools/provider-core/server/textGenerationOperations";
+import {
+  investigationUnsupported,
+  timeoutResponse,
+} from "@t3tools/provider-core/server/textGenerationOperations";
 /** Structured one-shot generation through Antigravity's native NDJSON mode. */
 
 import {
@@ -275,7 +278,12 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         outputSchema,
         modelSelection: input.modelSelection,
         ...(input.attachments ? { attachments: input.attachments } : {}),
-      });
+      }).pipe(
+        timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+      );
       return { branch: sanitizeBranchFragment(generated.branch) };
     });
 
