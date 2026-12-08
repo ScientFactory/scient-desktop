@@ -105,6 +105,8 @@ export interface McpProviderSessionConfig {
   // SCIENT-FORK:START Scient Extensions connectors
   /** Connectors delivered with this credential, in a stable order. Empty when none. */
   readonly connectors: ReadonlyArray<McpProviderSessionConnector>;
+  /** Connectors equivalent to an HTTP settings server: ACP agents that accept HTTP MCP withhold them. */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
   /** Private envelope contents never enter provider config. */
   readonly pluginKeyStdioServers?: ReadonlyArray<{
     readonly serverName: string;

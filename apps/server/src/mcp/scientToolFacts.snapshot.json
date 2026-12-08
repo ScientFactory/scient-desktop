@@ -1,0 +1,1928 @@
+{
+  "ci_logs": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "ci_rerun": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "comment_on_issue": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "create_issue": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "create_threads": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "delegate_task": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": true,
+    "openWorld": true,
+    "destructive": true
+  },
+  "delete_scheduled_task": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "device_close": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "device_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "device_open": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "device_screenshot": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "html_preview": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "html_render": {
+    "effect": "thread-post",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "link_issue": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "link_pull_request": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "link_pull_requests": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "list_issues": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "list_scheduled_tasks": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "list_thread_issues": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "list_thread_pull_requests": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "orchestrator_capabilities": {
+    "effect": "read",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "preview_act": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "preview_dialog": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "preview_evaluate": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "preview_navigate": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_network": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "preview_open": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "preview_recording_start": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_recording_stop": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_resize": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_set_appearance": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_snapshot": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "preview_wait_for": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_create": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_merge": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "pull_request_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_respond": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_review": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "pull_request_update": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "read_issue": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "read_pull_request_guide": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "request_secret": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "run_scheduled_task_now": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "schedule_task": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_account_add": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_account_browser_session": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_account_check": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_account_credentials": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_account_fill": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_account_find_profile": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_account_manage": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_account_request": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_account_sign_in": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_accounts_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_annotations_add": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_annotations_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_annotations_remove": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_annotations_restore": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_annotations_update": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_attachment_discard": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_attachment_prepare_upload": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_background_wait": {
+    "effect": "read",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_browser_profiles": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_compute_control": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_compute_inventory": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_compute_output": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_compute_run": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_compute_run_file": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_compute_sessions": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_compute_setup": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_compute_variables": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_connector_add": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_connector_check": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_connector_control": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_connector_copy": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_connector_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_connector_save": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_connector_setup": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": true,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_custom_models": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_custom_models_manage": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_data_materialize_view": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_data_preview_view": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_data_profile": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_data_save_view": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_document_export": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_document_runtime": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_docx_tracked_replace": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_environment_link": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_environment_links": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_environment_preferences_update": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_environment_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_environment_unlink": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_handoff_summary_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_latex_build": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_mcp_server_update": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_mcp_servers_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_notebook_edit": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_notebook_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_notebook_run": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_notebook_stop": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_overleaf_connect": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_overleaf_kept_copies": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_overleaf_manage": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_overleaf_preview": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_overleaf_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_overleaf_sync": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_overleaf_token": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_overleaf_undo": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_paper_get": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_papers_queue": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_papers_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_pdf_build": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_pending_request": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_preview_close": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_preview_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_project_clone": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_project_create": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_project_delete": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_project_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_project_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_project_update": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_queue": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_references_check": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_references_resolve": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_check": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_compare": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_export": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_markdown": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_results_run": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_results_verify": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_skill_load": {
+    "effect": "read",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_skill_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_skill_read_resource": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_skill_save": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_skills_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_add": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_attach_pdf": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_bibliography": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_bulk_update": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_check": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_cite": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_collections": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_detach_pdf": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_sources_export": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_get": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_import_file": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_note_update": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_organize": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_quote_check": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_read_text": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_remove": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_sources_restore": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_revert": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_save_page": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_search": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_systematic_review_update": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_systematic_reviews": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_update": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_sources_zotero_browse": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_zotero_import": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_zotero_refresh": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_sources_zotero_send": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_submit_output": {
+    "effect": "thread-post",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_theme_read": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_theme_set": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_configure": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_handoff": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_thread_import": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_inspect": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_thread_interrupt": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_launch": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_thread_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_thread_organize": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_search": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_thread_sections_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_thread_sections_manage": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_sections_move": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_send": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_thread_send_attachments": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_thread_transfer": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_update": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_wait": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": true,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_transcription_cancel": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_transcription_engines": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_transcription_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_transcription_start": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_transcription_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_workflow": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_workflow_stop": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_worktree_handoff": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_worktree_list": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_worktree_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "send_to_user": {
+    "effect": "thread-post",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "set_issue_state": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "t3_feedback": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "task_cancel": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "task_status": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "core",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "tool_search": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "unlink_issue": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "unlink_pull_request": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "unlink_pull_requests": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "unwatch_pull_request": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "watch_pull_request": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "whatsapp_chats": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_contacts": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_messages": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_search": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_send": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_status": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "write_pull_request_guides": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  }
+}

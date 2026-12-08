@@ -2934,6 +2934,146 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const runningDynamicToolsByTurn = yield* Ref.make(
           new Map<string, Map<string, CodexDynamicToolItem>>(),
         );
+        // SCIENT-FORK:START — Codex settles an open request itself when its turn ends, or when the
+        // MCP call an elicitation came from ends, often without serverRequest/resolved. Each
+        // handler enrolls its request before showing the card; ending it claims the answer, so the
+        // handler stops without replying and cancels its card, before turn.terminal.
+        type OpenCodexRuntimeRequest = {
+          readonly claim: Effect.Effect<boolean>;
+          readonly handler: Fiber.Fiber<unknown, unknown>;
+          /** Approvals stay answerable after a completed turn, as in T3. */
+          readonly endsWith: "turn" | "unsuccessful-turn";
+          /** Same-server MCP calls that may have asked an elicitation: it ends with the last. */
+          readonly callingToolIds: Set<string> | undefined;
+        };
+        const openRuntimeRequestsByTurn = new Map<string, Set<OpenCodexRuntimeRequest>>();
+        const endedRuntimeRequestTurns = new WeakMap<
+          ActiveCodexTurnContext,
+          OrchestrationV2ProviderTurn["status"]
+        >();
+        const endsWithTurn = (
+          endsWith: OpenCodexRuntimeRequest["endsWith"],
+          status: OrchestrationV2ProviderTurn["status"],
+        ) => endsWith === "turn" || status === "interrupted" || status === "failed";
+        const runningMcpCallIds = (nativeTurnId: string, server: string) =>
+          [...(Ref.getUnsafe(runningDynamicToolsByTurn).get(nativeTurnId)?.values() ?? [])]
+            .filter((item) => item.type === "mcpToolCall" && item.server === server)
+            .map((item) => item.id);
+        /** Waits for each request's handler to cancel its card, unless the person answered first. */
+        const retireRuntimeRequests = (requests: Iterable<OpenCodexRuntimeRequest>) =>
+          Effect.forEach(
+            [...requests],
+            (request) =>
+              request.claim.pipe(
+                Effect.flatMap((claimed) => (claimed ? Fiber.await(request.handler) : Effect.void)),
+              ),
+            { discard: true },
+          );
+        const retireRuntimeRequestsAtTurnEnd = (
+          context: ActiveCodexTurnContext,
+          status: OrchestrationV2ProviderTurn["status"],
+        ) =>
+          Effect.suspend(() => {
+            endedRuntimeRequestTurns.set(context, status);
+            return retireRuntimeRequests(
+              [...(openRuntimeRequestsByTurn.get(context.nativeTurnId) ?? [])].filter((request) =>
+                endsWithTurn(request.endsWith, status),
+              ),
+            );
+          });
+        const retireRuntimeRequestsOfToolCall = (nativeTurnId: string, nativeItemId: string) =>
+          Effect.suspend(() =>
+            retireRuntimeRequests(
+              [...(openRuntimeRequestsByTurn.get(nativeTurnId) ?? [])].filter(
+                (request) =>
+                  request.callingToolIds?.delete(nativeItemId) === true &&
+                  request.callingToolIds.size === 0,
+              ),
+            ),
+          );
+        /**
+         * Enrolls a request before its card is shown, and returns what cancels the card when its
+         * wait is interrupted. A request Codex has already ended stops here without a card: its
+         * turn ended as `endsWith` says, or every candidate MCP call that may have asked it ended.
+         */
+        const enrollRuntimeRequest = Effect.fnUntraced(function* <A>(input: {
+          readonly context: ActiveCodexTurnContext;
+          readonly artifacts: {
+            readonly node: OrchestrationV2ExecutionNode;
+            readonly turnItem: OrchestrationV2TurnItem;
+            readonly request: OrchestrationV2RuntimeRequest;
+          };
+          readonly answer: Deferred.Deferred<A, never>;
+          readonly endsWith: OpenCodexRuntimeRequest["endsWith"];
+          /** For an elicitation: the same-server MCP calls running before its card was prepared. */
+          readonly callingToolIds?: ReadonlyArray<string>;
+        }) {
+          const { context, artifacts, answer } = input;
+          const handler = yield* Effect.fiber;
+          // One synchronous step, so a turn or call end either finds this request or precedes it.
+          const request = yield* Effect.sync(() => {
+            const endedAs = endedRuntimeRequestTurns.get(context);
+            if (endedAs !== undefined && endsWithTurn(input.endsWith, endedAs)) return undefined;
+            const running = Ref.getUnsafe(runningDynamicToolsByTurn).get(context.nativeTurnId);
+            const callingToolIds =
+              input.callingToolIds === undefined || input.callingToolIds.length === 0
+                ? undefined
+                : new Set(input.callingToolIds.filter((id) => running?.has(id) === true));
+            if (callingToolIds?.size === 0) return undefined;
+            const open: OpenCodexRuntimeRequest = {
+              claim: Deferred.interrupt(answer),
+              handler,
+              endsWith: input.endsWith,
+              callingToolIds,
+            };
+            const turnRequests = openRuntimeRequestsByTurn.get(context.nativeTurnId) ?? new Set();
+            openRuntimeRequestsByTurn.set(context.nativeTurnId, turnRequests.add(open));
+            handler.addObserver(() => {
+              turnRequests.delete(open);
+              if (turnRequests.size === 0) openRuntimeRequestsByTurn.delete(context.nativeTurnId);
+            });
+            return open;
+          });
+          if (request === undefined) return yield* Effect.interrupt;
+          const cancelCard = Effect.gen(function* () {
+            yield* Deferred.interrupt(answer);
+            // The person's answer came first.
+            if (Exit.isSuccess(yield* Effect.exit(Deferred.await(answer)))) return;
+            const now = yield* DateTime.now;
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: CODEX_PROVIDER,
+              node: { ...artifacts.node, status: "cancelled", completedAt: now },
+            });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CODEX_PROVIDER,
+              turnItem: {
+                ...artifacts.turnItem,
+                status: "cancelled",
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+            yield* emitProviderEvent({
+              type: "runtime_request.updated",
+              driver: CODEX_PROVIDER,
+              threadId: artifacts.node.threadId,
+              runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
+            });
+          });
+          return {
+            cancelOnInterrupt: <B, E, R>(wait: Effect.Effect<B, E, R>) =>
+              wait.pipe(Effect.onInterrupt(() => cancelCard)),
+          };
+        });
+        const noPendingRuntimeRequest = (requestId: OrchestrationV2RuntimeRequest["id"]) =>
+          new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+            driver: CODEX_PROVIDER,
+            requestId,
+            cause: toProtocolError(`No pending Codex runtime request ${requestId}.`),
+          });
+        // SCIENT-FORK:END
         const interruptingNativeTurns = yield* Ref.make(new Set<string>());
         // Running commands the user is stopping outside a turn interrupt; their exit wakes nobody.
         const userStoppedCommandItemIds = yield* Ref.make(new Set<string>());
@@ -5669,6 +5809,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+          readonly url?: string;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5755,6 +5898,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+            ...(input.url === undefined ? {} : { url: input.url }),
+            // SCIENT-FORK:END
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -6797,6 +6943,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
+              // SCIENT-FORK:START — an elicitation the call asked ends with it.
+              yield* retireRuntimeRequestsOfToolCall(payload.turnId, payload.item.id);
+              // SCIENT-FORK:END
               const appResourceUri = codexMcpAppResourceUri(payload.item);
               if (appResourceUri !== undefined && payload.item.type === "mcpToolCall") {
                 yield* captureMcpApp(context, payload.turnId, payload.item, appResourceUri);
@@ -7051,6 +7200,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — Codex ends this request with an interrupted or failed turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: decision,
+              endsWith: "unsuccessful-turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7078,6 +7235,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7124,6 +7284,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — Codex ends this request with an interrupted or failed turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: decision,
+              endsWith: "unsuccessful-turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7151,6 +7319,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7188,6 +7359,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — Codex ends this request with an interrupted or failed turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: decision,
+              endsWith: "unsuccessful-turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7215,6 +7394,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7256,6 +7438,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
 
+            // SCIENT-FORK:START — the MCP calls that may be asking this, read before its card is
+            // prepared. Codex's own approval to make a call comes before the call.
+            const meta = payload._meta;
+            const callingToolIds =
+              typeof meta === "object" &&
+              meta !== null &&
+              "codex_approval_kind" in meta &&
+              meta.codex_approval_kind === "mcp_tool_call"
+                ? []
+                : runningMcpCallIds(context.nativeTurnId, payload.serverName);
+            // SCIENT-FORK:END
+
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
             // A request is T3's when it is one of those, whatever a server calls itself.
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
@@ -7265,6 +7459,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
+              // SCIENT-FORK:START — only the person can open a link, so Full access never accepts one.
+              payload.mode !== "url" &&
+              // SCIENT-FORK:END
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
@@ -7285,44 +7482,66 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
+              // SCIENT-FORK:START — a safe link, since the acceptance above answers only for one.
+              ...(payload.mode === "url" ? { url: payload.url } : {}),
+              // SCIENT-FORK:END
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            yield* Ref.update(pendingRuntimeRequests, (current) => {
-              const updated = new Map(current);
-              updated.set(String(artifacts.request.id), {
-                type: "approval",
-                requestKind: "mcp-elicitation",
-                decision,
-              });
-              return updated;
-            });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
+            // SCIENT-FORK:START — Codex ends this request with its turn or with the calls asking it.
+            // Its own resolution waits for the card to be published with its cleanup attached.
+            const resolved = yield* Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const enrolled = yield* enrollRuntimeRequest({
+                  context,
+                  artifacts,
+                  answer: decision,
+                  endsWith: "turn",
+                  callingToolIds,
+                });
+                // SCIENT-FORK:END
+                yield* Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
+                  updated.set(String(artifacts.request.id), {
+                    type: "approval",
+                    requestKind: "mcp-elicitation",
+                    decision,
+                  });
                   return updated;
-                }),
-              ),
+                });
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                });
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: artifacts.node.threadId,
+                  runtimeRequest: artifacts.request,
+                });
+
+                // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+                return yield* restore(Deferred.await(decision)).pipe(
+                  enrolled.cancelOnInterrupt,
+                  // SCIENT-FORK:END
+                  Effect.ensuring(
+                    Ref.update(pendingRuntimeRequests, (current) => {
+                      const updated = new Map(current);
+                      updated.delete(String(artifacts.request.id));
+                      return updated;
+                    }),
+                  ),
+                );
+                // SCIENT-FORK:START — the bracket around the card ends here.
+              }),
             );
+            // SCIENT-FORK:END
             const response = toMcpElicitationResponse(payload, resolved);
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
@@ -7367,6 +7586,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — Codex ends this request with an interrupted or failed turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: decision,
+              endsWith: "unsuccessful-turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7394,6 +7621,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7436,6 +7666,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — Codex ends this request with an interrupted or failed turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: decision,
+              endsWith: "unsuccessful-turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7463,6 +7701,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -7497,6 +7738,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               questions: payload.questions,
             });
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+            // SCIENT-FORK:START — Codex ends this request with its turn.
+            const enrolled = yield* enrollRuntimeRequest({
+              context,
+              artifacts,
+              answer: answers,
+              endsWith: "turn",
+            });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7523,6 +7772,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(answers).pipe(
+              // SCIENT-FORK:START — Codex ended this request: its card is cancelled.
+              enrolled.cancelOnInterrupt,
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -8092,6 +8344,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
+              // SCIENT-FORK:START — requests Codex ended with the turn are cancelled before it ends.
+              yield* retireRuntimeRequestsAtTurnEnd(input.context, input.status);
+              // SCIENT-FORK:END
               if (!holdsForGoal) {
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
@@ -10200,7 +10455,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ),
                   });
                 }
-                yield* Deferred.succeed(pending.answers, requestInput.answers);
+                // SCIENT-FORK:START — a request Codex ended takes no late answer.
+                if (!(yield* Deferred.succeed(pending.answers, requestInput.answers))) {
+                  return yield* noPendingRuntimeRequest(requestInput.requestId);
+                }
+                // SCIENT-FORK:END
                 return;
               }
               if (requestInput.decision === undefined) {
@@ -10212,7 +10471,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 });
               }
-              yield* Deferred.succeed(pending.decision, requestInput.decision);
+              // SCIENT-FORK:START — a request Codex ended takes no late answer.
+              if (!(yield* Deferred.succeed(pending.decision, requestInput.decision))) {
+                return yield* noPendingRuntimeRequest(requestInput.requestId);
+              }
+              // SCIENT-FORK:END
             },
             (effect, requestInput) =>
               effect.pipe(

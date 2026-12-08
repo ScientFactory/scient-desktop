@@ -30,7 +30,9 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as ServerConfig from "../config.ts";
 import {
   ScientMcpProtocol,
+  ScientMcpProtocol2026,
   hostToolVisibility,
+  makeScientToolCopy,
   makeScientToolListLayer,
 } from "./ScientMcpProtocol.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -135,7 +137,7 @@ const transport = McpServer.layerHttp({
   name: "Scient protocol test",
   version: "1",
   path: "/mcp",
-  protocols: [ScientMcpProtocol],
+  protocols: [ScientMcpProtocol, ScientMcpProtocol2026],
 }).pipe(
   Layer.provide(Auth),
   Layer.provide(
@@ -200,6 +202,68 @@ const routes = Layer.mergeAll(
     }),
   ),
 );
+
+it.effect("greets each session with only the domains it is granted, on both protocols", () =>
+  Effect.gen(function* () {
+    yield* HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(
+      Layer.build,
+    );
+    const client = yield* HttpClient.HttpClient;
+    const greet = (actor: string, method: "initialize" | "server/discover") =>
+      Effect.gen(function* () {
+        const response = yield* client.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            "x-test-actor": actor,
+            ...(method === "server/discover"
+              ? { "mcp-method": method, "mcp-protocol-version": "2026-07-28" }
+              : {}),
+          },
+          body: HttpBody.jsonUnsafe({
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params:
+              method === "initialize"
+                ? {
+                    protocolVersion: "2025-06-18",
+                    capabilities: {},
+                    clientInfo: { name: actor, version: "1" },
+                  }
+                : {
+                    _meta: {
+                      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                      "io.modelcontextprotocol/clientCapabilities": {},
+                      "io.modelcontextprotocol/clientInfo": { name: actor, version: "1" },
+                    },
+                  },
+          }),
+        });
+        const body = JSON.parse(yield* response.text) as { result?: { instructions?: string } };
+        return body.result?.instructions;
+      });
+    expect(yield* greet("browser", "initialize")).toBe("Scient workspace tools: browser preview.");
+    expect(yield* greet("oauth", "initialize")).toBe(
+      "Scient workspace tools: projects, threads and delegation, pull requests, issues and worktrees.",
+    );
+    expect(yield* greet("device", "server/discover")).toBe("Scient workspace tools: devices.");
+    expect(yield* greet("none", "server/discover")).toBe("Scient workspace tools.");
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeCrypto.layer)),
+    Effect.scoped,
+  ),
+);
+
+it("copies each listed tool once for in-thread and outside sessions alike", () => {
+  const copy = makeScientToolCopy();
+  const tool = { name: "scient_sources_list", inputSchema: { type: "object", properties: {} } };
+  const inThread = copy(tool, false);
+  const outside = copy(tool, true);
+  expect(inThread.inputSchema.properties).not.toHaveProperty("projectId");
+  expect(outside.inputSchema.properties).toHaveProperty("projectId");
+  expect(copy(tool, false)).toBe(inThread);
+  expect(copy(tool, true)).toBe(outside);
+});
 
 it.effect("isolates concurrent MCP discovery and rejects calls outside each current view", () =>
   Effect.gen(function* () {

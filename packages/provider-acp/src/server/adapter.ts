@@ -1418,7 +1418,8 @@ interface AcpMcpContext {
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  readonly reportMcpWithheld?: McpProviderSession.McpConnectorRegistrationReporter;
   // SCIENT-FORK:END
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
@@ -1593,22 +1594,18 @@ export function acpMcpContext(
       ...bridgedUserServers,
     ],
     connectorMcpServers: connectorBridges,
+    ...(session.httpSettingsSameServiceConnectors?.length
+      ? { httpSettingsSameServiceConnectors: session.httpSettingsSameServiceConnectors }
+      : {}),
     ...(connectorBridges.length === 0
       ? {}
       : {
-          reportMcpNameCollisions: (names: ReadonlyArray<string>) =>
+          reportMcpWithheld: ((outcome) =>
             beginRegistration === undefined
               ? Effect.void
               : beginRegistration.pipe(
-                  Effect.flatMap((report) =>
-                    report({
-                      withheld: names.map((serverName) => ({
-                        serverName,
-                        reason: "name-collision",
-                      })),
-                    }),
-                  ),
-                ),
+                  Effect.flatMap((report) => report(outcome)),
+                )) satisfies McpProviderSession.McpConnectorRegistrationReporter,
         }),
     // SCIENT-FORK:END
     capabilities: session.capabilities,
@@ -1655,12 +1652,17 @@ function acpMcpActivation(context: AcpMcpContext) {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
     httpMcpServers: context.httpServers,
+    // SCIENT-FORK:START — Scient Extensions connectors & withheld reporting.
     ...(context.connectorMcpServers === undefined
       ? {}
       : { connectorMcpServers: context.connectorMcpServers }),
-    ...(context.reportMcpNameCollisions === undefined
+    ...(context.httpSettingsSameServiceConnectors === undefined
       ? {}
-      : { reportMcpNameCollisions: context.reportMcpNameCollisions }),
+      : { httpSettingsSameServiceConnectors: context.httpSettingsSameServiceConnectors }),
+    ...(context.reportMcpWithheld === undefined
+      ? {}
+      : { reportMcpWithheld: context.reportMcpWithheld }),
+    // SCIENT-FORK:END
   };
 }
 

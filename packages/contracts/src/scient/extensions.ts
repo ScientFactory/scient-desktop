@@ -825,6 +825,8 @@ export const ExtensionDeliverySkipReason = Schema.Literals([
   "agent-deselected",
   "transport-unsupported",
   "name-collision",
+  /** An equivalent connection is already provided by another server in this session. */
+  "same-service",
   /** The agent could not say which MCP servers it already has, so no connector name was safe. */
   "native-servers-unknown",
   /** The agent was given the connector but could not register or connect it. */

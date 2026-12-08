@@ -62,6 +62,9 @@ const resolveAllowedRelease = Effect.fn("ScientSkillsToolkit.resolveAllowedRelea
   }
   const matches = skillScope.skills.filter((skill) => skill.name === requestedName);
   if (matches.length === 0) {
+    if (skillScope.disabledSkillNames?.has(requestedName.trim().toLowerCase())) {
+      return yield* toolError("not-found", `${requestedName} is turned off for this project.`);
+    }
     const nearest = nearestSkillNames(
       skillScope.skills.map((skill) => skill.name),
       requestedName,

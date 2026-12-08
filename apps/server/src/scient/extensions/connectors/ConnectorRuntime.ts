@@ -64,6 +64,7 @@ import {
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
+import { connectorRecordIdentity } from "../ConnectorIdentity.ts";
 import { extractToolParameters } from "./toolParameters.ts";
 import {
   connectorHostOf,
@@ -3869,8 +3870,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 : record.status === "connected"
                   ? undefined
                   : record.status;
-        if (reason === undefined) eligible.push(eligibleOf(record));
-        else skipped.push({ ...eligibleOf(record), reason });
+        if (reason === undefined) {
+          // Stored records only: a plugin-key record's `none` auth hides the headers it injects.
+          const serviceIdentity = connectorRecordIdentity(record);
+          eligible.push(
+            serviceIdentity === undefined
+              ? eligibleOf(record)
+              : { ...eligibleOf(record), serviceIdentity },
+          );
+        } else skipped.push({ ...eligibleOf(record), reason });
       }
       return { eligible, skipped };
     }),

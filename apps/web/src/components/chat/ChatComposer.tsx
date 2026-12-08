@@ -17,6 +17,7 @@ import {
 import { useScientLiveVoiceCall } from "../../scient/liveVoice/useScientLiveVoiceCall.ts";
 import { mergeEffectiveProviderSkills } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — skill cards and the composer share invocation and document helpers.
+import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
 import {
   composerSkillPrompt,
   openComposerSkill,
@@ -529,6 +530,8 @@ export interface ChatComposerProps {
   // SCIENT-FORK:START
   /** Committed conversation messages, excluding drafts and queue admission previews. */
   hasConversationMessages: boolean;
+  /** Skills turned off in Settings, the project or the thread. */
+  disabledSkills: ReadonlyArray<string>;
   // SCIENT-FORK:END
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
@@ -1387,6 +1390,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     providerSkills: selectedProviderSkills,
     inventory: scientSkills,
     includeContextualProviderSkills: true,
+    disabledSkills: props.disabledSkills,
+    nativeSkillNames: enabledNativeSkillNamesForCwd(selectedProviderStatus, gitCwd),
   });
   // SCIENT-FORK:END
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =

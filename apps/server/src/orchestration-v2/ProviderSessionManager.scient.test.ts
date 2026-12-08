@@ -1,5 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { ConnectorId, ContextHandoffId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import {
+  ConnectorId,
+  ContextHandoffId,
+  McpServerName,
+  ProviderDriverKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +16,7 @@ import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSessi
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ExtensionDeliveryReceiptsLive from "../scient/extensions/ExtensionDeliveryReceipts.ts";
+import { settingsServerIdentity } from "../scient/extensions/ConnectorIdentity.ts";
 import {
   type ConnectorDeliveryResolution,
   ConnectorRuntime,
@@ -573,6 +580,83 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 stops withholding an ACP connector once its equivalent settings server is off",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const transport = { type: "http", url: "https://docs.example.com/mcp", headers: [] } as const;
+      const docs: EligibleConnector = {
+        connectorId: ConnectorId.make("con_docs00001"),
+        serverName: "docs",
+        displayName: "Docs",
+        serviceIdentity: settingsServerIdentity({
+          name: McpServerName.make("my-docs"),
+          transport,
+        })!,
+      };
+      const resolution = yield* Ref.make<ConnectorDeliveryResolution>({
+        eligible: [docs],
+        skipped: [],
+      });
+      const settingsLayer = ServerSettings.layerTest({
+        mcpServers: { "my-docs": { enabled: true, transport } },
+      });
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-acp-same-service");
+        const openSession = Effect.gen(function* () {
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return (yield* Ref.get(mcpConfigs)).at(-1)!;
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+
+        const first = yield* openSession;
+        assert.deepEqual(first.httpSettingsSameServiceConnectors, ["docs"]);
+
+        yield* settings.updateSettings({
+          mcpServers: { "my-docs": { enabled: false, transport } },
+        });
+        const reused = yield* openSession;
+        assert.equal(reused.providerSessionId, first.providerSessionId);
+        // The agent no longer gets the settings server, so it gets the connector.
+        assert.deepEqual(reused.httpSettingsSameServiceConnectors ?? [], []);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            makeTestLayer({
+              state,
+              idleTimeoutMs: 1_000,
+              driver: ProviderDriverKind.make("grok"),
+              mcpConfigs,
+              serverSettingsLayer: settingsLayer,
+              extensionsLayer: Layer.merge(
+                connectorRuntimeLayer(resolution),
+                Layer.succeed(ExtensionDeliveryReceipts, yield* ExtensionDeliveryReceiptsLive.make),
+              ),
+            }),
+            settingsLayer,
+          ),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 delivers no connectors to an unreviewed driver", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -762,6 +846,7 @@ it.effect(
           projectRoot: undefined,
           text: "Prepare selected skill",
           selectedScientSkillNames: [release.name],
+          disabledSkills: [],
         }).pipe(
           Effect.provideService(ScientSkillSessionPlanner, planner),
           Effect.flatMap((prepared) => prepared.publish),
@@ -784,6 +869,7 @@ it.effect(
           projectRoot: undefined,
           text: "Clear selection",
           selectedScientSkillNames: [],
+          disabledSkills: [],
         }).pipe(
           Effect.provideService(ScientSkillSessionPlanner, planner),
           Effect.flatMap((prepared) => prepared.publish),

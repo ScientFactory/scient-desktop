@@ -4,7 +4,13 @@ import type {
   PreviewUrlResolution,
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+// SCIENT-FORK:START — every loopback alias, such as 127.0.0.2, routes through the environment.
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  listensOnLoopback,
+} from "@t3tools/shared/hostClassification";
+// SCIENT-FORK:END
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
@@ -76,10 +82,13 @@ const resolveLoopbackUrlOrThrow = (
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
-  if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
+  // SCIENT-FORK:START — every loopback alias routes through the environment.
+  if (tunnelled || !listensOnLoopback(parsed.hostname)) return normalizedUrl;
+  // SCIENT-FORK:END
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
-  return resolveEnvironmentPortTarget(
+  // SCIENT-FORK:START — another address on the same port could be a different service.
+  const resolvedUrl = resolveEnvironmentPortTarget(
     environmentId,
     {
       kind: "environment-port",
@@ -91,6 +100,11 @@ const resolveLoopbackUrlOrThrow = (
     rawUrl,
     parsed,
   ).resolvedUrl;
+  if (!isLoopbackHost(parsed.hostname) && new URL(resolvedUrl).hostname !== parsed.hostname) {
+    throw new Error(`Loopback alias ${parsed.hostname} is reachable only from its environment.`);
+  }
+  return resolvedUrl;
+  // SCIENT-FORK:END
 };
 
 const resolveLoopbackUrl = (

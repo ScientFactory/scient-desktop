@@ -6,6 +6,7 @@
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
     "apps/web/src/scient/releaseNotes/catalog.ts",
+    "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/McpSessionRegistry.scient.test.ts",
     "packages/provider-acp/src/server/AcpSessionRuntime.mcp.scient.test.ts",
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
@@ -225,8 +226,8 @@
     },
     {
       "path": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
-      "anchor": "reportMcpNameCollisions",
-      "purpose": "Resolve settings and connector name collisions after ACP selects its supported MCP transports."
+      "anchor": "reportMcpWithheld",
+      "purpose": "Withhold connectors whose name or service a settings server takes after ACP selects its supported MCP transports."
     },
     {
       "path": "packages/provider-core/src/server/McpProviderSessions.ts",
@@ -322,11 +323,6 @@
       "path": "knip.jsonc",
       "anchor": "generate-claude-connectors.mjs",
       "purpose": "Register the manual refresh script for the claude.ai connectors Scient links to."
-    },
-    {
-      "path": "apps/server/src/mcp/McpHttpServer.ts",
-      "anchor": "SCIENT_MCP_INSTRUCTIONS",
-      "purpose": "Describe Scient's tool server, connectors included, to MCP clients in one instructions line."
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts",

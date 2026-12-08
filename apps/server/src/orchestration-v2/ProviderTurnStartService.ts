@@ -85,8 +85,16 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
+// SCIENT-FORK:START — the turn's effective Scient skill scope and its index receipts.
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  currentDisabledSkills,
+  invalidateDeliveredSkillIndex,
+  nativeSkillNamesFor,
+  prepareScientV2SkillScope,
+} from "../scient/skills/ScientV2SkillTurn.ts";
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
+// SCIENT-FORK:END
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -437,6 +445,8 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
+    // SCIENT-FORK: native skill inventory, so a same-named Scient skill steps aside.
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -2947,7 +2957,18 @@ export const layer: Layer.Layer<
       // skill block. `message.dispatch` persisted the composer's explicit
       // selection on this run's user message; apply it to the exact text the
       // provider is about to receive, and narrow the turn's skill scope.
-      const preparedSkills = yield* prepareScientV2SkillScope({
+      if (resumeFellBack || (manualResume && carriesPendingContext))
+        invalidateDeliveredSkillIndex(projection.thread.id);
+      const disabledSkills = yield* currentDisabledSkills(
+        Option.some(serverSettings),
+        Effect.succeed(projection.thread),
+      );
+      const nativeSkillNames = yield* nativeSkillNamesFor(
+        providerRegistry,
+        run.providerInstanceId,
+        resolvedRuntimePolicy.cwd,
+      );
+      const prepareTurnSkills = prepareScientV2SkillScope({
         threadId: projection.thread.id,
         driver: session.driver,
         mcpSessionInjection: session.mcpSessionInjection === true,
@@ -2955,12 +2976,15 @@ export const layer: Layer.Layer<
         text: userText,
         // A resumed prompt that never reached the provider keeps its own skill selection.
         selectedScientSkillNames: providerMessage.selectedScientSkillNames ?? [],
+        disabledSkills,
+        nativeSkillNames,
         messageId: providerMessage.id,
       }).pipe(
         Effect.provideService(ScientSkillSessionPlanner, skillPlanner),
         Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
       );
-      const skillUserText = preparedSkills.text;
+      let preparedSkills = yield* prepareTurnSkills;
+      let skillUserText = preparedSkills.text;
       // SCIENT-FORK:END
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
@@ -3153,9 +3177,12 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
-          // SCIENT-FORK: the accepted prompt carried the skill list, unless it went without it.
-          if (!catalogDropped && !promptless && !goalCommand)
+          // SCIENT-FORK:START — the accepted prompt carried the skill list, unless it went without
+          // it; a compaction leaves no earlier list in view.
+          if (compact) invalidateDeliveredSkillIndex(projection.thread.id);
+          else if (!catalogDropped && !promptless && !goalCommand)
             yield* preparedSkills.recordCatalogDelivered;
+          // SCIENT-FORK:END
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
@@ -3313,6 +3340,11 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
+          // SCIENT-FORK:START — the recovered native thread gets the full skill index.
+          invalidateDeliveredSkillIndex(projection.thread.id);
+          preparedSkills = yield* prepareTurnSkills;
+          skillUserText = preparedSkills.text;
+          // SCIENT-FORK:END
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
@@ -3415,6 +3447,8 @@ export const layer: Layer.Layer<
           inlineDeliveryLock.withPermits(1)(
             Effect.sync(() => {
               promptDroppedOnTerminal = true;
+              // SCIENT-FORK: the model never saw this attempt's skill index.
+              invalidateDeliveredSkillIndex(projection.thread.id);
               return inlineDeliveredHandoffs;
             }),
           ),

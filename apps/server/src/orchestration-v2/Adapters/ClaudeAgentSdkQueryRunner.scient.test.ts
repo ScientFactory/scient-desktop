@@ -207,7 +207,10 @@ describe("Scient connectors and provider-native MCP servers", () => {
     };
   });
 
-  const open = (beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>) =>
+  const open = (
+    beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
+    lastNativeServerNames: ReadonlyArray<string> = ["github", "linear"],
+  ) =>
     Effect.gen(function* () {
       const runner = yield* ClaudeAgentSdkQueryRunner;
       return yield* runner.open({
@@ -222,7 +225,13 @@ describe("Scient connectors and provider-native MCP servers", () => {
         },
         ...(beginRegistration === undefined
           ? {}
-          : { yieldToNativeServers: { serverNames: ["github", "linear"], beginRegistration } }),
+          : {
+              yieldToNativeServers: {
+                serverNames: ["github", "linear"],
+                lastNativeServerNames,
+                beginRegistration,
+              },
+            }),
       });
     }).pipe(Effect.provide(realQueryRunner));
 
@@ -261,24 +270,34 @@ describe("Scient connectors and provider-native MCP servers", () => {
     }),
   );
 
-  it.effect("withholds every connector when the CLI cannot list its servers", () =>
-    Effect.gen(function* () {
-      const sdk = yield* stubSdk();
-      sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
-      const receipt = yield* makeReceipt;
+  it.effect.each([
+    [["github"], ["linear"]],
+    [[], ["github", "linear"]],
+  ] as const)(
+    "when the CLI cannot list its servers, withholds only connectors it last listed as its own (%j)",
+    ([lastNative, delivered]) =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
+        const receipt = yield* makeReceipt;
 
-      yield* open(receipt.begin);
+        yield* open(receipt.begin, lastNative);
 
-      // A plugin server named like a connector would be replaced by naming it.
-      assert.deepEqual(sdk.setMcpServers.mock.calls, [[{ scient: mcpServers.scient }]]);
-      assert.deepEqual(yield* receipt.current, {
-        delivered: [],
-        skipped: [
-          ["github", "native-servers-unknown"],
-          ["linear", "native-servers-unknown"],
-        ],
-      });
-    }),
+        // A native server named like a connector would be replaced by naming it.
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [
+            Object.fromEntries(
+              Object.entries(mcpServers).filter(
+                ([name]) => name === "scient" || delivered.includes(name as never),
+              ),
+            ),
+          ],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: [...delivered],
+          skipped: lastNative.map((name) => [name, "native-servers-unknown"]),
+        });
+      }),
   );
 
   it.effect("restores delivery once a later query lists the servers and registers them", () =>

@@ -194,10 +194,14 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
       const parameters = scientRecord(tool?.inputSchema);
       if (typeof tool?.name !== "string" || !parameters || tools.some((known) => known.name === tool.name))
         throw new Error(label + " returned an invalid or duplicate tool.");
+      const annotations = scientRecord(tool.annotations);
+      const readOnlyHint =
+        typeof annotations?.readOnlyHint === "boolean" ? annotations.readOnlyHint : undefined;
       tools.push({
         name: tool.name,
         description: typeof tool.description === "string" ? tool.description : tool.name,
         parameters,
+        ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
       });
     }
     cursor = typeof listed.nextCursor === "string" ? listed.nextCursor : undefined;
@@ -225,8 +229,26 @@ const scientConnectorToolName = (serverName, toolName, taken, serverNames = []) 
   });
   if (name.length <= 64 && !foreign && !taken.has(name)) return name;
   const digest = scientCreateHash("sha256").update(serverName + "\\u0000" + toolName).digest("hex");
-  const alias = name.slice(0, 55) + "_" + digest.slice(0, 8);
-  return taken.has(alias) ? undefined : alias;
+  for (const hashLength of [8, 16, 32]) {
+    const alias = name.slice(0, 64 - 1 - hashLength) + "_" + digest.slice(0, hashLength);
+    if (!taken.has(alias)) return alias;
+  }
+  return undefined;
+};
+
+// The calls of one model message start together. A read waits for earlier calls that may change
+// what it reads; a write waits for every earlier call (Scient Agent's effectWaitsFor).
+const scientEarlierCalls = (effect, signal, ctx) => {
+  const earlier = ctx?.toolContext?.toolCall?.earlierSettled?.(
+    (call) => effect === "write" || call?.effect !== "read",
+  );
+  if (!earlier || !signal) return earlier;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    earlier.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 };
 
 const scientConnectors = (value) =>
@@ -300,6 +322,8 @@ export default async function scientOmpExtension(pi) {
       return [{
         ...tool, remoteName: tool.name, label: "Scient", request, serverName: "Scient", serverDescription: description ?? "Scient workspace tools",
         loadMode: coreTools.has(tool.name) ? "essential" : shared.connectorLoadMode,
+        // Scient derives its read-only hint from each tool's declared effect.
+        effect: tool.readOnlyHint === true ? "read" : "write",
       }];
     });
   const nameConnector = (connector) =>
@@ -310,16 +334,19 @@ export default async function scientOmpExtension(pi) {
         return [];
       }
       shared.taken.add(name);
-      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.displayName + ", a Scient connector", request: connector.request, loadMode: shared.connectorLoadMode }];
+      // A connector's read-only hint is its own unchecked claim, so its calls keep their order.
+      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.displayName + ", a Scient connector", request: connector.request, loadMode: shared.connectorLoadMode, effect: "write" }];
     });
   const register = (index, value) => {
     if (!shared.named.has(index)) shared.named.set(index, index === 0 ? nameScient(value) : nameConnector(value));
     for (const tool of shared.named.get(index)) {
-      const { name, remoteName, label, request: call } = tool;
+      const { name, remoteName, label, request: call, effect, readOnlyHint } = tool;
       pi.registerTool({
         name,
         label: name,
         loadMode: tool.loadMode,
+        effect,
+        ...(readOnlyHint === undefined ? {} : { mcpReadOnlyHint: readOnlyHint }),
         mcpServerName: tool.serverName,
         // Scient Agent lists a described service as one catalog row.
         mcpServerDescription: tool.serverDescription,
@@ -329,7 +356,8 @@ export default async function scientOmpExtension(pi) {
         // A strict grammar makes models fill optional fields, and a filled field changes
         // what a Scient tool does: an invented session, or a page target instead of a URL.
         strict: false,
-        async execute(_id, args, signal) {
+        async execute(_id, args, signal, _onUpdate, ctx) {
+          await scientEarlierCalls(effect, signal, ctx);
           return scientToolResult(
             scientRecord(await call("tools/call", { name: remoteName, arguments: args }, signal)),
             label,

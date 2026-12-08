@@ -9,7 +9,10 @@
   ],
   "ownedFiles": [
     "apps/server/src/mcp/ScientMcpInvocation.ts",
+    "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",
+    "packages/shared/src/scientNativeSkills.ts",
+    "packages/shared/src/scientNativeSkills.test.ts",
     "apps/server/src/provider/ScientAwareness.ts",
     "apps/server/src/provider/ScientToolProjection.ts",
     "apps/server/src/provider/Drivers/DroidDriver.ts",
@@ -380,6 +383,11 @@
       "path": "apps/server/src/mcp/ScientToolFacts.ts",
       "anchor": "scient_skill_load",
       "purpose": "Declare skill discovery and loading in the single Scient tool-facts core set."
+    },
+    {
+      "path": "apps/server/src/mcp/scientToolFacts.snapshot.json",
+      "anchor": "scient_skill_load",
+      "purpose": "Pin the reviewed resolved-facts snapshot for all registered MCP tools, including skill tools."
     },
     {
       "path": "apps/server/src/transcription/RecordingNotes.ts",
