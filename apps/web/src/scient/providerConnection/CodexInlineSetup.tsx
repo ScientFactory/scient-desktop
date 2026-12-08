@@ -46,6 +46,7 @@ import {
   needsManagedRuntimeRecovery,
   providerRuntimeComputerLabel,
 } from "./providerConnectionPresentation";
+import { ProviderSignInFailureText } from "./ProviderSignInReport";
 import { browserSignInWaitingView, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -91,6 +92,8 @@ export function CodexInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -511,6 +514,10 @@ export function CodexInlineSetup(props: {
 
   const signInError =
     localError ?? (connectionOperation?.status === "failed" ? connectionOperation.message : null);
+  const reportedFailure =
+    props.reportsSignInFailure && localError === null && connectionOperation?.status === "failed"
+      ? connectionOperation
+      : null;
   const canInstallManaged =
     !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
   const switchToManaged = () =>
@@ -521,8 +528,14 @@ export function CodexInlineSetup(props: {
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          signInError ??
-          gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`
+          reportedFailure ? (
+            <ProviderSignInFailureText operation={reportedFailure} provider={props.provider}>
+              {reportedFailure.message}
+            </ProviderSignInFailureText>
+          ) : (
+            (signInError ??
+            gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`)
+          )
         }
         icon={
           signInError ? (

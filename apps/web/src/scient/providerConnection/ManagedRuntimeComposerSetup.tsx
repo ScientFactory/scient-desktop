@@ -29,7 +29,7 @@ import {
 } from "./AssistedProviderSetup";
 import { ModelPickerOverlayContext } from "./ModelPickerOverlayContext";
 import { ConnectModelsButton } from "./ConnectModelsButton";
-import { ProviderSignInReportButton } from "./ProviderSignInReport";
+import { ProviderSignInFailureText } from "./ProviderSignInReport";
 import {
   cancelRuntimeActionLabel,
   failedRuntimeOperationMessage,
@@ -307,13 +307,12 @@ export function ManagedRuntimeComposerSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={
-            <div className="flex items-center gap-2">
-              <span>{gt`Sign in to ${{ account }} again to keep using its models.`}</span>
-              <ProviderSignInReportButton
-                provider={props.provider}
-                signedOutAccount={{ message: title }}
-              />
-            </div>
+            <ProviderSignInFailureText
+              provider={props.provider}
+              signedOutAccount={{ message: title }}
+            >
+              {gt`Sign in to ${{ account }} again to keep using its models.`}
+            </ProviderSignInFailureText>
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"

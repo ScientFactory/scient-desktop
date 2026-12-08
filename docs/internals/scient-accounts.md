@@ -1694,6 +1694,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `<driver>/<reason>` as the feedback error code under the existing `turn-error` source, so the
   deployed feedback worker accepts it. A provider that was never signed in (`signed-out`) shows no
   Report. A dedicated source can follow once `infra/scient-feedback` is redeployed with it.
+  `ProviderSignInReportButton` shows in the banner, the generic connection dialog, Codex's and
+  Claude's sign-in failure in the assisted dialog (`reportsSignInFailure`, management only: in the
+  composer the banner reports it), and Scient Agent's failed account sign-in, which passes
+  `accountOperation` explicitly.
 
 ### Assisted adding
 

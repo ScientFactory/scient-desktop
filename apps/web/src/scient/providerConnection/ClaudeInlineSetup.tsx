@@ -43,6 +43,7 @@ import {
 } from "./providerConnectionPresentation";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import { ProviderAuthorizationCodeDisclosure } from "./ProviderAuthorizationCodeForm";
+import { ProviderSignInFailureText } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -87,6 +88,8 @@ export function ClaudeInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -537,16 +540,26 @@ export function ClaudeInlineSetup(props: {
 
   const signInError =
     localError ?? (connectionOperation?.status === "failed" ? connectionOperation.message : null);
+  const reportedFailure =
+    props.reportsSignInFailure && localError === null && connectionOperation?.status === "failed"
+      ? connectionOperation
+      : null;
   const canInstallManaged =
     !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          signInError ??
-          (signInMethod === "claude_subscription"
-            ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
-            : gt`Connect your Anthropic Console account. Scient never sees your password.`)
+          reportedFailure ? (
+            <ProviderSignInFailureText operation={reportedFailure} provider={props.provider}>
+              {reportedFailure.message}
+            </ProviderSignInFailureText>
+          ) : (
+            (signInError ??
+            (signInMethod === "claude_subscription"
+              ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
+              : gt`Connect your Anthropic Console account. Scient never sees your password.`))
+          )
         }
         icon={
           signInError ? (

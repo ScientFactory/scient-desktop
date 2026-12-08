@@ -1,5 +1,6 @@
 import type { ProviderConnectionOperation, ServerProvider } from "@t3tools/contracts";
 import { T } from "gt-react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { feedbackAvailable } from "../feedback/FeedbackDialog";
@@ -34,5 +35,18 @@ export function ProviderSignInReportButton(props: {
     >
       <T context="button that reports a failure to the Scient team">Report</T>
     </Button>
+  );
+}
+
+/** A sign-in failure's words with its Report beside them. */
+export function ProviderSignInFailureText(
+  props: ComponentProps<typeof ProviderSignInReportButton> & { readonly children: ReactNode },
+) {
+  const { children, ...report } = props;
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">{children}</div>
+      <ProviderSignInReportButton {...report} />
+    </div>
   );
 }
