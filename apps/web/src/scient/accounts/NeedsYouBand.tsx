@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ACCOUNTS_PROTOCOL_2,
   type AccountId,
+  type AccountNeedsYou,
   type AccountsSnapshot,
   type EnvironmentId,
   type ThreadId,
@@ -16,8 +17,13 @@ import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayo
 import { Button } from "~/components/ui/button";
 import { environmentShell } from "~/state/shell";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import {
+  observeCredentialRepair,
+  type CredentialRepairOutcome,
+} from "../analytics/accountBrowserAnalytics";
 import { AccountApprovals } from "./AccountApprovals";
 import { accountsState } from "./accountsState";
+import { accountRepairPrompt, startedOutcome } from "./credentialRepair";
 import { HandoffCodeButtons } from "./HandoffCodes";
 import { useAccountCommand } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
@@ -80,6 +86,23 @@ export function NeedsYouBand({
         {gt`Open chat`}
       </Button>
     ) : null;
+  // A sign-in it asks for is a prompt to repair that login, broken since it was raised.
+  const answer = <A,>(
+    need: AccountNeedsYou,
+    action: "reconnect" | "dismissed",
+    run: () => Promise<A>,
+    outcomeOf: (result: A) => CredentialRepairOutcome,
+  ) => {
+    const repair =
+      need.action === "sign-in"
+        ? accountRepairPrompt(
+            snapshot.accounts.find((account) => account.accountId === need.accountId),
+            "needs_you",
+            need.since,
+          )
+        : undefined;
+    return repair ? observeCredentialRepair(environmentId, repair, action, run, outcomeOf) : run();
+  };
   return (
     <SettingsSection id="accounts-needs-you" title={gt`Needs you`}>
       {snapshot.approvals.map((approval) => (
@@ -140,7 +163,11 @@ export function NeedsYouBand({
                 <Button
                   size="xs"
                   disabled={!canWrite}
-                  onClick={() => need.accountId && void signIn(need.accountId)}
+                  onClick={() => {
+                    const accountId = need.accountId;
+                    if (accountId)
+                      void answer(need, "reconnect", () => signIn(accountId), startedOutcome);
+                  }}
                 >
                   {gt`Sign in`}
                 </Button>
@@ -151,7 +178,14 @@ export function NeedsYouBand({
                 variant="ghost"
                 aria-label={gt`Dismiss`}
                 disabled={!canWrite}
-                onClick={() => void dismiss({ needId: need.needId })}
+                onClick={() =>
+                  void answer(
+                    need,
+                    "dismissed",
+                    () => dismiss({ needId: need.needId }),
+                    (result) => (result.ok ? "ok" : "error"),
+                  )
+                }
               >
                 <XIcon />
               </Button>

@@ -9,6 +9,11 @@ import { toastManager } from "../../components/ui/toast";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  observeCredentialRepair,
+  type CredentialRepairPrompt,
+} from "../analytics/accountBrowserAnalytics";
+import { connectorRepairPrompt, openingOutcome } from "../accounts/credentialRepair";
 import { extensionsInventory, startConnectorSignIn } from "./extensionsState";
 import { callbackOriginOf } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
@@ -42,20 +47,37 @@ export function ConnectorSignInButton({
   const callbackOrigin = callbackOriginOf(useEnvironmentHttpBaseUrl(environmentId));
   const runSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: false });
   const [busy, setBusy] = useState(false);
+  const connector = useEnvironmentQuery(
+    extensionsInventory({ environmentId, input: {} }),
+  ).data?.connectors.find((item) => item.connectorId === connectorId);
   if (!canSignIn || callbackOrigin === null) return null;
 
   const signIn = async () => {
     setBusy(true);
-    const opening = await openAuthorizationPage(async () => {
-      const result = await runSignIn({ environmentId, input: { connectorId, callbackOrigin } });
-      if (result._tag === "Success") return result.value.authorizationUrl;
-      toastManager.add({
-        type: "error",
-        title: gt`Couldn't start sign-in`,
-        description: formatEnvironmentQueryError(result.cause),
+    const open = () =>
+      openAuthorizationPage(async () => {
+        const result = await runSignIn({ environmentId, input: { connectorId, callbackOrigin } });
+        if (result._tag === "Success") return result.value.authorizationUrl;
+        toastManager.add({
+          type: "error",
+          title: gt`Couldn't start sign-in`,
+          description: formatEnvironmentQueryError(result.cause),
+        });
+        return null;
       });
-      return null;
-    }).finally(() => setBusy(false));
+    // Offered only for a connector that needs its sign-in: always a repair.
+    const repair: CredentialRepairPrompt = (connector &&
+      connectorRepairPrompt(connector, "composer")) ?? {
+      surface: "composer",
+      credentialKind: "connector",
+    };
+    const opening = await observeCredentialRepair(
+      environmentId,
+      repair,
+      "reconnect",
+      open,
+      (opened) => openingOutcome(opened.outcome),
+    ).finally(() => setBusy(false));
     if (opening.outcome === "blocked") {
       toastManager.add({
         type: "warning",
