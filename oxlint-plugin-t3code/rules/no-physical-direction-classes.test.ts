@@ -86,6 +86,10 @@ describe("t3code/no-physical-direction-classes", () => {
       "[mask-image:linear-gradient(to_right,black_90%,transparent)]",
       "ltr:[mask-image:linear-gradient(to_right,black_90%,transparent)] rtl:[mask-image:linear-gradient(to_left,black_90%,transparent)]",
     ],
+    ["bg-linear-to-r", "ltr:bg-linear-to-r rtl:bg-linear-to-l"],
+    ["after:bg-gradient-to-r", "ltr:after:bg-gradient-to-r rtl:after:bg-gradient-to-l"],
+    ["bg-linear-to-tl", "ltr:bg-linear-to-tl rtl:bg-linear-to-tr"],
+    ["mask-l-from-50%", "ltr:mask-l-from-50% rtl:mask-r-from-50%"],
   ])("converts %s to %s", (physical, logical) => {
     assert.strictEqual(logicalClass(physical), logical);
   });
@@ -98,6 +102,9 @@ describe("t3code/no-physical-direction-classes", () => {
     "rtl:origin-right",
     "origin-center",
     "[mask-image:linear-gradient(to_bottom,transparent,black)]",
+    "bg-linear-to-b",
+    "mask-t-from-50%",
+    "mask-x-from-70%",
     "[:root[dir=rtl]_&]:text-right",
     "rounded-lg",
     "border-red-500",

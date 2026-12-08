@@ -76,6 +76,7 @@ function ScrollArea({
               "transition-shadow focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
             chainVerticalScroll && "overscroll-y-auto",
             scrollFade &&
+              // oxlint-disable-next-line t3code/no-physical-direction-classes -- the fork's rtl: override below swaps the side fades
               "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-bottom-size),var(--scroll-area-overflow-y-end)))] mask-l-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-x-end)))] focus-visible:mask-none [--fade-size:1.5rem]",
             // SCIENT-FORK:START — Base UI measures the x overflow from the start edge, the right
             // one right to left, so the left fade follows the end overflow there.

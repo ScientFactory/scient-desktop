@@ -63,20 +63,27 @@ const PHYSICAL_EDGE =
   /--workspace(?:-native)?-controls-(?:left|right)\b|safe-area-inset-(?:left|right)|titlebar-area-(?:x|width)/u;
 
 // Utilities with no logical form, which mirror by swapping left and right under an `rtl:` variant:
-// a transform origin and a horizontal mask fade.
+// a transform origin, a horizontal gradient and a horizontal mask fade.
 const MIRRORED = [
-  /^origin-(?:(?:top|bottom)-)?(left|right)$/u,
-  /^\[(?:-webkit-)?mask-image:linear-gradient\(to_(?:(?:top|bottom)_)?(left|right)[,_)]/u,
+  /^origin-(?:(?:top|bottom)-)?(left|right)$/du,
+  /^\[(?:-webkit-)?mask-image:linear-gradient\(to_(?:(?:top|bottom)_)?(left|right)[,_)]/du,
+  /^bg-(?:linear|gradient)-to-[tb]?(l|r)$/du,
+  /^mask-(l|r)-/du,
 ];
+const OPPOSITE_SIDE: Readonly<Record<string, string>> = {
+  left: "right",
+  right: "left",
+  l: "r",
+  r: "l",
+};
 
 /** The utility with its side swapped, when it is one that has no logical form. */
 function mirroredUtility(utility: string) {
   for (const pattern of MIRRORED) {
     const match = pattern.exec(utility);
     if (!match) continue;
-    const side = match[1]!;
-    const at = match.index + match[0].lastIndexOf(side);
-    return `${utility.slice(0, at)}${side === "left" ? "right" : "left"}${utility.slice(at + side.length)}`;
+    const [start, end] = match.indices![1]!;
+    return `${utility.slice(0, start)}${OPPOSITE_SIDE[match[1]!]}${utility.slice(end)}`;
   }
   return undefined;
 }
