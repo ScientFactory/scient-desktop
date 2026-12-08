@@ -253,8 +253,8 @@ that site under way, and either a text that ends with the page's own address (`@
 #123456`), or a message that names that service alone, from a sender whose code the site accepted
 before (remembered across restarts), mailed to your login's address when it is mail. The first
 code from a sender, and one
-from a sender many services share, is one click, as is a card payment's code. A text bound to
-another site is never offered.
+from a sender many services share, is one click. A text bound to another site, or a card
+payment's code, is never offered for a sign-in.
 Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code

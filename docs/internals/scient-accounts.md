@@ -1001,8 +1001,11 @@ feed is not a source: it answers 401 even with the inbox open in the same profil
 
 A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
 a page whose only login box is a code box (`DesktopLoginForm.code`), unless the box's autocomplete
-or words name other data (zip, postal, card, cvv/cvc/csc, promo, coupon, voucher, gift, discount,
-referral, redeem): a checkout's boxes are no sign-in's. Autofill never fills it and sends it to
+names other data by a real autofill name (`postal-code`, `cc-*`, `street-address`, `address-*`,
+`country*`, `tel*`, `email`, `bday*`, `transaction-*`) or its words do (zip, postal, card,
+cvv/cvc/csc, promo, coupon, voucher, gift, discount, referral, redeem): a checkout's boxes are no
+sign-in's. Values sites set only to stop autofill (`off`, `nope`, `chrome-off`) hide nothing; a box
+marked `new-password` is no code box to the field kit at all. Autofill never fills it and sends it to
 `accounts.tabCode` (protocol 4) at once, even while its own submit awaits a result, with its
 `evidence`: `one-time-code` when the box is marked so (`oneTimeCode`), `sign-in` when a username or
 password box showed in the same tab on the same registrable site in the last five minutes. With
@@ -1018,8 +1021,12 @@ nothing). A code Scient found goes in by itself there only into an empty box the
 typed in (`otpTouched`: a value, or a trusted input event since Scient first read the page);
 otherwise it is offered for Insert. The tab is a `person` attempt while it waits (ten minutes), so
 no agent reads it; one watch per tab (`AccountAgentService.watchTabCode`). An attempt kept at a
-code in another tab is a rival even on the same login. A sender is learned there only when the tab
-ends `signed-in`, not on `codeTaken`.
+code in another tab is a rival even on the same login. A sender is learned there when the tab ends
+`signed-in`, or on `codeTaken` when the last code typed was a found one (`sourcedCodeTaken`): a
+wrong code brings the box back, and a follow-up such as "Stay signed in?" or a sign-out hidden in a
+menu never reads as signed in. Past the step on a backup or key code, the found code before it
+teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
+closes (`whenPreviewTabClosed`).
 
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
@@ -1028,8 +1035,8 @@ arrived after the last submit that sent something (`requestedAt`; a new challeng
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
 before (`AccountsService.codeSenders`, learned when a sign-in works after a found code and kept in
 the saved state by registrable site, `codeSenderUses`: the newest 8 senders for each of the last
-400 sites, each forgotten 180 days after a site last accepted its code, and a site's all once it
-has no login left), naming this service alone (not `named: "shared"` or
+400 sites, each forgotten 180 days after a site last accepted its code; all of a site's senders
+are dropped once no login is left on it), naming this service alone (not `named: "shared"` or
 `false`), addressed to this login (mail to an email username; a text names no recipient, so with
 no rival on the site it is this one's; mail to another known address is never offered, nor any
 copy of its digits), and no other attempt on the registrable site running or kept at a code
@@ -1038,18 +1045,19 @@ an origin (`@login.example.com #123456`, the WebOTP form; `originBoundCode`, `Co
 needs no known sender: bound to one of the login's registrable sites it counts as named and is
 offered; it is certain under the same timing and rival rules only when bound to the code page's
 own host (`URL.host` of the code's origin), so a text bound to `mail.example.edu` is a click on a
-`scholar.example.edu` sign-in. Bound to another site it is never offered. The embedded form
-(`@top.example #123456 @frame.example`, a card's 3-D Secure box inside a shop's checkout) binds the
-code to the frame's host and marks it `embedded`: offered on the frame's site for a click, never
-typed by itself, never offered to the top page's site.
+`scholar.example.edu` sign-in. Both hosts are compared as `URL.host` gives them, without a trailing
+dot (`normalHost`), so a Unicode host matches its punycode; a binding that is no host is dropped.
+Bound to another site it is never offered. The embedded form (`@top.example #123456
+@frame.example`, a card's 3-D Secure box inside a shop's checkout) binds the code to the frame's
+host and marks it `embedded`; no sign-in asks for such a code, so `chooseCode` never offers it.
 `codeWaits`, `codeSenders` and the rival check are keyed by the login's registrable sites
-(`codeSenderSites`), not by the attempt key, which for a saved login is `login|<accountId>`. Logins
-that sign in through a shared host (`SHARED_HOST` in `scientUniversityGroups.ts`: Google, Microsoft,
-OpenAthens, OCLC) share that host's registrable site, so they share its rival check and saved
-senders. That is safe: two of them waiting at once block each other's automatic insert, and a
-code still goes only into the box on the host family that sent it and asked for it, after its
-own submit, as the one unused code; a shared sender is one condition of several, never enough
-alone. Every
+(`codeSenderSites`: every registrable site in the login's `sites`), not by the attempt key, which
+for a saved login is `login|<accountId>`. The code path has no list of shared hosts: two logins
+whose sites include the same host, such as a sign-in host many universities use (Google,
+Microsoft, OpenAthens, OCLC), share that site's rival check and saved senders. That is safe: two
+of them waiting at once block each other's automatic insert, and a code still goes only into the
+challenge it was found for, after that sign-in's own submit, as the one unused code; a sender the
+site accepted is one condition of several, never enough alone. Every
 code goes only into the challenge it was found or chosen for (origin and code field), and Scient
 types at most one found code per challenge (attempt ID, origin and field); the spend rides in the
 attempt's submissions, so a resume and a cleared field keep it. The switch is read at every look
