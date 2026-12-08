@@ -258,6 +258,21 @@ when you come back it says **Enabled**, with no restart. Elsewhere it names the 
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
+Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
+WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
+you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
+separate from what agents may use: Scient reads only the code, agents never see the mail or the
+code, and the message's text stays on the computer that read it. For a mailbox Scient asks only for
+mail from the site's own domain, sent to your login's address, since the sign-in asked. From
+WhatsApp it reads only recent one-to-one chats, and only codes whose message names the service;
+those are always one click. Turning a source off stops it at once, even mid-sign-in.
+
+Outlook is the mailbox Scient reads this way today. Other connected mailboxes show **Scient can't
+read codes from this mailbox yet**. Gmail can't be reached this way: the Gmail an AI app offers
+belongs to that app, not to Scient, so Scient can't read it. Reading Gmail would need a Gmail
+connector added to Scient itself, or IMAP access with an app password. On a Mac, Mail with your
+Gmail account already counts under **Codes from this Mac**.
+
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
 Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
 that site under way, and either a text that ends with the page's own address (`@example.com

@@ -1091,6 +1091,27 @@ menu never reads as signed in. Past the step on a backup or key code, the found 
 teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
 closes (`whenPreviewTabClosed`).
 
+Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
+Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
+reader from the Extensions layers (`mailboxCodeSource.ts`), WhatsApp's from the Accounts layers
+(`whatsappCodeSource.ts`), each only when the server has the service. Consent is per source and
+separate from agent access: `codeSources.mailboxes` (source ids, `mailbox:<connectorId>`) and
+`codeSources.whatsapp`, off unless turned on; a `setCodeSources` without them keeps them, so an
+older client's Messages switch never clears them. Only sources on and `ready` are read, through
+`readConnectedCodes`, at most every 10 s per wait and again at once after any switch change
+(`codeSourcesVersion`), so a source turned off offers nothing on the next look. A mailbox is read by
+`ConnectorRuntime.callForCodes`: Scient's own tool call, which skips the agent delivery rules (on,
+project, agent) but not plugin eligibility, and keeps the answer whole (64 000 characters) so it
+parses; the answer goes only to the reader. Outlook (`outlook_search_mail`) is asked one KQL search
+(the site's registrable domains, the login's address when it is one, the sign-in's day), and
+`connectorMailCodes` applies Mail's rules again (`mailCandidate`, shared with Mail on a Mac): sender
+domain, naming, recipient, time. Other mail connectors are listed as `unsupported`; Gmail apps that
+belong to a provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp
+reads at most five one-to-one chats with a message since the wait began and keeps only codes whose
+message names the service (sender name or text), never one that names nothing; a chat names no
+recipient, so a WhatsApp code is never typed by itself. Its hand-off code is `source: "messages"`
+with `app: "whatsapp"`, which clients before it still decode.
+
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
 inserts one with no click only when it is certain: the one distinct unused code, in a message that
@@ -1157,7 +1178,9 @@ a code carries `codeSince`; the agent tool turns it into `code: { from, sentAfte
 result never contains a code Scient found.
 
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
-only when the server is a Mac, so the codes row follows the server, not the viewer. The server's own
+only when the server is a Mac, so the codes row follows the server, not the viewer, and
+`connectedCodeSources` (each mailbox and WhatsApp, on or off, and ready, needs sign-in, not linked
+or unsupported) wherever the server runs. The server's own
 desktop opens Full Disk Access (`accounts.openFullDiskAccess`: one read of Messages so macOS lists
 the app, the Privacy_AllFiles pane, the app bundle shown in Finder); any other device names that
 Mac and the step.
