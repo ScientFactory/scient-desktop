@@ -758,8 +758,10 @@ From the desktop renderer, `browser.site.viewed`
 tab's on-screen time on one site as a `visibleTime` bucket (under 10 s up to over 1 h): the time
 it was the shown tab of a window that was not hidden, at most 16 sites per tab. Each event is one
 on-screen stretch, sent when the tab stops being shown, the window is hidden or the view goes
-away, so a quit or reload loses at most the stretch in progress. Only the desktop app's hosted
-tabs report it.
+away, so a quit or reload loses at most the stretch in progress. A stretch is recorded under the
+consent in force when it began (`recordScientAnalyticsInContext`), so one longer than the client's
+status cache still arrives, and time from before consent is never sent. Only the desktop app's
+hosted tabs report it.
 
 Successful tool calls are still not recorded one by one. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's

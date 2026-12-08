@@ -10,11 +10,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useThreadPreviewState } from "~/previewStateStore";
-import { readPreparedConnection } from "~/state/session";
-import { recordScientAnalytics } from "./client";
+import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";
 
 /** A tab that showed more sites than this reports the ones it showed longest. */
 const MAX_SITES_PER_TAB = 16;
@@ -64,13 +63,20 @@ export function useBrowserVisibleTime(
   const snapshot = useThreadPreviewState(threadRef).sessions[tabId];
   const url = snapshot?.navStatus._tag === "Idle" ? undefined : snapshot?.navStatus.url;
   const [tracker] = useState(createBrowserVisibleTime);
-  const refresh = useEffectEvent(() => {
-    tracker.update(shown && document.visibilityState !== "hidden", url, Date.now());
+  // The consent context in force when the tab came on screen; unset while it is off screen.
+  const stretch = useRef<{ readonly context: string | undefined }>(undefined);
+  const track = useEffectEvent((tabShown: boolean, tabUrl: string | undefined) => {
+    const onScreen = tabShown && document.visibilityState !== "hidden";
+    if (onScreen && stretch.current === undefined)
+      stretch.current = { context: scientAnalyticsProductContext(threadRef.environmentId) };
+    tracker.update(onScreen, tabUrl, Date.now());
   });
+  const refresh = useEffectEvent(() => track(shown, url));
   const report = useEffectEvent(() => {
+    const context = stretch.current?.context;
+    stretch.current = undefined;
     const views = tracker.end(Date.now());
-    if (views.length === 0) return;
-    const prepared = readPreparedConnection(threadRef.environmentId);
+    if (context === undefined) return;
     const profileId = snapshot?.profileId;
     const tab = {
       owner: snapshot?.automationOwner === undefined ? "user" : "agent",
@@ -83,16 +89,16 @@ export function useBrowserVisibleTime(
             : "other",
     };
     for (const view of views)
-      recordScientAnalytics(prepared, {
+      recordScientAnalyticsInContext(threadRef.environmentId, context, {
         name: "browser.site.viewed",
         properties: { ...tab, site: view.site, visibleMs: view.visibleMs },
       });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the tab's shown state and address to its on-screen time
   useEffect(() => {
-    tracker.update(shown && document.visibilityState !== "hidden", url, Date.now());
+    track(shown, url);
     if (!shown) report();
-  }, [tracker, shown, url]);
+  }, [shown, url]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows window visibility and reports the tab's on-screen time when its view goes away
   useEffect(() => {
     const onVisibility = () => {
