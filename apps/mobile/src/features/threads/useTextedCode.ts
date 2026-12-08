@@ -9,7 +9,6 @@ import {
   takesTextedCodes,
   textedCodeInput,
   type TextedCodeRead,
-  type WaitingCodeStep,
   waitingCodeSteps,
 } from "./textedCodes";
 
@@ -17,8 +16,8 @@ const noReader = () => () => undefined;
 const nothing = () => undefined;
 
 /**
- * Reads a sign-in's texted code on Android: the only code step waiting on any connected server at
- * once, another when the person asks. Android shows the text and hands it over only on Allow; its
+ * Reads a sign-in's texted code on Android: the only code step waiting on any known server
+ * (`TextedCodeSteps` counts them) at once, another when the person asks. Android shows the text and hands it over only on Allow; its
  * digits go to that sign-in alone, and the text stays on the phone.
  */
 export function useTextedCode(
@@ -32,7 +31,6 @@ export function useTextedCode(
   const [unavailable, setUnavailable] = useState(false);
   const available = textedCodeReader !== null && !unavailable && takesTextedCodes(data);
   const steps = waitingCodeSteps(environmentId, data);
-  const reported = JSON.stringify(steps);
   const automatic = useSyncExternalStore(
     textedCodeReader?.subscribe ?? noReader,
     textedCodeReader?.automatic ?? nothing,
@@ -50,13 +48,6 @@ export function useTextedCode(
       ? `${codeStepKey(environmentId, target.handoffId)}\n${target.attempt}`
       : undefined;
   const listeningFor = key !== undefined && key !== ended ? target?.handoffId : undefined;
-
-  // Every card's code steps count toward the one listen the phone may start unasked.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shares this server's waiting code steps with the app-wide reader
-  useEffect(() => {
-    if (textedCodeReader === null) return;
-    return textedCodeReader.report(JSON.parse(reported) as ReadonlyArray<WaitingCodeStep>);
-  }, [reported]);
 
   const received = useEffectEvent(
     (key: string, handoffId: string, read: TextedCodeRead, acts: boolean) => {

@@ -64,12 +64,13 @@ export type TextedCodeListener = (read: TextedCodeRead, acts: boolean) => void;
 
 /**
  * Android listens for one text at a time. Listens for one code step share it, the newest step
- * replaces an older one's, and a text goes to one listener so it is inserted once. Cards report the
- * code steps their server waits on, so the unasked listen is decided across every server.
+ * replaces an older one's, and a text goes to one listener so it is inserted once. Each known
+ * server's waiting code steps are reported here, so the unasked listen is decided across all of
+ * them.
  */
 export function makeTextedCodeReader(native: TextedCodeNative) {
   let current: { readonly key: string; listeners: Array<TextedCodeListener> } | undefined;
-  const reports = new Map<symbol, ReadonlyArray<WaitingCodeStep>>();
+  const reports = new Map<string, ReadonlyArray<WaitingCodeStep>>();
   const watchers = new Set<() => void>();
   let automatic: string | undefined;
   const recount = () => {
@@ -79,15 +80,15 @@ export function makeTextedCodeReader(native: TextedCodeNative) {
     for (const watcher of watchers) watcher();
   };
   return {
-    /** A card's code steps, replaced on each report and dropped by the returned call. */
-    report(steps: ReadonlyArray<WaitingCodeStep>) {
-      const owner = Symbol("card");
-      reports.set(owner, steps);
+    /** A server's code steps, kept until it reports again or is forgotten. */
+    report(environmentId: string, steps: ReadonlyArray<WaitingCodeStep>) {
+      reports.set(environmentId, steps);
       recount();
-      return () => {
-        reports.delete(owner);
-        recount();
-      };
+    },
+    /** A server the phone no longer knows. */
+    forget(environmentId: string) {
+      reports.delete(environmentId);
+      recount();
     },
     automatic: () => automatic,
     subscribe(watcher: () => void) {

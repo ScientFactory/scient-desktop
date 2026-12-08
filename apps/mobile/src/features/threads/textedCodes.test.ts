@@ -39,31 +39,31 @@ it("listens unasked only for the one texted code step waiting, on a server that 
   expect(sole(ACCOUNTS_PROTOCOL_2, handoff("a", "code", "text"))).toBeUndefined();
 });
 
-it("decides the unasked listen across every connected server", () => {
+it("decides the unasked listen across every known server", () => {
   const reader = makeTextedCodeReader({ read: () => new Promise(() => undefined), stop: () => {} });
   let changes = 0;
   reader.subscribe(() => void (changes += 1));
   const mac = snapshot(ACCOUNTS_PROTOCOL_5, handoff("a", "code", "text"));
   const linux = snapshot(ACCOUNTS_PROTOCOL_5, handoff("a", "code", "text"));
-  const fromMac = reader.report(waitingCodeSteps("mac", mac));
+  reader.report("mac", waitingCodeSteps("mac", mac));
   expect(reader.automatic()).toBe(codeStepKey("mac", "a"));
-  // The thread screen shows the same server's card: still one code step.
-  const fromThread = reader.report(waitingCodeSteps("mac", mac));
+  // The same server reporting again is still one code step.
+  reader.report("mac", waitingCodeSteps("mac", mac));
   expect(reader.automatic()).toBe(codeStepKey("mac", "a"));
-  // A second server waits for a code too: neither listens unasked, so neither card's text goes
-  // to the other's site.
-  const fromLinux = reader.report(waitingCodeSteps("linux", linux));
+  // A second server waits for a code too: neither listens unasked, so neither text goes to the
+  // other's site.
+  reader.report("linux", waitingCodeSteps("linux", linux));
   expect(reader.automatic()).toBeUndefined();
   // An older server's code step counts too: the text may be for it.
-  fromLinux();
-  const fromOld = reader.report(
+  reader.forget("linux");
+  reader.report(
+    "old",
     waitingCodeSteps("old", snapshot(ACCOUNTS_PROTOCOL_2, handoff("x", "code", "text"))),
   );
   expect(reader.automatic()).toBeUndefined();
-  fromOld();
-  fromThread();
+  reader.forget("old");
   expect(reader.automatic()).toBe(codeStepKey("mac", "a"));
-  fromMac();
+  reader.report("mac", []);
   expect(reader.automatic()).toBeUndefined();
   // Cards only re-render when the decision changes.
   expect(changes).toBe(6);
