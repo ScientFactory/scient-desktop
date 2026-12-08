@@ -1137,3 +1137,34 @@ it("sends a key from the accounts world only for the very field, button and chal
     await browser.close();
   }
 });
+
+it("tells a code box the person started from one only Scient or the page wrote in", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await page.route("https://**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: '<form><p>Enter the code we texted you.</p><input id="code" autocomplete="one-time-code"><button>Verify</button></form>',
+      }),
+    );
+    await page.goto("https://login.example.com/verify");
+    const touched = async () =>
+      decodeDetection(await evaluateInAccountsWorld(cdp, signInDetectionScript, 5_000)).otpTouched;
+    expect(await touched()).toBeUndefined();
+    // The page's own script, or Scient's untrusted fill, is not the person.
+    await page.evaluate(
+      `(() => { const box = document.getElementById("code"); box.value = "1"; box.dispatchEvent(new Event("input", { bubbles: true })); box.value = ""; })()`,
+    );
+    expect(await touched()).toBeUndefined();
+    // Two digits of the person's own, then deleted: the box is still theirs.
+    await page.locator("#code").pressSequentially("48");
+    expect(await touched()).toBe(true);
+    await page.locator("#code").fill("");
+    expect(await touched()).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});

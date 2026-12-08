@@ -852,6 +852,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "continue" as const;
           }
+          // In the person's own tab, a box they started is theirs: Scient's own code is offered.
+          if (found && options.codeOnly && field.page.otpTouched) {
+            ({ page, timestamp } = field);
+            return "spent" as const;
+          }
           if (
             found &&
             (submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||

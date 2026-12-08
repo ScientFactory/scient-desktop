@@ -81,6 +81,7 @@ const run = (
     readonly otpOnly?: boolean;
     readonly otpContext?: boolean;
     readonly otpSent?: "text" | "email";
+    readonly otpTouched?: boolean;
     readonly origin?: string;
     readonly document?: number;
     readonly otpBox?: string;
@@ -1438,6 +1439,51 @@ it.effect("in the person's own tab only the code step is answered, and past it t
     expect(login.typed).toEqual([]);
     expect(login.handoffs.size).toBe(0);
     expect("codeTaken" in login.result).toBe(false);
+  }),
+);
+
+it.effect("in the person's own tab a half-typed box gets a certain code only on a click", () =>
+  Effect.gen(function* () {
+    const found = finding(sure("111222"));
+    let looks = 0;
+    let tap: (() => void) | undefined;
+    let typedBeforeTap: number | undefined;
+    let seen: ReadonlyArray<string> = [];
+    const ran = yield* run(
+      {
+        codeOnly: true,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+        codes: {
+          ...found.codes,
+          look: () =>
+            Effect.suspend(() => {
+              if (looks++ === 2) tap?.();
+              return found.codes.look();
+            }),
+        },
+      },
+      "111222",
+      undefined,
+      scope,
+      (kit) => {
+        tap = () => {
+          const [handoffId, handoff] = [...kit.handoffs.entries()][0]!;
+          typedBeforeTap = seen.length;
+          kit.chosen.set(handoffId, handoff.codes![0]!.codeId);
+        };
+      },
+      // The person typed two digits of their own before the code arrived.
+      (typed) => {
+        seen = typed;
+        return typed.includes("111222") ? { otp: null, signedIn: false } : { otpTouched: true };
+      },
+    );
+    expect(typedBeforeTap).toBe(0);
+    expect(ran.typed).toEqual(["111222"]);
+    expect(ran.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
   }),
 );
 
