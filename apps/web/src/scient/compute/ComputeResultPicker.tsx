@@ -5,6 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatTimestamp } from "~/timestampFormat";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 import { useComputeContextStore, type ComputeContextId } from "./computeContextStore";
 import { useComputeFilePresentationStore } from "./computeFilePresentationStore";
 
@@ -33,6 +34,10 @@ export function ComputeResultPicker({ contextId }: { readonly contextId: Compute
           : formatTimestamp(binding.startedAt, timestampFormat),
     })),
   ];
+  const selectedLabel =
+    choices.find((choice) => choice.contextId === selected)?.label ??
+    gt({ context: "the session's own results" })`Session`;
+  // A run's host-locale start time keeps its own order in a right-to-left interface.
   return (
     <Menu>
       <MenuTrigger
@@ -43,9 +48,8 @@ export function ComputeResultPicker({ contextId }: { readonly contextId: Compute
             className="max-w-40"
             aria-label={gt`Choose results`}
           >
-            <span className="truncate">
-              {choices.find((choice) => choice.contextId === selected)?.label ??
-                gt({ context: "the session's own results" })`Session`}
+            <span className="truncate" {...ownDirectionProps(selectedLabel)}>
+              {selectedLabel}
             </span>
             <ChevronDown className="size-3 shrink-0" />
           </Button>
@@ -67,7 +71,7 @@ export function ComputeResultPicker({ contextId }: { readonly contextId: Compute
         >
           {choices.map((choice) => (
             <MenuRadioItem key={choice.contextId} value={choice.contextId}>
-              {choice.label}
+              <span {...ownDirectionProps(choice.label)}>{choice.label}</span>
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>

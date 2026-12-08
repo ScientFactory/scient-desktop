@@ -109,3 +109,20 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+it("keeps a when clause in its own order in a right-to-left interface", async () => {
+  await using _screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+  document.documentElement.dir = "rtl";
+  using _direction = {
+    [Symbol.dispose]: () => document.documentElement.removeAttribute("dir"),
+  };
+  const clause = Array.from(document.querySelectorAll("button span")).find(
+    (span) => span.textContent === "!terminalFocus",
+  );
+  // Read right to left, "!terminalFocus" would show as "terminalFocus!".
+  expect(clause && getComputedStyle(clause).direction).toBe("ltr");
+});

@@ -150,7 +150,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
 // SCIENT-FORK:START
-import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+import { arrowSequence, ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 
 type DiffThemeType = "light" | "dark";
@@ -1341,6 +1341,10 @@ export default function DiffPanel({
                   >
                     {orderedTurnDiffSummaries.map((summary) => {
                       const turnCount = summary.checkpointTurnCount;
+                      const completedAt = formatShortTimestamp(
+                        summary.completedAt,
+                        settings.timestampFormat,
+                      );
                       return (
                         <DropdownMenuRadioItem
                           key={summary.runId}
@@ -1353,8 +1357,12 @@ export default function DiffPanel({
                                 Turn <Var>{turnCount}</Var>
                               </T>
                             </span>
-                            <span className="ms-auto text-xs tabular-nums text-muted-foreground">
-                              {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
+                            {/* The host-locale time keeps its own order right to left. */}
+                            <span
+                              {...ownDirectionProps(completedAt)}
+                              className="ms-auto text-xs tabular-nums text-muted-foreground"
+                            >
+                              {completedAt}
                             </span>
                           </span>
                         </DropdownMenuRadioItem>

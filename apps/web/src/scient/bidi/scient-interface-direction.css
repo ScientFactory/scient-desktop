@@ -69,21 +69,25 @@
 }
 
 /*
- * One-line fields follow rule A, as `data-own-direction` does: text typed in Latin letters (an
+ * Text fields follow rule A, as `data-own-direction` does: text typed in Latin letters (an
  * address, a port, a path, a key) reads left to right and still lines up on the right; Hebrew or
- * empty fields keep the interface direction. A field with its own `dir` is left alone.
+ * empty fields keep the interface direction. In a multi-line field each line takes the direction
+ * of its own text. A field with its own `dir` is left alone: commands and code set `dir="ltr"`.
  */
 @layer base {
   :root[dir="rtl"]
-    input:is(
-      :not([type]),
-      [type="text"],
-      [type="search"],
-      [type="url"],
-      [type="email"],
-      [type="tel"],
-      [type="number"],
-      [type="password"]
+    :is(
+      input:is(
+        :not([type]),
+        [type="text"],
+        [type="search"],
+        [type="url"],
+        [type="email"],
+        [type="tel"],
+        [type="number"],
+        [type="password"]
+      ),
+      textarea
     ):not([dir], body [dir] *) {
     unicode-bidi: plaintext;
     text-align: right;

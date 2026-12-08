@@ -45,6 +45,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
@@ -135,6 +136,7 @@ function CommentIdentity({
   const profileUrl = actor
     ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
     : null;
+  const createdAt = formatFullTimestamp(comment.createdAt, timestampFormat);
   return (
     <h2 className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
       <PullRequestActorLabel
@@ -162,7 +164,8 @@ function CommentIdentity({
         }
         label={
           <>
-            {formatFullTimestamp(comment.createdAt, timestampFormat)}
+            {/* The host-locale date and time keep their own order in a right-to-left interface. */}
+            <span {...ownDirectionProps(createdAt)}>{createdAt}</span>
             {url ? ` · ${gt`Open comment on host`}` : ""}
           </>
         }

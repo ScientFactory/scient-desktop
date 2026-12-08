@@ -363,6 +363,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 <Textarea
                   readOnly
                   value={revealValue}
+                  dir="ltr"
                   rows={isRevealValueUrl ? 4 : 3}
                   onFocus={(event) => event.currentTarget.select()}
                   onClick={(event) => event.currentTarget.select()}

@@ -73,7 +73,7 @@ import { Button, InlineButton } from "../ui/button";
 // SCIENT-FORK:START — Scient's mark on lifecycle rows.
 import { ScientTraceSymbolMono } from "~/scient/presentation/ScientTraceSymbol";
 // SCIENT-FORK:START
-import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+import { arrowSequence, ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
 // SCIENT-FORK:END
 
@@ -546,7 +546,11 @@ function SubagentTimelineLink(props: {
           {statusLabel}
         </span>
       ) : null}
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      <span
+        // A host-locale time keeps its own order in a right-to-left interface.
+        {...ownDirectionProps(props.event?.timestamp)}
+        className="shrink-0 text-xs text-muted-foreground tabular-nums"
+      >
         {props.event ? props.event.timestamp : <SubagentElapsed agent={timing} />}
       </span>
       {open !== null ? (
