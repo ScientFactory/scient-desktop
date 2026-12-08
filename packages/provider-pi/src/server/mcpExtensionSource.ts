@@ -378,6 +378,8 @@ function createMcpClient(
     const id = nextId++;
     const response = await fetch(endpoint, {
       method: "POST",
+      // SCIENT-FORK: a redirect would carry a settings server's headers to another address.
+      redirect: "error",
       headers: headers(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       signal,
@@ -401,6 +403,8 @@ function createMcpClient(
   const notify = async (method: string, params?: unknown, signal?: AbortSignal) => {
     await fetch(endpoint, {
       method: "POST",
+      // SCIENT-FORK
+      redirect: "error",
       headers: headers(),
       body: JSON.stringify({ jsonrpc: "2.0", method, params }),
       signal,

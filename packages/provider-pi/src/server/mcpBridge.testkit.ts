@@ -97,6 +97,8 @@ export async function loadMcpBridge(
     readonly settingsServers?: ReadonlyArray<unknown>;
     readonly servers?: ReadonlyArray<FixtureConnector>;
     readonly childProcess?: typeof NodeChildProcess;
+    /** Sends a request over the network instead of to the fixtures; undefined keeps the fixtures. */
+    readonly network?: (url: string, init: RequestInit) => Promise<Response> | undefined;
     /** Encodes a JSON-RPC response; undefined keeps the plain `application/json` reply. */
     readonly respond?: (
       message: { readonly jsonrpc: "2.0"; readonly id: number; readonly result: unknown },
@@ -204,6 +206,9 @@ export async function loadMcpBridge(
       transport: { body: string; headers: Record<string, string>; signal?: AbortSignal },
     ) => {
       transport.signal?.throwIfAborted();
+      // SCIENT-FORK
+      const sent = options.network?.(url, transport as RequestInit);
+      if (sent !== undefined) return sent;
       transports.push({
         url,
         authorization: transport.headers.authorization!,

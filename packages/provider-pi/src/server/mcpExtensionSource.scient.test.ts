@@ -2,6 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -484,6 +486,60 @@ describe("Pi settings servers", () => {
     } finally {
       bridge.exit();
       NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a redirect, so the configured address is the only one that gets the server's headers", async () => {
+    const listen = async (handler: NodeHttp.RequestListener) => {
+      const server = NodeHttp.createServer(handler);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      return {
+        server,
+        url: `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/mcp`,
+      };
+    };
+    const elsewhere: Array<string | string[] | undefined> = [];
+    const other = await listen((request, response) => {
+      elsewhere.push(request.headers["x-lab-key"]);
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    const configured: Array<string | string[] | undefined> = [];
+    const redirecting = await listen((request, response) => {
+      configured.push(request.headers["x-lab-key"]);
+      request.resume();
+      response.writeHead(307, { location: other.url }).end();
+    });
+    const notices: string[] = [];
+    try {
+      const bridge = await loadMcpBridge({
+        modern: true,
+        settingsServers: [
+          {
+            type: "http",
+            serverName: "lab",
+            url: redirecting.url,
+            headers: { "X-Lab-Key": "lab-secret" },
+            secrets: ["lab-secret"],
+          },
+        ],
+        // @effect-diagnostics-next-line globalFetch:off -- Pi's extension sends with fetch itself.
+        network: (url, init) => (url === redirecting.url ? fetch(url, init) : undefined),
+      });
+      await bridge.handlers.get("session_start")!(
+        { systemPrompt: "" },
+        {
+          model: { api: "openai-completions" },
+          ui: { notify: (message: string) => notices.push(message) },
+        },
+      );
+      assert.isAtLeast(configured.length, 1);
+      assert.isTrue(configured.every((key) => key === "lab-secret"));
+      assert.deepEqual(elsewhere, []);
+      assert.include(notices, "Scient connector lab unavailable.");
+      assert.isUndefined(bridge.tools.find((tool) => tool.name.startsWith("lab__")));
+    } finally {
+      redirecting.server.close();
+      other.server.close();
     }
   });
 
