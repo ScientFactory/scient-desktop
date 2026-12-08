@@ -499,6 +499,7 @@ it.effect.each(queuedDeliveryCases)(
     }),
 );
 
+// SCIENT-FORK:START — a Pause between the enabled check and admission skips the delivery.
 it.effect("a delivery paused just before it starts sends nothing and is logged as skipped", () =>
   Effect.gen(function* () {
     const realSql = yield* SqlClient.SqlClient;
@@ -559,6 +560,7 @@ it.effect("a delivery paused just before it starts sends nothing and is logged a
     ).pipe(Effect.withTracer(tracer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+// SCIENT-FORK:END
 
 it.effect("a held request already delivered directly runs only once", () =>
   withService(({ service, launches }) =>
