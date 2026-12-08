@@ -4230,6 +4230,113 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
+  it.effect("doubts one refusal across a login's copies, and counts the next on any of them", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const value = syntheticValue();
+      const details = (profileId: string) => ({
+        kind: "website" as const,
+        sites: ["example.com"],
+        username: "ada@lab.org",
+        profileId,
+      });
+      const save = (profileId: string, password: string, accountId?: AccountId) =>
+        service.save({
+          ...(accountId ? { accountId } : {}),
+          name: profileId,
+          details: details(profileId),
+          secrets: { password: { type: "scient", value: password } },
+        });
+      const a = (yield* save("profile-a", value)).accountId;
+      const b = (yield* save("profile-b", value)).accountId;
+      const use = (
+        accountId: AccountId,
+        signInOutcome: "signed-in" | "password-rejected",
+        refused = false,
+      ) =>
+        Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+          service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              outcome: signInOutcome === "signed-in" ? "ok" : "error",
+              signInOutcome,
+              ...(passwordVersion ? { passwordVersion } : {}),
+              ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+              ...(signInOutcome === "password-rejected" ? { lastPage: { refused } } : {}),
+            },
+            undefined,
+            true,
+          ),
+        );
+      const row = (accountId: AccountId) =>
+        Effect.map(service.snapshot, ({ accounts }) =>
+          accounts.find((entry) => entry.accountId === accountId)!,
+        );
+      const refusal = Effect.map(service.activity({}), (entries) => entries[0]?.refusal);
+      yield* use(a, "signed-in");
+      // A refused, the page silent: doubted, on both copies of the same password.
+      yield* use(a, "password-rejected");
+      expect(yield* refusal).toBe("doubted");
+      expect((yield* row(a)).signIn?.state).toBe("failed");
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeDefined();
+      // B refused next: the login's second refusal counts, whichever copy it came through.
+      yield* use(b, "password-rejected");
+      expect(yield* refusal).toBe("counted");
+      expect(yield* row(b)).toMatchObject({
+        signIn: { state: "password-rejected" },
+        secrets: { password: { refusedAt: expect.any(String) } },
+      });
+      // A new value clears the doubt on every copy it reaches.
+      yield* save("profile-a", syntheticValue(), a);
+      expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeUndefined();
+      // A sign-in with the value clears it on every copy too.
+      yield* use(a, "signed-in");
+      yield* use(a, "password-rejected");
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeDefined();
+      yield* use(b, "signed-in");
+      expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();
+    }),
+  );
+
+  it.effect(
+    "counts a first refusal the page stated, or of a password last proven 30 days ago",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const { accountId } = yield* service.save(website(syntheticValue()));
+        const use = (signInOutcome: "signed-in" | "password-rejected", refused = false) =>
+          Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+            service.recordUse(
+              {
+                target: { type: "account", accountId },
+                action: "sign-in",
+                outcome: signInOutcome === "signed-in" ? "ok" : "error",
+                signInOutcome,
+                ...(passwordVersion ? { passwordVersion } : {}),
+                ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+                ...(signInOutcome === "password-rejected" ? { lastPage: { refused } } : {}),
+              },
+              undefined,
+              true,
+            ),
+          );
+        const refusedAt = Effect.map(
+          service.snapshot,
+          ({ accounts }) => accounts[0]?.secrets.password?.refusedAt,
+        );
+        yield* use("signed-in");
+        yield* use("password-rejected", true);
+        expect(yield* refusedAt).toBeDefined();
+        yield* use("signed-in");
+        yield* TestClock.adjust("31 days");
+        yield* use("password-rejected");
+        expect(yield* refusedAt).toBeDefined();
+        expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("password-rejected");
+      }),
+  );
+
   it.effect("keeps saved tenant paths apart, and aliases another page only on evidence", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

@@ -117,11 +117,18 @@ describe("sign-in choices on a tab", () => {
 });
 
 describe("a refused password", () => {
-  it("counts at once when it never worked, and only the second time in a row when it did", () => {
-    expect(refusalCounts(undefined)).toBe(true);
-    expect(refusalCounts({})).toBe(true);
-    const worked = { verifiedAt: "2026-12-08T07:00:00.000Z" };
-    expect(refusalCounts(worked)).toBe(false);
-    expect(refusalCounts({ ...worked, doubtedAt: "2026-12-08T08:00:14.000Z" })).toBe(true);
+  const nowMs = Date.parse("2026-12-08T08:00:14.000Z");
+  const silent = { explicit: false, nowMs };
+  const worked = { verifiedAt: "2026-12-08T07:00:00.000Z" };
+  it("is doubted once while it worked lately, on any copy, and counts the next time", () => {
+    expect(refusalCounts([worked], silent)).toBe(false);
+    expect(refusalCounts([{}, worked], silent)).toBe(false);
+    expect(refusalCounts([worked, { doubtedAt: "2026-12-08T07:30:00.000Z" }], silent)).toBe(true);
+  });
+  it("counts at once when it never worked, worked long ago, or the page said it refused", () => {
+    expect(refusalCounts([undefined], silent)).toBe(true);
+    expect(refusalCounts([{}], silent)).toBe(true);
+    expect(refusalCounts([{ verifiedAt: "2026-10-01T07:00:00.000Z" }], silent)).toBe(true);
+    expect(refusalCounts([worked], { explicit: true, nowMs })).toBe(true);
   });
 });

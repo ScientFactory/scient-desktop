@@ -167,9 +167,10 @@ export const AccountSecretSummary = Schema.Struct({
    */
   refusedAt: Schema.optional(IsoDateTime),
   /**
-   * Passwords only: when the site refused this value once after it had worked (`verifiedAt`). That
-   * one refusal holds nothing beyond an ordinary failure; a second sets `refusedAt`. A sign-in
-   * with it that works, or a new value, clears it.
+   * Passwords only: when the site refused this value once, without saying so on the page, within
+   * 30 days of it working (`verifiedAt`). Written on every copy holding the same value for the
+   * same login. That one refusal is an ordinary failure; the next, on any of those copies, sets
+   * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
    */
   doubtedAt: Schema.optional(IsoDateTime),
   /**
@@ -899,6 +900,11 @@ export const AccountActivityEntry = Schema.Struct({
       said: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
     }),
   ),
+  /**
+   * A refusal of the saved password: `doubted` once while it had worked lately (an ordinary
+   * failure), else `counted` against it. A closed code, for telemetry.
+   */
+  refusal: Schema.optional(Schema.Literals(["doubted", "counted"])),
 });
 export type AccountActivityEntry = typeof AccountActivityEntry.Type;
 

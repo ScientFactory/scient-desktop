@@ -39,16 +39,28 @@ export const signInRefused = (account: SignInFields) =>
   // A one-time code the user typed says nothing about what's saved, and nothing here can change it.
   (account.signIn?.state === "code-rejected" && account.secrets?.totp !== undefined);
 
+/** A password that worked this recently may be refused once without counting against it. */
+const DOUBT_WITHIN_MS = 30 * 24 * 60 * 60 * 1000;
+
+type PasswordProof = {
+  readonly verifiedAt?: string | undefined;
+  readonly doubtedAt?: string | undefined;
+};
+
 /**
- * Whether the site's refusal of the saved password counts against it. A password that has worked
- * (`verifiedAt`) refused once may be a misreading or the site's own fault: only a second refusal
- * in a row (`doubtedAt` already set) counts.
+ * Whether the site's refusal of a saved password counts against it, judged across every copy that
+ * holds the same value for the same login (`copies`): a page that said so (`explicit`) counts at
+ * once; otherwise a value that worked within 30 days is only doubted the first time, and the next
+ * refusal, on any of those copies (one already `doubtedAt`), counts.
  */
 export const refusalCounts = (
-  password:
-    | { readonly verifiedAt?: string | undefined; readonly doubtedAt?: string | undefined }
-    | undefined,
-) => password?.verifiedAt === undefined || password.doubtedAt !== undefined;
+  copies: ReadonlyArray<PasswordProof | undefined>,
+  context: { readonly explicit: boolean; readonly nowMs: number },
+) => {
+  if (context.explicit || copies.some((copy) => copy?.doubtedAt !== undefined)) return true;
+  const worked = copies.flatMap((copy) => (copy?.verifiedAt ? [Date.parse(copy.verifiedAt)] : []));
+  return !worked.some((at) => context.nowMs - at < DOUBT_WITHIN_MS);
+};
 
 /** Signed in within 15 minutes and needed again: something keeps ending it. */
 export const signedInMomentsAgo = (account: Pick<AccountSummary, "signIn">, nowMs: number) =>
