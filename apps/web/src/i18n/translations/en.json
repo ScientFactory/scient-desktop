@@ -20368,6 +20368,7 @@
   "1bb1707427d3bf9e": "Website sign-in",
   "b5426819d0ef1aab": "Command-line login",
   "df69813ebc6eff46": "Not signed in yet",
+  "941d072aa41debae": "Ready",
   "5a6e22285c25085f": ["Signed in as ", ["who"], " · ", ["time"]],
   "af42608f242ace02": ["Signed in · ", ["time"]],
   "66e31c03cfdf1d86": "Sign in needed",

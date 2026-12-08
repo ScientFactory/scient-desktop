@@ -1,7 +1,13 @@
 import { AccountId, type AccountSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { attemptKeys, signInChoiceLabels, signInsForTab } from "./scientAccountSignIn.ts";
+import {
+  attemptKeys,
+  refusalCounts,
+  signInChoiceLabels,
+  signInsForTab,
+  signsInAlone,
+} from "./scientAccountSignIn.ts";
 
 const id = (name: string) => AccountId.make(`acc_${name.padEnd(8, "_")}`);
 
@@ -108,5 +114,36 @@ describe("sign-in choices on a tab", () => {
     });
     const all = [...rows, vendor];
     expect(attemptKeys(all)(vendor)).toBe(attemptKeys(all)(rows[1]!));
+  });
+});
+
+describe("a refused password", () => {
+  const nowMs = Date.parse("2026-12-08T08:00:14.000Z");
+  const silent = { explicit: false, nowMs };
+  const worked = { verifiedAt: "2026-12-08T07:00:00.000Z" };
+  it("is doubted once while it worked lately, on any copy, and counts the next time", () => {
+    expect(refusalCounts([worked], silent)).toBe(false);
+    expect(refusalCounts([{}, worked], silent)).toBe(false);
+    expect(refusalCounts([worked, { doubtedAt: "2026-12-08T07:30:00.000Z" }], silent)).toBe(true);
+  });
+  it("counts at once when it never worked, worked long ago, or the page said it refused", () => {
+    expect(refusalCounts([undefined], silent)).toBe(true);
+    expect(refusalCounts([{}], silent)).toBe(true);
+    expect(refusalCounts([{ verifiedAt: "2026-10-01T07:00:00.000Z" }], silent)).toBe(true);
+    expect(refusalCounts([worked], { explicit: true, nowMs })).toBe(true);
+  });
+});
+
+describe("signing in alone", () => {
+  it("answers a recorded 2FA step only while its key is still saved", () => {
+    const context = { renewAutomatically: true, factor: "totp" as const, nowMs: 0 };
+    const withKey = {
+      ...row("lab", {}),
+      secrets: { password: {}, totp: {} },
+    } as unknown as AccountSummary;
+    expect(signsInAlone(withKey, { ...context, rows: [withKey] })).toBe(true);
+    const keyCleared = row("lab", {});
+    expect(signsInAlone(keyCleared, { ...context, rows: [keyCleared] })).toBe(false);
+    expect(signsInAlone(keyCleared, { ...context, factor: "none", rows: [keyCleared] })).toBe(true);
   });
 });

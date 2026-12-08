@@ -771,6 +771,29 @@ describe("account status", () => {
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
+
+  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+    const university = {
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
+      },
+    } as unknown as Pick<AccountSummary, "details">;
+    const ended = { ...university, signIn: { state: "signed-out" as const, at } };
+    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    const unknown = { ...university, signIn: { state: "unknown" as const, at } };
+    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+      "Ready · Couldn't check",
+    );
+    // A failure holds it a while; once Scient can sign in again, the failure is the detail.
+    const failed = { ...university, signIn: { state: "failed" as const, at } };
+    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
+    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+      "Ready · Sign-in failed · 2h ago",
+    );
+  });
 });
 
 describe("API keys", () => {
@@ -1103,5 +1126,25 @@ describe("an account's Activity with agents' changes", () => {
       "2026-11-26T09:00:00.000Z",
     ]);
     expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
+  });
+
+  it("names the page a failed sign-in ended on and what it said", () => {
+    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
+    const failed = {
+      at: "2026-12-08T08:00:14.000Z",
+      target,
+      action: "sign-in",
+      decision: "allowed",
+      outcome: "error",
+      signInOutcome: "password-rejected",
+      detail: "https://idp.example.edu",
+      lastPage: { refused: false, said: "Your session expired." },
+    } as const;
+    expect(activityItemLine(failed, undefined)).toBe(
+      "Password rejected · idp.example.edu · “Your session expired.”",
+    );
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+      "Password rejected · idp.example.edu · Lab chat",
+    );
   });
 });

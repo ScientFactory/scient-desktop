@@ -1103,13 +1103,28 @@ export function accountStatusLabel(
   relativeTime: (iso: string) => string,
   resolve: MessageResolver = m,
   interrupted = false,
-) {
+  /** Scient can sign this university in by itself when a paper needs it (`readyToSignIn`). */
+  ready = false,
+): string | null {
   const signIn = account.signIn;
   // A refused key is the one thing a key's check says.
   if (account.details?.kind === "api-key")
     return signIn?.state === "failed" ? resolve(msg("Key refused")) : null;
   const university = account.details && universityDetails(account.details);
   if (!signIn) return university ? resolve(msg("Not signed in yet")) : null;
+  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself:
+  // that is only a detail.
+  if (
+    ready &&
+    university &&
+    (signIn.state === "signed-out" || signIn.state === "unknown" || signIn.state === "failed")
+  ) {
+    const session =
+      signIn.state === "signed-out"
+        ? resolve(msg("Signed out"))
+        : accountStatusLabel(account, relativeTime, resolve, interrupted);
+    return `${resolve(msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`)} · ${session}`;
+  }
   switch (signIn.state) {
     case "signed-in": {
       const who = account.details?.kind === "website" ? account.details.username : undefined;
@@ -1199,7 +1214,12 @@ function activityLine(
               ? FAILED_LABELS[entry.action]
               : ACTIVITY_LABELS[entry.action],
   );
-  return where ? `${what} · ${where}` : what;
+  // A failed sign-in names the page it ended on and what that page said.
+  const ended =
+    entry.lastPage && entry.detail && URL.canParse(entry.detail)
+      ? [new URL(entry.detail).host, ...(entry.lastPage.said ? [`“${entry.lastPage.said}”`] : [])]
+      : [];
+  return [what, ...ended, ...(where ? [where] : [])].join(" · ");
 }
 
 /** Keys Scient kept from removed agents of this kind: the latest for each setting. */

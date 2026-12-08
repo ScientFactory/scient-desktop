@@ -184,7 +184,7 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import { attemptKeys, refusalCounts, signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -223,12 +223,23 @@ const withoutProfileSignIns = (accounts: ReadonlyArray<StoredAccount>, profileId
 const verifiedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   if (!password) return secrets;
-  const { refusedAt: _, ...rest } = password;
+  const { refusedAt: _, doubtedAt: _doubted, ...rest } = password;
   return { ...secrets, password: { ...rest, verifiedAt: at } };
 };
 const refusedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   return password ? { ...secrets, password: { ...password, refusedAt: at } } : secrets;
+};
+/** The saved password refused once after it had worked: not yet held against it. */
+const doubtedPassword = (secrets: AccountSummary["secrets"], at: string) => {
+  const password = secrets["password"];
+  return password ? { ...secrets, password: { ...password, doubtedAt: at } } : secrets;
+};
+const undoubtedPassword = (secrets: AccountSummary["secrets"]) => {
+  const password = secrets["password"];
+  if (password?.doubtedAt === undefined) return secrets;
+  const { doubtedAt: _, ...rest } = password;
+  return { ...secrets, password: rest };
 };
 
 const valueName = () => `accounts-value-${NodeCrypto.randomUUID()}`;
@@ -1130,6 +1141,7 @@ export const layer = Layer.effect(
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
+        signInFactors: factorsNow(),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
@@ -1604,6 +1616,19 @@ export const layer = Layer.effect(
     });
     const findAccount = (accountId: AccountId) =>
       state.accounts.find((account) => account.summary.accountId === accountId);
+    /** Each row's last second step (`signInFactors`), an older build's record read in. */
+    const factorsNow = (): Readonly<Record<string, SignInFactor>> => {
+      // An older build's `false` proves no code only where no saved key could have hidden one.
+      const older = Object.entries(state.signInCodes ?? {}).flatMap(
+        ([id, asked]): Array<readonly [string, SignInFactor]> =>
+          asked
+            ? [[id, "code"]]
+            : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
+              ? [[id, "none"]]
+              : [],
+      );
+      return { ...Object.fromEntries(older), ...state.signInFactors };
+    };
     /** Each write of only access or scope: its new `updatedAt`, mapped to the one it replaced. */
     const controlsWrites = new Map<string, string>();
     // Whether the row is the one read at `updatedAt`, but for access and scope: those are checked
@@ -4364,7 +4389,12 @@ export const layer = Layer.effect(
             const secret = row.summary.secrets["password"];
             const { previous: _previous, ...rest } = row;
             if (secret) {
-              const { verifiedAt: _verified, previousAt: _previousAt, ...unverified } = secret;
+              const {
+                verifiedAt: _verified,
+                doubtedAt: _doubted,
+                previousAt: _previousAt,
+                ...unverified
+              } = secret;
               kept = {
                 ...rest,
                 summary: {
@@ -4458,7 +4488,12 @@ export const layer = Layer.effect(
     };
     /** A website password's secret as held anew: what the site said of another isn't said of it. */
     const freshPassword = (secret: AccountSecretSummary, provenAt: string | undefined) => {
-      const { refusedAt: _refused, verifiedAt: _verified, ...password } = secret;
+      const {
+        refusedAt: _refused,
+        verifiedAt: _verified,
+        doubtedAt: _doubted,
+        ...password
+      } = secret;
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
     };
     /**
@@ -4527,6 +4562,38 @@ export const layer = Layer.effect(
         },
         versions,
       );
+    });
+    /**
+     * The rows that hold the same saved password for the same login and site as `accountId` does
+     * with `ref` (`attemptKeys`), the row itself first: a refusal of one is a refusal of all.
+     */
+    const samePasswordRows = Effect.fn("AccountsService.samePasswordRows")(function* (
+      accountId: AccountId,
+      ref: string,
+    ) {
+      const self = findAccount(accountId);
+      if (!self) return [];
+      const keyOf = attemptKeys(state.accounts.map((account) => account.summary));
+      const key = keyOf(self.summary);
+      const others = state.accounts.filter(
+        (row) =>
+          row !== self &&
+          row.summary.secrets["password"]?.source.type === "scient" &&
+          row.values["password"] !== undefined &&
+          keyOf(row.summary) === key,
+      );
+      if (others.length === 0) return [self];
+      const value = yield* Effect.option(readValue(ref));
+      if (Option.isNone(value)) return [self];
+      const same: StoredAccount[] = [self];
+      for (const row of others) {
+        const held = row.values["password"]!;
+        const other = held === ref ? value : yield* Effect.option(readValue(held));
+        // Plain compare: both values are this process's own, with no one to time it.
+        if (Option.isSome(other) && Redacted.value(other.value) === Redacted.value(value.value))
+          same.push(row);
+      }
+      return same;
     });
     /** A version of a login's password as its client names it: never its ref. */
     const versionIdOf = (ref: string) =>
@@ -6559,20 +6626,7 @@ export const layer = Layer.effect(
         ),
       ),
       // Read after the saved state is loaded: a turn may ask before anything else has.
-      signInFactors: locked(
-        Effect.sync(() => {
-          // An older build's `false` proves no code only where no saved key could have hidden one.
-          const older = Object.entries(state.signInCodes ?? {}).flatMap(
-            ([id, asked]): Array<readonly [string, SignInFactor]> =>
-              asked
-                ? [[id, "code"]]
-                : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
-                  ? [[id, "none"]]
-                  : [],
-          );
-          return { ...Object.fromEntries(older), ...state.signInFactors };
-        }),
-      ).pipe(Effect.orElseSucceed(() => ({}))),
+      signInFactors: locked(Effect.sync(factorsNow)).pipe(Effect.orElseSucceed(() => ({}))),
       deferredRenewals: locked(Effect.sync(() => state.deferredRenewals ?? [])).pipe(
         Effect.orElseSucceed(() => []),
       ),
@@ -7460,7 +7514,7 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt } = copy.beforeSecret;
+                const { verifiedAt, changedAt, refusedAt, doubtedAt } = copy.beforeSecret;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -7473,6 +7527,7 @@ export const layer = Layer.effect(
                           ...(verifiedAt ? { verifiedAt } : {}),
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
+                          ...(doubtedAt ? { doubtedAt } : {}),
                         },
                       },
                     },
@@ -9015,8 +9070,9 @@ export const layer = Layer.effect(
         ) =>
           locked(
             Effect.gen(function* () {
-              yield* appendActivity({ ...logged, decision: "allowed" });
-              if (logged.target.type === "account") {
+              if (logged.target.type !== "account")
+                yield* appendActivity({ ...logged, decision: "allowed" });
+              else {
                 const accountId = logged.target.accountId;
                 const before = findAccount(accountId);
                 // A person's result names its password by its fill's one-time `attempt`.
@@ -9035,6 +9091,40 @@ export const layer = Layer.effect(
                   (bound === undefined ||
                     before === undefined ||
                     bound.identity !== identityOf(before.summary));
+                const held = before?.values["password"];
+                const judged =
+                  logged.signInOutcome === "password-rejected" &&
+                  used !== undefined &&
+                  held === used &&
+                  !versionMoved &&
+                  !stale;
+                const proven =
+                  logged.signInOutcome === "signed-in" &&
+                  savedPasswordUsed === true &&
+                  held !== undefined &&
+                  !versionMoved &&
+                  !stale;
+                // Every copy holding this password for this login: one refusal or proof is all of theirs.
+                const twins =
+                  judged || proven ? yield* samePasswordRows(accountId, (used ?? held)!) : [];
+                // One refusal of a password that worked lately, on any copy, is an ordinary failure.
+                const refusal = judged
+                  ? refusalCounts(
+                      twins.map((row) => row.summary.secrets["password"]),
+                      {
+                        explicit: logged.lastPage?.refused === true,
+                        nowMs: yield* Clock.currentTimeMillis,
+                      },
+                    )
+                    ? ("counted" as const)
+                    : ("doubted" as const)
+                  : undefined;
+                const doubted = refusal === "doubted";
+                yield* appendActivity({
+                  ...logged,
+                  decision: "allowed",
+                  ...(refusal ? { refusal } : {}),
+                });
                 // A sign-in bound to one of the login's passwords orders its history first: it
                 // may hold another password after.
                 if (
@@ -9042,6 +9132,7 @@ export const layer = Layer.effect(
                   used !== undefined &&
                   !versionMoved &&
                   !stale &&
+                  !doubted &&
                   (logged.signInOutcome === "signed-in" ||
                     logged.signInOutcome === "password-rejected")
                 )
@@ -9136,12 +9227,17 @@ export const layer = Layer.effect(
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
-                              : entry.signInOutcome === "password-rejected" && used !== undefined
-                                ? { secrets: refusedPassword(account.summary.secrets, at) }
-                                : {}),
+                              : entry.signInOutcome === "password-rejected" && doubted
+                                ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                : entry.signInOutcome === "password-rejected" && used !== undefined
+                                  ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                  : {}),
                           },
                           {
-                            state: outcomeSignInState(entry.signInOutcome),
+                            state:
+                              entry.signInOutcome === "password-rejected" && doubted
+                                ? "failed"
+                                : outcomeSignInState(entry.signInOutcome),
                             at,
                             ...(message === undefined ? {} : { detail: message }),
                           },
@@ -9156,9 +9252,59 @@ export const layer = Layer.effect(
                     byPerson && !stale
                       ? ops.filter((op) => !op.accountIds.includes(account.summary.accountId))
                       : ops;
+                  // A copy's own session isn't signed in by another's: only its password is proven.
+                  const proofShared = proven && entry.signInOutcome === "signed-in";
+                  const twinRefs = new Map(
+                    twins
+                      .filter((row) => row.summary.accountId !== account.summary.accountId)
+                      .map((row) => [row.summary.accountId, row.values["password"]!] as const),
+                  );
+                  const withTwins = twinRefs.size
+                    ? {
+                        ...replaced,
+                        accounts: replaced.accounts.map((row) =>
+                          twinRefs.has(row.summary.accountId)
+                            ? {
+                                ...row,
+                                summary: {
+                                  ...row.summary,
+                                  secrets: proofShared
+                                    ? verifiedPassword(row.summary.secrets, at)
+                                    : doubted
+                                      ? doubtedPassword(row.summary.secrets, at)
+                                      : refusal === "counted" &&
+                                          entry.signInOutcome === "password-rejected"
+                                        ? refusedPassword(
+                                            undoubtedPassword(row.summary.secrets),
+                                            at,
+                                          )
+                                        : undoubtedPassword(row.summary.secrets),
+                                },
+                              }
+                            : row,
+                        ),
+                        ...(proofShared
+                          ? {
+                              passwordHistory: (replaced.passwordHistory ?? []).map((history) => {
+                                const ref = twinRefs.get(history.accountId);
+                                return ref === undefined
+                                  ? history
+                                  : {
+                                      ...history,
+                                      versions: history.versions.map((version) => {
+                                        if (version.ref !== ref) return version;
+                                        const { refused: _, ...kept } = version;
+                                        return { ...kept, provenAt: at };
+                                      }),
+                                    };
+                              }),
+                            }
+                          : {}),
+                      }
+                    : replaced;
                   yield* commit(
                     {
-                      ...replaced,
+                      ...withTwins,
                       ...ledger,
                       ...(kept.length === ops.length ? {} : { universitySignOuts: kept }),
                       ...(signedOut === undefined ? {} : { signedOut }),

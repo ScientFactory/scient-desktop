@@ -44,6 +44,56 @@ it("calls a failed page broken, but not a sign-in form that answers with an erro
   }
 });
 
+it("reads what a sign-in form says on screen, and nothing from a page without a form", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const answer = { body: "" };
+    await page.route("https://**/*", (route) =>
+      route.fulfill({ contentType: "text/html", status: 200, body: answer.body }),
+    );
+    const seen = async (body: string) => {
+      answer.body = body;
+      await page.goto("https://idp.example.edu/login");
+      return decodeDetection(await page.evaluate(signInDetectionScript));
+    };
+    // An alert box beside the form, its inner box counted once, a hidden one left out, and a
+    // page-wide banner outside the form's container ignored.
+    const alerted = await seen(
+      `<div role="alert">We use cookies.</div>
+       <main><div role="alert"><p class="error">Your session expired. Sign in again.</p></div>
+       <div class="error" style="display:none">Hidden</div>
+       <form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
+    );
+    expect(alerted.notice).toBe("Your session expired. Sign in again.");
+    expect(alerted.refused).toBeUndefined();
+    // A banner alone says nothing of the sign-in: no notice, so the person's tab stays open.
+    const banner = await seen(
+      `<div class="alert-danger">This site uses cookies. Accept?</div>
+       <main><form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
+    );
+    expect(banner.notice).toBeUndefined();
+    // No alert box: the line that says the password was refused.
+    const refused = await seen(
+      `<form><p>Welcome back</p><p>Incorrect username or password.</p><input type="password"><button>Sign in</button></form>`,
+    );
+    expect(refused).toMatchObject({ refused: true, notice: "Incorrect username or password." });
+    // The form back saying nothing: no notice.
+    expect(
+      (await seen(`<form><input type="password"><button>Sign in</button></form>`)).notice,
+    ).toBeUndefined();
+    expect(
+      (await seen(`<div role="alert">Signed in</div><p>Your library</p>`)).notice,
+    ).toBeUndefined();
+    const long = await seen(
+      `<main><div role="alert">${"x".repeat(500)}</div><form><input type="password"></form></main>`,
+    );
+    expect(long.notice).toHaveLength(400);
+  } finally {
+    await browser.close();
+  }
+});
+
 it("says a page that never painted didn't load, even with an empty CAPTCHA box on it", async () => {
   const browser = await chromium.launch({ headless: true });
   try {

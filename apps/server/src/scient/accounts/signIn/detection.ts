@@ -71,6 +71,12 @@ export const SignInDetection = Schema.Struct({
   blank: Schema.optional(Schema.Boolean),
   /** The form is back saying it refused the password: for the person's card only. */
   refused: Schema.optional(Schema.Boolean),
+  /**
+   * What the page says on screen beside a sign-in form, such as its error: kept with a failed
+   * attempt on this computer only, never sent to an agent. At most 400 characters, cut to 200
+   * once redacted.
+   */
+  notice: Schema.optional(Schema.String),
   /** The organization admits the account only from a managed or compliant device. */
   managedDevice: Schema.optional(Schema.Boolean),
   accountChoices: Schema.optional(
@@ -126,6 +132,21 @@ const elementPathSource = String.raw`(element) => {
     }
     return "html > " + parts.join(" > ");
   }`;
+
+/** Where sign-in forms put what they say: alerts and error boxes. */
+const NOTICE_SELECTOR = [
+  "[role=alert]",
+  "[aria-live=assertive]",
+  ".alert-danger",
+  ".alert-error",
+  ".error",
+  ".errors",
+  ".error-message",
+  ".form-error",
+  ".invalid-feedback",
+  ".text-danger",
+  "#error",
+].join(", ");
 
 export const signInDetectionScript = String.raw`(() => {
   const login = ${loginFieldsKitSource};
@@ -489,7 +510,21 @@ export const signInDetectionScript = String.raw`(() => {
     performance.getEntriesByType("resource").some((entry) => entry.responseStatus === 429) ||
     new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(text);
   const broken = !password && !otp && !username && !limited && !captcha && (location.protocol === "chrome-error:" || status >= 400);
-  const refused = password && new RegExp(${JSON.stringify(PASSWORD_REFUSED_TEXT)}, "i").test(text);
+  const refusedText = new RegExp(${JSON.stringify(PASSWORD_REFUSED_TEXT)}, "i");
+  const refused = password && refusedText.test(text);
+  // The site's own words beside a form: alerts in the form's container (a page-wide banner, such as
+  // a cookie notice, isn't about the sign-in), else the line that says it refused.
+  const formOwner = (password ?? otp ?? username)?.form ?? (password ?? otp ?? username)?.parentElement;
+  const formParent = formOwner?.parentElement;
+  const formArea = formParent && formParent !== document.body && formParent !== document.documentElement ? formParent : formOwner;
+  const boxes = formArea ? Array.from(formArea.querySelectorAll(${JSON.stringify(NOTICE_SELECTOR)})) : [];
+  const alerts = boxes
+    .filter((box) => visible(box) && !box.querySelector("input, select, textarea") && !boxes.some((other) => other !== box && box.contains(other)))
+    .map((box) => norm(box.innerText))
+    .filter((said, index, all) => said.length > 0 && all.indexOf(said) === index);
+  const refusedLine = refused ? text.split(/\n+/).map(norm).find((line) => refusedText.test(line)) : undefined;
+  // Cut after redaction, not before: a username or email split here would escape it.
+  const notice = (alerts.length > 0 ? alerts.join(" · ") : refusedLine ?? "").slice(0, 400);
   // Microsoft Conditional Access: a managed, compliant or registered device, or token protection.
   const managedDevice = !password && !otp && /\bAADSTS(?:53000|53001|53003|50097|530003|530033)\b|you can.?t get there from here/i.test(text);
   // Which second factor, in the person's words: a hardware key rather than a passkey, a texted code.
@@ -501,6 +536,7 @@ export const signInDetectionScript = String.raw`(() => {
     ...(broken ? { broken: true } : {}),
     ...(blank && !broken ? { blank: true } : {}),
     ...(refused ? { refused: true } : {}),
+    ...(notice ? { notice } : {}),
     ...(managedDevice ? { managedDevice: true } : {}),
     ...(accountChoices.length > 0 ? { accountChoices } : {}),
     ...(signInLink ? { signInLink: path(signInLink) } : {}),

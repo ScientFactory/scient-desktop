@@ -167,6 +167,13 @@ export const AccountSecretSummary = Schema.Struct({
    */
   refusedAt: Schema.optional(IsoDateTime),
   /**
+   * Passwords only: when the site refused this value once, without saying so on the page, within
+   * 30 days of it working (`verifiedAt`). Written on every copy holding the same value for the
+   * same login. That one refusal is an ordinary failure; the next, on any of those copies, sets
+   * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
+   */
+  doubtedAt: Schema.optional(IsoDateTime),
+  /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
    */
@@ -883,6 +890,22 @@ export const AccountActivityEntry = Schema.Struct({
   detail: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
   /** A password the user typed while Scient signed them in: kept, or left for its linked store. */
   keptTyped: Schema.optional(Schema.Literals(["kept", "linked"])),
+  /**
+   * A failed sign-in's last page, whose origin is `detail`: whether its form said it refused the
+   * password, and what it said on screen, redacted. Kept by the computer that ran the sign-in and
+   * shown only in the person's own Scient windows; never to agents or telemetry.
+   */
+  lastPage: Schema.optional(
+    Schema.Struct({
+      refused: Schema.Boolean,
+      said: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    }),
+  ),
+  /**
+   * A refusal of the saved password: `doubted` once while it had worked lately (an ordinary
+   * failure), else `counted` against it. A closed code, for telemetry.
+   */
+  refusal: Schema.optional(Schema.Literals(["doubted", "counted"])),
 });
 export type AccountActivityEntry = typeof AccountActivityEntry.Type;
 
@@ -1278,6 +1301,17 @@ export const AccountSignInEnd = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  /**
+   * A failure's last page and what it said on screen, redacted, its tab closed: kept by the
+   * computer that ran the sign-in, shown only in the person's own Scient windows; never to agents
+   * or telemetry.
+   */
+  siteSaid: Schema.optional(
+    Schema.Struct({
+      host: TrimmedNonEmptyString,
+      text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    }),
+  ),
   at: IsoDateTime,
 });
 export type AccountSignInEnd = typeof AccountSignInEnd.Type;
@@ -1827,6 +1861,13 @@ export const AccountsSnapshot = Schema.Struct({
    * has no such setting.
    */
   renewAutomatically: Schema.optional(Schema.Boolean),
+  /**
+   * Each login's last second step as Scient saw it: `none`, the saved 2FA key (`totp`), or a code
+   * sent to the person (`code`). Absent for a login never seen to sign in, and from older servers.
+   */
+  signInFactors: Schema.optional(
+    Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
+  ),
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(

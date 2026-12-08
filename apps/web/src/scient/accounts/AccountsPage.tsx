@@ -118,7 +118,8 @@ import {
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
 import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { shownUniversities } from "./universityView";
+import { holdEnds, readyToSignIn, shownUniversities } from "./universityView";
+import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
 import {
@@ -213,13 +214,15 @@ function AccountRow({
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
+  const university = universityDetails(details);
+  const nowMs = useNowPast(university ? holdEnds(snapshot?.accounts ?? []) : []);
   const statusLabel = accountStatusLabel(
     account,
     (iso) => formatRelativeTimeLabel(iso, undefined, messages),
     messages,
     interrupted,
+    snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
   );
-  const university = universityDetails(details);
   const signIn = useSignIn(environmentId);
   const signInAnyRow = (snapshot?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_1;
   const neverAsk = useAccountCommand(accountsState.neverAsk, environmentId);

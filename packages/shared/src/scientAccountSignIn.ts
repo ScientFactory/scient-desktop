@@ -39,6 +39,29 @@ export const signInRefused = (account: SignInFields) =>
   // A one-time code the user typed says nothing about what's saved, and nothing here can change it.
   (account.signIn?.state === "code-rejected" && account.secrets?.totp !== undefined);
 
+/** A password that worked this recently may be refused once without counting against it. */
+const DOUBT_WITHIN_MS = 30 * 24 * 60 * 60 * 1000;
+
+type PasswordProof = {
+  readonly verifiedAt?: string | undefined;
+  readonly doubtedAt?: string | undefined;
+};
+
+/**
+ * Whether the site's refusal of a saved password counts against it, judged across every copy that
+ * holds the same value for the same login (`copies`): a page that said so (`explicit`) counts at
+ * once; otherwise a value that worked within 30 days is only doubted the first time, and the next
+ * refusal, on any of those copies (one already `doubtedAt`), counts.
+ */
+export const refusalCounts = (
+  copies: ReadonlyArray<PasswordProof | undefined>,
+  context: { readonly explicit: boolean; readonly nowMs: number },
+) => {
+  if (context.explicit || copies.some((copy) => copy?.doubtedAt !== undefined)) return true;
+  const worked = copies.flatMap((copy) => (copy?.verifiedAt ? [Date.parse(copy.verifiedAt)] : []));
+  return !worked.some((at) => context.nowMs - at < DOUBT_WITHIN_MS);
+};
+
 /** Signed in within 15 minutes and needed again: something keeps ending it. */
 export const signedInMomentsAgo = (account: Pick<AccountSummary, "signIn">, nowMs: number) =>
   account.signIn?.state === "signed-in" && within(account.signIn, RETRY_PAUSE_MS, nowMs);
@@ -75,6 +98,60 @@ export const signInHeld = (account: SignInFields, nowMs: number, attended = fals
   if (signIn!.state === "limited") return within(signIn, LIMITED_PAUSE_MS, nowMs);
   if (signIn!.state === "needs-you") return !attended;
   return within(signIn, (signIn!.failures ?? 1) > 1 ? LATER_RETRY_MS : FIRST_RETRY_MS, nowMs);
+};
+
+/**
+ * When a stop's hold on automatic sign-in lifts by itself (`signInHeld`), passed or not: a
+ * failure's or a limit's wait. None for a hold that waits for a new value or for the person.
+ */
+export const signInHoldEnds = (account: SignInFields) => {
+  const { signIn } = account;
+  if (!signIn || !signInStopped(signIn) || account.secrets?.["password"]?.refusedAt) return;
+  if (signInRefused(account) || signIn.state === "needs-you") return;
+  const wait =
+    signIn.state === "limited"
+      ? LIMITED_PAUSE_MS
+      : (signIn.failures ?? 1) > 1
+        ? LATER_RETRY_MS
+        : FIRST_RETRY_MS;
+  return Date.parse(signIn.at) + wait;
+};
+
+/**
+ * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
+ * saved password, renewal on, second step `none`, or `totp` with its 2FA key still saved, not
+ * signed out on purpose, no copy (`attemptKeys` over `rows`) `oneSession`, and no hold on the
+ * newest sign-in across the copies.
+ */
+export const signsInAlone = (
+  row: AccountSummary,
+  context: {
+    readonly rows: ReadonlyArray<AccountSummary>;
+    readonly renewAutomatically: boolean | undefined;
+    readonly factor: "none" | "totp" | "code" | undefined;
+    readonly nowMs: number;
+  },
+) => {
+  if (
+    row.details.kind !== "website" ||
+    row.secrets["password"] === undefined ||
+    context.renewAutomatically === false ||
+    (context.factor !== "none" && context.factor !== "totp") ||
+    (context.factor === "totp" && row.secrets["totp"] === undefined) ||
+    signedOutOnPurpose(row.signIn)
+  )
+    return false;
+  const rows = context.rows.some(({ accountId }) => accountId === row.accountId)
+    ? context.rows
+    : [...context.rows, row];
+  const keyOf = attemptKeys(rows);
+  const copies = rows.filter((other) => keyOf(other) === keyOf(row));
+  if (copies.some(({ details }) => details.kind === "website" && details.oneSession === true))
+    return false;
+  const newest = copies
+    .flatMap(({ signIn }) => (signIn ? [signIn] : []))
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  return !signInHeld({ signIn: newest, secrets: row.secrets }, context.nowMs);
 };
 
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */

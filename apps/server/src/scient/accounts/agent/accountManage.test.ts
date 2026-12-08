@@ -57,6 +57,40 @@ const laptopServer = {
 };
 
 describe("an agent managing accounts (AMENDMENTS 56)", () => {
+  it.effect("reads a failed sign-in's outcome and site in Activity, never what the page said", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId } = yield* service.save(website());
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          outcome: "error",
+          signInOutcome: "password-rejected",
+          detail: "https://login.example.com",
+          lastPage: { refused: false, said: "Your session expired." },
+        },
+        undefined,
+        true,
+      );
+      const read = yield* asAgent(
+        service,
+        manageAccount({ action: "activity", accountId }, noCheck),
+      );
+      expect(read).toMatchObject({
+        entries: [
+          {
+            action: "sign-in",
+            outcome: "error",
+            signInOutcome: "password-rejected",
+            detail: "https://login.example.com",
+          },
+        ],
+      });
+      expect(JSON.stringify(read)).not.toContain("session expired");
+    }),
+  );
+
   it.effect("pins only this project's tasks, never a webhook one, and says when it didn't", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

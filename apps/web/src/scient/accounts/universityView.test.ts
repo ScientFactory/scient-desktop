@@ -2,6 +2,9 @@ import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
 import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  failedSaying,
+  holdEnds,
+  readySession,
   lastEndOf,
   openSignOut,
   signingIn,
@@ -89,6 +92,106 @@ describe("the Library's word on a university", () => {
     } as unknown as Parameters<typeof signingIn>[1];
     expect(signingIn(out, paused)).toBe(false);
     expect(universityWaiting("signed-out")).toBe(false);
+  });
+
+  it("shows what the site said to a failed press, until something newer is seen", () => {
+    const huji = group(row("acc_huji", { state: "signed-out", at: "2026-12-08T07:00:00.000Z" }));
+    const failed = {
+      signInEnds: [
+        {
+          ...end("failed", "2026-12-08T08:00:14.000Z"),
+          siteSaid: { host: "idp.cc.huji.ac.il", text: "Incorrect username or password." },
+        },
+      ],
+    };
+    expect(universityStatus(huji, failed, undefined, false)).toBe("failed");
+    expect(failedSaying(huji, failed)).toBe("idp.cc.huji.ac.il: “Incorrect username or password.”");
+    // Nothing said, or a look since: no words.
+    expect(failedSaying(huji, { signInEnds: [end("failed", "2026-12-08T08:00:14.000Z")] })).toBe(
+      undefined,
+    );
+    const seenSince = group(
+      row("acc_huji", { state: "signed-in", at: "2026-12-08T08:01:19.000Z" }),
+    );
+    expect(failedSaying(seenSince, failed)).toBe(undefined);
+  });
+
+  it("says Ready while Scient can sign in again by itself, Sign in needed only when it can't", () => {
+    const now = Date.parse("2026-12-08T09:00:00.000Z");
+    const ended = { state: "signed-out", at: "2026-12-08T07:00:00.000Z" } as const;
+    const saved = (signIn?: AccountSummary["signIn"]) =>
+      ({
+        ...row("acc_huji", signIn),
+        secrets: { password: { source: { type: "scient" } } },
+      }) as AccountSummary;
+    const able = { renewAutomatically: true, signInFactors: { acc_huji: "none" as const } };
+    const status = (huji: AccountSummary, snapshot: object) =>
+      universityStatus(group(huji), { signInEnds: [], ...snapshot }, undefined, false, now);
+    expect(status(saved(ended), able)).toBe("ready");
+    expect(readySession(group(saved(ended)), { signInEnds: [] })).toBe("signed-out");
+    expect(universityWaiting("ready")).toBe(false);
+    // The saved 2FA key answers the second step by itself; with the key cleared, the person does.
+    const totp = { ...able, signInFactors: { acc_huji: "totp" as const } };
+    const keyed = saved(ended);
+    const withKey = {
+      ...keyed,
+      secrets: { ...keyed.secrets, totp: keyed.secrets.password },
+    } as AccountSummary;
+    expect(status(withKey, totp)).toBe("ready");
+    expect(status(saved(ended), totp)).toBe("sign-in-needed");
+    // A texted code, an unknown second step, no saved password or renewal off: the person.
+    expect(status(saved(ended), { ...able, signInFactors: { acc_huji: "code" } })).toBe(
+      "sign-in-needed",
+    );
+    expect(status(saved(ended), { renewAutomatically: true })).toBe("sign-in-needed");
+    expect(status(row("acc_huji", ended), able)).toBe("sign-in-needed");
+    expect(status(saved(ended), { ...able, renewAutomatically: false })).toBe("sign-in-needed");
+    // A refused password, or a failure still within its hold, stops it.
+    const refused = {
+      ...saved({ state: "password-rejected", at: "2026-12-08T08:00:14.000Z" }),
+    } as AccountSummary;
+    expect(status(refused, able)).toBe("sign-in-needed");
+    const failedNow = saved({ state: "failed", at: "2026-12-08T08:50:00.000Z" });
+    const attemptEnded = {
+      ...able,
+      signInEnds: [
+        {
+          ...end("failed", "2026-12-08T08:50:00.000Z"),
+          siteSaid: { host: "idp.cc.huji.ac.il", text: "Service unavailable." },
+        },
+      ],
+    };
+    expect(status(failedNow, attemptEnded)).toBe("failed");
+    // Ready again once that hold ends, when the screen looks again, the failure beside it.
+    expect(holdEnds([failedNow])).toEqual([Date.parse("2026-12-08T09:20:00.000Z")]);
+    const later = Date.parse("2026-12-08T09:21:00.000Z");
+    expect(universityStatus(group(failedNow), attemptEnded, undefined, false, later)).toBe("ready");
+    expect(readySession(group(failedNow), attemptEnded)).toBe("failed");
+    expect(failedSaying(group(failedNow), attemptEnded)).toBe(
+      "idp.cc.huji.ac.il: “Service unavailable.”",
+    );
+    // A refusal waits for a new password, however long ago it ended.
+    const refusedEnd = { ...able, signInEnds: [end("failed", "2026-12-08T08:00:14.000Z")] };
+    expect(universityStatus(group(refused), refusedEnd, undefined, false, later)).toBe("failed");
+    // The login's newer failure on a copy in another profile holds it, as the engine reads it.
+    const copy = (signIn: AccountSummary["signIn"], extra: object = {}) =>
+      ({
+        ...saved(signIn),
+        accountId: "acc_huji_b",
+        details: { ...saved().details, profileId: "profile-b", ...extra },
+      }) as AccountSummary;
+    const accounts = (other: AccountSummary) => ({ ...able, accounts: [saved(ended), other] });
+    expect(status(saved(ended), accounts(copy(failedNow.signIn)))).toBe("sign-in-needed");
+    expect(status(saved(ended), accounts(copy(ended)))).toBe("ready");
+    // A copy that keeps one session stops Scient signing in by itself.
+    expect(status(saved(ended), accounts(copy(ended, { oneSession: true })))).toBe(
+      "sign-in-needed",
+    );
+    // Signed in stays Signed in; signed out on purpose stays signed out.
+    expect(status(saved({ state: "signed-in", at: "2026-12-08T08:01:19.000Z" }), able)).toBe(
+      "signed-in",
+    );
+    expect(status(saved({ ...ended, by: "action" }), able)).toBe("signed-out");
   });
 
   it("signs in through the row with the saved password, and keeps a sibling's failed try in view", () => {

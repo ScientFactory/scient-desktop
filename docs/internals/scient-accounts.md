@@ -253,7 +253,15 @@ caller may type without asking and whose password differs (`AccountsService.take
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
 (`passwordVersion`): one for a value saved anew meanwhile is dropped, a hand sign-in leaves it,
-and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A person's hand-off on a sign-in that typed no saved password offers Use saved,
+and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A refusal is
+judged across every row holding the same value under the same `attemptKeys` key, because the engine
+holds a login by its newest sign-in across copies: one the page didn't state (`lastPage.refused`
+false) of a value proven within 30 days on any of them is doubted, not refused (`refusalCounts`).
+`recordUse` sets `doubtedAt` on all of them, writes the row `failed` (the ordinary 30-minute hold)
+and leaves its password history alone; the next refusal on any of them is the refusal. A sign-in
+that works with the value proves it on all of them: `verifiedAt` set, `doubtedAt` and `refusedAt`
+cleared, the held version's history entry proven and unrefused; their own sessions (`signIn`) stay
+as they were. A new value clears `doubtedAt` on each copy it reaches. Activity records `refusal: "doubted" | "counted"`. A person's hand-off on a sign-in that typed no saved password offers Use saved,
 which types it through the same attempt (`accounts.handoffs.useSaved`). In the person's own tab,
 `accounts.fillValues` grants a submit by itself (`autoSubmit`), counted once in the same write
 (`autoSubmits`): never with a failed, limited or unsettled sign-in on the site's registrable
@@ -1396,6 +1404,14 @@ that may send a code once nobody is at a window. Agents read the switch in `scie
 changes it.
 A password the site refused holds renewal until it changes (`signInHeld`: `refusedAt`,
 `password-rejected`).
+A failed attempt's Activity entry keeps where it ended: `detail` is the origin of the last page the
+engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`refused`: the form said
+it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
+and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
+the words are cut to 200 after redaction). A password form back
+with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+`scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
+never `lastPage`.
 
 Accounts' Sign out is recorded per profile and site (`signedOut`, persisted, `signOuts.ts`): on the
 desktop for any profile, on a remote computer for its own, and on a remote computer for a delete the
@@ -1717,13 +1733,31 @@ provider environment. The existing proxy redacts reflected values in responses.
   redirector even when the row also has a directory entry; anything else is a rewriting proxy.
   Every university sign-in counts only once a fresh `checkAccountNow` of that route and profile
   agrees; a library link's typing on the way also counts. A person's university attempt that
-  doesn't sign in closes its tab unless it waits on the university's own page.
+  doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
+  its last page said nothing the detector read (`SignInDetection.notice`, read only from alert and
+  error boxes in the sign-in form's container, so a page-wide banner alone says nothing): then the
+  tab stays for the person to read, until their next press on that row closes it while it still
+  shows the origin the failure ended on (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
+  words, redacted, to the person's own press only (`SignInAttempt.siteSaid` →
+  `AccountSignInEnd.siteSaid`, host and 200 characters), never to an agent's result; a press an
+  agent asked for keeps its tab and shows no words. A tab the web client opened for a press
+  remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
+  while shown, by the server or the person, the panel shows that tab again. A tab the server closed
+  before the press's answer arrived is shown until the next tab list, which then returns there.
 - **University groups** (`@t3tools/shared/scientUniversityGroups`): a view, never stored. Rows join
   by directory entity, domain (an institution's, a redirector's, or a library host under one) or
   library host; Google, Microsoft, `*.openathens.net` and OCLC hosts never join. A group's
   memberships split by username, rows naming no one joining the only named one. The Library menu
   and Settings show one entry per group; paper routes go through groups; Remove removes the
-  group's rows. The quiet check's cache is per membership, route and profile (`glanceKey`).
+  group's rows. A group with no session says "Ready" rather than "Sign in needed" while the row its
+  Sign in goes through (`signInRow`) `signsInAlone`, judged as the engine judges it: saved
+  password, renewal on, last second step `none` in `snapshot.signInFactors`, or `totp` with the
+  2FA key still saved, no
+  purposeful sign-out, no copy (`attemptKeys` over `snapshot.accounts`) `oneSession`, and no
+  `signInHeld` stop on the newest sign-in across those copies. The session's state ("Signed out",
+  "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
+  again when a hold ends (`signInHoldEnds`, `useNowPast`): a failed attempt end gives way to
+  "Ready" once its row's hold has lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
   (`snapshot.signInEnds`: signed in, needs you, cancelled, failed, timed out), so the Library's
   "Signing in…" always ends, on every window. A server sending `signInEnds` also takes

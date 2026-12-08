@@ -115,6 +115,8 @@ export interface SignInAttempt {
   readonly ended?: "cancelled" | "timed-out";
   /** It waits for a one-time code sent after this time. */
   readonly codeSince?: number;
+  /** The person's own failed sign-in: its last page and what that said, for them alone. */
+  readonly siteSaid?: { readonly host: string; readonly text: string };
 }
 
 export type SignInResult =
@@ -546,13 +548,26 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const { caller } = request;
   const accounts = yield* AccountsService;
   const invocation = yield* AgentInvocationContext;
-  const { typed: typedIn, pending: pendingAttempts } = yield* accounts.signInAttempts;
+  const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
+  // The person presses again: the tab their last failure left open there has done its job,
+  // unless they have taken it elsewhere since.
+  const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
+  if (leftOpen) {
+    keptFailures.delete(accountId);
+    const showing =
+      leftOpen.tabId === request.page?.tabId
+        ? undefined
+        : yield* tabUrl(leftOpen.invocation, leftOpen.tabId);
+    if (showing !== undefined && new URL(showing).origin === leftOpen.origin)
+      yield* closeTab(leftOpen.invocation, leftOpen.tabId);
+  }
   const keyOf = attemptKeys(rows);
   const key = keyOf(account);
+  const username = account.details.kind === "website" ? account.details.username : undefined;
   const newest = rows
     .filter((row) => keyOf(row) === key)
     .flatMap((row) => (row.signIn ? [row.signIn] : []))
@@ -782,6 +797,8 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let typedKey = false;
   /** Every code box of the run and who filled it, apart from the one-shot notice. */
   const boxes = codeBoxes();
+  /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
+  let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
   const options: SignInOptions = {
     askCode: codes.askCode,
     // During a limit the person's sign-in is by hand: no code goes in without them.
@@ -856,6 +873,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       );
     },
     onPage: (page) => {
+      lastPage = page;
       const typed = typedIn.get(attemptId);
       if (!typed) return;
       if (page.fields) typed.fieldsSeen.set(page.origin, typed.seen);
@@ -1019,6 +1037,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
+              ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
@@ -1105,6 +1124,23 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     "signIn.route": routeKind(account),
     ...(finalHost ? { "signIn.finalHost": new URL(finalHost).host } : {}),
   });
+  // A failure the site explained shows those words with it; one it didn't keeps its tab open. A
+  // press an agent asked for keeps its tab too, its words shown to nobody.
+  const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
+  const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
+  if (
+    caller.kind === "person" &&
+    university &&
+    failure &&
+    said === undefined &&
+    !kept &&
+    finalUrl !== undefined
+  )
+    keptFailures.set(account.accountId, {
+      invocation,
+      tabId: result.tabId,
+      origin: new URL(finalUrl).origin,
+    });
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"
@@ -1115,6 +1151,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
             !university ||
+            (failure && said === undefined) ||
             (result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
               ? Effect.void
               : closeTab(invocation, result.tabId),
@@ -1166,6 +1203,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     ...(kept ? { pending: true as const, ...(kept.factor ? { factor: kept.factor } : {}) } : {}),
     ...(ended ? { ended } : {}),
     ...(kept?.code ? { codeSince: kept.submittedAt ?? (yield* Clock.currentTimeMillis) } : {}),
+    ...(said ? { siteSaid: said } : {}),
   } satisfies SignInAttempt;
 });
 
@@ -1235,6 +1273,49 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     ? ran
     : ({ ...ran, outcome: "needs-user", message: "Couldn't confirm the sign-in." } as A);
 });
+
+/**
+ * A page's words as kept: the person's own username, email addresses, and numbers of four or
+ * more digits in any script or seven or more in spaced or dashed groups (codes, phone or card
+ * numbers) blanked out, at most 200 characters.
+ */
+const redactedSaid = (text: string, username: string | undefined) => {
+  const name = username?.trim();
+  // A name of one or two characters would blank out ordinary words.
+  const named =
+    name && name.length >= 3
+      ? text.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "…")
+      : text;
+  return named
+    .replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g, "…")
+    .replace(/\p{Nd}[\p{Nd} -]{5,}\p{Nd}|\p{Nd}{4,}/gu, "••••")
+    .trim()
+    .slice(0, 200);
+};
+
+/** Where a failed sign-in ended, for Activity: the page's origin, its verdict and its words. */
+const endedOn = (
+  page: { origin: string; refused: boolean; notice?: string | undefined } | undefined,
+  username: string | undefined,
+) => {
+  if (page === undefined || !URL.canParse(page.origin)) return {};
+  const said = page.notice ? redactedSaid(page.notice, username) : "";
+  return {
+    detail: new URL(page.origin).origin,
+    lastPage: { refused: page.refused, ...(said ? { said } : {}) },
+  };
+};
+
+/** What a failed sign-in's last page said on screen, and where, when it said anything. */
+const siteSaid = (
+  page: { origin: string; notice?: string | undefined } | undefined,
+  username: string | undefined,
+) => {
+  const text = page?.notice ? redactedSaid(page.notice, username) : "";
+  return page && text && URL.canParse(page.origin)
+    ? { host: new URL(page.origin).host, text }
+    : undefined;
+};
 
 /** Which way a sign-in went, for traces: OpenAthens, the directory's, a library link, or the site. */
 const routeKind = (account: AccountSummary) => {

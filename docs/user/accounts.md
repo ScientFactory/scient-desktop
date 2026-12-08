@@ -199,13 +199,19 @@ logins and keys, each with **Check** and **Turn on/off for agents**.
 **When a sign-in doesn't go through**, Scient waits before trying that site by itself again: half
 an hour after a failure, then a day; an hour after the site limits it; until you're back when it
 needs you. A refused password, or a refused code from the saved 2FA key, waits for a new value, so
-Scient never repeats it. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+Scient never repeats it. A password that worked in the last 30 days and is refused once, without
+the page saying so, counts as an ordinary failure, since the site may have been at fault or Scient
+may have misread the page; the next refusal waits for a new value, in whichever profile's copy of
+that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the
 sign-in, and Scient doesn't sign in again because of it. Papers waiting on it show "N papers
 wait for you to sign in to …" in the Library. Your own **Sign in** or **Check my accounts** always runs, and
-saving a new password lets Scient try again.
+saving a new password lets Scient try again. Each failed sign-in in the row's Activity names the
+page it ended on and what that page said on screen, with long numbers, email addresses and your
+username blanked out. Those words are kept by the computer that ran the sign-in and shown only in
+your own Scient windows, never to agents or telemetry: agents see only the site.
 
 **Needs you** at the top of Accounts lists every approval and sign-in waiting for you, each with
 **Open chat**, and the Accounts & secrets item in Settings shows a dot. A sign-in waiting for you
@@ -355,11 +361,18 @@ The crest's menu lists each university once, however many ways in it has: an old
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
-cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A small
+cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
+university whose session has ended says **Ready** while Scient can sign you in again by itself the
+moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
+it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
+session's state beside it, and **Sign in needed** only when it can't. A failed sign-in shows as
+failed until its wait is over; then the university says **Ready** again, with the failure beside it. Its row in Settings says the same. A small
 spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
 one with a saved password, else the one signed in last), and each other way in has its own Sign in
 below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own
-page still waits for you. When Google closes the connection during the
+page still waits for you, and the side panel goes back to the Library, or whichever tab you pressed
+Sign in from. A failed sign-in says under the university what its page said, or, when the page said
+nothing Scient could read, leaves the tab open so you can see it. When Google closes the connection during the
 sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
