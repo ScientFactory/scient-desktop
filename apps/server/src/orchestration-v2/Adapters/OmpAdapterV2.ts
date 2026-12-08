@@ -183,11 +183,16 @@ export interface OmpAdapterV2Options extends Pick<
   readonly onAccountSignedOut?: Effect.Effect<void>;
 }
 // SCIENT-FORK:START — whether the agent's failure says a model account's sign-in no longer works.
-// `auth-failed` also covers 403s, which a new sign-in does not fix; `account-policy` is a plan or
-// organization refusal, never a sign-in.
-const ompSignInFailed = (failureCode: string | undefined, status: number | undefined) =>
+// `auth-failed` also covers 403s, which a new sign-in does not fix, even in-stream with no status;
+// `account-policy` is a plan or organization refusal, never a sign-in.
+const ompSignInFailed = (
+  failureCode: string | undefined,
+  status: number | undefined,
+  detail: string | undefined,
+) =>
   failureCode === "oauth-expiry" ||
-  (failureCode === "auth-failed" && (status === undefined || status === 401));
+  (failureCode === "auth-failed" &&
+    (status === 401 || (status === undefined && !/\b403\b|forbidden/i.test(detail ?? ""))));
 // SCIENT-FORK:END
 /** A first launch after an update also waits on the OS's scan of the agent's large executable. */
 const OMP_READY_TIMEOUT = "20 seconds";
@@ -1251,7 +1256,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             case "turn-outcome": {
               const broken = update.source === "process" || update.source === "unconfirmed";
               // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
-              const signedOutAccount = ompSignInFailed(update.failureCode, update.httpStatus)
+              const signedOutAccount = ompSignInFailed(
+                update.failureCode,
+                update.httpStatus,
+                update.detail,
+              )
                 ? activeModel?.provider
                 : undefined;
               const publish = Effect.forEach(

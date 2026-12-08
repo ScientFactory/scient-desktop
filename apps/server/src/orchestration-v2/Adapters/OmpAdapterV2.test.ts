@@ -1218,15 +1218,32 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       signedOutAccount: undefined,
     },
     {
+      caseTitle: "offers Reconnect for a sign-in refusal that carries no status",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "invalid API key",
+      expectedCode: "auth-failed",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when an in-stream refusal without status is a 403",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "403 Forbidden: request not allowed",
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
       caseTitle: "keeps the account signed in when its plan or organization refuses the model",
       kinds: ["account-policy", "auth-failed", "content-blocked"],
       status: 403,
       expectedCode: "account-policy",
       signedOutAccount: undefined,
     },
-  ])("$caseTitle", ({ kinds, status, expectedCode, signedOutAccount }) =>
+  ])("$caseTitle", ({ kinds, status, errorMessage, expectedCode, signedOutAccount }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const message = errorMessage ?? `${status} invalid API key`;
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
         const h = yield* harness(false, {
           makeProcess: peer.makeProcess,
@@ -1238,8 +1255,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           role: "assistant",
           content: [],
           stopReason: "error",
-          errorStatus: status,
-          errorMessage: `${status} invalid API key`,
+          ...(status === undefined ? {} : { errorStatus: status }),
+          errorMessage: message,
         };
         yield* peer.emit([
           { type: "agent_start" },
@@ -1252,8 +1269,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             status: "error",
             sessionSettled: true,
             error: {
-              message: `${status} invalid API key`,
-              httpStatus: status,
+              message,
+              ...(status === undefined ? {} : { httpStatus: status }),
               retryable: false,
               ...(kinds === undefined ? {} : { kinds }),
             },
