@@ -70,12 +70,16 @@ export function startI18n(): void {
  */
 export function whenLocaleReady(): Promise<void> {
   const locale = requestedLocale.catalogLocale;
-  const activate = () => activateLocale(locale);
   // SCIENT-FORK:START — GT resolves a failed load to an empty catalog. The current language and
-  // direction then stay.
-  return getTranslationsSnapshot(locale).then((loaded) => {
-    if (locale === DEFAULT_LOCALE || Object.keys(loaded[locale] ?? {}).length > 0) activate();
-  }, activate);
+  // direction then stay, as they do when the load rejects.
+  return getTranslationsSnapshot(locale).then(
+    (loaded) => {
+      if (locale === DEFAULT_LOCALE || Object.keys(loaded[locale] ?? {}).length > 0) {
+        activateLocale(locale);
+      }
+    },
+    () => {},
+  );
   // SCIENT-FORK:END
 }
 

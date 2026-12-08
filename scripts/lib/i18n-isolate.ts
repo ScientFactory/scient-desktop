@@ -64,9 +64,11 @@ function isolateNodes(tree: MessageTree, depth: number): MessageTree {
     }
     const end = runEnd(tree, index);
     const run = tree.slice(index, end + 1);
-    const before = tree[index - 1];
+    // The text already written before the run: a sign the previous run took as its trailing sign
+    // (`{a}+{b}`) sits behind that run's closing mark there, so it is not taken again.
+    const last = out.at(-1);
     const after = tree[end + 1];
-    const textBefore = typeof before === "string" ? before : "";
+    const textBefore = typeof last === "string" ? last : "";
     const textAfter = typeof after === "string" ? after : "";
     const lead = SIGN_BEFORE.exec(textBefore)?.[0] ?? "";
     const trail = SIGN_AFTER.exec(textAfter)?.[0] ?? "";
@@ -82,10 +84,8 @@ function isolateNodes(tree: MessageTree, depth: number): MessageTree {
       continue;
     }
     // The isolate marks join the neighbouring text, as GT spells a tree parsed from ICU.
-    const last = out.at(-1);
     if (typeof last === "string") {
-      out[out.length - 1] =
-        `${last.slice(0, last.length - lead.length)}${FIRST_STRONG_ISOLATE}${lead}`;
+      out[out.length - 1] = `${outsideBefore}${FIRST_STRONG_ISOLATE}${lead}`;
     } else {
       out.push(FIRST_STRONG_ISOLATE);
     }

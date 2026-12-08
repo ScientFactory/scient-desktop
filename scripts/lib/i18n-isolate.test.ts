@@ -68,6 +68,8 @@ describe("isolateMessageVariables", () => {
     expect(isolate("שימוש של +{percent}%")).toEqual(tree("שימוש של ⁨+{percent}%⁩"));
     // A plus that joins a key to a word ("⌘+click") is not the number's.
     expect(isolate("{modifier}+לחיצה להוספה לתור")).toEqual(tree("⁨{modifier}⁩+לחיצה להוספה לתור"));
+    // A sign between two arguments is the first one's trailing sign, never also the second's lead.
+    expect(isolate("{a}+{b}")).toEqual(tree("⁨{a}+⁩⁨{b}⁩"));
   });
 
   it("leaves a message without arguments and the plural count marker as they are", () => {

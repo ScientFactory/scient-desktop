@@ -5,9 +5,13 @@ const catalogs = vi.hoisted(() => ({
   fr: undefined as Record<string, string> | undefined,
 }));
 
-// A missing catalog stands for a failed load: GT resolves it to an empty catalog.
+// A missing catalog stands for a failed load: GT resolves it to an empty catalog. German's load
+// rejects outright.
 vi.mock("gt-react", () => ({
-  getTranslationsSnapshot: async (locale: "he" | "fr") => ({ [locale]: catalogs[locale] ?? {} }),
+  getTranslationsSnapshot: async (locale: "he" | "fr" | "de") => {
+    if (locale === "de") throw new Error("catalog unavailable");
+    return { [locale]: catalogs[locale] ?? {} };
+  },
 }));
 vi.mock("./locales", () => ({
   DEFAULT_LOCALE: "en",
@@ -55,6 +59,17 @@ describe("interface direction in the i18n runtime", () => {
     await setI18nLanguage("he");
 
     await setI18nLanguage("fr");
+
+    expect(getI18nSnapshot().locale).toBe("he");
+    expect(documentElement.dir).toBe("rtl");
+  });
+
+  it("keeps the current language and direction when a catalog load rejects", async () => {
+    const { getI18nSnapshot, setI18nLanguage, startI18n } = await import("./runtime");
+    startI18n();
+    await setI18nLanguage("he");
+
+    await setI18nLanguage("de");
 
     expect(getI18nSnapshot().locale).toBe("he");
     expect(documentElement.dir).toBe("rtl");
