@@ -499,6 +499,67 @@ it.effect.each(queuedDeliveryCases)(
     }),
 );
 
+it.effect("a delivery paused just before it starts sends nothing and is logged as skipped", () =>
+  Effect.gen(function* () {
+    const realSql = yield* SqlClient.SqlClient;
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const finished = yield* Deferred.make<void>();
+    let inRun = false;
+    let holding = false;
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (span.name === "ScheduledTaskService.runTask") inRun = true;
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          if (span.name === "ScheduledTaskService.runWebhookDelivery")
+            Deferred.doneUnsafe(finished, Effect.void);
+        };
+        return span;
+      },
+    });
+    // Holds the run's start transaction, after its enabled check, until the Pause completes.
+    const sql = new Proxy(realSql, {
+      get: (target, key, receiver) =>
+        key !== "withTransaction"
+          ? Reflect.get(target, key, receiver)
+          : <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+              Effect.suspend(() => {
+                if (!inRun || holding) return realSql.withTransaction(effect);
+                holding = true;
+                return Deferred.succeed(held, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(realSql.withTransaction(effect)),
+                );
+              }),
+    });
+    yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* webhookTaskInput());
+          const accepted = yield* service.triggerWebhook(requestFor(task));
+          yield* Deferred.await(held);
+          yield* service.setEnabled({ id: task.id, enabled: false });
+          yield* Deferred.succeed(release, undefined);
+          yield* Deferred.await(finished);
+          assert.equal(yield* Queue.size(launches), 0);
+          const listed = (yield* service.list()).tasks.find(({ id }) => id === task.id);
+          assert.isFalse(listed?.enabled);
+          assert.notEqual(listed?.lastRunStatus, "running");
+          const { delivery } = yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: (accepted._tag === "accepted" ? accepted.deliveryId : undefined)!,
+          });
+          assert.equal(delivery.outcome, "dispatch_failed");
+          assert.equal(delivery.error, "The task was paused before this delivery ran.");
+        }),
+      { sql },
+    ).pipe(Effect.withTracer(tracer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a held request already delivered directly runs only once", () =>
   withService(({ service, launches }) =>
     Effect.gen(function* () {

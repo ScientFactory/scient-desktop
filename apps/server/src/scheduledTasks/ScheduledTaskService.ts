@@ -1258,13 +1258,16 @@ export const layer = Layer.effect(
             return yield* paused;
           }
           // SCIENT-FORK:END
-        } else
-          yield* sql
+        } else {
+          const started = yield* sql
             .withTransaction(
               Effect.gen(function* () {
-                yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
+                // SCIENT-FORK: a Pause since the check above skips the delivery.
+                if (!(yield* markRunning(active.id, startedAtIso, webhook.deliveryId, true)))
+                  return false;
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
                 yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${webhook.deliveryId}`;
+                return true;
               }),
             )
             .pipe(
@@ -1272,6 +1275,11 @@ export const layer = Layer.effect(
                 taskError("Could not start webhook run.", { taskId: task.id, cause }),
               ),
             );
+          if (!started)
+            return yield* new WebhookDeliverySkipped({
+              reason: "The task was paused before this delivery ran.",
+            });
+        }
 
         yield* notifyChanged;
 
