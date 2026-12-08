@@ -16,6 +16,10 @@ import {
 } from "@t3tools/shared/model";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import {
+  extensionSettingsServers,
+  settingsServerSecrets,
+} from "@t3tools/shared/settingsServerDelivery";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as Effect from "effect/Effect";
@@ -84,11 +88,7 @@ import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtim
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompCommandDecision } from "../../provider/omp/OmpCommandPolicy.ts";
 import { writeOmpExtensionFiles } from "../../provider/omp/OmpExtensionBootstrap.ts";
-import {
-  ompScientExtensionSource,
-  ompSettingsServerSecrets,
-  ompSettingsServers,
-} from "../../provider/omp/OmpScientExtension.ts";
+import { ompScientExtensionSource } from "../../provider/omp/OmpScientExtension.ts";
 import { buildOmpScientGuidance } from "../../provider/omp/OmpScientGuidance.ts";
 import {
   OMP_SUBAGENT_TRANSCRIPT_START,
@@ -287,8 +287,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
       const mcp =
         input.configureMcp === false ? undefined : yield* mcpSessions.read(input.threadId);
       const settingsServers = mcp?.tools?.servers ?? [];
-      const reachedSettingsServers = ompSettingsServers(target.driverKind, settingsServers);
-      const secrets = [mcp?.authorizationHeader, ...ompSettingsServerSecrets(settingsServers)];
+      const reachedSettingsServers = extensionSettingsServers(target.driverKind, settingsServers);
+      const secrets = [mcp?.authorizationHeader, ...settingsServerSecrets(settingsServers)];
       let redaction = makeOmpRedaction(options.environment, secrets);
       const safeFailure = (cause: unknown) => {
         const failure = nativeSessionFailure(cause);

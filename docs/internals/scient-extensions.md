@@ -541,7 +541,14 @@ server's own headers, never the session bearer, and starts a stdio server itself
 message per line), ending it with the OMP process. It cannot sign in, so a server
 with OAuth settings is not sent. Its tools are named like a connector's. The
 bootstrap is read once per OMP process, so a settings change reaches a running
-Scient Agent session only when that session starts again.
+Scient Agent session only when that session starts again. Pi takes the same
+servers, filtered and filled in by the same code, through its Scient extension:
+the launch puts them in `T3_MCP_SETTINGS_SERVERS` only when Scient's MCP is on,
+and the extension removes that variable as it reads it, so commands Pi runs never
+inherit the keys. Unlike OMP's 0600 file, the values sit in Pi's launch
+environment until then. The extension reaches HTTP servers with their own headers
+and starts stdio servers as OMP's does, and the list also applies from the next
+Pi process.
 
 Pi and OMP register connector tools under names every supported model API
 accepts (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`): the tool name's other characters

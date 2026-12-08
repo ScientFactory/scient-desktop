@@ -1,4 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// SCIENT-FORK:START — Scient Extensions: settings servers run as commands.
+import * as NodeChildProcess from "node:child_process";
+// SCIENT-FORK:END
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -86,6 +89,9 @@ export async function loadMcpBridge(
     readonly connectors?: ReadonlyArray<FixtureConnector>;
     /** Pi's process arguments, read by the project trust notice. */
     readonly argv?: ReadonlyArray<string>;
+    /** The settings servers passed to Pi, and fixture servers answering at their URLs. */
+    readonly settingsServers?: ReadonlyArray<unknown>;
+    readonly servers?: ReadonlyArray<FixtureConnector>;
     /** Encodes a JSON-RPC response; undefined keeps the plain `application/json` reply. */
     readonly respond?: (
       message: { readonly jsonrpc: "2.0"; readonly id: number; readonly result: unknown },
@@ -104,7 +110,13 @@ export async function loadMcpBridge(
     readonly url: string;
     readonly authorization: string;
     readonly signal: AbortSignal | undefined;
+    // SCIENT-FORK
+    readonly headers: Record<string, string>;
   }> = [];
+  // SCIENT-FORK:START — Scient Extensions: Pi's environment and exit hooks, as the extension sees them.
+  let piEnv: Record<string, string | undefined> = {};
+  const exitHooks: Array<() => void> = [];
+  // SCIENT-FORK:END
   const servers: Array<{ readonly name: string; readonly config: Record<string, unknown> }> = [];
   const catalog = [
     {
@@ -134,8 +146,10 @@ export async function loadMcpBridge(
     process: {
       // SCIENT-FORK:START — the project trust notice reads Pi's arguments.
       argv: options.argv ?? [],
+      once: (_event: string, hook: () => void) => exitHooks.push(hook),
       // SCIENT-FORK:END
-      env: {
+      // SCIENT-FORK: read back after the extension runs.
+      env: (piEnv = {
         T3_MCP_URL: "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: "fixture-token",
         ...(options.toolNameMap === undefined
@@ -149,11 +163,17 @@ export async function loadMcpBridge(
                 options.connectors.map(({ serverName, url }) => ({ serverName, url })),
               ),
             }),
+        ...(options.settingsServers === undefined
+          ? {}
+          : { T3_MCP_SETTINGS_SERVERS: JSON.stringify(options.settingsServers) }),
         // SCIENT-FORK:END
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
-      },
+        // SCIENT-FORK
+      }),
     },
+    // SCIENT-FORK
+    NodeChildProcess,
     AbortSignal,
     // SCIENT-FORK: Scient Extensions connectors: streamed responses.
     TextDecoder,
@@ -169,6 +189,8 @@ export async function loadMcpBridge(
         url,
         authorization: transport.headers.authorization!,
         signal: transport.signal,
+        // SCIENT-FORK
+        headers: transport.headers,
       });
       const request = JSON.parse(transport.body) as {
         id: number;
@@ -177,7 +199,9 @@ export async function loadMcpBridge(
       };
       requests.push(request);
       // SCIENT-FORK:START — Scient Extensions connectors: fixture servers answer their own requests.
-      const connector = options.connectors?.find((candidate) => candidate.url === url);
+      const connector = [...(options.connectors ?? []), ...(options.servers ?? [])].find(
+        (candidate) => candidate.url === url,
+      );
       if (connector?.fail === true) {
         return new Response("connector unavailable", { status: 502 });
       }
@@ -306,6 +330,10 @@ export async function loadMcpBridge(
     requests,
     servers,
     transports,
+    // SCIENT-FORK:START — Scient Extensions: Pi's environment, and Pi exiting.
+    env: () => piEnv,
+    exit: () => exitHooks.forEach((hook) => hook()),
+    // SCIENT-FORK:END
     getActiveTools: () => activeTools,
     restoreActiveTools: (names: string[]) => {
       activeTools = names;

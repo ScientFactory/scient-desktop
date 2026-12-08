@@ -1,5 +1,4 @@
-import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts";
-import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
+import type { ExtensionSettingsServer } from "@t3tools/shared/settingsServerDelivery";
 
 import { ompExtensionBootstrapPrelude } from "./OmpExtensionBootstrap.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
@@ -29,67 +28,8 @@ export interface OmpScientExtensionBootstrap {
   /** The session's connectors; absent when it has none. */
   readonly connectors?: ReadonlyArray<OmpScientExtensionConnector>;
   /** The environment's settings servers this session gets; absent when it has none. */
-  readonly settingsServers?: ReadonlyArray<OmpScientExtensionSettingsServer>;
+  readonly settingsServers?: ReadonlyArray<ExtensionSettingsServer>;
 }
-
-/**
- * A settings server the extension reaches itself, with values already filled in. It never
- * gets the session's bearer.
- */
-export type OmpScientExtensionSettingsServer =
-  | {
-      readonly type: "http";
-      readonly serverName: string;
-      readonly url: string;
-      readonly headers: Readonly<Record<string, string>>;
-    }
-  | {
-      readonly type: "stdio";
-      readonly serverName: string;
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly env: Readonly<Record<string, string>>;
-    };
-
-/**
- * The session's settings servers this extension can reach, with filled-in values. Each keeps
- * its own headers or environment; values a variable never filled are dropped.
- */
-export const ompSettingsServers = (
-  driver: string,
-  servers: ReadonlyArray<ResolvedMcpServer>,
-): ReadonlyArray<OmpScientExtensionSettingsServer> =>
-  servers.flatMap(({ name, transport }): ReadonlyArray<OmpScientExtensionSettingsServer> => {
-    if (!settingsServerReachesDriver(driver, transport)) return [];
-    return transport.type === "http"
-      ? [
-          {
-            type: "http",
-            serverName: name,
-            url: transport.url,
-            headers: mcpServerVariableRecord(transport.headers),
-          },
-        ]
-      : [
-          {
-            type: "stdio",
-            serverName: name,
-            command: transport.command,
-            args: transport.args,
-            env: mcpServerVariableRecord(transport.env),
-          },
-        ];
-  });
-
-/** Values a settings server keeps secret, for redaction. */
-export const ompSettingsServerSecrets = (
-  servers: ReadonlyArray<ResolvedMcpServer>,
-): ReadonlyArray<string> =>
-  servers.flatMap(({ transport }) =>
-    (transport.type === "http" ? transport.headers : transport.env).flatMap((variable) =>
-      variable.sensitive && variable.value.length > 0 ? [variable.value] : [],
-    ),
-  );
 
 /** How long startup waits for Scient's and the connectors' tool catalogs. */
 const OMP_SCIENT_STARTUP_TOOL_WAIT_MS = 5_000;

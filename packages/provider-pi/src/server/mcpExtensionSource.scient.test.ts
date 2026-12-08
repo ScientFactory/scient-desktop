@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -398,6 +401,84 @@ describe("Pi Scient connectors", () => {
       .find((tool) => tool.name === "preview_snapshot")!
       .execute("scient-call", {});
     assert.equal(scientOutput.content[0]?.text, "browser snapshot");
+  });
+});
+
+describe("Pi settings servers", () => {
+  const lab = {
+    serverName: "lab",
+    url: "http://10.0.4.20:8000/mcp",
+    tools: [{ name: "search", description: "Search the lab." }],
+  };
+
+  it("reaches a URL server with its own headers, never the session bearer, and clears the list", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      settingsServers: [
+        { type: "http", serverName: "lab", url: lab.url, headers: { "X-Lab-Key": "lab-secret" } },
+      ],
+      servers: [lab],
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    const output = await bridge.tools
+      .find((tool) => tool.name === "lab__search")!
+      .execute("settings-call", {});
+    assert.equal(output.content[0]?.text, "lab:search");
+    for (const { url, headers } of bridge.transports)
+      assert.deepEqual(
+        [headers.authorization, headers["X-Lab-Key"]],
+        url === lab.url ? [undefined, "lab-secret"] : ["Bearer fixture-token", undefined],
+      );
+    // Read once, then gone: nothing Pi runs inherits the list or its keys.
+    assert.notProperty(bridge.env(), "T3_MCP_SETTINGS_SERVERS");
+  });
+
+  it("starts a command server with its arguments and variables, and calls its tools", async () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pi-settings-server-"));
+    const script = NodePath.join(directory, "server.mjs");
+    NodeFS.writeFileSync(
+      script,
+      [
+        'import * as readline from "node:readline";',
+        "const lines = readline.createInterface({ input: process.stdin });",
+        "const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');",
+        "lines.on('line', (line) => {",
+        "  const message = JSON.parse(line);",
+        "  if (message.id === undefined) return;",
+        "  if (message.method === 'tools/list') return send({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'whoami', inputSchema: { type: 'object', properties: {} } }] } });",
+        "  if (message.method === 'tools/call') return send({ jsonrpc: '2.0', id: message.id, result: { content: [{ type: 'text', text: [process.env.LAB_KEY, ...process.argv.slice(2)].join(' ') }] } });",
+        "  send({ jsonrpc: '2.0', id: message.id, result: {} });",
+        "});",
+      ].join("\n"),
+    );
+    const bridge = await loadMcpBridge({
+      modern: true,
+      settingsServers: [
+        {
+          type: "stdio",
+          serverName: "papers",
+          command: process.execPath,
+          args: [script, "my lab"],
+          env: { LAB_KEY: "lab-secret" },
+        },
+      ],
+    });
+    try {
+      await bridge.handlers.get("session_start")!(
+        { systemPrompt: "" },
+        { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+      );
+      const output = await bridge.tools
+        .find((tool) => tool.name === "papers__whoami")!
+        .execute("settings-call", {});
+      assert.deepEqual(output.content, [{ type: "text", text: "lab-secret my lab" }]);
+    } finally {
+      bridge.exit();
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

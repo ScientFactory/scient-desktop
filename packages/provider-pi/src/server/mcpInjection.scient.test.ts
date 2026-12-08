@@ -1,7 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  McpServerName,
+  ProviderInstanceId,
+  ThreadId,
+  type ResolvedMcpServer,
+} from "@t3tools/contracts";
 
-import { T3_MCP_BEARER_ENV, T3_MCP_CONNECTORS_ENV } from "./mcpExtensionSource.ts";
+import {
+  T3_MCP_BEARER_ENV,
+  T3_MCP_CONNECTORS_ENV,
+  T3_MCP_SETTINGS_SERVERS_ENV,
+} from "./mcpExtensionSource.ts";
 import { buildPiRpcLaunch } from "./mcpInjection.ts";
 
 const mcpSession = {
@@ -87,5 +97,72 @@ describe("pi Scient Extensions connector injection", () => {
     for (const launch of launches) {
       assert.notProperty(launch.env, T3_MCP_CONNECTORS_ENV);
     }
+  });
+});
+
+describe("pi settings servers", () => {
+  const servers: ReadonlyArray<ResolvedMcpServer> = [
+    {
+      name: McpServerName.make("lab"),
+      transport: {
+        type: "http",
+        url: "http://10.0.4.20:8000/mcp",
+        headers: [{ name: "X-Lab-Key", value: "lab-secret", sensitive: true }],
+      },
+    },
+    {
+      // The extension cannot sign in, so this one stays with the agents that can.
+      name: McpServerName.make("mail"),
+      transport: {
+        type: "http",
+        url: "https://mail.example/mcp",
+        headers: [],
+        oauth: { clientId: "c" },
+      },
+    },
+    {
+      name: McpServerName.make("papers"),
+      transport: {
+        type: "stdio",
+        command: "/usr/local/bin/papers",
+        args: ["--serve"],
+        env: [{ name: "PAPERS_KEY", value: "papers-secret", sensitive: true }],
+      },
+    },
+  ];
+  const stale = { [T3_MCP_SETTINGS_SERVERS_ENV]: '[{"type":"http","serverName":"stale"}]' };
+  const launch = (overrides: Partial<Parameters<typeof buildPiRpcLaunch>[0]> = {}) =>
+    buildPiRpcLaunch({
+      launchArgs: [],
+      environment: stale,
+      mcpSession: { ...mcpSession, tools: { servers, disabledSkills: [], fingerprint: "fixture" } },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      ...overrides,
+    });
+
+  it("passes the session's settings servers with their own keys, never the bearer", () => {
+    const json = launch().env[T3_MCP_SETTINGS_SERVERS_ENV];
+    assert.deepEqual(JSON.parse(json!), [
+      {
+        type: "http",
+        serverName: "lab",
+        url: "http://10.0.4.20:8000/mcp",
+        headers: { "X-Lab-Key": "lab-secret" },
+      },
+      {
+        type: "stdio",
+        serverName: "papers",
+        command: "/usr/local/bin/papers",
+        args: ["--serve"],
+        env: { PAPERS_KEY: "papers-secret" },
+      },
+    ]);
+    assert.notInclude(json!, "secret-pi-token");
+    assert.notInclude(launch().args.join(" "), "lab-secret");
+  });
+
+  it("drops an inherited list without MCP or the extension", () => {
+    for (const built of [launch({ mcpSession: undefined }), launch({ disableExtensions: true })])
+      assert.notProperty(built.env, T3_MCP_SETTINGS_SERVERS_ENV);
   });
 });

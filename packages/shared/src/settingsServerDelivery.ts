@@ -1,4 +1,8 @@
-import type { McpServerTransport } from "@t3tools/contracts";
+import {
+  mcpServerVariableRecord,
+  type McpServerTransport,
+  type ResolvedMcpServer,
+} from "@t3tools/contracts";
 
 /** Agents that take every settings server natively. */
 const NATIVE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "cursor", "opencode"]);
@@ -15,7 +19,7 @@ const ACP_DRIVERS: ReadonlySet<string> = new Set([
  * Agents whose Scient extension runs the MCP client: HTTP with the server's own headers, and a
  * stdio server it starts itself. Neither signs in, so a server with OAuth settings is left out.
  */
-const EXTENSION_CLIENT_DRIVERS: ReadonlySet<string> = new Set(["omp", "scient"]);
+const EXTENSION_CLIENT_DRIVERS: ReadonlySet<string> = new Set(["omp", "pi", "scient"]);
 
 /** Whether a driver's sessions receive this settings server. */
 export function settingsServerReachesDriver(
@@ -30,3 +34,59 @@ export function settingsServerReachesDriver(
     return transport.type === "stdio" || transport.oauth === undefined;
   return false;
 }
+
+/**
+ * A settings server an extension-client agent reaches itself, with values already filled in.
+ * It never gets the session's bearer.
+ */
+export type ExtensionSettingsServer =
+  | {
+      readonly type: "http";
+      readonly serverName: string;
+      readonly url: string;
+      readonly headers: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly type: "stdio";
+      readonly serverName: string;
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      readonly env: Readonly<Record<string, string>>;
+    };
+
+/** The session's settings servers this driver's extension can reach, with filled-in values. */
+export const extensionSettingsServers = (
+  driver: string,
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): ReadonlyArray<ExtensionSettingsServer> =>
+  servers.flatMap(({ name, transport }): ReadonlyArray<ExtensionSettingsServer> => {
+    if (!settingsServerReachesDriver(driver, transport)) return [];
+    return transport.type === "http"
+      ? [
+          {
+            type: "http",
+            serverName: name,
+            url: transport.url,
+            headers: mcpServerVariableRecord(transport.headers),
+          },
+        ]
+      : [
+          {
+            type: "stdio",
+            serverName: name,
+            command: transport.command,
+            args: transport.args,
+            env: mcpServerVariableRecord(transport.env),
+          },
+        ];
+  });
+
+/** Values settings servers keep secret, for redaction. */
+export const settingsServerSecrets = (
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): ReadonlyArray<string> =>
+  servers.flatMap(({ transport }) =>
+    (transport.type === "http" ? transport.headers : transport.env).flatMap((variable) =>
+      variable.sensitive && variable.value.length > 0 ? [variable.value] : [],
+    ),
+  );
