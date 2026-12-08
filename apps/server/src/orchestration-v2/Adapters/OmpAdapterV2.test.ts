@@ -1193,13 +1193,15 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       caseTitle: "names a failure by the most specific kind Scient Agent reports",
       kinds: ["transient", "auth-failed"],
       expectedCode: "auth-failed",
+      signedOutAccount: "test",
     },
     {
       caseTitle: "names a failure by its HTTP status when an older agent sends no kinds",
       kinds: undefined,
       expectedCode: "http_401",
+      signedOutAccount: undefined,
     },
-  ])("$caseTitle", ({ kinds, expectedCode }) =>
+  ])("$caseTitle", ({ kinds, expectedCode, signedOutAccount }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
@@ -1239,6 +1241,16 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         assert.equal(terminal.failure?.class, "provider_error");
         assert.equal(terminal.failure?.code, expectedCode);
         assert.equal(terminal.failure?.httpStatus, 401);
+        // A sign-in failure the agent names marks the selected model's account for Reconnect.
+        const invalidated = yield* h
+          .takeUntil((event) => event.type === "authentication.invalidated")
+          .pipe(
+            Effect.map((event) =>
+              event.type === "authentication.invalidated" ? event.account : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+        assert.equal(invalidated, signedOutAccount);
       }),
     ),
   );

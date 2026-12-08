@@ -182,6 +182,12 @@ export interface OmpAdapterV2Options extends Pick<
   // SCIENT-FORK: a model account the agent signed out refreshes the provider's account list.
   readonly onAccountSignedOut?: Effect.Effect<void>;
 }
+// SCIENT-FORK: the agent's error kinds that say a model account's sign-in no longer works.
+const OMP_SIGN_IN_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "auth-failed",
+  "oauth-expiry",
+  "account-policy",
+]);
 /** A first launch after an update also waits on the OS's scan of the agent's large executable. */
 const OMP_READY_TIMEOUT = "20 seconds";
 const JsonString = Schema.fromJsonString(Schema.String);
@@ -1243,6 +1249,12 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 : Effect.void;
             case "turn-outcome": {
               const broken = update.source === "process" || update.source === "unconfirmed";
+              // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
+              const signedOutAccount =
+                update.failureCode !== undefined &&
+                OMP_SIGN_IN_FAILURE_CODES.has(update.failureCode)
+                  ? activeModel?.provider
+                  : undefined;
               const publish = Effect.forEach(
                 [...ordinaryTools.values()].filter((tool) => tool.status === "running"),
                 (tool) => {
@@ -1282,6 +1294,15 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     ...(update.stopReason === undefined ? {} : { stopReason: update.stopReason }),
                     broken,
                   }),
+                ),
+                Effect.andThen(
+                  signedOutAccount === undefined
+                    ? Effect.void
+                    : onUpdate({
+                        type: "account-signed-out",
+                        account: signedOutAccount,
+                        message: `${target.name} could not use this model's sign-in. Reconnect it.`,
+                      }).pipe(Effect.andThen(options.onAccountSignedOut ?? Effect.void)),
                 ),
                 Effect.andThen(
                   update.source === "process" || update.source === "unconfirmed"

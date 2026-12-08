@@ -10,6 +10,7 @@ import * as Scope from "effect/Scope";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import type { ProviderAuthenticationFailure } from "./ScientProviderTransientState.ts";
 import type * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
@@ -28,7 +29,7 @@ export function makeScientProviderReload(deps: {
   readonly readRefreshedSource: (instance: ProviderInstance) => Effect.Effect<ServerProvider>;
   readonly syncProvider: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly authenticationFailuresRef: Ref.Ref<
-    ReadonlyMap<ProviderInstanceId, { readonly message: string }>
+    ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
   >;
 }) {
   const {

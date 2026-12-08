@@ -321,6 +321,8 @@ export interface ProviderRegistryShape {
   readonly setProviderAuthenticationFailure: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly message: string;
+    /** SCIENT-FORK: only this model account of the provider's list needs a sign-in. */
+    readonly account?: string;
   }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /** Overlay the current derived app-private runtime summary without persisting operation state. */

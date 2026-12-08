@@ -4192,6 +4192,8 @@ export const layerWithOptions = (
                 yield* providerRegistry.setProviderAuthenticationFailure({
                   instanceId: entry.runtime.instanceId,
                   message: nativeEvent.message,
+                  // SCIENT-FORK: a model account's failure leaves the provider's other accounts.
+                  ...(nativeEvent.account === undefined ? {} : { account: nativeEvent.account }),
                 });
               });
             }

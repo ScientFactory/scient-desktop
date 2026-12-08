@@ -94,6 +94,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("authentication.invalidated"),
     driver: ProviderDriverKind,
     message: Schema.String,
+    // SCIENT-FORK: one model account of a provider that holds several; absent for the provider's own.
+    account: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),

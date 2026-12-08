@@ -480,6 +480,71 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
+  it.effect("signs out only the model account whose sign-in failed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef } = yield* makeHarness();
+        const account = (id: string, sameAccountAs?: string) => ({
+          id,
+          name: id,
+          kind: "account" as const,
+          connected: true,
+          canDisconnect: true,
+          ...(sameAccountAs === undefined ? {} : { sameAccountAs }),
+        });
+        const signedIn = authenticatedProvider("2026-08-24T00:00:01.000Z");
+        yield* Ref.set(snapshotRef, {
+          ...signedIn,
+          connection: {
+            ...signedIn.connection!,
+            accounts: [account("chatgpt"), account("chatgpt-device", "chatgpt"), account("other")],
+          },
+        });
+        yield* registry.refreshInstance(INSTANCE_ID);
+        const connected = (providers: ReadonlyArray<ServerProvider>) =>
+          Object.fromEntries(
+            (providers[0]?.connection?.accounts ?? []).map(({ id, connected }) => [id, connected]),
+          );
+
+        const unknown = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "missing",
+        });
+        assert.deepEqual(connected(unknown), {
+          chatgpt: true,
+          "chatgpt-device": true,
+          other: true,
+        });
+
+        const failed = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "chatgpt-device",
+        });
+        assert.strictEqual(failed[0]?.status, "ready");
+        assert.strictEqual(failed[0]?.auth.status, "authenticated");
+        assert.deepEqual(connected(failed), {
+          chatgpt: false,
+          "chatgpt-device": false,
+          other: true,
+        });
+        assert.deepEqual(connected(yield* registry.refreshInstance(INSTANCE_ID)), {
+          chatgpt: false,
+          "chatgpt-device": false,
+          other: true,
+        });
+
+        const recovered = yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID);
+        assert.deepEqual(connected(recovered), {
+          chatgpt: true,
+          "chatgpt-device": true,
+          other: true,
+        });
+      }),
+    ),
+  );
+
   it.effect(
     "keeps the authentication failure over concurrent publication when verification fails",
     () =>
