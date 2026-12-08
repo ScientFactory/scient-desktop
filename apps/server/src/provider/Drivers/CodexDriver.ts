@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -623,6 +624,8 @@ export const CodexDriver: ScientProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
+    // SCIENT-FORK: the registry verifies a sign-in saved outside Scient before dropping Reconnect.
+    const credentialChanges = yield* PubSub.unbounded<void>();
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
@@ -630,6 +633,7 @@ export const CodexDriver: ScientProviderDriver<
           codexHelper.invalidateAll.pipe(
             Effect.andThen(snapshot.refresh),
             Effect.ignoreCause({ log: true }),
+            Effect.andThen(PubSub.publish(credentialChanges, undefined)),
           ),
         ),
         Effect.ignoreCause({ log: true }),
@@ -665,6 +669,7 @@ export const CodexDriver: ScientProviderDriver<
       // SCIENT-FORK:START — Scient Extensions: provider-native plugins and MCP servers.
       pluginActions: nativeInventory.actions,
       nativeInventoryChanges: nativeInventory.reports,
+      credentialChanges: Stream.fromPubSub(credentialChanges),
       workspaceInventory: nativeInventory.workspace,
       // SCIENT-FORK:END
     } satisfies ScientProviderInstance;

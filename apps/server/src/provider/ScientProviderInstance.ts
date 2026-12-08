@@ -36,6 +36,8 @@ export interface ScientProviderInstance extends ProviderInstance {
   /** Inventory reported by live sessions or enrichment; the registry publishes it. */
   readonly nativeInventoryChanges?: Stream.Stream<ProviderNativeInventory> | undefined;
   readonly workspaceInventory?: ProviderWorkspaceInventory | undefined;
+  /** The provider's saved sign-in changed outside Scient, for example `codex login` in a terminal. */
+  readonly credentialChanges?: Stream.Stream<void> | undefined;
   readonly voiceTranscriptCorrection?: ProviderVoiceTranscriptCorrection | undefined;
   readonly openCodexConnection?: (
     cwd: string,

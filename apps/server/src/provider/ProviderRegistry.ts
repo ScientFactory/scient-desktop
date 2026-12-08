@@ -795,6 +795,9 @@ export const layer = Layer.effect(
     const scientTransientState = yield* makeScientProviderTransientState();
     const { authenticationFailuresRef } = scientTransientState;
     const nativeInventory = yield* makeScientProviderNativeInventory;
+    // Settled once the reload helpers exist; a credential change waits for it.
+    const verifyAfterCredentialChange =
+      yield* Deferred.make<(instanceId: ProviderInstanceId) => Effect.Effect<void>>();
     const inventoryEpoch = yield* Random.nextInt;
     let nextInventoryGeneration = 0;
     const inventoryGenerations = new WeakMap<ProviderInstance, string>();
@@ -1498,6 +1501,16 @@ export const layer = Layer.effect(
             ).pipe(Effect.forkScoped);
           }
           // SCIENT-FORK:END
+          // SCIENT-FORK:START — a sign-in saved outside Scient, such as in a terminal, is verified.
+          const credentialChanges = instance.credentialChanges;
+          if (credentialChanges) {
+            yield* Stream.runForEach(credentialChanges, () =>
+              Deferred.await(verifyAfterCredentialChange).pipe(
+                Effect.flatMap((verify) => verify(instance.instanceId)),
+              ),
+            ).pipe(Effect.forkScoped);
+          }
+          // SCIENT-FORK:END
           if (instance.workspaceRescans) {
             yield* Stream.runForEach(instance.workspaceRescans, (cwd) =>
               Queue.offer(workspaceRescans, { instance, cwd }),
@@ -1631,6 +1644,17 @@ export const layer = Layer.effect(
       syncProvider,
       authenticationFailuresRef,
     });
+    yield* Deferred.succeed(
+      verifyAfterCredentialChange,
+      Effect.fn("ProviderRegistry.verifyAfterCredentialChange")(function* (
+        instanceId: ProviderInstanceId,
+      ) {
+        if (!(yield* Ref.get(authenticationFailuresRef)).has(instanceId)) return;
+        yield* refreshInstanceAfterAccountChange(instanceId).pipe(
+          Effect.ignoreCause({ log: true }),
+        );
+      }),
+    );
     // SCIENT-FORK:END
 
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (

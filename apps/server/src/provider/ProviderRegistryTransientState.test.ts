@@ -22,6 +22,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ScientProviderInstance } from "./ScientProviderInstance.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "./providerStatusCache.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -147,8 +148,9 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
   const sourceChanges = yield* PubSub.unbounded<ServerProvider>();
   const registryChanges = yield* PubSub.unbounded<void>();
   const beforeRefreshSnapshotRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const credentialChanges = yield* PubSub.unbounded<void>();
 
-  const makeInstance = (): ProviderInstance => ({
+  const makeInstance = (): ScientProviderInstance => ({
     instanceId: INSTANCE_ID,
     driverKind: DRIVER,
     continuationIdentity: {
@@ -178,6 +180,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
       throw new Error("Snapshot projection must not start an orchestration adapter.");
     },
     textGeneration: {} as ProviderInstance["textGeneration"],
+    credentialChanges: Stream.fromPubSub(credentialChanges),
   });
 
   const initialInstance = makeInstance();
@@ -231,6 +234,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
     registryChanges,
     makeInstance,
     cachePath,
+    credentialChanges,
   };
 });
 
@@ -446,6 +450,32 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
         assert.strictEqual(recovered[0]?.status, "ready");
         assert.strictEqual(recovered[0]?.auth.status, "authenticated");
         assert.strictEqual(recovered[0]?.connection?.canDisconnect, true);
+      }),
+    ),
+  );
+
+  it.effect("verifies a sign-in saved outside Scient before clearing the failure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef, credentialChanges } = yield* makeHarness();
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+        yield* registry.refreshInstance(INSTANCE_ID);
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Codex sign-in expired. Sign in again.",
+        });
+
+        const cleared = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) => providers[0]?.auth.status === "authenticated"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
+        yield* PubSub.publish(credentialChanges, undefined);
+        const recovered = Option.getOrThrow(yield* Fiber.join(cleared));
+        assert.strictEqual(recovered[0]?.status, "ready");
+        assert.isUndefined(recovered[0]?.message);
       }),
     ),
   );

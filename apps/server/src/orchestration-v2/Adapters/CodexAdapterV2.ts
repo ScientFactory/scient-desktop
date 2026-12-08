@@ -1513,6 +1513,24 @@ function codexErrorHttpStatus(errorInfo: CodexErrorInfo | null | undefined): num
     : null;
 }
 
+// SCIENT-FORK:START — a turn that proves the instance's sign-in no longer works.
+// Codex's wording when ChatGPT refuses its refresh token: expired, reused or revoked.
+const CODEX_REFRESH_REFUSED =
+  /access token could not be refreshed|refresh token (?:has expired|was already used|was revoked|is invalid)/i;
+
+function codexSignInExpired(
+  failure: OrchestrationV2ProviderFailure,
+  errorInfo: CodexErrorInfo | null | undefined,
+): boolean {
+  return (
+    failure.code === "unauthorized" ||
+    codexErrorInfoCode(errorInfo) === "unauthorized" ||
+    codexErrorHttpStatus(errorInfo) === 401 ||
+    CODEX_REFRESH_REFUSED.test(failure.message)
+  );
+}
+// SCIENT-FORK:END
+
 function codexUsageLimitError(
   code: string | null,
   errorInfo: CodexErrorInfo | null | undefined,
@@ -7995,6 +8013,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly goalHoldTurn?: OrchestrationV2ProviderTurn;
           }) {
             const event = yield* makeRootTerminalEvent(input);
+            // SCIENT-FORK:START — the composer offers Reconnect for this instance until a verified sign-in.
+            if (
+              event.status === "failed" &&
+              codexSignInExpired(
+                event.failure,
+                input.failureErrorInfo ?? input.context.latestProviderFailure?.errorInfo,
+              )
+            ) {
+              yield* emitProviderEvent({
+                type: "authentication.invalidated",
+                driver: CODEX_PROVIDER,
+                message: "Codex sign-in expired. Sign in again.",
+              });
+            }
+            // SCIENT-FORK:END
             const hasActiveDescendants = Array.from((yield* Ref.get(activeTurns)).values()).some(
               (candidate) => isContinuedRunDescendant(candidate, input.context),
             );
