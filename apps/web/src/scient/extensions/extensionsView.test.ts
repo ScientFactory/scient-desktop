@@ -76,7 +76,7 @@ describe("extension audiences", () => {
     expect(audienceReaches(providerExtensionAudience(claude, plugin, []), codex)).toBe(false);
   });
 
-  it("lets a Scient Agent that loads Codex's plugins reach them, except OpenAI's host-coupled ones", () => {
+  it("lets a Scient Agent that loads Codex's plugins reach them, except host-coupled and remote ones", () => {
     const loads = { ...scient, usesCodexPlugins: true };
     const installed = { ...plugin, id: "linear@openai-curated", marketplace: "OpenAI Curated" };
     const bundled = { ...plugin, id: "browser@openai-bundled", marketplace: "OpenAI Bundled" };
@@ -94,11 +94,13 @@ describe("extension audiences", () => {
       reason: "Uses Codex’s plugin format",
     });
 
-    // OpenAI's bundled plugins, and every plugin while no Scient Agent loads Codex's, stay Codex's.
+    // OpenAI's bundled plugins, those Codex installed from its remote catalog (kept out of its
+    // config.toml), and every plugin while no Scient Agent loads Codex's, stay Codex's.
     for (const audience of [
       providerExtensionAudience(codex, bundled, [codex, loads]),
       providerExtensionAudience(codex, installed, [codex, scient]),
       providerStoreAudience(codex, "codex", [codex, loads], "messages@openai-bundled"),
+      providerStoreAudience(codex, "codex", [codex, loads], "capture@openai-curated-remote"),
       providerStoreAudience(codex, "codex", [codex, scient], "linear@openai-curated"),
     ]) {
       expect(audienceLabel(audience)).toBe("Codex only");

@@ -426,8 +426,14 @@ export function callbackOriginOf(httpBaseUrl: string | null): string | null {
   }
 }
 
-/** OpenAI's host-coupled Codex plugins, which only Codex can run, all come from this marketplace. */
-const CODEX_HOST_MARKETPLACE = "openai-bundled";
+/**
+ * Whether a Scient Agent that loads Codex's plugins loads this one (`<name>@<marketplace>`). It
+ * reads the plugins listed in Codex's `config.toml`, skipping OpenAI's host-coupled bundled ones
+ * that only Codex can run; Codex keeps plugins installed from its remote catalog out of that file.
+ */
+export function scientAgentLoadsCodexPlugin(id: string): boolean {
+  return !id.endsWith("@openai-bundled") && !id.endsWith("@openai-curated-remote");
+}
 
 /** The Codex home a Codex instance installs plugins into, or the one a Scient Agent reads. */
 function codexPluginHome(provider: Pick<ServerProvider, "pluginHomes">): string | undefined {
@@ -481,7 +487,7 @@ function codexPluginAudience(
   providers: ReadonlyArray<ServerProvider>,
 ): ExtensionAudience | undefined {
   const home = codexPluginHome(provider);
-  return !id?.endsWith(`@${CODEX_HOST_MARKETPLACE}`) &&
+  return (id === undefined || scientAgentLoadsCodexPlugin(id)) &&
     providers.some(
       (agent) =>
         agent.driver === "scient" &&

@@ -368,6 +368,42 @@ describe("makeCodexNativeInventory", () => {
       }),
     ),
   );
+
+  it.effect("removes a remote marketplace's plugin by its catalog id, a local one by its id", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, requests } = scriptedClient({
+          "plugin/installed": () => ({
+            marketplaces: [
+              {
+                name: "openai-curated-remote",
+                plugins: [
+                  summary({
+                    id: "capture@openai-curated-remote",
+                    name: "capture",
+                    source: { type: "remote" },
+                    remotePluginId: "plugin_connector_capture",
+                  }),
+                ],
+              },
+              { name: "home", plugins: [summary({ id: "a@home", name: "a" })] },
+            ],
+          }),
+          "plugin/uninstall": () => ({}),
+        });
+        const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+        yield* actions.uninstall({ pluginId: "capture@openai-curated-remote" });
+        yield* actions.uninstall({ pluginId: "a@home" });
+        assert.deepStrictEqual(
+          requests.filter((request) => request.method === "plugin/uninstall"),
+          [
+            { method: "plugin/uninstall", params: { pluginId: "plugin_connector_capture" } },
+            { method: "plugin/uninstall", params: { pluginId: "a@home" } },
+          ],
+        );
+      }),
+    ),
+  );
 });
 
 it.effect("finds plugin folders in Codex's cache by its own names, never outside the cache", () =>

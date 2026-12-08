@@ -556,6 +556,24 @@
     }
   },
   {
+    "key": "capture",
+    "names": ["Capture"],
+    "website": "https://openai.com",
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/capture.svg",
+      "brandSource": "The logo of OpenAI’s Capture plugin for Codex (logoUrl in Codex’s plugin catalog), centred on a white tile",
+      "licenseNote": "App icons identify their services; trademarks remain with their owners.",
+      "mode": "mark",
+      "background": "#ffffff",
+      "rendering": "mark",
+      "sourceWidth": 256,
+      "sourceHeight": 256,
+      "sourceFormat": "svg",
+      "outputBytes": 2392
+    }
+  },
+  {
     "key": "carbone",
     "names": ["carbone", "carbone-skill"],
     "website": "https://carbone.io",

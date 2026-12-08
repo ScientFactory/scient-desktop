@@ -10,8 +10,8 @@ which Scient environment you are looking at. Each environment keeps its own
 extensions.
 
 - **Discover** lists services you can add. Curated sections come first: **Most used**
-  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams,
-  iMessage, Telegram, WhatsApp, Figma, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
+  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, iMessage, Telegram,
+  WhatsApp, Figma, Capture, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
   Semantic Scholar, Hugging Face, Exa, Canva, Playwright, Context7, Vercel and Cloudflare), then
   one section per kind of work: Papers & literature, Biology & medicine, Code & developer tools,
   AI & machine learning, Data & databases, Cloud, DevOps & security, and more. Categories with
@@ -307,13 +307,15 @@ home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need
-the Codex app itself and stay **Codex only**.
+the Codex app itself and stay **Codex only**. So do plugins Codex installs from
+OpenAI's online catalog, such as Capture: Codex keeps them with your ChatGPT
+account, not in `config.toml`.
 
 **Services your agents reach through their own accounts or stores** each appear
 once in Discover, whichever way each agent reaches them: Gmail, Google Calendar,
 Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams, SharePoint, Zoom,
 Figma and Readwise through each agent's ChatGPT or Claude account, and iMessage,
-Telegram and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
+Telegram, Capture and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
 has is a service too, and appears in Installed as an **App** when any agent has
 it. The store shelves leave out plugins these services list. Scient never holds
 those sign-ins.

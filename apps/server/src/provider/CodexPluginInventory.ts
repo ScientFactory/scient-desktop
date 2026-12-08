@@ -692,7 +692,19 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       ),
     uninstall: ({ pluginId, cwd }) =>
       open(cwd).pipe(
-        Effect.flatMap((client) => client.request("plugin/uninstall", { pluginId })),
+        Effect.flatMap((client) =>
+          client.request("plugin/installed", cwd === undefined ? {} : { cwds: [cwd] }).pipe(
+            // A remote marketplace's plugin leaves by its catalog id; `name@marketplace` would
+            // drop only Codex's local copy and Codex would report it installed again.
+            Effect.map(
+              (installed) =>
+                installed.marketplaces
+                  .flatMap((marketplace) => marketplace.plugins)
+                  .find((plugin) => plugin.id === pluginId)?.remotePluginId ?? pluginId,
+            ),
+            Effect.flatMap((id) => client.request("plugin/uninstall", { pluginId: id })),
+          ),
+        ),
         Effect.timeout(CODEX_ACTION_TIMEOUT),
         Effect.scoped,
         Effect.ensuring(forgetPluginRoots),

@@ -52,6 +52,14 @@ const pluginVersionKey = (item: CachedPlugin) =>
     item.plugin.remotePluginId,
     item.plugin.source,
   ]);
+/** Where `plugin/read` and `plugin/install` find a plugin: a remote one by its catalog id. */
+const pluginLocation = (item: CachedPlugin) =>
+  item.marketplacePath
+    ? { pluginName: item.plugin.name, marketplacePath: item.marketplacePath }
+    : {
+        pluginName: item.plugin.remotePluginId ?? item.plugin.name,
+        remoteMarketplaceName: item.marketplace,
+      };
 const fail = (message: string) => Effect.fail({ message });
 const answeredWithError = (cause: Cause.Cause<unknown>) =>
   !Cause.hasDies(cause) &&
@@ -387,12 +395,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       Effect.gen(function* () {
         const cached = generation.get(versionKey);
         if (cached) return cached;
-        const detail = (yield* client.request("plugin/read", {
-          pluginName: item.plugin.name,
-          ...(item.marketplacePath
-            ? { marketplacePath: item.marketplacePath }
-            : { remoteMarketplaceName: item.marketplace }),
-        })).plugin;
+        const detail = (yield* client.request("plugin/read", pluginLocation(item))).plugin;
         if (generation.size >= 256) generation.delete(generation.keys().next().value!);
         generation.set(versionKey, detail);
         return detail;
@@ -561,12 +564,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
         const reason = codexStoreDisabledReason(item.plugin, current.plan);
         if (reason) return yield* fail(reason);
-        const response = yield* client.request("plugin/install", {
-          pluginName: item.plugin.name,
-          ...(item.marketplacePath
-            ? { marketplacePath: item.marketplacePath }
-            : { remoteMarketplaceName: item.marketplace }),
-        });
+        const response = yield* client.request("plugin/install", pluginLocation(item));
         yield* Ref.set(cache, undefined);
         pendingAuth.set(id, { key: current.store.key, apps: response.appsNeedingAuth });
         yield* PubSub.publish(changes, undefined);
