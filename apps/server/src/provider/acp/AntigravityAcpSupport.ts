@@ -682,16 +682,42 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+// SCIENT-FORK:START — Scient's paired harness takes no `--log-file`, so it has no language
+// server port to ask. agy rewrites `antigravity-acp/mcp/<server>/` once a server lists its tools.
+const waitForAntigravityProfileMcpWrites = Effect.fn("waitForAntigravityProfileMcpWrites")(
+  function* (profileDirectory: string, names: ReadonlyArray<string>, spawnedAt: number) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const loaded = (name: string) =>
+      fs.stat(path.join(profileDirectory, "antigravity-acp", "mcp", name)).pipe(
+        Effect.map((info) => Option.exists(info.mtime, (mtime) => mtime.getTime() >= spawnedAt)),
+        Effect.orElseSucceed(() => false),
+      );
+    yield* Effect.forEach(names, loaded).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("100 millis"),
+        while: (ready) => !ready.every(Boolean),
+      }),
+      Effect.timeoutOption("5 seconds"),
+    );
+  },
+);
+// SCIENT-FORK:END
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (profileDirectory: string, logFile: string, spawnedAt: number) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
 
     const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    if (Option.isNone(log)) return;
+    // SCIENT-FORK:START
+    if (Option.isNone(log)) {
+      return yield* waitForAntigravityProfileMcpWrites(profileDirectory, names, spawnedAt);
+    }
+    // SCIENT-FORK:END
     const port = Number(
       /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
         log.value,

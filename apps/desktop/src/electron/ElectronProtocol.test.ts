@@ -31,6 +31,9 @@ import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronDialog from "./ElectronDialog.ts";
+// SCIENT-FORK:START
+import * as ElectronWindow from "./ElectronWindow.ts";
+// SCIENT-FORK:END
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
 
@@ -40,6 +43,9 @@ const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
     Layer.provideMerge(
       Layer.mock(DesktopWindow.DesktopWindow, { runMainContentsCommand: () => Effect.void }),
     ),
+    // SCIENT-FORK:START — the native reload fallback reads the main window.
+    Layer.provideMerge(Layer.mock(ElectronWindow.ElectronWindow, { main: Effect.succeedNone })),
+    // SCIENT-FORK:END
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog, {
         showMessageBox: () => Effect.succeed({ response: 0, checkboxChecked: false }),

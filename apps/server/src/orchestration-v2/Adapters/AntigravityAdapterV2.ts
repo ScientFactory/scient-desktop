@@ -221,6 +221,9 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
+      // SCIENT-FORK:START — the paired harness's MCP wait compares write times with the spawn.
+      const spawnedAt = yield* Clock.currentTimeMillis;
+      // SCIENT-FORK:END
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
@@ -303,6 +306,7 @@ export function makeAntigravityAcpAdapterFlavor(
             const ready = yield* waitForAntigravityProfileMcpServers(
               profileDirectory,
               profileMcpLogFile,
+              spawnedAt,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),

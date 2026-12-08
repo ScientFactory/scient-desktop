@@ -1,8 +1,10 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -10,10 +12,17 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+// SCIENT-FORK:START
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+// SCIENT-FORK:END
 import { openDevFrontend, type ProxySource } from "../electron/FrontendServer.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+
+// SCIENT-FORK:START
+const RENDERER_RELOAD_GRACE = Duration.seconds(10);
+// SCIENT-FORK:END
 
 type Selection = DesktopAppSettings.CustomFrontend;
 type FrontendInput = { readonly server: string } | { readonly directory: string };
@@ -39,11 +48,33 @@ const make = Effect.gen(function* () {
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const dialog = yield* ElectronDialog.ElectronDialog;
   const window = yield* DesktopWindow.DesktopWindow;
-  // SCIENT-FORK:START — Scient's reload goes through the renderer's save barrier and can fail;
-  // a switch still completes, and the unavailable page reloads itself.
-  const reload = window
-    .runMainContentsCommand("forceReload")
-    .pipe(Effect.catch((error) => Effect.logWarning("custom frontend reload failed", error)));
+  // SCIENT-FORK:START — Scient's reload first asks the renderer to save pending edits. A custom
+  // renderer that never runs Scient's listener cannot answer, so the window reloads natively
+  // when no load starts within the grace period.
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const reload = Effect.gen(function* () {
+    const main = yield* electronWindow.main;
+    const contents =
+      Option.isSome(main) && !main.value.isDestroyed() ? main.value.webContents : undefined;
+    let started = false;
+    const onStart = () => {
+      started = true;
+    };
+    contents?.once("did-start-loading", onStart);
+    yield* window
+      .runMainContentsCommand("forceReload")
+      .pipe(Effect.catch((error) => Effect.logWarning("custom frontend reload failed", error)));
+    yield* Effect.sleep(RENDERER_RELOAD_GRACE).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (contents === undefined || contents.isDestroyed()) return;
+          contents.removeListener("did-start-loading", onStart);
+          if (!started) contents.reloadIgnoringCache();
+        }),
+      ),
+      Effect.forkDetach,
+    );
+  });
   // SCIENT-FORK:END
   const watcher = yield* FiberHandle.make<void>();
   const switches = yield* Semaphore.make(1);
