@@ -56,6 +56,23 @@ describe("extensionSettingsServers", () => {
     ]);
     expect(server?.secrets).toEqual(["Bearer t0k", "t0k"]);
   });
+
+  it("lists a header's value as Fetch sends it, without the whitespace saved around it", () => {
+    const saved = "  Bearer abc\t ";
+    const [server] = extensionSettingsServers("omp", [
+      {
+        name: McpServerName.make("lab"),
+        transport: {
+          type: "http",
+          url: "https://lab.example/mcp",
+          headers: [{ name: "Authorization", value: saved, sensitive: true }],
+        },
+      },
+    ]);
+    const sent = new Headers({ Authorization: saved }).get("authorization");
+    expect(sent).toBe("Bearer abc");
+    expect(server?.secrets).toEqual([saved, "Bearer abc", "abc"]);
+  });
 });
 
 describe("settingsServerMasker", () => {

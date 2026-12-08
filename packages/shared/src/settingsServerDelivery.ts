@@ -69,16 +69,27 @@ export type ExtensionSettingsServer =
       readonly secrets: ReadonlyArray<string>;
     };
 
-/** Sensitive values, each also without its auth scheme ("Bearer <token>" gives the token too). */
-const variableSecrets = (variables: ReadonlyArray<McpServerVariable>): ReadonlyArray<string> => [
+/**
+ * Sensitive values, each also as sent and without its auth scheme ("Bearer <token>" gives the token
+ * too). `sent` is how the value goes out: Fetch trims a header value's surrounding whitespace.
+ */
+const variableSecrets = (
+  variables: ReadonlyArray<McpServerVariable>,
+  sent: (value: string) => string = (value) => value,
+): ReadonlyArray<string> => [
   ...new Set(
     variables.flatMap((variable) => {
       if (!variable.sensitive || variable.value.length === 0) return [];
-      const bare = /^\S+\s+(\S.*)$/u.exec(variable.value)?.[1];
-      return bare === undefined ? [variable.value] : [variable.value, bare];
+      const value = sent(variable.value);
+      const bare = /^\S+\s+(\S.*)$/u.exec(value)?.[1];
+      return [variable.value, value, ...(bare === undefined ? [] : [bare])].filter(
+        (secret) => secret.length > 0,
+      );
     }),
   ),
 ];
+
+const HTTP_WHITESPACE = /^[\t\n\r ]+|[\t\n\r ]+$/gu;
 
 /** The session's settings servers this driver reaches itself, with filled-in values. */
 export const extensionSettingsServers = (
@@ -94,7 +105,9 @@ export const extensionSettingsServers = (
             serverName: name,
             url: transport.url,
             headers: mcpServerVariableRecord(transport.headers),
-            secrets: variableSecrets(transport.headers),
+            secrets: variableSecrets(transport.headers, (value) =>
+              value.replace(HTTP_WHITESPACE, ""),
+            ),
           },
         ]
       : [
