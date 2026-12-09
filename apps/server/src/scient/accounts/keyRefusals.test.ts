@@ -90,3 +90,36 @@ it.effect(
       expect((yield* service.snapshot).accounts[0]?.signIn).toBeUndefined();
     }),
 );
+
+it.effect("asks the person once to replace a refused key, until a new value replaces it", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const save = (value: string, id?: AccountId) =>
+      service.save({
+        ...(id ? { accountId: id } : {}),
+        name: "OpenRouter",
+        details: { kind: "api-key", sites: ["openrouter.ai"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value } },
+      });
+    const { accountId: id } = yield* save("first-value");
+    const refuse = (kind: "connector" | "voice" | "request", value: string) =>
+      service.reportKeyUse!(id, { kind, id: kind + "-1" }, "refused", typedDigest(value));
+    const needs = Effect.map(service.snapshot, (snapshot) => snapshot.needsYou ?? []);
+    yield* refuse("connector", "first-value");
+    expect(yield* needs).toEqual([]);
+    yield* refuse("voice", "first-value");
+    const asked = yield* needs;
+    expect(asked).toMatchObject([
+      { needId: `key:${id}`, name: "OpenRouter", detail: "Key refused", accountId: id },
+    ]);
+    yield* save("second-value", id);
+    expect(yield* needs).toEqual([]);
+    // The new value refused too asks again, once: dismissed, a third use refusing it asks nothing.
+    yield* refuse("connector", "second-value");
+    yield* refuse("voice", "second-value");
+    expect(yield* needs).toHaveLength(1);
+    yield* service.clearNeedsYou(asked[0]!.needId);
+    yield* refuse("request", "second-value");
+    expect(yield* needs).toEqual([]);
+  }),
+);

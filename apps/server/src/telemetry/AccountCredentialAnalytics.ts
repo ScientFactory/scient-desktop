@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 
 import type { SignInCaller } from "../scient/accounts/agent/guardedSignIn.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import { keyNeedId } from "../scient/accounts/needsYou.ts";
 import { isCodeNotice } from "../scient/accounts/signInCodes.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
@@ -274,7 +275,7 @@ function needReason(need: AccountNeedsYou): NeedsYouFields["reason"] {
   if (need.needId.startsWith(CONNECTOR_NEED))
     return need.detail === "Key missing" ? "secret" : "sign_in";
   if (need.action === "allow") return "approval";
-  if (need.action === "save") return "secret";
+  if (need.action === "save" || need.needId === keyNeedId(need.accountId ?? "")) return "secret";
   if (need.needId === `sign-in:${need.accountId}`)
     return isCodeNotice(need.detail) ? "code" : "sign_in";
   return "other";
@@ -404,11 +405,16 @@ export function createAccountCredentialObserver() {
         if (signIn && row !== undefined && handingOff.has(row.accountId)) continue;
         needs.delete(needId);
         if (tracked.baseline) continue;
-        // The clearing code's word; else a sign-in seen working answered it, and an entry gone
-        // with its row, or for no reason this side can see, was abandoned.
+        // The clearing code's word; else a sign-in seen working, or a key no longer refused,
+        // answered it, and an entry gone with its row, or for no reason this side can see, was
+        // abandoned.
+        const answered =
+          row !== undefined &&
+          (signIn
+            ? row.signIn?.state === "signed-in"
+            : needId === keyNeedId(row.accountId) && row.signIn?.state !== "failed");
         const outcome: NeedsYouFields["outcome"] =
-          signalOf(`need:${needId}`)?.needEnd ??
-          (signIn && row?.signIn?.state === "signed-in" ? "answered" : "abandoned");
+          signalOf(`need:${needId}`)?.needEnd ?? (answered ? "answered" : "abandoned");
         const since = Date.parse(tracked.since);
         actions.push({
           type: "needsYou",

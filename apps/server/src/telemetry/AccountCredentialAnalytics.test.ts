@@ -175,6 +175,40 @@ describe("Needs you entries", () => {
       ),
     ).toEqual([]);
   });
+
+  it("reports a refused key's entry as a secret, answered once the key is no longer refused", () => {
+    const key = (signIn?: AccountSignIn) =>
+      ({
+        accountId: "key-1",
+        name: "Lab OpenAI key",
+        details: { kind: "api-key", sites: ["https://api.example.org"], auth: { type: "bearer" } },
+        ...(signIn === undefined ? {} : { signIn }),
+      }) as unknown as AccountSummary;
+    const refused = { state: "failed", at: at(1), by: "look" } as const;
+    const keyNeed = { needId: "key:key-1", accountId: "key-1", since: at(1) };
+    const keyCredential = { kind: "api_key", id: "key-1", site: "https://api.example.org" };
+    const outcomes = (after: AccountSignIn | undefined) => {
+      const observer = createAccountCredentialObserver();
+      observer.observe(listing(signedIn, [], [key(signedIn)]), 0, none);
+      expect(
+        observer
+          .observe(listing(refused, [keyNeed], [key(refused)]), 1, none)
+          .filter((action) => action.type === "needsYou"),
+      ).toEqual([
+        {
+          type: "needsYou",
+          credential: keyCredential,
+          fields: { reason: "secret", raisedBy: "unknown", outcome: "raised" },
+        },
+      ]);
+      return observer
+        .observe(listing(signedIn, [], [key(after)]), 2, none)
+        .flatMap((action) => (action.type === "needsYou" ? [action.fields.outcome] : []));
+    };
+    // A use worked, or a new value replaced it.
+    expect(outcomes(signedIn)).toEqual(["answered"]);
+    expect(outcomes(undefined)).toEqual(["answered"]);
+  });
 });
 
 describe("renewal outcomes", () => {

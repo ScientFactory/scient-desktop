@@ -602,7 +602,10 @@ access. Bare domains and exact HTTPS origins use the existing Accounts site matc
 A typed connector key is saved as an ordinary API-key row (Allowed) and bound. A connector can
 move to another key in place (`ConnectorUpdateInput.credentialRef`), checked against the
 connector first; its summary names the bound account. A connector the person must repair raises
-one Needs you (`connector:<id>`, "Needs sign-in" or "Key missing"), cleared once it connects.
+one Needs you (`connector:<id>`, "Needs sign-in" or "Key missing", `connectorId`), cleared once it
+connects; the band offers the same repair as the chat's connector row. It is raised from the status
+change, whichever thread or task met it, and names no thread: an entry's `threadId` marks that
+thread waiting for the person on the phone (`accountRequestsByThread`), and nothing waits here.
 
 Adding a binding approves Ask access for that connector without an agent approval
 card; subsequent connector calls never prompt. The binding delegates use under the
@@ -688,7 +691,11 @@ consumer's project. Activity names the plugin, variable and agent.
 - **Refusals** (`keyRefusals`, per use and per stored value): a provider's 401 marks the use; the
   key's own Key refused needs two uses refusing the same value; a success clears it; a new value
   starts clean. Connectors, Voice's test, text generators and agents' brokered
-  requests report through `reportKeyUse`.
+  requests report through `reportKeyUse`. The write that marks the key refused also raises one
+  Needs you (`key:<accountId>`, no thread, as for connectors), whose **Replace key** opens the
+  key's editor; `withNeedsYouSettled` drops it once the row's sign-in is no longer `failed` (a use
+  worked, or a new value cleared it). Both entries leave `action` unset: a new literal there would
+  fail the whole snapshot's decoding on older desktops and phones.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.

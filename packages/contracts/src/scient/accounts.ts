@@ -1364,9 +1364,14 @@ export const AccountNeedsYou = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   /** What to do, in a few words. */
   detail: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-  /** What answers it: signing in, allowing a use in its chat, or saving what a card asked for. */
+  /**
+   * What answers it: signing in, allowing a use in its chat, or saving what a card asked for.
+   * Without one, an API key's entry is answered by replacing the key, and a connector's by its repair.
+   */
   action: Schema.optional(Schema.Literals(["sign-in", "allow", "save"])),
   accountId: Schema.optional(AccountId),
+  /** The connector to sign in to again or give a key (`ConnectorId`). */
+  connectorId: Schema.optional(TrimmedNonEmptyString),
   /** The chat it came from, when there is one. */
   threadId: Schema.optional(ThreadId),
   since: IsoDateTime,

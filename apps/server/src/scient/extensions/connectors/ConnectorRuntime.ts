@@ -830,6 +830,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 name: record.displayName,
                 // The words of the connector's row under Apps and connectors.
                 detail: record.status === "needs-auth" ? "Needs sign-in" : "Key missing",
+                connectorId: record.connectorId,
               }),
         );
       },
