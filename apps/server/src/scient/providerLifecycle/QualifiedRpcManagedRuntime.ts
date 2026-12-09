@@ -39,13 +39,23 @@ export const RPC_QUALIFICATION_MODELS = `providers:
         contextWindow: 8192
         maxTokens: 1024
 `;
+// Cross-instance messaging starts a shared daemon in the scratch home that outlives the check;
+// on Windows its working directory keeps the scratch directory busy.
 export const RPC_QUALIFICATION_CONFIG = `disabledProviders:
   - ollama
   - llama.cpp
   - lm-studio
+task:
+  crossInstance: false
 `;
 /** A first launch of the large standalone binary can be slow on a cold machine. */
 export const RPC_QUALIFICATION_TIMEOUT = "30 seconds";
+
+/** Scratch removal never decides a qualification; Windows briefly refuses busy directories. */
+export const removeQualificationScratch = (directory: string) =>
+  NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
+    () => undefined,
+  );
 
 export type ManagedRpcQualification = (input: {
   readonly executablePath: string;
@@ -143,7 +153,7 @@ export class QualifiedRpcManagedRuntime extends ManagedProviderRuntime {
               cause,
             );
           } finally {
-            await NodeFSP.rm(directory, { recursive: true, force: true });
+            await removeQualificationScratch(directory);
           }
         },
       });

@@ -83,6 +83,9 @@ import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
+// SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server.
+import { TextedCodeSteps } from "./features/threads/TextedCodeSteps";
+// SCIENT-FORK:END
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
@@ -337,6 +340,9 @@ function AppContent() {
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      {/* SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server. */}
+      <TextedCodeSteps />
+      {/* SCIENT-FORK:END */}
       <GestureHandlerRootView
         className="flex-1"
         onTouchStartCapture={perfProbe?.touchStart}

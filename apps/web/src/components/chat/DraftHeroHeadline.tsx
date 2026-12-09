@@ -8,7 +8,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 // SCIENT-FORK:START — the project chip above the composer; the sentence no longer embeds it.
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, FolderIcon, FolderPlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, FolderPlusIcon, ListTreeIcon, XIcon } from "lucide-react";
 // SCIENT-FORK:END
 import { useRef, useState } from "react";
 
@@ -84,6 +84,13 @@ export function DraftHeroHeadline({
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
+  const groupName = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
+  );
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const sendsToGroup =
+    environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
+      ?.serverConfig?.settings.threadGroupsEnabled === true;
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
@@ -204,7 +211,9 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      return openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      const projectRef = scopeProjectRef(project.environmentId, project.id);
+      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -405,6 +414,12 @@ export function DraftHeroHeadline({
         )}
       </h1>
       <div className="mt-6 flex w-full min-w-0 items-center">{projectSelector}</div>
+      {groupName === null || !sendsToGroup ? null : (
+        <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
+          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+        </p>
+      )}
     </div>
   );
   // SCIENT-FORK:END

@@ -81,6 +81,8 @@ import {
 import {
   copyPngToClipboard,
   getAppBranding,
+  isCustomFrontend,
+  restoreBundledFrontend,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
@@ -98,6 +100,8 @@ import {
   reloadMainWindow,
   probeRemoteEditors,
   revealWindow,
+  allowThreadPopout,
+  revealThreadPopout,
   pickFolder,
   toLocalBackendPath,
   pickProjectFavicon,
@@ -178,6 +182,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:END
 
   yield* ipc.handleSync(getAppBranding);
+  yield* ipc.handleSync(isCustomFrontend);
+  yield* ipc.handle(restoreBundledFrontend);
   yield* ipc.handle(getDatabaseMigrationProgress);
   yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
@@ -255,6 +261,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — several app windows share one desktop process.
   yield* ipc.handle(openNewWindow);
   // SCIENT-FORK:END
+  yield* ipc.handle(allowThreadPopout);
+  yield* ipc.handle(revealThreadPopout);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

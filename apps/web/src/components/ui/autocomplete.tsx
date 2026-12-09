@@ -6,6 +6,7 @@ import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 // SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 const Autocomplete = AutocompletePrimitive.Root;
 
@@ -95,6 +96,7 @@ function AutocompletePopup({
 }) {
   return (
     <AutocompletePrimitive.Portal
+      container={usePortalContainer()}
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
       {...usePortalInterfaceProps()}
     >

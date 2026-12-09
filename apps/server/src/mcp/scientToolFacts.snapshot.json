@@ -1529,6 +1529,24 @@
     "openWorld": false,
     "destructive": true
   },
+  "scient_thread_force_stop": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
+  "scient_thread_group": {
+    "effect": "workspace-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": true
+  },
   "scient_thread_handoff": {
     "effect": "external-write",
     "approval": "ask",

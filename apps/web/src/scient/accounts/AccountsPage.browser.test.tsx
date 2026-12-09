@@ -545,6 +545,75 @@ it("never turns reading back on from a view another client has since changed", a
   expect(state.calls).toContainEqual(["record", {}]);
 });
 
+it("turns a mailbox on for sign-in codes by itself, on a server that isn't a Mac", async () => {
+  using _fixture = fixture();
+  state.calls = [];
+  state.results["accounts:setCodeSources"] = { messagesNeedAccess: false };
+  await using _screen = await render(
+    <SignInCodesDialog
+      sources={{ messages: true, whatsapp: true }}
+      host={undefined}
+      connected={[
+        { id: "mailbox:con_outlook", kind: "mailbox", name: "Outlook", on: false, state: "ready" },
+        {
+          id: "mailbox:con_gmail",
+          kind: "mailbox",
+          name: "Gmail",
+          on: false,
+          state: "unsupported",
+        },
+        { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", on: true, state: "ready" },
+      ]}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  // No Mac here: no Messages row, and a mailbox Scient can't read has no switch.
+  expect(page.getByRole("switch").elements()).toHaveLength(2);
+  await expect
+    .element(page.getByText("Scient can't read codes from this mailbox yet"))
+    .toBeVisible();
+  await page.getByRole("switch", { name: "Outlook" }).click();
+  expect(state.calls).toContainEqual([
+    "record",
+    { messages: true, whatsapp: true, mailboxes: ["mailbox:con_outlook"] },
+  ]);
+});
+
+it("keeps the Off switch for a mailbox that is on though Scient can no longer read it", async () => {
+  using _fixture = fixture();
+  state.calls = [];
+  state.results["accounts:setCodeSources"] = { messagesNeedAccess: false };
+  await using _screen = await render(
+    <SignInCodesDialog
+      sources={{ messages: false, mailboxes: ["mailbox:con_outlook"] }}
+      host={undefined}
+      connected={[
+        {
+          id: "mailbox:con_outlook",
+          kind: "mailbox",
+          name: "Outlook",
+          on: true,
+          state: "unsupported",
+        },
+      ]}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  await expect
+    .element(page.getByText("Scient can't read codes from this mailbox yet"))
+    .toBeVisible();
+  const outlook = page.getByRole("switch", { name: "Outlook" });
+  await expect.element(outlook).toBeChecked();
+  await outlook.click();
+  expect(state.calls).toContainEqual(["record", { messages: false, mailboxes: [] }]);
+  // Off now: nothing left to switch for a mailbox Scient can't read.
+  await expect.element(outlook).not.toBeInTheDocument();
+});
+
 const savedLogin = (accountId: string, username: string, extra: Partial<AccountSummary> = {}) =>
   ({
     ...account,

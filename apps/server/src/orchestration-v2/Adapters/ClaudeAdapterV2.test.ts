@@ -86,7 +86,10 @@ import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
-import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
+import {
+  buildScientAwareness,
+  buildScientBrowserAwareness,
+} from "../../provider/ScientAwareness.ts";
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
 // SCIENT-FORK:START — check the derived Claude read-only allowlist against ScientToolCatalog.
 import { SCIENT_CATALOG_TOOLS, SCIENT_TOOL_FACTS } from "../../mcp/ScientToolCatalog.ts";
@@ -781,9 +784,12 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
 });
 
 describe("ClaudeAdapterV2 T3 tool instructions", () => {
+  const NOT_INSTALLED_BROWSER_RULE =
+    "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
   const options = (input: {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
+    readonly browserToolsAvailable?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -798,9 +804,17 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         ? { mcpServers: { scient: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
-      // SCIENT-FORK:START — Scient's granted awareness carries the session's device block.
+      browserToolsAvailable: input.browserToolsAvailable ?? false,
+      // SCIENT-FORK:START — Scient's granted awareness carries the session's device and browser blocks.
       scientAwareness: buildScientAwareness(
-        new Set<McpCapability>(input.mcp && input.deviceToolsAvailable ? ["device"] : []),
+        new Set<McpCapability>(
+          input.mcp
+            ? [
+                ...(input.deviceToolsAvailable ? (["device"] as const) : []),
+                ...(input.browserToolsAvailable === true ? (["preview"] as const) : []),
+              ]
+            : [],
+        ),
         CLAUDE_SCIENT_TOOL_PROJECTION,
       ),
       // SCIENT-FORK:END
@@ -811,16 +825,22 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     (options(input).systemPrompt as { readonly append?: string }).append ?? "";
 
   // SCIENT-FORK:START — Scient copy, delivered once through awareness.
-  it("gives a session with device access the device block and the ToolSearch line to load it", () => {
+  const CLAUDE_BROWSER = buildScientBrowserAwareness(CLAUDE_SCIENT_TOOL_PROJECTION);
+
+  it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
     assert.equal(text.split("## Scient devices").length, 2);
     assert.include(text, "Use `delegate_task`");
+    const browser = append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true });
+    assert.include(CLAUDE_BROWSER, NOT_INSTALLED_BROWSER_RULE);
+    assert.include(browser, CLAUDE_BROWSER);
+    assert.equal(browser.split("## Scient browser").length, 2);
   });
 
   // SCIENT-FORK:END
 
-  it("gives native subagents the device block only in a session with device access", async () => {
+  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
     const subagentContext = (input: Parameters<typeof options>[0]) =>
       Promise.all(
@@ -849,7 +869,34 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         },
       },
     ]);
+    for (const deviceToolsAvailable of [false, true]) {
+      const result = await subagentContext({
+        mcp: true,
+        deviceToolsAvailable,
+        browserToolsAvailable: true,
+      });
+      assert.deepEqual(result, [
+        {
+          hookSpecificOutput: {
+            hookEventName: "SubagentStart",
+            additionalContext: [
+              // SCIENT-FORK: Scient copy.
+              CLAUDE_BROWSER,
+              ...(deviceToolsAvailable ? [SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+            ].join("\n\n"),
+          },
+        },
+      ]);
+    }
     assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
+    assert.deepEqual(
+      await subagentContext({
+        mcp: false,
+        deviceToolsAvailable: true,
+        browserToolsAvailable: true,
+      }),
+      [],
+    );
     assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
     // A custom subagent can lack T3 tools even when this session has them.
     assert.notInclude(
@@ -7014,11 +7061,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   // regression: #40477 a changed repository list was refused as a model or setting change.
-  it.effect(
-    "keeps a process running a background shell when the project's repositories change",
-    () =>
+  it.effect.each(["running", "finished before notification"] as const)(
+    "keeps background shell work when the project's repositories change (%s)",
+    (taskState) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          freshQueueOnReopen: true,
+        });
         const now = yield* DateTime.now;
         const turn = (
           ordinal: number,
@@ -7047,7 +7097,21 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(wakeTaskStarted);
         yield* harness.offerAndWait(turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
-        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        if (taskState === "finished before notification") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "background_tasks_changed",
+              tasks: [],
+              uuid: "00000000-0000-4000-8000-000000002021",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        assert.deepEqual(
+          publishedRoster(harness).map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
 
         // t3.json now ignores vendor/foo, so discovery returns no folders.
         const sent = yield* harness.runtime.startTurn(turn(2)).pipe(Effect.result);
@@ -7056,6 +7120,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
         assert.equal(sent._tag, "Success");
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000002022", result: "Understood." }),
+        );
+        yield* harness.awaitTerminal(2);
+        assert.deepEqual(
+          publishedRoster(harness).map((task) => task.taskId),
+          [WAKE_TASK_ID],
+        );
         assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.lengthOf(harness.offeredMessages, 2);
       }).pipe(
@@ -8276,6 +8348,100 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("rollback undoes auto-memory notes the removed turns wrote", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-claude-v2-memory-",
+      });
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+      });
+      const keptUuid = "00000000-0000-4000-8000-000000051287";
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-memory-kept"),
+          text: "Say hello.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offerAll(harness.sdkMessages, [
+        makeAssistantTextFrame({ uuid: keptUuid, text: "Hello." }),
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000051288", result: "Hello." }),
+      ]);
+      yield* Queue.take(harness.terminalReceipts);
+      const providerTurn = lastProviderTurn(harness.events);
+
+      const projectDir = path.join(configDir, "projects", "-repo");
+      const memoryDir = path.join(projectDir, "memory");
+      yield* fileSystem.makeDirectory(memoryDir, { recursive: true });
+      const note = path.join(memoryDir, "secret-word.md");
+      const index = path.join(memoryDir, "MEMORY.md");
+      yield* fileSystem.writeFileString(note, "pineapple");
+      // Another session added to the index after the removed turn; that write must survive.
+      yield* fileSystem.writeFileString(index, "- pineapple\n- from another session\n");
+      const entry = (uuid: string, parentUuid: string, toolUseResult: unknown) =>
+        JSON.stringify({ type: "user", uuid, parentUuid, isSidechain: false, toolUseResult });
+      yield* fileSystem.writeFileString(
+        path.join(projectDir, `${WAKE_NATIVE_SESSION}.jsonl`),
+        [
+          JSON.stringify({ type: "assistant", uuid: keptUuid, parentUuid: null }),
+          entry("removed-1", keptUuid, {
+            type: "create",
+            filePath: note,
+            content: "pineapple",
+            originalFile: null,
+          }),
+          entry("removed-2", "removed-1", {
+            type: "create",
+            filePath: index,
+            content: "- pineapple\n",
+            originalFile: null,
+          }),
+        ].join("\n"),
+      );
+
+      yield* harness.runtime.rollbackThread({
+        providerThread: harness.providerThread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint-claude-memory-kept"),
+          appRunOrdinal: 1,
+          providerTurn,
+        },
+        providerThreadTurns: [
+          providerTurn,
+          {
+            ...providerTurn,
+            id: ProviderTurnId.make("provider-turn-claude-memory-removed"),
+            ordinal: 2,
+          },
+        ],
+      });
+
+      assert.isFalse(yield* fileSystem.exists(note));
+      assert.equal(
+        yield* fileSystem.readFileString(index),
+        "- pineapple\n- from another session\n",
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("an interrupted turn after a rollback stops resuming at the rolled-back head", () =>
@@ -9542,6 +9708,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       model: "claude-opus-5-5",
       environment: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" },
       threshold: 267_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      userSettings: '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400k"}}',
+      threshold: 367_000,
     },
     {
       autoCompactWindow: "",
@@ -11740,7 +11912,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }
       });
       const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
-        tasks.map((task) => [task.taskId, task.awaited === true]);
+        tasks.map((task) => [task.taskId, task.awaited === true, task.needsUserAction === true]);
 
       yield* harness.runtime.startTurn(
         makeClaudeTestTurnInput({
@@ -11762,13 +11934,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         providerThread: harness.providerThread,
         taskIds: [WAKE_TASK_ID, "already-finished"],
         awaited: true,
+        needsUserAction: true,
       });
       assert.deepStrictEqual(marked.matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
         [
-          [WAKE_TASK_ID, true],
-          ["dev-server", false],
+          [WAKE_TASK_ID, true, true],
+          ["dev-server", false, false],
         ],
       );
       // A replacing level rebuilds every entry; the mark must survive it.
@@ -11779,36 +11952,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => tasks[0]?.taskId === "dev-server")),
         [
-          ["dev-server", false],
-          [WAKE_TASK_ID, true],
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, true, true],
         ],
       );
+      // Off the live roster, it still holds for its wake but no longer asks the user to act.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        roster(["dev-server"], "00000000-0000-4000-8000-000000000305"),
+      );
+      assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, true, false],
+      ]);
 
       // Once the task ends, a reused id starts unmarked.
       yield* Queue.offer(
         harness.sdkMessages,
         claudeSdkFrame({ ...wakeNotification, uuid: "00000000-0000-4000-8000-000000000303" }),
       );
-      yield* nextRoster((tasks) => tasks.length === 1);
       yield* Queue.offer(
         harness.sdkMessages,
         roster(["dev-server", WAKE_TASK_ID], "00000000-0000-4000-8000-000000000304"),
       );
       assert.deepStrictEqual(marks(yield* nextRoster((tasks) => tasks.length === 2)), [
-        ["dev-server", false],
-        [WAKE_TASK_ID, false],
+        ["dev-server", false, false],
+        [WAKE_TASK_ID, false, false],
       ]);
 
       yield* awaitBackgroundTasks({
         providerThread: harness.providerThread,
         taskIds: ["dev-server"],
         awaited: true,
+        needsUserAction: true,
+      });
+      yield* nextRoster((tasks) => tasks.some((task) => task.needsUserAction === true));
+      // A plain mark replaces the last one, so the task keeps waiting without asking the user.
+      yield* awaitBackgroundTasks({
+        providerThread: harness.providerThread,
+        taskIds: ["dev-server"],
+        awaited: true,
       });
       assert.deepStrictEqual(
-        marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
+        marks(
+          yield* nextRoster(
+            (tasks) =>
+              tasks.some((task) => task.awaited === true) &&
+              !tasks.some((task) => task.needsUserAction === true),
+          ),
+        ),
         [
-          ["dev-server", true],
-          [WAKE_TASK_ID, false],
+          ["dev-server", true, false],
+          [WAKE_TASK_ID, false, false],
         ],
       );
       const released = yield* awaitBackgroundTasks({
@@ -11820,8 +12015,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepStrictEqual(
         marks(yield* nextRoster((tasks) => !tasks.some((task) => task.awaited === true))),
         [
-          ["dev-server", false],
-          [WAKE_TASK_ID, false],
+          ["dev-server", false, false],
+          [WAKE_TASK_ID, false, false],
         ],
       );
       yield* Queue.offer(harness.sdkMessages, turnOneResult);

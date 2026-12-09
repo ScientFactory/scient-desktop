@@ -20,6 +20,7 @@ import {
   activityWithChanges,
   captureFollowUp,
   accountStatusLabel,
+  automaticSignInReason,
   signInInterrupted,
   fillableAccounts,
   isBrowserSignIn,
@@ -771,6 +772,88 @@ describe("account status", () => {
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
+
+  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+    const university = {
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
+      },
+    } as unknown as Pick<AccountSummary, "details">;
+    const ended = { ...university, signIn: { state: "signed-out" as const, at } };
+    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    const unknown = { ...university, signIn: { state: "unknown" as const, at } };
+    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+      "Ready · Couldn't check",
+    );
+    // A failure holds it a while; once Scient can sign in again, the failure is the detail.
+    const failed = { ...university, signIn: { state: "failed" as const, at } };
+    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
+    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+      "Ready · Sign-in failed · 2h ago",
+    );
+  });
+});
+
+describe("why Scient won't sign a row in by itself", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
+  const login = (patch: Partial<AccountSummary> = {}) =>
+    ({
+      accountId: AccountId.make("acc_portal01"),
+      name: "Portal",
+      details: { kind: "website", sites: ["https://portal.example.com"], username: "ada" },
+      secrets: { password: { source: { type: "scient" } } },
+      signIn: { state: "signed-out", at: "2026-12-08T11:00:00.000Z" },
+      ...patch,
+    }) as never as AccountSummary;
+  const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
+    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs);
+
+  it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
+    expect(reason(login())).toBeUndefined();
+    expect(reason(login(), false)).toBe("Renew sign-ins automatically is off");
+    const one = login({
+      details: {
+        kind: "website",
+        sites: ["https://portal.example.com"],
+        username: "ada",
+        oneSession: true,
+      },
+    });
+    expect(reason(one)).toBe("Scient signs in here only when you ask");
+    // What the site said comes first: the switch can't sign in a refused password.
+    const refused = login({
+      signIn: { state: "password-rejected", at: "2026-12-08T11:00:00.000Z" },
+    });
+    expect(reason(refused, false)).toBe("Scient waits for a password that works");
+    // Signed in, or with no saved password, there is nothing to wait for.
+    expect(
+      reason(login({ signIn: { state: "signed-in", at: "2026-12-08T11:00:00.000Z" } }), false),
+    ).toBeUndefined();
+    expect(reason(login({ secrets: {} }), false)).toBeUndefined();
+  });
+
+  it("names when the login's hour ends", () => {
+    const account = login({ signIn: { state: "failed", at: "2026-12-08T11:20:00.000Z" } });
+    const hour = (block: "site-failed" | "site-busy", until: string) =>
+      automaticSignInReason(
+        account,
+        { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
+        nowMs,
+        undefined,
+        (iso) => `clock(${iso})`,
+      );
+    expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
+      "Scient tries again by itself after clock(2026-12-08T12:20:00.000Z)",
+    );
+    expect(hour("site-busy", "2026-12-08T12:10:00.000Z")).toBe(
+      "Scient waits for the sign-in in your tab until clock(2026-12-08T12:10:00.000Z)",
+    );
+    // Over, though the snapshot hasn't changed since.
+    expect(hour("site-failed", "2026-12-08T11:59:00.000Z")).toBeUndefined();
+  });
 });
 
 describe("API keys", () => {
@@ -952,6 +1035,15 @@ describe("githubIdentities", () => {
           href: "/settings/source-control",
           via: "gh",
         },
+        {
+          kind: "github",
+          id: "github.com:expired",
+          name: "expired",
+          detail: "github.com",
+          href: "/settings/source-control",
+          via: "gh",
+          signedOut: true,
+        },
         { kind: "custom-model", id: "m", name: "Model", href: "/settings/custom-models" },
       ],
       [
@@ -977,6 +1069,12 @@ describe("githubIdentities", () => {
         host: "github.com",
         login: "second",
         sourceControl: { via: "gh" },
+      },
+      {
+        id: "github.com:expired",
+        host: "github.com",
+        login: "expired",
+        sourceControl: { via: "gh", signedOut: true },
       },
       { id: "github.com:gone", host: "github.com", login: "gone", connector: orphan },
     ]);
@@ -1103,5 +1201,25 @@ describe("an account's Activity with agents' changes", () => {
       "2026-11-26T09:00:00.000Z",
     ]);
     expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
+  });
+
+  it("names the page a failed sign-in ended on and what it said", () => {
+    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
+    const failed = {
+      at: "2026-12-08T08:00:14.000Z",
+      target,
+      action: "sign-in",
+      decision: "allowed",
+      outcome: "error",
+      signInOutcome: "password-rejected",
+      detail: "https://idp.example.edu",
+      lastPage: { refused: false, said: "Your session expired." },
+    } as const;
+    expect(activityItemLine(failed, undefined)).toBe(
+      "Password rejected · idp.example.edu · “Your session expired.”",
+    );
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+      "Password rejected · idp.example.edu · Lab chat",
+    );
   });
 });

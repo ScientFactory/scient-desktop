@@ -415,11 +415,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
-      for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
+      for (const [clear, rejected] of [
+        [harness.provider.onSignedOut, undefined],
+        [harness.provider.onAuthRequired, true],
+      ] as const) {
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* clear;
-        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        const cleared = yield* harness.provider.snapshot.getSnapshot;
+        expect(cleared).toMatchObject({
           installed: true,
           status: "warning",
           auth: { status: "unauthenticated", type: auth.type, label: auth.label },
@@ -430,6 +434,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           workspaceSnapshots: [],
           supportsTextGeneration: false,
         });
+        // Only Antigravity refusing the account makes Reconnect a repair.
+        expect(cleared.auth.rejected).toBe(rejected);
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
         expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
@@ -440,6 +446,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "unauthenticated",
         type: auth.type,
         label: auth.label,
+        rejected: true,
       });
       expect(refreshed.message).toBe(
         "Connect with Gemini API key to use Antigravity and load models.",
@@ -539,7 +546,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities?.optionDescriptors).toEqual([
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            role: "reasoning",
+            options: [
+              { id: "low", label: "low" },
+              { id: "medium", label: "medium" },
+              { id: "high", label: "high" },
+            ],
+          },
+        ]);
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.

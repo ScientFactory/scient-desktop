@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { pickBrowserProfile, profileRows } from "@t3tools/shared/scientBrowserProfileChoice";
 import { onUniversitySignIn } from "../signInTabs.ts";
+import { historyHeld } from "../signIn/privateHistory.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import {
   AccountsService,
@@ -69,12 +70,23 @@ export const profileUnavailable = () =>
   });
 
 /**
- * Tabs whose contents are the user's while they sign in: an attempt's tab, and a university's own
- * sign-in pages, whose address can carry the sign-in's state. No agent reads, drives or lists them.
+ * Of the tabs asked about, those whose contents are the user's while they sign in: an attempt's
+ * tab, a university's own sign-in pages, whose address can carry the sign-in's state, and a
+ * person's tab back on a page that may still show a code Scient typed. No agent reads, drives or
+ * lists them.
  */
-const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* () {
+const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
+  tabIds: ReadonlyArray<string | null | undefined>,
+) {
   const accounts = yield* AccountsService;
-  const signingIn = new Set((yield* accounts.attempts).map((attempt) => attempt.tabId));
+  const signingIn = new Set<string>((yield* accounts.attempts).map((attempt) => attempt.tabId));
+  // Asked now, whatever the tab's navigation said before, of the asked tabs only.
+  const asked = new Set(tabIds);
+  const marked = [...(yield* accounts.signInAttempts).privateHistory.keys()].filter(
+    (tabId) => asked.has(tabId) && !signingIn.has(tabId),
+  );
+  const held = yield* Effect.forEach(marked, historyHeld, { concurrency: "unbounded" });
+  marked.forEach((tabId, index) => held[index] && signingIn.add(tabId));
   const { accounts: rows } = yield* accounts.snapshot;
   return (tab: { readonly tabId: string; readonly url?: string | null | undefined }) =>
     signingIn.has(tab.tabId) || (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
@@ -86,7 +98,11 @@ const signingInHere = () =>
     message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
   });
 
-/** The preview tabs this session may see: in a profile it may use, and none a user signs in on. */
+/**
+ * The preview tabs this session may see: in a profile it may use, and none a user signs in on. A
+ * row's address and title are the manager's, read whenever the tab last moved, so no check proves
+ * them clear; a tab with private history keeps its row without them (its status reads them).
+ */
 export const visiblePreviewSessions = Effect.fn("AccountsAgent.visiblePreviewSessions")(function* (
   scope: AccountSessionScope,
   sessions: ReadonlyArray<PreviewSessionSnapshot>,
@@ -95,14 +111,20 @@ export const visiblePreviewSessions = Effect.fn("AccountsAgent.visiblePreviewSes
     scope,
     sessions.flatMap((session) => (session.profileId ? [session.profileId] : [])),
   );
-  const hidden = yield* privateTabs();
-  return sessions.filter(
-    (session) =>
-      visible(session.profileId) &&
-      !hidden({
-        tabId: session.tabId,
-        url: "url" in session.navStatus ? session.navStatus.url : undefined,
-      }),
+  const hidden = yield* privateTabs(sessions.map((session) => session.tabId));
+  const { privateHistory } = yield* (yield* AccountsService).signInAttempts;
+  return sessions.flatMap((session) =>
+    visible(session.profileId) &&
+    !hidden({
+      tabId: session.tabId,
+      url: "url" in session.navStatus ? session.navStatus.url : undefined,
+    })
+      ? [
+          privateHistory.has(session.tabId)
+            ? { ...session, navStatus: { _tag: "Idle" as const } }
+            : session,
+        ]
+      : [],
   );
 });
 
@@ -117,7 +139,7 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
   if (!tab || !profileVisible(session)(tab.profileId)) return yield* profileUnavailable();
   // What the user types while signing in is theirs: no agent reads or drives that tab, the one
   // that started the sign-in included, and a university's own sign-in pages stay closed after.
-  if ((yield* privateTabs())(tab)) return yield* signingInHere();
+  if ((yield* privateTabs([tab.tabId]))(tab)) return yield* signingInHere();
   // Autofill fills every tab for the user; a tab holding a sign-in this agent may not use stays
   // closed to it while it shows that site (a page may change its address without clearing the
   // form), so the agent cannot read the filled password.
@@ -145,7 +167,7 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
   status: PreviewAutomationStatus,
 ) {
   const allowed = yield* visibleProfiles(scope, profileIds(status));
-  const hidden = yield* privateTabs();
+  const hidden = yield* privateTabs([status.tabId, ...(status.tabs ?? []).map((tab) => tab.tabId)]);
   const profiles = status.profiles?.filter((profile) => allowed(profile.id));
   const tabs = status.tabs?.filter((tab) => allowed(tab.profileId) && !hidden(tab));
   const { defaultProfileId, ...rest } = status;
@@ -184,7 +206,7 @@ export const authorizePreviewProfile = Effect.fn("AccountsAgent.authorizePreview
         ? status.tabs?.find((tab) => tab.tabId === (input.tabId ?? status.tabId))
         : undefined;
     // Opening reuses a tab only while no one signs in on it.
-    if (existing && (yield* privateTabs())(existing)) return yield* signingInHere();
+    if (existing && (yield* privateTabs([existing.tabId]))(existing)) return yield* signingInHere();
     const profile =
       input.profileId === undefined
         ? undefined

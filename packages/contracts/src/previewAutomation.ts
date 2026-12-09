@@ -53,6 +53,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "accountWriteCookie",
   "accountType",
   "accountWaitForLoad",
+  "accountHistory",
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
   "networkList",

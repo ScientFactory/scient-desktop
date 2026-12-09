@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -623,6 +624,14 @@ export const CodexDriver: ScientProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
+    // SCIENT-FORK:START — the registry verifies a sign-in saved outside Scient before dropping
+    // Reconnect; the file's own time tells a sign-in saved after a failure from one before it.
+    const credentialChanges = yield* PubSub.unbounded<{ readonly changedAt: number }>();
+    const authSavedAt = fileSystem.stat(pathService.join(accountKey, "auth.json")).pipe(
+      Effect.map((info) => Option.map(info.mtime, (mtime) => mtime.getTime())),
+      Effect.orElseSucceed(() => Option.none<number>()),
+    );
+    // SCIENT-FORK:END
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
@@ -630,6 +639,15 @@ export const CodexDriver: ScientProviderDriver<
           codexHelper.invalidateAll.pipe(
             Effect.andThen(snapshot.refresh),
             Effect.ignoreCause({ log: true }),
+            // SCIENT-FORK: tell the registry when the sign-in was saved.
+            Effect.andThen(authSavedAt),
+            Effect.flatMap(
+              Option.match({
+                // A removed auth.json is a sign-out, which ends no failure.
+                onNone: () => Effect.void,
+                onSome: (changedAt) => PubSub.publish(credentialChanges, { changedAt }),
+              }),
+            ),
           ),
         ),
         Effect.ignoreCause({ log: true }),
@@ -665,6 +683,7 @@ export const CodexDriver: ScientProviderDriver<
       // SCIENT-FORK:START — Scient Extensions: provider-native plugins and MCP servers.
       pluginActions: nativeInventory.actions,
       nativeInventoryChanges: nativeInventory.reports,
+      credentialChanges: Stream.fromPubSub(credentialChanges),
       workspaceInventory: nativeInventory.workspace,
       // SCIENT-FORK:END
     } satisfies ScientProviderInstance;

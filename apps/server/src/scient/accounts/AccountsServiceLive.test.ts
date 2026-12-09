@@ -1,17 +1,20 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  type AccountSignInOutcome,
   type AccountSummary,
   AccountId,
   AccountsError,
   AccountsSnapshot,
   BrowserProfileId,
   ProjectId,
+  SAVED_KEY_CODE_ID,
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
-import { Clock, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
+import { Clock, DateTime, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
+import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
@@ -227,6 +230,22 @@ describe("AccountsService persistence", () => {
             .reason,
         ).toBe("not-found");
       }),
+  );
+  it.effect("reports a store key kept in a plain file, and not one kept in a keychain", () =>
+    Effect.gen(function* () {
+      const fallback = yield* makeHarness();
+      expect((yield* fallback.service.snapshot).stores.scient.protection).toBe("file");
+      const items = new Map<string, Redacted.Redacted<string>>();
+      const keyring = yield* makeHarness({
+        keychain: {
+          read: (account) => Effect.sync(() => items.get(account) ?? null),
+          write: (account, value) => Effect.sync(() => void items.set(account, value)),
+          unattendedWaitsForPerson: false,
+        },
+      });
+      expect((yield* keyring.service.snapshot).stores.scient.protection).toBe("keychain");
+      expect(keyring.blobs.has("accounts-master-key")).toBe(false);
+    }),
   );
   it.effect("preserves unreadable state rather than replacing it", () =>
     Effect.gen(function* () {
@@ -743,6 +762,69 @@ describe("AccountsService sign-in factors", () => {
       yield* service.noteSignInFactor(keyed.accountId, "totp");
       const restarted = yield* makeHarness({ storage });
       expect((yield* restarted.service.signInFactors)[keyed.accountId]).toBe("totp");
+      // The same record goes to clients, for the Library's "Ready".
+      expect((yield* restarted.service.snapshot).signInFactors).toEqual({
+        [plain.accountId]: "none",
+        [texted.accountId]: "code",
+        [keyed.accountId]: "totp",
+      });
+    }),
+  );
+});
+
+describe("AccountsService code senders", () => {
+  it.effect("a sender a site accepted a code from is still known after a restart", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const first = yield* makeHarness({ storage });
+      yield* first.service.noteCodeSender(["example.com", "example.org"], "+15550100");
+      yield* first.service.noteCodeSender(["example.com"], "no-reply@example.com");
+      const { service } = yield* makeHarness({ storage });
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual([
+        "+15550100",
+        "no-reply@example.com",
+      ]);
+      expect([...(yield* service.codeSenders(["example.org"]))]).toEqual(["+15550100"]);
+      expect((yield* service.codeSenders(["other.test"])).size).toBe(0);
+      // A site keeps only its newest few.
+      for (let index = 0; index < 10; index++)
+        yield* service.noteCodeSender(["example.org"], `sender-${index}`);
+      const kept = [...(yield* service.codeSenders(["example.org"]))];
+      expect(kept).toHaveLength(8);
+      expect(kept.at(-1)).toBe("sender-9");
+    }),
+  );
+
+  it.effect("a sender no site accepted a code from for half a year is forgotten", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-06-01T12:00:00.000Z"));
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* TestClock.adjust("120 days");
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(2);
+      yield* TestClock.adjust("61 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      // A code accepted again keeps its sender.
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      yield* TestClock.adjust("179 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+    }),
+  );
+
+  it.effect("a site's senders go with its last login", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const first = yield* service.save(website());
+      const second = yield* service.save({
+        ...website(),
+        details: { ...website().details, username: "second-user" },
+      });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* service.remove(first.accountId);
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["+15550100"]);
+      yield* service.remove(second.accountId);
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(0);
     }),
   );
 });
@@ -861,6 +943,129 @@ describe("AccountsService code sources", () => {
       expect(refused.reason).toBe("unavailable");
       expect(yield* service.codeSourcesVersion).toBe(0);
     }),
+  );
+
+  const look = { sinceMs: 0, service: ["example"], sites: ["https://example.com"] };
+  const connectedReader = (read: Array<string>) => ({
+    sources: Effect.succeed([
+      {
+        id: "mailbox:con_outlook",
+        kind: "mailbox" as const,
+        name: "Outlook",
+        state: "ready" as const,
+      },
+      {
+        id: "mailbox:con_gmail",
+        kind: "mailbox" as const,
+        name: "Gmail",
+        state: "unsupported" as const,
+      },
+      { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "ready" as const },
+    ]),
+    read: (sourceId: string) =>
+      Effect.sync(() => {
+        read.push(sourceId);
+        return [
+          {
+            key: `${sourceId}:1`,
+            code: "482913",
+            source: "mail" as const,
+            at: 1,
+            sender: "no-reply@example.com",
+            toAccount: true,
+          },
+        ];
+      }),
+  });
+
+  it.effect("reads a mailbox or WhatsApp only once the person turns it on, on any computer", () =>
+    Effect.gen(function* () {
+      // Linux: no Messages, but mailboxes and WhatsApp.
+      const { service } = yield* makeHarness();
+      const read: Array<string> = [];
+      yield* service.registerCodeReader(connectedReader(read));
+      expect((yield* service.snapshot).connectedCodeSources?.map(({ id, on }) => [id, on])).toEqual(
+        [
+          ["mailbox:con_outlook", false],
+          ["mailbox:con_gmail", false],
+          ["whatsapp", false],
+        ],
+      );
+      expect(yield* service.codeSourcesOn).toBe(false);
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+
+      const onMac = yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook", "mailbox:con_gmail"],
+      });
+      expect(onMac).toBe(false);
+      expect(yield* service.codeSourcesOn).toBe(true);
+      expect(yield* service.macCodesOn).toBe(false);
+      expect(yield* service.codeSourcesVersion).toBe(1);
+      // A mailbox Scient can't read is never asked, though it was switched on.
+      expect(
+        (yield* service.readConnectedCodes(look)).flatMap(({ found }) =>
+          found.map(({ key }) => key),
+        ),
+      ).toEqual(["mailbox:con_outlook:1"]);
+      expect(read).toEqual(["mailbox:con_outlook"]);
+
+      // Off again: nothing is read, and a wait holding a code picked before sees the change.
+      yield* service.setCodeSources({ messages: true, mailboxes: [] });
+      expect(yield* service.codeSourcesVersion).toBe(2);
+      expect(yield* service.codeSourcesOn).toBe(false);
+      read.length = 0;
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "keeps mailboxes and WhatsApp when a client that predates them sets the Mac's switch",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStore();
+        const { service } = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect(
+          yield* service.setCodeSources({
+            messages: true,
+            mailboxes: ["mailbox:con_outlook"],
+            whatsapp: true,
+          }),
+        ).toBe(true);
+        yield* service.setCodeSources({ messages: false });
+        const restarted = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect((yield* restarted.service.snapshot).codeSources).toEqual({
+          messages: false,
+          mailboxes: ["mailbox:con_outlook"],
+          whatsapp: true,
+        });
+        expect(yield* restarted.service.macCodesOn).toBe(false);
+        // The switches decide, not whether a source answers now: WhatsApp syncing or a connector
+        // that flips status leaves a code already shown usable.
+        yield* restarted.service.registerCodeReader({
+          sources: Effect.succeed([
+            { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+          ]),
+          read: () => Effect.succeed([]),
+        });
+        expect(yield* restarted.service.codeSourcesOn).toBe(true);
+        // One source's switch at a time: a code from a source turned off is that source's alone.
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_outlook")).toBe(true);
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_gmail")).toBe(false);
+        expect(yield* restarted.service.codeSourceOn(undefined)).toBe(false);
+      }),
   );
 });
 
@@ -1788,7 +1993,14 @@ describe("AccountsService profiles and evidence", () => {
         yield* seen("signed-in", yield* fill);
         expect(secretEquals(yield* password, "working-A")).toBe(true);
         expect(yield* earlierPasswords(service, shop)).toEqual(["never-took-C", "never-took-B"]);
-        // A refused too: with every one refused, the newest is held, for the person.
+        // A refused once after it worked: an ordinary failure, A stays and isn't marked refused.
+        yield* seen("password-rejected", yield* fill);
+        expect(secretEquals(yield* password, "working-A")).toBe(true);
+        const once = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
+        expect(once.secrets.password).toMatchObject({ doubtedAt: expect.any(String) });
+        expect(once.secrets.password?.refusedAt).toBeUndefined();
+        expect(once.signIn?.state).toBe("failed");
+        // Refused again: with every one refused, the newest is held, for the person.
         yield* seen("password-rejected", yield* fill);
         expect(secretEquals(yield* password, "never-took-C")).toBe(true);
         const row = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
@@ -1893,7 +2105,9 @@ describe("AccountsService profiles and evidence", () => {
       yield* seen("signed-in", lateB);
       expect(secretEquals(yield* password, "took-B")).toBe(true);
       expect((yield* service.reveal(shop, "previous")).value).toBe("working-A");
-      // A proof (even a false one) only puts B first: refused later, A is still there to try.
+      // A proof (even a false one) only puts B first: refused twice later, A is still there to try.
+      yield* seen("password-rejected", yield* fill);
+      expect(secretEquals(yield* password, "took-B")).toBe(true);
       yield* seen("password-rejected", yield* fill);
       expect(secretEquals(yield* password, "working-A")).toBe(true);
     }),
@@ -3354,6 +3568,153 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
+  it.effect("a tab fills, never submits, a one-session login or with renewal off", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const login = (origin: string, profileId: string, oneSession?: true) =>
+        Effect.gen(function* () {
+          const accountId = (yield* service.save({
+            name: "Site",
+            details: {
+              kind: "website",
+              sites: [origin],
+              username: "ada",
+              profileId,
+              ...(oneSession ? { oneSession } : {}),
+            },
+            secrets: { password: { type: "scient", value: "working-A" } },
+          })).accountId;
+          yield* service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              signInOutcome: "signed-in",
+              outcome: "ok",
+              savedPasswordUsed: true,
+            },
+            undefined,
+            true,
+          );
+          return accountId;
+        });
+      const fill = (accountId: AccountId, origin: string) =>
+        service.fillValues(accountId, origin, undefined, undefined, true);
+      // The copy in Work keeps one session: the page in Home is filled, and Work's session lives.
+      const shared = "https://one.example.com";
+      yield* login(shared, "work", true);
+      const home = yield* login(shared, "home");
+      const kept = yield* fill(home, shared);
+      expect(kept.password).toBe("working-A");
+      expect(kept.submit).toBeUndefined();
+      // Renew sign-ins automatically off: filled for the person, never submitted.
+      const plain = "https://plain.example.org";
+      const other = yield* login(plain, "home");
+      yield* service.setRenewAutomatically(false);
+      const off = yield* fill(other, plain);
+      expect(off.password).toBe("working-A");
+      expect(off.submit).toBeUndefined();
+      yield* service.setRenewAutomatically(true);
+      expect((yield* fill(other, plain)).submit).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "an hour holds a login's own sign-ins by itself; only a site's limit holds others",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const result = (accountId: AccountId, signInOutcome: AccountSignInOutcome) =>
+          service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              signInOutcome,
+              outcome: signInOutcome === "signed-in" ? "ok" : "error",
+              ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+            },
+            undefined,
+            true,
+          );
+        const login = (origin: string, username = "ada") =>
+          Effect.gen(function* () {
+            const accountId = (yield* service.save({
+              name: "Site",
+              details: { kind: "website", sites: [origin], username },
+              secrets: { password: { type: "scient", value: "working-A" } },
+            })).accountId;
+            yield* result(accountId, "signed-in");
+            return accountId;
+          });
+        const fill = (accountId: AccountId, origin: string) =>
+          service.fillValues(accountId, origin, undefined, undefined, true);
+        const hourOf = (accountId: AccountId) =>
+          service.snapshot.pipe(
+            Effect.map((snapshot) =>
+              snapshot.signInHours?.find((entry) => entry.accountId === accountId),
+            ),
+          );
+        // While Scient signs in to the login, its tab waits for that sign-in's result.
+        const shopOrigin = "https://shop.example.com";
+        const shop = yield* login(shopOrigin);
+        const rows = (yield* service.snapshot).accounts;
+        const attempts = yield* service.signInAttempts;
+        const during = yield* attempts.exclusive(
+          attemptKeys(rows)(rows.find((row) => row.accountId === shop)!),
+          fill(shop, shopOrigin),
+        );
+        expect(during.submit).toBeUndefined();
+        // A tab's submit by itself, not settled: that login's sign-ins wait, for half an hour at
+        // most; another login on the domain doesn't, though its tab keeps the site's rule.
+        const mailOrigin = "https://mail.example.com";
+        const mail = yield* login(mailOrigin, "bob");
+        const sentAt = yield* Clock.currentTimeMillis;
+        const sent = yield* fill(shop, shopOrigin);
+        expect(sent.submit).toBe(true);
+        expect(yield* service.signInBudget(shop)).toBe("site-busy");
+        expect(yield* hourOf(shop)).toEqual({
+          accountId: shop,
+          block: "site-busy",
+          until: DateTime.formatIso(DateTime.makeUnsafe(sentAt + 30 * 60_000)),
+        });
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        expect((yield* fill(mail, mailOrigin)).submit).toBeUndefined();
+        yield* TestClock.adjust("31 minutes");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        yield* personSaw(service, shop)("signed-in", sent.attempt);
+        yield* TestClock.adjust("30 minutes");
+        // Another login's refused password on the domain holds only that login.
+        yield* result(mail, "password-rejected");
+        expect(yield* service.signInBudget(mail)).toBe("site-failed");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
+        // A success of the same login lifts its hour.
+        yield* TestClock.adjust("1 minute");
+        yield* result(mail, "signed-in");
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        // A later look that finds it signed out doesn't bring that failure back.
+        yield* TestClock.adjust("1 minute");
+        yield* service.recordCheck(mail, { state: "signed-out" });
+        expect(yield* service.signInBudget(mail)).toBeUndefined();
+        // The tab still keeps the site's hour.
+        expect((yield* fill(shop, shopOrigin)).submit).toBeUndefined();
+        // A network-level limit holds every login on the domain, for the hour.
+        yield* result(mail, "limited");
+        expect(yield* service.signInBudget(shop)).toBe("site-failed");
+        expect((yield* hourOf(shop))?.block).toBe("site-failed");
+        yield* TestClock.adjust("61 minutes");
+        expect(yield* service.signInBudget(shop)).toBeUndefined();
+        expect(yield* hourOf(shop)).toBeUndefined();
+        // A sign-in host many universities share carries no other login's hold, a limit included.
+        const tenant = "https://login.microsoftonline.com";
+        const ours = yield* login(tenant);
+        const theirs = yield* login(tenant, "grace");
+        yield* result(theirs, "password-rejected");
+        yield* result(theirs, "limited");
+        expect(yield* service.signInBudget(theirs)).toBe("site-failed");
+        expect(yield* service.signInBudget(ours)).toBeUndefined();
+      }),
+  );
+
   it.effect(
     "submits by itself only a first sign-in, none for the hour after any failure on the site",
     () =>
@@ -4196,7 +4557,149 @@ describe("AccountsService profiles and evidence", () => {
       expect((yield* password)?.refusedAt).toBeDefined();
       yield* signedIn(true);
       expect((yield* password)?.refusedAt).toBeUndefined();
+      // Now it has worked: one refusal is a failure, the second in a row a refusal again.
+      const row = Effect.map(service.snapshot, ({ accounts }) => accounts[0]!);
+      yield* refused(yield* service.passwordVersion(accountId));
+      expect(yield* row).toMatchObject({
+        signIn: { state: "failed" },
+        secrets: { password: { doubtedAt: expect.any(String) } },
+      });
+      expect((yield* password)?.refusedAt).toBeUndefined();
+      yield* refused(yield* service.passwordVersion(accountId));
+      expect((yield* row).signIn?.state).toBe("password-rejected");
+      expect((yield* password)?.refusedAt).toBeDefined();
+      // A sign-in that works between two refusals starts the count again.
+      yield* signedIn(true);
+      expect((yield* password)?.doubtedAt).toBeUndefined();
+      yield* refused(yield* service.passwordVersion(accountId));
+      expect((yield* password)?.refusedAt).toBeUndefined();
     }),
+  );
+
+  it.effect("doubts one refusal across a login's copies, and counts the next on any of them", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const value = syntheticValue();
+      const details = (profileId: string) => ({
+        kind: "website" as const,
+        sites: ["example.com"],
+        username: "ada@lab.org",
+        profileId,
+      });
+      const save = (profileId: string, password: string, accountId?: AccountId) =>
+        service.save({
+          ...(accountId ? { accountId } : {}),
+          name: profileId,
+          details: details(profileId),
+          secrets: { password: { type: "scient", value: password } },
+        });
+      const a = (yield* save("profile-a", value)).accountId;
+      const b = (yield* save("profile-b", value)).accountId;
+      const use = (
+        accountId: AccountId,
+        signInOutcome: "signed-in" | "password-rejected",
+        refused = false,
+      ) =>
+        Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+          service.recordUse(
+            {
+              target: { type: "account", accountId },
+              action: "sign-in",
+              outcome: signInOutcome === "signed-in" ? "ok" : "error",
+              signInOutcome,
+              ...(passwordVersion ? { passwordVersion } : {}),
+              ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+              ...(signInOutcome === "password-rejected" ? { lastPage: { refused } } : {}),
+            },
+            undefined,
+            true,
+          ),
+        );
+      const row = (accountId: AccountId) =>
+        Effect.map(service.snapshot, ({ accounts }) =>
+          accounts.find((entry) => entry.accountId === accountId)!,
+        );
+      const refusal = Effect.map(service.activity({}), (entries) => entries[0]?.refusal);
+      yield* use(a, "signed-in");
+      // A refused, the page silent: doubted, on both copies of the same password.
+      yield* use(a, "password-rejected");
+      expect(yield* refusal).toBe("doubted");
+      expect((yield* row(a)).signIn?.state).toBe("failed");
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeDefined();
+      // B refused next: the login's second refusal counts, whichever copy it came through.
+      yield* use(b, "password-rejected");
+      expect(yield* refusal).toBe("counted");
+      expect(yield* row(b)).toMatchObject({
+        signIn: { state: "password-rejected" },
+        secrets: { password: { refusedAt: expect.any(String) } },
+      });
+      expect((yield* row(a)).secrets.password?.refusedAt).toBeDefined();
+      // A new value clears the doubt on every copy it reaches.
+      yield* save("profile-a", syntheticValue(), a);
+      expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeUndefined();
+      // A sign-in with the value clears it on every copy too.
+      yield* use(a, "signed-in");
+      yield* use(a, "password-rejected");
+      expect((yield* row(b)).secrets.password?.doubtedAt).toBeDefined();
+      yield* use(b, "signed-in");
+      expect((yield* row(a)).secrets.password?.doubtedAt).toBeUndefined();
+      // Refused on A, then counted on B: a sign-in through A that works proves the value on B too,
+      // without signing B's own session in.
+      yield* use(a, "password-rejected");
+      yield* use(b, "password-rejected");
+      expect((yield* row(b)).secrets.password?.refusedAt).toBeDefined();
+      yield* use(a, "signed-in");
+      const copy = yield* row(b);
+      expect(copy).toMatchObject({
+        signIn: { state: "password-rejected" },
+        secrets: { password: { verifiedAt: expect.any(String) } },
+      });
+      expect(copy.secrets.password?.refusedAt).toBeUndefined();
+      expect(copy.secrets.password?.doubtedAt).toBeUndefined();
+      // Past the site's failure window, B's tab may submit the value by itself again.
+      yield* TestClock.adjust("61 minutes");
+      expect(
+        (yield* service.fillValues(b, "https://example.com", undefined, undefined, true)).submit,
+      ).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "counts a first refusal the page stated, or of a password last proven 30 days ago",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const { accountId } = yield* service.save(website(syntheticValue()));
+        const use = (signInOutcome: "signed-in" | "password-rejected", refused = false) =>
+          Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+            service.recordUse(
+              {
+                target: { type: "account", accountId },
+                action: "sign-in",
+                outcome: signInOutcome === "signed-in" ? "ok" : "error",
+                signInOutcome,
+                ...(passwordVersion ? { passwordVersion } : {}),
+                ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+                ...(signInOutcome === "password-rejected" ? { lastPage: { refused } } : {}),
+              },
+              undefined,
+              true,
+            ),
+          );
+        const refusedAt = Effect.map(
+          service.snapshot,
+          ({ accounts }) => accounts[0]?.secrets.password?.refusedAt,
+        );
+        yield* use("signed-in");
+        yield* use("password-rejected", true);
+        expect(yield* refusedAt).toBeDefined();
+        yield* use("signed-in");
+        yield* TestClock.adjust("31 days");
+        yield* use("password-rejected");
+        expect(yield* refusedAt).toBeDefined();
+        expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("password-rejected");
+      }),
   );
 
   it.effect("keeps saved tenant paths apart, and aliases another page only on evidence", () =>
@@ -5739,6 +6242,148 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
     expect(
       (yield* service.insertHandoffCode("switched-off", "first").pipe(Effect.flip)).reason,
     ).toBe("denied");
+    // The saved key's code is the person's own: offered, the switch doesn't hold it back.
+    yield* service.setHandoff({
+      handoffId: "keyed",
+      threadId: scope.threadId,
+      accountId,
+      accountName: "Synthetic",
+      site: "example.com",
+      kind: "code",
+      savedKey: true,
+      startedAt: "1970-01-01T00:00:00Z",
+      expiresAt: "1970-01-01T00:03:00Z",
+    });
+    yield* service.insertHandoffCode("keyed", SAVED_KEY_CODE_ID);
+    expect(yield* service.chosenHandoffCode("keyed")).toBe(SAVED_KEY_CODE_ID);
+    // Not offered on this card: refused.
+    expect(
+      (yield* service.insertHandoffCode("switched-off", SAVED_KEY_CODE_ID).pipe(Effect.flip))
+        .reason,
+    ).toBe("not-found");
+  }),
+);
+
+it.effect("refuses a click on a code whose own switch went off, and keeps the card's click", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness({
+      storage: memoryStore(),
+      sourceOverrides: {
+        codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+      },
+    });
+    yield* service.setCodeSources({ messages: true, whatsapp: true });
+    const { accountId } = yield* service.save(website());
+    yield* service.setHandoff(
+      {
+        handoffId: "stale",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          { codeId: "text", source: "messages", at: "2026-10-27T00:00:10Z" },
+          {
+            codeId: "chat",
+            source: "messages",
+            app: "whatsapp",
+            sourceId: "whatsapp",
+            at: "2026-10-27T00:00:20Z",
+          },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      },
+      Effect.void,
+    );
+    // Messages off, WhatsApp still on: the card's text code is stale, its chat code is not.
+    yield* service.setCodeSources({ messages: false });
+    expect((yield* service.insertHandoffCode("stale", "text").pipe(Effect.flip)).reason).toBe(
+      "denied",
+    );
+    yield* service.insertHandoffCode("stale", "chat");
+    expect(yield* service.chosenHandoffCode("stale")).toBe("chat");
+  }),
+);
+
+it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", () =>
+  Effect.gen(function* () {
+    // Linux: no Mac codes; WhatsApp is on but, mid-sync, isn't listed as ready.
+    const { service } = yield* makeHarness({ storage: memoryStore() });
+    yield* service.registerCodeReader({
+      sources: Effect.succeed([
+        { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+      ]),
+      read: () => Effect.never,
+    });
+    yield* service.setCodeSources({ messages: true, whatsapp: true });
+    const { accountId } = yield* service.save(website());
+    yield* service.setHandoff(
+      {
+        handoffId: "syncing",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          {
+            codeId: "chat",
+            source: "messages",
+            app: "whatsapp",
+            sourceId: "whatsapp",
+            at: "2026-10-27T00:00:10Z",
+          },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      },
+      Effect.void,
+    );
+    yield* service.insertHandoffCode("syncing", "chat");
+    expect(yield* service.chosenHandoffCode("syncing")).toBe("chat");
+    expect(yield* service.codeSourceOn("whatsapp")).toBe(true);
+  }),
+);
+
+it.effect("takes a code the phone read from a text on a server that reads no codes, once", () =>
+  Effect.gen(function* () {
+    // No Mac reads codes here, as on Windows and Linux.
+    const { service } = yield* makeHarness({ storage: memoryStore() });
+    const { accountId } = yield* service.save(website());
+    const handoff = (handoffId: string, kind: "code" | "push") =>
+      service.setHandoff({
+        handoffId,
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind,
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      });
+    yield* handoff("texted", "code");
+    yield* service.insertHandoffCode("texted", Redacted.make("482913"));
+    expect(
+      (yield* service.insertHandoffCode("texted", Redacted.make("111111")).pipe(Effect.flip))
+        .reason,
+    ).toBe("conflict");
+    expect(yield* service.claimHandoffCode("texted")).toBe(false);
+    const chosen = yield* service.chosenHandoffCode("texted");
+    expect(Redacted.isRedacted(chosen) && Redacted.value(chosen)).toBe("482913");
+    // Only a step that asks for a code takes one.
+    yield* handoff("approve", "push");
+    expect(
+      (yield* service.insertHandoffCode("approve", Redacted.make("482913")).pipe(Effect.flip))
+        .reason,
+    ).toBe("not-found");
+    // Nor once its wait is over.
+    yield* handoff("late", "code");
+    yield* TestClock.adjust("3 minutes");
+    expect(
+      (yield* service.insertHandoffCode("late", Redacted.make("482913")).pipe(Effect.flip)).reason,
+    ).toBe("not-found");
   }),
 );
 

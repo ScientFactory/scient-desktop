@@ -1,6 +1,8 @@
 export const ANALYTICS_SCHEMA_VERSION = 1 as const;
 export const ANALYTICS_SOURCE = "desktop" as const;
-import { analyticsFailureCode } from "./failureCodes.ts";
+import { parse as parseDomain } from "tldts";
+
+import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
   ANALYTICS_CONTRACT_REVISION,
   EVENT_NAME_PATTERN,
@@ -94,6 +96,22 @@ export const ANALYTICS_EVENT_NAMES = [
   "scient.operation.cancelled",
   "scient.operation.skipped",
   "provider.commands.observed",
+  "browser.page.loaded",
+  "browser.tab.closed",
+  "browser.page.blocked",
+  "browser.download.finished",
+  "browser.site.viewed",
+  "browser.turn.summary",
+  "credential.broke",
+  "credential.restored",
+  "credential.inventory",
+  "credential.repair",
+  "credential.renewal",
+  "credential.needs_you",
+  "credential.check",
+  "credential.resumed",
+  "credential.transfer",
+  "credential.key",
 ] as const;
 
 /**
@@ -898,6 +916,28 @@ function httpStatusProperty(input: Readonly<Record<string, unknown>>): { httpSta
     : {};
 }
 
+const AUTH_FAILURES = ["expired", "revoked", "wrong_account", "plan", "policy", "invalid"];
+
+/**
+ * What a failed turn means for the account, the same field for every agent: an adapter's own
+ * reading where it has one, otherwise read from the failure code and HTTP status.
+ */
+function authFailureProperty(
+  provider: string,
+  input: Readonly<Record<string, unknown>>,
+): { authFailure?: string } {
+  const stated = property(input, "authFailure");
+  if (typeof stated === "string" && AUTH_FAILURES.includes(stated)) return { authFailure: stated };
+  const code = property(input, "failureCode");
+  const status = httpStatusProperty(input).httpStatus;
+  const derived = analyticsAuthFailure(
+    provider,
+    typeof code === "string" ? code : undefined,
+    status,
+  );
+  return derived === undefined ? {} : { authFailure: derived };
+}
+
 function clientProperties(input: Readonly<Record<string, unknown>>) {
   return {
     surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
@@ -1082,6 +1122,290 @@ function optionalBucket(
 ): Record<string, string> {
   const value = bucket(property(input, key));
   return value === "unknown" ? {} : { [name]: value };
+}
+
+// Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host
+// name, or `local`, `file`, `internal` or `ip` (any public IP address). Anything else, such as a
+// link, a path, an IP address or a single private network name, is dropped, never sent.
+const BROWSER_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
+const BROWSER_SITE_PATTERN = new RegExp(
+  `^(?:local|file|internal|ip|(?![0-9.]+$)(?:${BROWSER_HOST_LABEL}\\.)+${BROWSER_HOST_LABEL})$`,
+  "u",
+);
+const MAX_BROWSER_SITE_LENGTH = 253;
+/** At most this many values in a browser list, so two lists of long hosts fit an event. */
+const MAX_BROWSER_LIST_ITEMS = 16;
+const BROWSER_TOOL_GROUPS = [
+  "open",
+  "navigate",
+  "snapshot",
+  "act",
+  "evaluate",
+  "waitFor",
+  "status",
+  "other",
+];
+/** Call-time buckets per tool group: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower. */
+const BROWSER_CALL_MS_BUCKET_COUNT = 7;
+/** `preview_act` actions (`PreviewAutomationActInput` in contracts). */
+const BROWSER_ACT_ACTIONS = new Set([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+]);
+const CHROMIUM_ERROR_NAME_PATTERN = /^ERR_[A-Z0-9_]{1,60}$/u;
+const BROWSER_OWNERS = new Set(["user", "agent"]);
+const BROWSER_RUNTIMES = new Set(["desktop", "server"]);
+const BROWSER_PROFILES = new Set(["main", "incognito", "other"]);
+const BROWSER_FEATURES = new Set(["papers"]);
+const BROWSER_LOAD_OUTCOMES = new Set(["loaded", "failed", "download"]);
+const BROWSER_BLOCKS = new Set([
+  "sign_in",
+  "bot_check",
+  "paywall",
+  "terms",
+  "institution",
+  "refused",
+]);
+const BROWSER_DOWNLOAD_OUTCOMES = new Set(["saved", "failed", "too_large", "discarded"]);
+/** The terminal run states a turn summary carries. */
+const TURN_OUTCOMES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+/**
+ * Codes a failed browser tool call can end with: Scient's browser errors, the orchestrator's and
+ * Accounts' failures, and a call with no result. Producers name them with `closedErrorCode`.
+ */
+export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
+  "client_disconnected",
+  "control_interrupted",
+  "debugger_attached",
+  "dev_tools_open",
+  "execution",
+  "invalid_selector",
+  "malformed_response",
+  "no_host",
+  "recording_deadline_expired",
+  "recording_desktop_update_required",
+  "recording_not_active",
+  "recording_too_large",
+  "recording_transfer",
+  "remote_unavailable",
+  "request_queue_closed",
+  "result_too_large",
+  "tab_not_found",
+  "target_not_editable",
+  "timeout",
+  "unavailable",
+  "unknown_profile",
+  "unsupported_client",
+  "accounts",
+  "preview_account_check_timeout",
+  "capability_denied",
+  "parent_not_active",
+  "provider_unavailable",
+  "model_unavailable",
+  "runtime_mode_escalation_denied",
+  "interaction_mode_escalation_denied",
+  "task_not_found",
+  "task_not_cancellable",
+  "thread_not_found",
+  "run_not_found",
+  "thread_not_sendable",
+  "thread_not_interruptible",
+  "invalid_request",
+  "orchestration_error",
+  "thread_credential_required",
+  "target_required",
+  "invalid_params",
+  "cancelled",
+  "exception",
+  "unknown",
+]);
+
+/** A value from `allowed` only; any other value, however code-like, is not a browser value. */
+function listedValue(value: unknown, allowed: ReadonlySet<string>): string | undefined {
+  return typeof value === "string" && allowed.has(value) ? value : undefined;
+}
+
+/** Copies each field whose value is listed for it; unlisted values leave the field absent. */
+function listedProperties(
+  input: Readonly<Record<string, unknown>>,
+  rules: Readonly<Record<string, ReadonlySet<string>>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(rules).flatMap(([key, allowed]) => {
+      const value = listedValue(property(input, key), allowed);
+      return value === undefined ? [] : [[key, value]];
+    }),
+  );
+}
+
+function browserSiteValue(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length <= MAX_BROWSER_SITE_LENGTH &&
+    BROWSER_SITE_PATTERN.test(value)
+    ? value
+    : undefined;
+}
+
+function isCount(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
+  );
+}
+
+function optionalSite(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const site = browserSiteValue(property(input, "site"));
+  return site === undefined ? {} : { site };
+}
+
+/** A Chromium network error number, such as -105; negative by Chromium's convention. */
+function optionalErrorCode(input: Readonly<Record<string, unknown>>): { errorCode?: number } {
+  const value = property(input, "errorCode");
+  return typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+    ? { errorCode: value }
+    : {};
+}
+
+/** Who opened a tab and where it runs, shared by every tab-level browser event. */
+function browserTabProperties(input: Readonly<Record<string, unknown>>) {
+  const flags = optionalProperties(input, {
+    takenOver: "boolean",
+    popup: "boolean",
+    headless: "boolean",
+  });
+  const listed = listedProperties(input, {
+    owner: BROWSER_OWNERS,
+    openedFor: BROWSER_FEATURES,
+    runtime: BROWSER_RUNTIMES,
+    profile: BROWSER_PROFILES,
+  });
+  const fields = ["owner", "takenOver", "popup", "openedFor", "runtime", "headless", "profile"];
+  return Object.fromEntries(
+    fields.flatMap((key) => {
+      const value = listed[key] ?? flags[key];
+      return value === undefined ? [] : [[key, value] as const];
+    }),
+  );
+}
+
+/** Visible time of one site in one tab. */
+function visibleTimeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 10_000) return "under-10s";
+  if (value < 60_000) return "10-60s";
+  if (value < 300_000) return "1-5m";
+  if (value < 900_000) return "5-15m";
+  if (value < 3_600_000) return "15-60m";
+  return "over-1h";
+}
+
+/**
+ * A list of keys with count lists that follow it item by item. An invalid key drops its counts
+ * with it; count lists that do not match the keys are dropped whole.
+ */
+function alignedCounts(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => string | undefined,
+  countKeys: ReadonlyArray<string>,
+): Record<string, ReadonlyArray<string | number>> {
+  const raw = property(input, key);
+  const counts = countKeys.map((countKey) => property(input, countKey));
+  if (!Array.isArray(raw)) return {};
+  const aligned = counts.map(
+    (list) => Array.isArray(list) && list.length === raw.length && list.every(isCount),
+  );
+  const kept = raw.flatMap((value, index) => {
+    const item = valid(value);
+    return item === undefined ? [] : [{ item, index }];
+  });
+  const top = kept.slice(0, MAX_BROWSER_LIST_ITEMS);
+  if (top.length === 0) return {};
+  return {
+    [key]: top.map(({ item }) => item),
+    ...Object.fromEntries(
+      countKeys.flatMap((countKey, position) =>
+        aligned[position]
+          ? [[countKey, top.map(({ index }) => (counts[position] as Array<number>)[index]!)]]
+          : [],
+      ),
+    ),
+  };
+}
+
+function optionalList<A extends string | number>(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => A | undefined,
+): Record<string, ReadonlyArray<A>> {
+  const raw = property(input, key);
+  if (!Array.isArray(raw)) return {};
+  const items = raw.flatMap((value) => {
+    const item = valid(value);
+    return item === undefined ? [] : [item];
+  });
+  return items.length === 0 ? {} : { [key]: items.slice(0, MAX_BROWSER_LIST_ITEMS) };
+}
+
+/** One agent turn's browser work: counts, times and closed values, per tool group and site. */
+function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const runRef = property(input, "runRef");
+  const groups = BROWSER_TOOL_GROUPS.flatMap((group) => {
+    const buckets = property(input, `${group}MsBuckets`);
+    return [
+      ...Object.entries(
+        optionalProperties(input, {
+          [`${group}Calls`]: "count",
+          [`${group}Failures`]: "count",
+          [`${group}Ms`]: "count",
+        }),
+      ),
+      ...(Array.isArray(buckets) &&
+      buckets.length === BROWSER_CALL_MS_BUCKET_COUNT &&
+      buckets.every(isCount)
+        ? [[`${group}MsBuckets`, buckets] as const]
+        : []),
+    ];
+  });
+  return {
+    provider: normalizedProvider(property(input, "provider")),
+    modelKey: modelKey(property(input, "modelKey")),
+    ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
+    ...optionalProperties(input, {
+      calls: "count",
+      failures: "count",
+      recoveredFailures: "count",
+      longestFailureStreak: "count",
+      endedOnFailure: "boolean",
+      totalMs: "count",
+      p50Ms: "count",
+      p95Ms: "count",
+      maxMs: "count",
+      siteCount: "count",
+      loadErrors: "count",
+      accountNotes: "count",
+    }),
+    ...Object.fromEntries(groups),
+    ...alignedCounts(input, "sites", browserSiteValue, ["siteCalls", "siteFailures"]),
+    ...alignedCounts(input, "actActions", (value) => listedValue(value, BROWSER_ACT_ACTIONS), [
+      "actActionCalls",
+      "actActionFailures",
+    ]),
+    ...optionalList(input, "failedSites", browserSiteValue),
+    ...optionalList(input, "errorCodes", (value) => listedValue(value, BROWSER_ERROR_CODES)),
+    ...optionalList(input, "loadErrorCodes", (value) =>
+      typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+        ? value
+        : undefined,
+    ),
+  };
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
@@ -1293,6 +1617,341 @@ function backgroundEventProperties(input: Readonly<Record<string, unknown>>) {
   };
 }
 
+/** Every holder of a sign-in or secret, so lifetimes and repairs compare across them. */
+const CREDENTIAL_KINDS = [
+  "provider",
+  "connector",
+  "website",
+  "university",
+  "api_key",
+  "source_control",
+  "dictation",
+];
+/** What noticed that a credential stopped working. */
+const CREDENTIAL_DETECTORS = [
+  "turn_failure",
+  "status_probe",
+  "page",
+  "account_check",
+  "renewal",
+  "scheduled_check",
+  "connector_call",
+  "session_check",
+];
+const CREDENTIAL_STATES = [
+  "expired",
+  "revoked",
+  "needs_2fa",
+  "wrong_account",
+  "plan",
+  "policy",
+  "invalid",
+  "signed_out",
+  "rejected",
+  "limited",
+  "unknown",
+];
+const CREDENTIAL_RESTORED_VIA = ["person", "agent", "renewal", "provider", "unknown"];
+const CREDENTIAL_INVENTORY_STATUSES = ["working", "broken"];
+const CREDENTIAL_SURFACES = [
+  "composer",
+  "accounts",
+  "needs_you",
+  "notification",
+  "connector_card",
+  "provider_settings",
+  "browser",
+];
+const CREDENTIAL_REPAIR_ACTIONS = ["reconnect", "opened", "dismissed", "ignored"];
+const CREDENTIAL_ACTION_OUTCOMES = ["ok", "error", "cancelled"];
+const CREDENTIAL_RENEWAL_TRIGGERS = ["tab_autofill", "agent", "scheduled", "background", "person"];
+const CREDENTIAL_RENEWAL_OUTCOMES = [
+  "ok",
+  "wrong_password",
+  "needs_2fa",
+  "code_rejected",
+  "locked",
+  "site_changed",
+  "blocked_by_policy",
+  "limited",
+  "unreachable",
+  "failed",
+];
+const CREDENTIAL_TWO_FACTOR = [
+  "totp",
+  "messages",
+  "whatsapp",
+  "mail",
+  "push",
+  "passkey",
+  "code",
+  "none",
+];
+const CREDENTIAL_NEEDS_YOU_REASONS = [
+  "sign_in",
+  "code",
+  "approval",
+  "secret",
+  "profile",
+  "renewal",
+  "other",
+];
+const CREDENTIAL_RAISERS = ["scheduled_task", "agent", "renewal", "person", "connector", "unknown"];
+const CREDENTIAL_NEEDS_YOU_OUTCOMES = ["raised", "answered", "dismissed", "abandoned", "expired"];
+const CREDENTIAL_CHECK_OUTCOMES = ["pass", "fail", "error", "skipped"];
+const CREDENTIAL_CHECK_VERDICTS = [
+  "worked",
+  "signed_out",
+  "not_allowed",
+  "unreachable",
+  "awaits_person",
+  "unreadable",
+  "internal_error",
+];
+const CREDENTIAL_RESUME_OUTCOMES = ["ran", "busy", "refused", "dropped"];
+const CREDENTIAL_TRANSFER_STAGES = ["sent", "applied", "rejected", "ended"];
+const CREDENTIAL_KEY_ACTIONS = ["delivered", "refused", "replaced_in_use", "linked"];
+const CREDENTIAL_KEY_DELIVERY = ["env", "file", "header"];
+const CREDENTIAL_KEY_REASONS = [
+  "denied",
+  "not_found",
+  "invalid_input",
+  "unavailable",
+  "conflict",
+  "unsupported",
+  "service_refused",
+  "other_use",
+];
+const CREDENTIAL_TRANSFER_REASONS = [
+  // A receiving computer refused copies.
+  "denied",
+  "cap",
+  "blocked",
+  "failed",
+  "unavailable",
+  // A sender's copies ended.
+  "withdrawn",
+  "forgotten",
+  "expired",
+  "revoked",
+  "replaced",
+];
+/** Scient's own title and commit-message generators, by kind. */
+const CREDENTIAL_TEXT_GENERATORS = ["openaiCompatible", "anthropic"];
+const CREDENTIAL_DICTATION_ENGINES = ["compatible", "openai", "xai", "openrouter"];
+const CREDENTIAL_FORGES = [
+  "github",
+  "gitlab",
+  "bitbucket",
+  "azure-devops",
+  "forgejo",
+  "gitcafe",
+  "cursor-origin",
+  "tanstack-source",
+];
+// An MCP Registry or Scient catalog name: a reverse-DNS namespace, then the server's name.
+const CONNECTOR_NAME_PATTERN =
+  /^(?=.{1,128}$)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+// A DNS name, as the browser events allow it; local and non-web pages are named as such.
+const SITE_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
+const SITE_HOST_PATTERN = new RegExp(
+  `^(?=.{1,253}$)(?:${SITE_HOST_LABEL}\\.)+${SITE_HOST_LABEL}$`,
+  "u",
+);
+const SITE_NAMES = ["local", "file", "internal", "ip"];
+const IPV4_HOST_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
+const IPV6_HOST_PATTERN = /^\[[0-9a-f:.]{2,45}\]$/u;
+// The same private ranges `browserSite` names `local`, carrier-grade NAT included.
+const PRIVATE_IPV4_PATTERN =
+  /^(?:0|10|127)\.|^192\.168\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u;
+const PRIVATE_IPV6_PATTERN = /^\[(?:::1?|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:)/u;
+
+const LOCAL_SITE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa"];
+
+/**
+ * A site as account events send it: a host name under a public suffix, or `local`, `file`,
+ * `internal` or `ip`, folded as `browserSite` folds them: a numeric address by its range, a name
+ * with no public suffix (`server.corp`, `john.smith`) as `local`. Anything else is left out.
+ */
+function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const value = property(input, "site");
+  if (typeof value !== "string") return {};
+  const host = value.toLowerCase().replace(/\.$/u, "");
+  if (SITE_NAMES.includes(host)) return { site: host };
+  if (IPV4_HOST_PATTERN.test(host))
+    return { site: PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip" };
+  if (IPV6_HOST_PATTERN.test(host))
+    return { site: PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip" };
+  if (!SITE_HOST_PATTERN.test(host)) return {};
+  return LOCAL_SITE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+    parseDomain(host).isIcann !== true
+    ? { site: "local" }
+    : { site: host };
+}
+
+/**
+ * Who a credential belongs to, from a closed list for its kind: an agent's driver, a generator's
+ * or speech engine's kind, a forge, or a connector's public registry name. A website's owner is
+ * its site. Anything else, a name the person chose above all, is left out.
+ */
+function credentialOwnerProperty(
+  kind: string,
+  owner: unknown,
+  site: string | undefined,
+): { credentialOwner?: string } {
+  const listed = (allowed: ReadonlyArray<string>) =>
+    typeof owner === "string" && allowed.includes(owner) ? { credentialOwner: owner } : {};
+  switch (kind) {
+    case "provider":
+      return listed(READINESS_PROVIDERS);
+    case "api_key":
+      return listed([...READINESS_PROVIDERS, ...CREDENTIAL_TEXT_GENERATORS]);
+    case "dictation":
+      return listed(CREDENTIAL_DICTATION_ENGINES);
+    case "source_control":
+      return listed(CREDENTIAL_FORGES);
+    case "connector":
+      return typeof owner === "string" && CONNECTOR_NAME_PATTERN.test(owner)
+        ? { credentialOwner: owner }
+        : {};
+    case "website":
+    case "university":
+      return site === undefined ? {} : { credentialOwner: site };
+    default:
+      return {};
+  }
+}
+
+const CREDENTIAL_AGE_BUCKETS = [
+  "under-5m",
+  "5-30m",
+  "30m-2h",
+  "2-24h",
+  "1-7d",
+  "7-30d",
+  "30-90d",
+  "over-90d",
+];
+
+/** How long a credential has worked or waited: minutes to months, since sign-ins last that long. */
+export function credentialAgeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 5 * 60_000) return "under-5m";
+  if (value < 30 * 60_000) return "5-30m";
+  if (value < 2 * 3_600_000) return "30m-2h";
+  if (value < 86_400_000) return "2-24h";
+  if (value < 7 * 86_400_000) return "1-7d";
+  if (value < 30 * 86_400_000) return "7-30d";
+  if (value < 90 * 86_400_000) return "30-90d";
+  return "over-90d";
+}
+
+/**
+ * One credential event. Every holder (agent sign-in, connector, website, university, API key,
+ * Source Control, dictation) shares the kind, owner and site; times arrive in milliseconds and
+ * leave as buckets. Only the fields set here are sent.
+ */
+function credentialProperties(
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): Record<string, string | number | boolean> {
+  closedEvent(input);
+  const credentialKind = closedCategory(property(input, "credentialKind"), CREDENTIAL_KINDS);
+  const site = siteProperty(input);
+  const common = {
+    credentialKind,
+    // The inventory counts kinds, never owners or sites.
+    ...(name === "credential.inventory"
+      ? {}
+      : {
+          ...credentialOwnerProperty(credentialKind, property(input, "credentialOwner"), site.site),
+          ...site,
+        }),
+  };
+  const bucket = (key: string, as: string) => optionalBucket(input, key, as, credentialAgeBucket);
+  switch (name) {
+    case "credential.broke":
+      return {
+        ...common,
+        detectedBy: closedCategory(property(input, "detectedBy"), CREDENTIAL_DETECTORS),
+        state: closedCategory(property(input, "state"), CREDENTIAL_STATES),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.restored":
+      return {
+        ...common,
+        via: closedCategory(property(input, "via"), CREDENTIAL_RESTORED_VIA),
+        ...bucket("sinceBrokeMs", "sinceBrokeBucket"),
+      };
+    case "credential.inventory":
+      return {
+        ...common,
+        status: closedCategory(property(input, "status"), CREDENTIAL_INVENTORY_STATUSES),
+        // Grouped on the computer, so the bucket arrives ready-made.
+        ageBucket: closedCategory(property(input, "ageBucket"), CREDENTIAL_AGE_BUCKETS),
+        count: countOrZero(property(input, "count")),
+      };
+    case "credential.repair":
+      return {
+        ...common,
+        surface: closedCategory(property(input, "surface"), CREDENTIAL_SURFACES),
+        action: closedCategory(property(input, "action"), CREDENTIAL_REPAIR_ACTIONS),
+        ...optionalClosed(input, "outcome", CREDENTIAL_ACTION_OUTCOMES),
+        ...bucket("sinceBrokeMs", "sinceBrokeBucket"),
+      };
+    case "credential.renewal":
+      return {
+        ...common,
+        trigger: closedCategory(property(input, "trigger"), CREDENTIAL_RENEWAL_TRIGGERS),
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RENEWAL_OUTCOMES),
+        ...optionalClosed(input, "twoFactor", CREDENTIAL_TWO_FACTOR),
+        ...bucket("codeWaitMs", "codeWaitBucket"),
+        ...whenPresent(input, "attemptsLastHour", (value) => ({
+          attemptsBucket: countBucket(value),
+        })),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.needs_you":
+      return {
+        ...common,
+        reason: closedCategory(property(input, "reason"), CREDENTIAL_NEEDS_YOU_REASONS),
+        raisedBy: closedCategory(property(input, "raisedBy"), CREDENTIAL_RAISERS),
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_NEEDS_YOU_OUTCOMES),
+        ...bucket("waitMs", "waitBucket"),
+      };
+    case "credential.check":
+      return {
+        ...common,
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_CHECK_OUTCOMES),
+        verdict: closedCategory(property(input, "verdict"), CREDENTIAL_CHECK_VERDICTS),
+        ...optionalProperties(input, { looked: "boolean", runProceeds: "boolean" }),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.resumed":
+      return {
+        ...common,
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RESUME_OUTCOMES),
+        ...bucket("waitMs", "waitBucket"),
+      };
+    case "credential.transfer":
+      return {
+        ...common,
+        stage: closedCategory(property(input, "stage"), CREDENTIAL_TRANSFER_STAGES),
+        ...optionalClosed(input, "reason", CREDENTIAL_TRANSFER_REASONS),
+        ...whenPresent(input, "siteCount", (value) => ({ siteCountBucket: countBucket(value) })),
+        ...bucket("ageMs", "ageBucket"),
+      };
+    default:
+      return {
+        ...common,
+        action: closedCategory(property(input, "action"), CREDENTIAL_KEY_ACTIONS),
+        ...optionalClosed(input, "delivery", CREDENTIAL_KEY_DELIVERY),
+        ...optionalClosed(input, "reason", CREDENTIAL_KEY_REASONS),
+        ...whenPresent(input, "consumers", (value) => ({ consumersBucket: countBucket(value) })),
+      };
+  }
+}
+
 const HOUR_MS = 3_600_000;
 
 /**
@@ -1496,6 +2155,11 @@ function normalizeEvent(
         ...(failed ? failureDetails : {}),
         // Every sign-in end says which page it waited on, so outcomes compare by page.
         ...(name === "provider.lifecycle.started" ? {} : signInPage),
+        // A sign-in's start and end share its ref; `first` means no account had signed in before.
+        ...optionalClosed(input, "signInKind", ["first", "reconnect"]),
+        ...whenPresent(input, "attemptRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { attemptRef: value } : {},
+        ),
         ...whenPresent(input, "resumedBytes", (value) => ({ resumedBucket: byteBucket(value) })),
         ...whenPresent(input, "progressPercent", (value) => ({
           progressBucket: percentBucket(value),
@@ -1651,6 +2315,8 @@ function normalizeEvent(
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
         ...optionalProperties(input, { variant: "identifier" }),
+        // Accounts' and the browser's sign-in events name a site, as credential events do.
+        ...siteProperty(input),
       });
     case "mcp.tool.invoked":
       return event(name, "product", "summary", {
@@ -1870,6 +2536,7 @@ function normalizeEvent(
         ...turnRunProperties(input),
         ...failureCodeProperty(provider, input),
         ...httpStatusProperty(input),
+        ...authFailureProperty(provider, input),
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
@@ -1987,11 +2654,76 @@ function normalizeEvent(
       return event(name, "product", "summary", {
         surface: normalizedEnum(property(input, "surface"), SURFACES),
       });
+    case "credential.broke":
+    case "credential.restored":
+    case "credential.inventory":
+    case "credential.repair":
+    case "credential.renewal":
+    case "credential.needs_you":
+    case "credential.check":
+    case "credential.resumed":
+    case "credential.transfer":
+    case "credential.key":
+      return event(
+        name,
+        name === "credential.broke" ? "essential" : "product",
+        name === "credential.inventory" ? "summary" : "core",
+        credentialProperties(name, input),
+      );
     case "setting.changed":
       return event(name, "product", "summary", {
         setting: normalizedEnum(property(input, "setting"), MEASURED_SETTINGS),
         value: normalizedEnum(property(input, "value"), SETTING_VALUES),
       });
+    case "browser.page.loaded": {
+      closedEvent(input);
+      const errorName = property(input, "errorName");
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: listedValue(property(input, "outcome"), BROWSER_LOAD_OUTCOMES) ?? "unknown",
+        ...optionalProperties(input, { loadMs: "count" }),
+        ...optionalErrorCode(input),
+        ...(typeof errorName === "string" && CHROMIUM_ERROR_NAME_PATTERN.test(errorName)
+          ? { errorName }
+          : {}),
+      });
+    }
+    case "browser.tab.closed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalProperties(input, {
+          lifetimeMs: "count",
+          pageLoads: "count",
+          pageFailures: "count",
+          siteCount: "count",
+        }),
+      });
+    case "browser.page.blocked":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        block: listedValue(property(input, "block"), BROWSER_BLOCKS) ?? "unknown",
+      });
+    case "browser.download.finished":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: listedValue(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES) ?? "unknown",
+        ...optionalBucket(input, "sizeBytes", "downloadSize", byteBucket),
+      });
+    case "browser.site.viewed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        ...optionalBucket(input, "visibleMs", "visibleTime", visibleTimeBucket),
+      });
+    case "browser.turn.summary":
+      return event(name, "product", "core", browserTurnSummaryProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});

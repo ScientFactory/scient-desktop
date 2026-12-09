@@ -7,7 +7,12 @@ describe("host orchestration copy", () => {
     const prompt = "Continue with T3 Code.";
     const injected = t3AcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: true,
+        hasBrowserTools: true,
+      },
       content: {
         wrapperElement: "host_instructions",
         rewrite: (text) => text.replaceAll("T3 Code", "Host"),
@@ -25,8 +30,10 @@ describe("host orchestration copy", () => {
         prompt,
         hasT3Mcp: true,
         hasDeviceTools: true,
+        hasBrowserTools: false,
         orchestrationDelivered,
         deviceInstructionsDelivered,
+        browserInstructionsDelivered: false,
         instructions: "Host orchestration help",
         deviceInstructions: "Host device help",
         wrapperElement: "host_orchestration",

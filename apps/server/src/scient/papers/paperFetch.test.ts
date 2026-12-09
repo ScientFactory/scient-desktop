@@ -15,6 +15,11 @@ import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AccountsService } from "../accounts/AccountsService.ts";
 import { fakeAccounts } from "../accounts/Accounts.testkit.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import {
+  type BrowserTabNote,
+  BrowserTabNoteBoard,
+  BrowserTabNotes,
+} from "../../telemetry/BrowserTabNotes.ts";
 import { fetchFromPage } from "./paperFetch.ts";
 import { paperPageScript, type PaperPage } from "./paperPage.ts";
 
@@ -62,16 +67,24 @@ const browser = (page: Partial<PaperPage>) => {
   return { broker, operations };
 };
 
-const fetchWith = (page: Partial<PaperPage>, accounts: ReadonlyArray<AccountSummary> = []) => {
-  const { broker, operations } = browser(page);
+const fetchWith = (
+  page: Partial<PaperPage>,
+  accounts: ReadonlyArray<AccountSummary> = [],
+  url = "https://journal.example.org/article/1",
+) => {
+  const { broker, operations } = browser({ url, ...page });
+  const board = new BrowserTabNoteBoard();
+  const notes: BrowserTabNote[] = [];
+  board.listen((note) => notes.push(note));
   return fetchFromPage({
-    url: "https://journal.example.org/article/1",
+    url,
     profileId: "main",
     caller: { kind: "paper", scope, requester: {} },
     accept: () => Effect.succeed(true),
   }).pipe(
-    Effect.map((result) => ({ result, operations })),
+    Effect.map((result) => ({ result, operations, notes })),
     Effect.provideService(PreviewAutomationBroker, broker),
+    Effect.provideService(BrowserTabNotes, board),
     Effect.provideService(AccountsService, fakeAccounts({ accounts }).service),
     Effect.provideService(AgentInvocationContext, {
       ...scope,
@@ -92,7 +105,7 @@ const fetchWith = (page: Partial<PaperPage>, accounts: ReadonlyArray<AccountSumm
 
 it.effect("stops at a sign-in it has no saved account for, and says so", () =>
   Effect.gen(function* () {
-    const { result, operations } = yield* fetchWith({ login: true });
+    const { result, operations, notes } = yield* fetchWith({ login: true });
     expect(result).toMatchObject({
       status: "needs-sign-in",
       reason: "sign-in",
@@ -100,6 +113,30 @@ it.effect("stops at a sign-in it has no saved account for, and says so", () =>
       profileId: "main",
     });
     expect(operations.at(-1)).toBe("close");
+    // The tab says what opened it, and the check that stopped the paper is noted once, on its page.
+    expect(notes).toEqual([
+      { type: "opened-for", tabId: "tab-1", feature: "papers" },
+      {
+        type: "blocked",
+        tabId: "tab-1",
+        url: "https://journal.example.org/article/1",
+        block: "sign_in",
+        feature: "papers",
+      },
+    ]);
+  }),
+);
+
+it.effect("notes no block for a check the fetch gets past", () =>
+  Effect.gen(function* () {
+    // A sale page whose publisher still serves the PDF at its usual address.
+    const { result, notes } = yield* fetchWith(
+      { buy: true },
+      [],
+      "https://journal.example.org/doi/10.1000/example",
+    );
+    expect(result).toMatchObject({ status: "saved" });
+    expect(notes).toEqual([{ type: "opened-for", tabId: "tab-1", feature: "papers" }]);
   }),
 );
 

@@ -11,6 +11,7 @@ import { OverlayScrollScope } from "./overlay-scroll-scope";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 // SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
@@ -168,9 +169,11 @@ function SelectPopup({
   portalContainer?: SelectPrimitive.Portal.Props["container"];
 }) {
   const scrollScope = useContext(OverlayScrollScope);
+  // SCIENT-FORK: an explicit portalContainer wins over the pop-out window's container.
+  const inheritedContainer = usePortalContainer();
   return (
     <SelectPrimitive.Portal
-      container={portalContainer}
+      container={portalContainer ?? inheritedContainer}
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
       {...usePortalInterfaceProps()}
     >

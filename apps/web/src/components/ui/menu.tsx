@@ -14,6 +14,7 @@ import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from 
 import { switchThumbTravel } from "./switch";
 // SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -66,6 +67,7 @@ function MenuPopup({
   const scrollScope = useContext(OverlayScrollScope);
   return (
     <MenuPrimitive.Portal
+      container={usePortalContainer()}
       keepMounted={keepMounted}
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
       {...usePortalInterfaceProps()}

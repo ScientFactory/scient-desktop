@@ -739,6 +739,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "thread-groups",
+    title: msg("Thread groups"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta group related threads sidebar machines")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
@@ -756,6 +763,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   // SCIENT-FORK:END
+  {
+    id: "thread-popout-windows",
+    title: msg("Thread pop-out windows"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
+    desktopOnly: true,
+  },
+
   {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),

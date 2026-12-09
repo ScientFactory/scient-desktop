@@ -13,6 +13,7 @@ import { InfoIcon, XIcon } from "lucide-react";
 import { providerConnectionPresentation } from "../../scient/providerConnection/providerConnectionPresentation";
 import { needsFirstModel } from "../../scient/providerConnection/modelSetupState"; // SCIENT-FORK
 import { providerStatusMessageText } from "../../scient/providerConnection/providerStatusMessageCopy";
+import { recordCredentialRepair } from "../../scient/analytics/accountBrowserAnalytics"; // SCIENT-FORK
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -29,6 +30,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
 // A provider's own message keeps its own direction.
 import { textDirection } from "~/textDirection";
+import { ProviderSignInReportButton } from "../../scient/providerConnection/ProviderSignInReport";
 // SCIENT-FORK:END
 
 function isExpectedAssistedLifecycleState(status: ServerProvider): boolean {
@@ -245,6 +247,26 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   // SCIENT-FORK: a failed Scient setup or sign-in shows its own reason, not the Set up prompt.
   const setup =
     canManageProviders && lifecycleFailureMessage === null ? welcomeSetupFor(status) : null;
+  // SCIENT-FORK:START — a signed-out agent's banner prompts a sign-in; each answer is recorded.
+  const signedOut =
+    setup === "signIn" ||
+    (lifecycleFailureMessage === null &&
+      status.status === "error" &&
+      status.auth.status === "unauthenticated");
+  const answerSignIn = (action: "opened" | "dismissed") => {
+    if (signedOut)
+      recordCredentialRepair(
+        environmentId,
+        { surface: "composer", credentialKind: "provider", credentialOwner: status.driver },
+        action,
+        action === "dismissed" ? "ok" : undefined,
+      );
+  };
+  const dismiss = () => {
+    answerSignIn("dismissed");
+    onDismiss();
+  };
+  // SCIENT-FORK:END
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -284,7 +306,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                   ? gt`Install it and sign in. It takes about a minute.`
                   : gt`Sign in to use it here.`}
               </span>
-              <Button size="xs" onClick={openSetup}>
+              <Button
+                size="xs"
+                onClick={() => {
+                  answerSignIn("opened");
+                  openSetup();
+                }}
+              >
                 {gt`Set up ${{ provider: providerName }}`}
               </Button>
             </div>
@@ -292,7 +320,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
           <AlertAction>
             <Button
               aria-label={gt`Dismiss ${{ provider: providerName }} setup`}
-              onClick={onDismiss}
+              onClick={dismiss}
               size="icon-xs"
               variant="ghost-muted"
             >
@@ -355,8 +383,18 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             />
             {/* SCIENT-FORK:END */}
             <div className="flex flex-wrap items-center justify-end gap-3">
+              {/* SCIENT-FORK:START — report a failed sign-in to the Scient team. */}
+              {connectionFailed || isUnauthenticated ? (
+                <ProviderSignInReportButton provider={status} />
+              ) : null}
+              {/* SCIENT-FORK:END */}
               {onOpenProviderSetup && hasProviderSetup(status) ? (
-                <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
+                <InlineButton
+                  onClick={() => {
+                    answerSignIn("opened");
+                    onOpenProviderSetup(status.instanceId);
+                  }}
+                >
                   <T>Open provider setup</T>
                 </InlineButton>
               ) : null}
@@ -384,7 +422,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                     ? gt`Dismiss ${{ provider: providerName }} provider ready`
                     : gt`Dismiss ${{ provider: providerName }} provider disabled`
             }
-            onClick={onDismiss}
+            onClick={dismiss}
             size="icon-xs"
             variant="ghost-muted"
           >

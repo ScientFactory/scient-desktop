@@ -23,6 +23,14 @@ export const usernameOf = (account: AccountSummary) =>
 export const pinBinds = (pin: TaskPin, projectId: ProjectId | undefined) =>
   pin.projectId === undefined || pin.projectId === projectId;
 
+/** The same sign-in pinned the same way, whatever the pin last recorded about its runs. */
+export const samePin = (a: TaskPin, b: TaskPin) =>
+  a.accountId === b.accountId &&
+  a.profileId === b.profileId &&
+  a.environmentId === b.environmentId &&
+  a.username === b.username &&
+  a.projectId === b.projectId;
+
 /**
  * Why a pinned run may not use `target`: a website sign-in or browser profile other than its pin,
  * or the pinned row once it is no longer the same sign-in. API keys and other rows aren't bound.
@@ -98,6 +106,14 @@ export function taskPinIn(
 }
 
 export const UNREADABLE_PIN = "This scheduled task's pin couldn't be read. Pin it again.";
+
+/** A waiting task's own Needs you, for a wait no sign-in entry covers (`waitingFor` other). */
+export const taskNeedId = (scheduledTaskId: string) =>
+  `scheduled-task:${scheduledTaskId}`.slice(0, 200);
+
+/** Why a waiting pin waits; a wait an earlier build kept was always for a sign-in. */
+export const waitReason = (pin: TaskPin) =>
+  pin.waiting === undefined ? undefined : (pin.waitingFor ?? "sign-in");
 
 /**
  * The scheduled task of a run whose records couldn't be read: any pin may bind it, so it uses no

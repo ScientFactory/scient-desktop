@@ -34,6 +34,7 @@ const reactTests = [
   "src/components/ui/AppBar.android.test.tsx",
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
+  "src/features/files/WorkspaceFileWebPreview.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "src/features/settings/SettingsScheduledTasksRouteScreen.test.tsx",
@@ -58,6 +59,9 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  // SCIENT-FORK:START — Scient Accounts: texted codes counted across servers.
+  "src/features/threads/TextedCodeSteps.test.tsx",
+  // SCIENT-FORK:END
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

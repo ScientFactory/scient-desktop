@@ -1182,6 +1182,8 @@ function CheckoutGitActionsControl({
   const selectedFiles = allFiles.filter((f) => !excludedFiles.has(f.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
+  const selectedInsertions = selectedFiles.reduce((sum, f) => sum + f.insertions, 0);
+  const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
 
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
@@ -1816,9 +1818,14 @@ function CheckoutGitActionsControl({
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+              <span
+                role="group"
+                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
+              >
                 <span
                   dir="ltr"
+                  aria-hidden="true"
                   className={
                     changesTotals.insertions
                       ? "text-diff-addition-foreground"
@@ -1829,6 +1836,7 @@ function CheckoutGitActionsControl({
                 </span>
                 <span
                   dir="ltr"
+                  aria-hidden="true"
                   className={
                     changesTotals.deletions
                       ? "text-diff-deletion-foreground"
@@ -1986,6 +1994,11 @@ function CheckoutGitActionsControl({
                                   className="flex min-w-0 flex-1 items-center justify-between gap-3 text-start enabled:cursor-pointer"
                                   disabled={!canOperateThread || workingTreeRoot === null}
                                   aria-label={gt`Open ${{ path: file.path }} in editor`}
+                                  aria-description={
+                                    isExcluded
+                                      ? undefined
+                                      : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                                  }
                                   onClick={() => openChangedFileInEditor(file.path)}
                                 >
                                   <StartTruncatedPath
@@ -2016,13 +2029,20 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
-                    <div className="flex justify-end font-mono">
-                      <span dir="ltr" className="text-diff-addition">
-                        +{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.insertions, 0))}
+                    <div
+                      role="group"
+                      aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
+                      className="flex justify-end font-mono"
+                    >
+                      <span dir="ltr" aria-hidden="true" className="text-diff-addition">
+                        +{formatDiffCount(selectedInsertions)}
                       </span>
-                      <span className="text-muted-foreground"> / </span>
-                      <span dir="ltr" className="text-diff-deletion">
-                        -{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.deletions, 0))}
+                      <span aria-hidden="true" className="text-muted-foreground">
+                        {" "}
+                        /{" "}
+                      </span>
+                      <span dir="ltr" aria-hidden="true" className="text-diff-deletion">
+                        -{formatDiffCount(selectedDeletions)}
                       </span>
                     </div>
                   </div>

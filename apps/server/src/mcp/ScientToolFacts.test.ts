@@ -298,13 +298,11 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
 ];
 
 /**
- * Reviewed intentional changes to the Codex Auto prompt set:
- * - removed `task_status` and `scient_thread_inspect`: both only prompted because Effect defaults
- *   `Tool.OpenWorld` to true; neither touches files or third parties (they remain non-read-only
- *   because they mark child completion delivered).
+ * Reviewed changes to the Codex Auto prompt set: `task_status` and `scient_thread_inspect` touch no
+ * files or third parties; T3 marks force stop and thread grouping destructive.
  */
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
-  added: [] as ReadonlyArray<string>,
+  added: ["scient_thread_force_stop", "scient_thread_group"] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 

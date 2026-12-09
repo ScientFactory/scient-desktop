@@ -218,6 +218,20 @@ export function shouldShowProviderLifecycleSetupInComposer(
   );
 }
 
+/**
+ * Whether the composer names this provider as the sign-in to renew. A chat that runs on it, or a
+ * new chat whose draft or project chose it, says which one; a provider Scient picked on its own
+ * leaves the choice of AI open.
+ */
+export function composerNamesProviderToReconnect(
+  provider: ServerProvider,
+  chosen: { readonly lockedToProvider: boolean; readonly requested: boolean },
+): boolean {
+  if (!chosen.lockedToProvider && !chosen.requested) return false;
+  const kind = providerConnectionPresentation(provider).kind;
+  return kind === "not-connected" || kind === "connecting";
+}
+
 export function isProviderAccountPresentedAsConnected(
   provider: ServerProvider | undefined,
 ): boolean {

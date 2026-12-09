@@ -59,7 +59,7 @@ and do not replace the host with the server address.
 
 - **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
 - **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
-- **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session waits up to 5 seconds for them to start before the first turn, so a broken server delays it. While that file lists servers, Antigravity does not write titles or commit messages, so Scient uses another provider for them when one is ready.
+- **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session gives its profile MCP servers up to 10 seconds to finish starting before the first turn. While that file lists servers, Antigravity does not write titles or commit messages, so Scient uses another provider for them when one is ready.
 - **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
 
 The response must match the current sign-in attempt. Other connected clients
@@ -205,10 +205,9 @@ and the legacy `.agent/skills` directory. For duplicate skill names, precedence 
 `.gemini/skills`, then `.agents/skills`, then `.agent/skills`.
 
 MCP servers in `~/.gemini/config/mcp_config.json` are available in Antigravity
-threads. A new session waits up to 5 seconds for them to start before its first
-turn, so a broken server delays it. While that file lists servers, Antigravity
-does not write titles or commit messages; Scient uses another ready provider for
-them.
+threads. A new session gives them up to 10 seconds to finish starting before its
+first turn. While that file lists servers, Antigravity does not write titles or
+commit messages; Scient uses another ready provider for them.
 
 Subagent launches appear as **Antigravity subagent batch** in **Agents** on web and
 desktop, and in the mobile work log. A launch can start several agents. The batch

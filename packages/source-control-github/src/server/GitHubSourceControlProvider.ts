@@ -114,6 +114,9 @@ function authAccounts(accounts: ReadonlyArray<GitHubAuthStatusAccount>) {
     account: entry.account,
     active: entry.active,
     authenticated: entry.authenticated,
+    // SCIENT-FORK: gh's result for a login it could not use, so a refused sign-in is told apart
+    // from an unreachable GitHub. `authenticated` already says `success`.
+    ...(entry.authenticated || entry.state.trim() === "" ? {} : { state: entry.state.trim() }),
     ...(entry.error === null ? {} : { error: entry.error }),
     ...(entry.environmentVariable === null
       ? {}

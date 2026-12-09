@@ -40,7 +40,39 @@ it.effect(
               account: "signed-out",
               active: false,
               authenticated: false,
+              state: "error",
+              error: "The token in keyring is invalid.",
             },
+            {
+              host: "github.example.test",
+              account: "bad-credentials",
+              active: false,
+              authenticated: false,
+              state: "error",
+              error: "HTTP 401: Bad credentials (https://api.github.example.test/)",
+            },
+            // GitHub could not be reached: these say nothing about the sign-in.
+            ...[
+              ["timeout", "timeout trying to log in to github.example.test account offline-0"],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp: lookup api.github.example.test: no such host',
+              ],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp 127.0.0.1:443: connect: connection refused',
+              ],
+              ["error", 'Get "https://api.github.example.test/": EOF'],
+              ["error", "HTTP 502: Bad Gateway (https://api.github.example.test/)"],
+              ["error", "HTTP 503: Service Unavailable (https://api.github.example.test/)"],
+            ].map(([state, error], index) => ({
+              host: "github.example.test",
+              account: `offline-${index}`,
+              active: false,
+              authenticated: false,
+              state: state!,
+              error: error!,
+            })),
           ],
         },
       };
@@ -105,6 +137,16 @@ it.effect(
             href: "/settings/source-control",
             via: "gh",
           },
+          // GitHub refused these logins' tokens; ones it could not reach are left out.
+          ...["signed-out", "bad-credentials"].map((name) => ({
+            kind: "github",
+            id: `github.example.test:${name}`,
+            name,
+            detail: "github.example.test",
+            href: "/settings/source-control",
+            via: "gh",
+            signedOut: true,
+          })),
         ],
       });
       yield* service.externalIdentities;
@@ -404,6 +446,7 @@ it.effect(
           continue: () => Effect.die("unused"),
           list: () => Effect.die("unused"),
           signInAsPerson: () => Effect.die("unused"),
+          tabCode: () => Effect.die("unused"),
           universityBrowse: () => Effect.die("unused"),
           universities: () => Effect.die("unused"),
           universitySignOut: () => Effect.die("unused"),

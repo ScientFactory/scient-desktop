@@ -612,15 +612,20 @@ export function PullRequestDiffStat({
   deletions: number;
   className?: string;
 }) {
+  const gt = useGT();
   if (additions === 0 && deletions === 0) {
     return null;
   }
   return (
-    <span className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}>
-      <span dir="ltr" className="text-diff-addition-foreground">
+    <span
+      role="group"
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
+    >
+      <span dir="ltr" aria-hidden="true" className="text-diff-addition-foreground">
         +{formatDiffCount(additions)}
       </span>
-      <span dir="ltr" className="text-diff-deletion">
+      <span dir="ltr" aria-hidden="true" className="text-diff-deletion">
         -{formatDiffCount(deletions)}
       </span>
     </span>

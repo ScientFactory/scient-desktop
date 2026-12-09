@@ -12,9 +12,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProcessRunner from "../processRunner.ts";
 // SCIENT-FORK:START Scient installs the runtime as an npm package; pinnedRuntime.scient.test.ts runs the install tests.
-import { pinnedRuntimePaths, prunePinnedRuntimes, windowsShimTarget } from "./pinnedRuntime.ts";
+import {
+  pinnedRuntimePaths,
+  pointServicePathAtRuntime,
+  prunePinnedRuntimes,
+  windowsShimTarget,
+} from "./pinnedRuntime.ts";
 // SCIENT-FORK:END
-import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 // SCIENT-FORK: Scient installs the runtime as an npm package, not a release archive; pinnedRuntime.scient.test.ts runs ensurePinnedRuntimeInstalled.
 
@@ -255,6 +260,26 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
           Effect.provide(ProcessRunner.layer),
         );
         assert.deepEqual(removed, ["1.1.0"]);
+      }),
+  );
+});
+
+it.layer(NodeServices.layer)("pointServicePathAtRuntime", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "points only a service child's PATH at its own runtime",
+    () =>
+      Effect.gen(function* () {
+        const installedPath = "/home/user/.t3/runtime/versions/1.0.0:/usr/bin:/bin";
+        const service = { PATH: installedPath, [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" };
+        const foreground = { PATH: installedPath };
+        for (const environment of [service, foreground]) {
+          yield* pointServicePathAtRuntime("/home/user/.t3", "1.1.0").pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, environment),
+          );
+        }
+        assert.equal(service.PATH, "/home/user/.t3/runtime/versions/1.1.0:/usr/bin:/bin");
+        assert.equal(foreground.PATH, installedPath);
       }),
   );
 });

@@ -28,6 +28,9 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+// SCIENT-FORK:START — the credential inventory reads each forge's discovered sign-ins.
+import { observeSourceControlAuth } from "../telemetry/SourceControlCredentials.ts";
+// SCIENT-FORK:END
 
 const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
@@ -315,6 +318,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
             if (previous !== undefined && previous.started > started) return Effect.void;
             const fingerprint = discoveryFingerprint([item]);
             lastDiscovery.set(item.kind, { started, fingerprint });
+            observeSourceControlAuth(item);
             return previous?.fingerprint === fingerprint
               ? Effect.void
               : Cache.invalidateAll(unknownRemoteCache);

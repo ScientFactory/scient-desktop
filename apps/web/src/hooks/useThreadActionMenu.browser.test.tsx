@@ -68,6 +68,7 @@ vi.mock("../state/entities", () => ({
   readProject: () => null,
   readThreadShells: () => [],
   readDelegatedUnderParent: () => new Set(),
+  readEnvironmentThreadGroupsEnabled: () => false,
 }));
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: vi.fn() },

@@ -53,6 +53,7 @@ import {
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
+import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 
 interface NotificationState extends ThreadNotificationObservation {
@@ -242,11 +243,17 @@ export function startThreadNotifications(
       );
     }
     // SCIENT-FORK:END
+    const threadRef = { environmentId, threadId: thread.id };
+    // A thread watched in its own focused window needs no toast or OS notification.
+    if (isThreadPopoutFocused(threadRef)) return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      // The main window has only a placeholder for a popped-out thread.
+      (active.environmentId !== environmentId ||
+        active.threadId !== thread.id ||
+        isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
@@ -276,8 +283,10 @@ export function startThreadNotifications(
           children: accountNotice?.action?.label ?? m(msg("Open thread")),
           onClick: () => {
             accountNotice?.action?.run?.();
+            accountNotice?.opened?.();
             // SCIENT-FORK:END
             toastManager.close(toastId);
+            if (revealThreadPopout(threadRef)) return;
             void router.navigate({
               to: "/$environmentId/$threadId",
               params: { environmentId, threadId: thread.id },
@@ -316,9 +325,12 @@ export function startThreadNotifications(
       });
       trackNotification(environmentId, thread, notification, noticeTag);
       notification.addEventListener("click", () => {
-        // SCIENT-FORK: an account notice may act before opening its chat.
+        // SCIENT-FORK:START — an account notice may act before opening its chat.
         accountNotice?.action?.run?.();
+        accountNotice?.opened?.();
+        // SCIENT-FORK:END
         notification.close();
+        if (revealThreadPopout(threadRef)) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({
@@ -343,6 +355,7 @@ export function startThreadNotifications(
     // toast; a system notification, without buttons, opens Accounts to choose there.
     const press = (button: AccountNotice["action"]) => {
       button?.run?.();
+      notice.opened?.();
       if (!button?.stay) openAccounts();
     };
     const focused = document.visibilityState === "visible" && document.hasFocus();

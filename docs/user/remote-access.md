@@ -214,6 +214,15 @@ You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
 reporting that address.
 
+Routes Scient finds for a machine you added through Scient Connect still sign in
+through Scient Connect, so they stop working if Scient Connect is unreachable. To
+make one independent, choose **Pair directly** on that route while you are
+connected through Scient Connect. The button appears only when the machine runs a
+Scient version that supports it; update the machine if you don't see it. The host
+then lists this device under **Sharing & access** like any paired device, and you
+can revoke it there. Signing out of Scient Connect, or switching accounts, removes
+these routes from the device.
+
 Scient connects over the first route that answers. Away from home, a LAN
 address that does not answer is checked briefly and skipped. It is only tried
 again, after the other routes, if none of them connect. While connected over a
@@ -668,9 +677,17 @@ You can also tell the agent to move it, for example "I need to wrap up, move thi
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Nothing is deleted here, so files that do not move stay on this machine. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. The project's other Git repositories do not move: the move is refused while they have uncommitted changes, and their commits reach the other machine only if you push them. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Nothing is deleted here, so files that do not move stay on this machine. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. The project's other Git repositories do not move: the move is refused while they have uncommitted changes, and their commits reach the other machine only if you push them. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
 
-If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
+If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side.
+
+Update Scient on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
+
+Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
+
+Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
+
+If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t3code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 

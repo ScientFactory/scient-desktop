@@ -136,3 +136,16 @@ it("keeps a connection the user selected explicitly, even if it needs a new sign
     selected: reauth,
   });
 });
+
+describe("ChatGPT dictation repair", () => {
+  it("names the agent to sign in again, and nothing when an update is what it needs", () => {
+    const signedOut = codex("codex", undefined);
+    expect(resolveChatGptConnection([signedOut]).signInNeeded).toBe(signedOut);
+    expect(resolveChatGptConnection([codex("codex", "chatgpt")]).signInNeeded).toBeUndefined();
+    const outdated = {
+      ...scientAgent("scient", [{ id: "openai-codex", connected: true }]),
+      version: "0.0.1",
+    };
+    expect(resolveChatGptConnection([outdated]).signInNeeded).toBeUndefined();
+  });
+});

@@ -322,7 +322,10 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         installed: true,
         version: null,
         status: "error",
-        auth: { status: failure.authenticationFailure ? "unauthenticated" : "unknown" },
+        auth: failure.authenticationFailure
+          ? // SCIENT-FORK: Cursor answered 401 to the saved sign-in or key.
+            { status: "unauthenticated", rejected: true }
+          : { status: "unknown" },
         message,
       },
     });

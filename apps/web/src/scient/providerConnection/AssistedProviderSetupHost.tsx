@@ -250,6 +250,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
             controller={controller}
             displayName={displayName}
             provider={props.provider}
+            reportsSignInFailure
           />
           {props.provider.installed && !props.provider.probePending ? (
             <ConnectModelsButton
@@ -290,6 +291,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
           controller={controller}
           displayName={displayName}
           provider={props.provider}
+          reportsSignInFailure={isManagement}
         />
       ) : null;
     }

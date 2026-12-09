@@ -1,8 +1,7 @@
 /**
- * Scheduled tasks pinned to one sign-in, in its profile, on this computer. Before each run Scient
- * checks it is still that sign-in and that it works there, so a run never goes out as someone
- * else, from another profile or another computer. A signed-out run raises one Needs you and waits;
- * nothing retries it in a loop.
+ * Scheduled tasks pinned to one sign-in, in its profile, on this computer, checked before each run.
+ * A run signed out, out of reach of its site, or whose check failed waits on its pin (`waitingFor`)
+ * for `taskResume.ts`, which replays it once per sign-in seen working after the wait began.
  */
 import {
   type AccountNeedsYou,
@@ -12,6 +11,7 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -25,10 +25,30 @@ import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { awaitsPerson } from "./awaitPerson.ts";
 import { lookBeforeRun } from "./checkAccounts.ts";
-import { pinBinds, profileOf, UNREADABLE_PIN, usernameOf } from "./taskPinRules.ts";
+import {
+  pinBinds,
+  profileOf,
+  samePin,
+  taskNeedId,
+  UNREADABLE_PIN,
+  usernameOf,
+  waitReason,
+} from "./taskPinRules.ts";
+import {
+  withCredentialAnalytics,
+  type CredentialEvents,
+} from "../../telemetry/CredentialAnalytics.ts";
+import {
+  accountCredential,
+  withAccountSignal,
+} from "../../telemetry/AccountCredentialAnalytics.ts";
 
 /** Worked; signed out; signed in but not allowed (or not the same sign-in); couldn't reach. */
 export type PinClass = NonNullable<TaskPin["last"]>;
+
+/** The wait a run's class leaves; a refused run owes no replay, and one that went through none. */
+const waitFor = (found: PinClass): TaskPin["waitingFor"] =>
+  found === "signed-out" ? "sign-in" : found === "unreachable" ? "computer" : undefined;
 
 /** A look this recent that found the row signed in stands for the run; no extra visit. */
 const SEEN_FRESH_MS = 30 * 60 * 1000;
@@ -118,13 +138,11 @@ export const lookClass = (state: AccountSignInState, unreachable: boolean): PinC
   }
 };
 
-/** The same sign-in pinned the same way, whatever the pin last recorded about its runs. */
-const samePin = (a: TaskPin, b: TaskPin) =>
-  a.accountId === b.accountId &&
-  a.profileId === b.profileId &&
-  a.environmentId === b.environmentId &&
-  a.username === b.username &&
-  a.projectId === b.projectId;
+/** The same record field for field: a run that changes nothing writes, and publishes, nothing. */
+const sameRecord = (a: TaskPin, b: TaskPin) => {
+  const keys = Object.keys(a) as Array<keyof TaskPin>;
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+};
 
 /** A run, or a trigger change, that would open Accounts while nobody can answer its dialog. */
 export const AWAITS_PERSON: unique symbol = Symbol("AWAITS_PERSON");
@@ -134,7 +152,7 @@ export class ScheduledRunGate extends Context.Service<
   ScheduledRunGate,
   {
     readonly beforeRun: (
-      task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) => Effect.Effect<string | typeof AWAITS_PERSON | undefined>;
     /** Whether the task has a pin, readable or not: a pinned task never becomes webhook-run. */
     readonly pinned?: (taskId: string) => Effect.Effect<boolean | typeof AWAITS_PERSON>;
@@ -143,12 +161,63 @@ export class ScheduledRunGate extends Context.Service<
       taskId: string,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** A run `beforeRun` let through that then didn't start, paused meanwhile: its wait goes back. */
+    readonly notStarted?: (taskId: string) => Effect.Effect<void>;
   }
 >()("t3/scient/accounts/taskPins/ScheduledRunGate") {}
+
+/**
+ * Why a run didn't go ahead when its pin was read but the check itself then failed: it waits, it
+ * never runs unchecked. The scheduler records it as the run's error; telemetry reads it as
+ * `internal_error`.
+ */
+export const CHECK_FAILED =
+  "Scient couldn't check this task's sign-in, so it didn't run. It runs once Scient can check it.";
 
 /** Why a pinned task can't be made webhook-run: a delivery it blocked could never be replayed. */
 export const PINNED_WEBHOOK =
   "This task uses a pinned sign-in, and a webhook task can't. Unpin it first.";
+
+/** What one run's check found, for its `credential.check`. */
+export interface PinCheck {
+  pin?: TaskPin;
+  account?: AccountSummary | undefined;
+  found?: PinClass | typeof AWAITS_PERSON | "unreadable" | "unbound";
+  looked?: boolean;
+  /** The pin couldn't be read (the run goes ahead) or its check failed (the run waits). */
+  errored?: boolean;
+}
+
+/** A check's `credential.check` fields; none for a task with no pin. */
+export function pinCheckFields(
+  check: PinCheck,
+  runProceeds: boolean,
+): CredentialEvents["credential.check"] | undefined {
+  const looked = check.looked ?? false;
+  if (check.errored) return { outcome: "error", verdict: "internal_error", looked, runProceeds };
+  const fail = (verdict: CredentialEvents["credential.check"]["verdict"]) =>
+    ({ outcome: "fail", verdict, looked, runProceeds }) as const;
+  switch (check.found) {
+    case undefined:
+      return undefined;
+    case AWAITS_PERSON:
+      return fail("awaits_person");
+    case "unreadable":
+      return fail("unreadable");
+    case "unbound":
+      return { outcome: "skipped", verdict: "not_allowed", looked, runProceeds };
+    case "worked":
+      return { outcome: "pass", verdict: "worked", looked, runProceeds };
+    case "signed-out":
+      return fail("signed_out");
+    case "not-allowed":
+      return fail("not_allowed");
+    case "unreachable":
+      return fail("unreachable");
+  }
+}
+
+const SCHEDULED_SIGNAL = { raisedBy: "scheduled_task", detectedBy: "scheduled_check" } as const;
 
 export const scheduledRunGateLayer = Layer.effect(
   ScheduledRunGate,
@@ -156,15 +225,20 @@ export const scheduledRunGateLayer = Layer.effect(
     const accounts = yield* AccountsService;
     const environment = yield* ServerEnvironment;
     const broker = yield* PreviewAutomationBroker;
+    /** The wait each task's run in its gate settled; a run holds its task's slot until it ends. */
+    const settled = new Map<string, { readonly before: TaskPin; readonly after: TaskPin }>();
     const decide = Effect.fn("ScheduledRunGate.decide")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
       pin: TaskPin,
+      check: PinCheck,
     ) {
       const environmentId = yield* environment.getEnvironmentId;
       const snapshot = yield* accounts.snapshot;
+      const account = snapshot.accounts.find((row) => row.accountId === pin.accountId);
+      check.account = account;
       const verdict = pinVerdict({
         pin,
-        account: snapshot.accounts.find((row) => row.accountId === pin.accountId),
+        account,
         environmentId,
         projectId: task.projectId,
         agentAccess: snapshot.agentAccess,
@@ -176,6 +250,7 @@ export const scheduledRunGateLayer = Layer.effect(
         Effect.provideService(AccountsService, accounts),
         Effect.provideService(PreviewAutomationBroker, broker),
       );
+      check.looked = look.looked;
       const found = lookClass(look.state, look.unreachable);
       const name = verdict.account.name;
       return found === "worked"
@@ -184,50 +259,217 @@ export const scheduledRunGateLayer = Layer.effect(
             class: found,
             reason:
               found === "unreachable"
-                ? `Scient couldn't reach ${name} from this computer. The sign-in is not affected.`
+                ? `Scient couldn't reach ${name} from this computer, so it waits. The sign-in is not affected.`
                 : found === "not-allowed"
                   ? `${name} is limiting access from this network.`
                   : `${name} is signed out.`,
           };
     });
-    const beforeRun = Effect.fn("ScheduledRunGate.check")(function* (
-      task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
+    const nowIso = Clock.currentTimeMillis.pipe(
+      Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
+    );
+    /** The one Needs you of a task whose wait no sign-in entry covers; its Sign in repairs it. */
+    const taskNeed = (
+      task: Pick<ScheduledTask, "id" | "threadId" | "title">,
+      accountId: TaskPin["accountId"],
+      detail: string,
+    ) =>
+      accounts
+        .setNeedsYou({
+          needId: taskNeedId(task.id),
+          name: task.title.slice(0, 120).trim(),
+          detail: detail.slice(0, 200).trim(),
+          action: "sign-in",
+          accountId,
+          ...(task.threadId === null ? {} : { threadId: task.threadId }),
+        })
+        .pipe(withAccountSignal(accountId, SCHEDULED_SIGNAL));
+    /**
+     * A check that failed leaves its pin waiting, so a later sign-in replays the run. Best effort:
+     * the failure may be Accounts itself. A wait already kept keeps its own reason and its ask.
+     */
+    const waitOnFailedCheck = Effect.fn("ScheduledRunGate.waitOnFailedCheck")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
     ) {
-      // Both kinds in one read, after the saved state loaded: a cold start knows its pins.
-      const pin = yield* accounts
-        .taskPinOf(task.id)
-        .pipe(Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)));
-      if (pin === AWAITS_PERSON) return AWAITS_PERSON;
-      if (pin === "unreadable") return UNREADABLE_PIN;
-      if (pin === undefined || !pinBinds(pin, task.projectId)) return undefined;
-      const verdict = yield* decide(task, pin);
-      const waiting = verdict.class === "signed-out";
-      const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-      // Signed out, it waits from the first such run; any other run settles the wait.
-      // Only onto the pin this verdict was about: a repin meanwhile keeps its own.
+      const at = yield* nowIso;
+      let started: TaskPin | undefined;
+      yield* accounts.updateTaskPin(task.id, (current) => {
+        if (current === undefined || !pinBinds(current, task.projectId)) return current;
+        if (current.waiting !== undefined) return current;
+        const { replayedFor: _used, ...rest } = current;
+        started = { ...rest, waiting: at, waitingFor: "check" };
+        return started;
+      });
+      if (started !== undefined)
+        yield* taskNeed(task, started.accountId, "Waiting: Scient couldn't check its sign-in");
+    }, Effect.exit);
+    const checkPinned = Effect.fn("ScheduledRunGate.checkPinned")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+      pin: TaskPin,
+      check: PinCheck,
+    ) {
+      const verdict = yield* decide(task, pin, check);
+      check.found = verdict.class;
+      const waitingFor = waitFor(verdict.class);
+      const at = yield* nowIso;
+      let asked = false;
+      let settledNow: { readonly before: TaskPin; readonly after: TaskPin } | undefined;
+      // A wait counts from the first such run and names the latest reason; any other run settles
+      // it, and with it the sign-in a replay used. Only onto the pin this verdict was about: a
+      // repin meanwhile keeps its own. A run that changes nothing writes nothing.
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !samePin(current, pin)) return current;
-        const { waiting: since, ...rest } = current;
-        return { ...rest, last: verdict.class, ...(waiting ? { waiting: since ?? at } : {}) };
+        // A sign-in wait a sign-in answered, whose replay found it signed out again, is a new
+        // wait: that sign-in settled its entry, so it asks anew, once. Any other wait asked already.
+        // Only the replay itself, which read the claim: another run still in its gate when the
+        // sign-in came decided on what it saw before.
+        const answered =
+          waitingFor === "sign-in" &&
+          waitReason(current) === "sign-in" &&
+          pin.replayedFor !== undefined &&
+          current.replayedFor === pin.replayedFor;
+        asked = waitingFor !== undefined && waitReason(current) === waitingFor && !answered;
+        const { waiting, waitingFor: _was, replayedFor, ...rest } = current;
+        const since = answered ? undefined : waiting;
+        const next: TaskPin = {
+          ...rest,
+          last: verdict.class,
+          ...(waitingFor === undefined
+            ? {}
+            : {
+                waiting: since ?? at,
+                waitingFor,
+                ...(since === undefined || replayedFor === undefined ? {} : { replayedFor }),
+              }),
+        };
+        if (sameRecord(current, next)) return current;
+        if (waitingFor === undefined && current.waiting !== undefined)
+          settledNow = { before: current, after: next };
+        return next;
       });
-      if (waiting)
-        yield* accounts.setNeedsYou({
-          needId: `sign-in:${pin.accountId}`,
-          name:
+      if (settledNow !== undefined) settled.set(task.id, settledNow);
+      // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
+      if (waitingFor === "computer" && !asked)
+        yield* taskNeed(
+          task,
+          pin.accountId,
+          `Waiting to reach ${
             (yield* accounts.snapshot).accounts.find((row) => row.accountId === pin.accountId)
-              ?.name ?? "Sign-in",
-          detail: "Waiting for you to sign in",
-          action: "sign-in",
-          accountId: pin.accountId,
-          ...(task.threadId === null ? {} : { threadId: task.threadId }),
-        });
+              ?.name ?? "its site"
+          } from this computer`,
+        );
+      if (verdict.class === "signed-out" && !asked)
+        yield* accounts
+          .setNeedsYou({
+            needId: `sign-in:${pin.accountId}`,
+            name:
+              (yield* accounts.snapshot).accounts.find((row) => row.accountId === pin.accountId)
+                ?.name ?? "Sign-in",
+            detail: "Waiting for you to sign in",
+            action: "sign-in",
+            accountId: pin.accountId,
+            ...(task.threadId === null ? {} : { threadId: task.threadId }),
+          })
+          .pipe(withAccountSignal(pin.accountId, SCHEDULED_SIGNAL));
       return verdict.class === "worked" ? undefined : verdict.reason;
     });
-    // Accounts trouble never stops a task by itself: the run goes ahead and says what it finds.
+    const checkBeforeRun = Effect.fn("ScheduledRunGate.check")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+      check: PinCheck,
+    ) {
+      settled.delete(task.id);
+      // Both kinds in one read, after the saved state loaded: a cold start knows its pins. Accounts
+      // that can't be read at all let the run go: every sign-in and profile it would use is
+      // refused at use (`authorize`, `authorizeUse`, `forSession`) behind the same store.
+      const pin = yield* accounts.taskPinOf(task.id).pipe(
+        Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                check.errored = true;
+              }).pipe(
+                Effect.andThen(
+                  Effect.logWarning("Scheduled run couldn't read its pin", {
+                    taskId: task.id,
+                    cause,
+                  }),
+                ),
+                Effect.as(undefined),
+              ),
+        ),
+      );
+      if (pin === AWAITS_PERSON || pin === "unreadable") {
+        check.found = pin;
+        return pin === AWAITS_PERSON ? AWAITS_PERSON : UNREADABLE_PIN;
+      }
+      if (pin === undefined) return undefined;
+      check.pin = pin;
+      if (!pinBinds(pin, task.projectId)) {
+        check.found = "unbound";
+        return undefined;
+      }
+      // A pin read, then a check that fails, a defect included, can't vouch for it: the run waits.
+      return yield* checkPinned(task, pin, check).pipe(
+        Effect.catchIf(awaitsPerson, () =>
+          Effect.sync((): typeof AWAITS_PERSON => {
+            check.found = AWAITS_PERSON;
+            return AWAITS_PERSON;
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                check.errored = true;
+              }).pipe(
+                Effect.andThen(
+                  Effect.logWarning("Scheduled run check failed", { taskId: task.id, cause }),
+                ),
+                Effect.andThen(waitOnFailedCheck(task)),
+                Effect.as(CHECK_FAILED),
+              ),
+        ),
+      );
+    });
+    // Back onto the pin exactly as this gate left it; a write since then keeps its own.
+    const notStarted = Effect.fn("ScheduledRunGate.notStarted")(function* (taskId: string) {
+      const run = settled.get(taskId);
+      if (run === undefined) return;
+      settled.delete(taskId);
+      const { waiting, waitingFor, replayedFor } = run.before;
+      yield* accounts
+        .updateTaskPin(taskId, (current) =>
+          current === undefined || !sameRecord(current, run.after)
+            ? current
+            : {
+                ...current,
+                ...(waiting === undefined ? {} : { waiting }),
+                ...(waitingFor === undefined ? {} : { waitingFor }),
+                ...(replayedFor === undefined ? {} : { replayedFor }),
+              },
+        )
+        .pipe(Effect.ignore);
+    });
     return ScheduledRunGate.of({
-      beforeRun: Effect.fn("ScheduledRunGate.beforeRun")((task) =>
-        beforeRun(task).pipe(Effect.orElseSucceed(() => undefined)),
-      ),
+      beforeRun: Effect.fn("ScheduledRunGate.beforeRun")(function* (
+        task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,
+      ) {
+        const check: PinCheck = {};
+        const answer = yield* checkBeforeRun(task, check);
+        const fields = pinCheckFields(check, answer === undefined);
+        // Before its pin or row is read, a check is about no known sign-in: its verdict only.
+        if (fields !== undefined)
+          yield* withCredentialAnalytics((credentials) =>
+            credentials.record(
+              "credential.check",
+              check.account === undefined ? undefined : accountCredential(check.account),
+              fields,
+            ),
+          );
+        return answer;
+      }),
+      notStarted,
       withTaskEdit: accounts.withTaskEdit,
       // Unreadable Accounts counts as pinned: the change can wait, a lost replay can't.
       pinned: Effect.fn("ScheduledRunGate.pinned")((taskId) =>

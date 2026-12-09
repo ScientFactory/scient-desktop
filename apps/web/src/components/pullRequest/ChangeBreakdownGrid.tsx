@@ -49,13 +49,17 @@ export function ChangeBreakdownGrid({
 }
 
 function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: string }) {
+  const gt = useGT();
   return (
     <>
-      <span className="font-sans">{label}</span>
-      <span className="text-end text-diff-addition-foreground">
+      <span className="font-sans">
+        {label}{" "}
+        <span className="sr-only">{gt`${{ additions }} additions, ${{ deletions }} deletions`}</span>
+      </span>
+      <span aria-hidden="true" className="text-end text-diff-addition-foreground">
         <bdi dir="ltr">+{formatDiffCount(additions)}</bdi>
       </span>
-      <span className="text-end text-diff-deletion">
+      <span aria-hidden="true" className="text-end text-diff-deletion">
         <bdi dir="ltr">-{formatDiffCount(deletions)}</bdi>
       </span>
     </>

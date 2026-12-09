@@ -68,6 +68,10 @@ import {
   accountsWorldEvaluation,
   accountsWorldDispatch,
   waitForAccountPage,
+  accountHistory,
+  accountsOwnRequest,
+  outsidePrivateHistory,
+  statusOffPrivateHistory,
 } from "../scient/accounts/agent/browserOperations.ts";
 import {
   openProfileCookieJar,
@@ -128,6 +132,9 @@ import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
+// SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
+import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/BrowserTabNotes.ts";
+// SCIENT-FORK:END
 
 const isBrowserPdfExportError = Schema.is(BrowserPdfExportError);
 const decodeBrowserPdfExportSourceSignals = Schema.decodeUnknownEffect(
@@ -836,6 +843,9 @@ const make = Effect.gen(function* () {
     config.baseDir,
   ]);
   const agentScope = yield* AgentScope;
+  // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
+  const tabNotes = yield* BrowserTabNotes;
+  // SCIENT-FORK:END
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
 
   const tabs = new Map<string, ServerTab>();
@@ -1915,8 +1925,9 @@ const make = Effect.gen(function* () {
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
     reportLiveTabs();
-    // A desktop page navigates on its own and can finish loading before these listeners attach.
-    if (desktop) void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
+    // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
+    if (desktop || adopted)
+      void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
     if (
       snapshot.navStatus._tag === "Loading" &&
@@ -2002,6 +2013,10 @@ const make = Effect.gen(function* () {
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
+    // SCIENT-FORK:START — Scient analytics: how the download ended.
+    let ended: BrowserDownloadOutcome = "failed";
+    let endedBytes: number | undefined;
+    // SCIENT-FORK:END
     try {
       if (await download.failure()) return;
       await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
@@ -2011,7 +2026,13 @@ const make = Effect.gen(function* () {
       // saveAs copies with the process umask; a download should stay readable by its owner only.
       await NodeFSP.chmod(path, 0o600);
       const { size } = await NodeFSP.stat(path);
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      endedBytes = size;
+      // SCIENT-FORK:END
       if (tab.closing || size > DOWNLOAD_MAX_BYTES) {
+        // SCIENT-FORK:START — Scient analytics: how the download ended.
+        ended = tab.closing ? "discarded" : "too_large";
+        // SCIENT-FORK:END
         await NodeFSP.rm(path, { force: true });
         return;
       }
@@ -2024,6 +2045,9 @@ const make = Effect.gen(function* () {
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      ended = "saved";
+      // SCIENT-FORK:END
       for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(constVoid);
       }
@@ -2042,6 +2066,16 @@ const make = Effect.gen(function* () {
       await NodeFSP.rm(path, { force: true }).catch(constVoid);
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      tabNotes.note({
+        type: "download",
+        tabId: tab.tabId,
+        url: download.url(),
+        pageUrl: tab.page.url(),
+        outcome: ended,
+        ...(endedBytes === undefined ? {} : { sizeBytes: endedBytes }),
+      });
+      // SCIENT-FORK:END
       if (navigation !== null && !tab.closing) {
         settleAbortedNavigation(tab, navigation, download.url(), offered);
       }
@@ -2653,7 +2687,20 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
-  const statusWithTitle = async (
+  // SCIENT-FORK:START — Scient Accounts: no address or title read where a code Scient typed may show.
+  const statusWithTitle = (
+    tab: ServerTab | undefined,
+    agentSessionId?: string,
+  ): Promise<PreviewAutomationStatus> =>
+    tab === undefined
+      ? readStatusWithTitle(tab, agentSessionId)
+      : statusOffPrivateHistory(
+          [...tabs.values()].filter((candidate) => candidate.threadId === tab.threadId),
+          () => readStatusWithTitle(tab, agentSessionId),
+        );
+
+  const readStatusWithTitle = async (
+    // SCIENT-FORK:END
     tab: ServerTab | undefined,
     agentSessionId?: string,
   ): Promise<PreviewAutomationStatus> => {
@@ -3279,8 +3326,12 @@ const make = Effect.gen(function* () {
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
             reason: "dialogPending",
           });
-        return tab.control.agent(
-          request.agentSessionId,
+        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        const agentSessionId = request.agentSessionId;
+        const agentOffPrivateHistory = <A>(run: () => Promise<A>, deadline: number) =>
+          offPrivateHistory(tab, request, () => tab.control.agent(agentSessionId, run, deadline));
+        return agentOffPrivateHistory(
+          // SCIENT-FORK:END
           async () => {
             // A new tab's first page may already be asking for sign-in; report it.
             if (tab.dialog && (existing || tab.dialog.type !== "auth"))
@@ -3375,7 +3426,11 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        return offPrivateHistory(tab, request, () =>
+          tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab)),
+        );
+        // SCIENT-FORK:END
       }
     }
     const tab = await requireTab(request);
@@ -3391,9 +3446,13 @@ const make = Effect.gen(function* () {
           message: "A human controls this tab.",
           reason: "humanControl",
         });
-      await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
-      dropTab(tab, false);
-      return {};
+      // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+      return offPrivateHistory(tab, request, async () => {
+        await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
+        dropTab(tab, false);
+        return {};
+      });
+      // SCIENT-FORK:END
     }
     // Resolve dialogs outside the queue, with ownership checked, to unblock waiting clicks.
     if (request.operation === "dialog") {
@@ -3409,8 +3468,12 @@ const make = Effect.gen(function* () {
           reason: "dialogPending",
         });
       const { accept, promptText, authChallengeId } = response;
-      await resolveDialog(tab, { accept, promptText, authChallengeId });
-      return statusWithTitle(tab, request.agentSessionId);
+      // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+      return offPrivateHistory(tab, request, async () => {
+        await resolveDialog(tab, { accept, promptText, authChallengeId });
+        return statusWithTitle(tab, request.agentSessionId);
+      });
+      // SCIENT-FORK:END
     }
     const agentSessionId = request.agentSessionId!;
 
@@ -3421,7 +3484,9 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+        return offPrivateHistory(tab, request, () => executeTabOperation(tab, request, deadlineMs));
+        // SCIENT-FORK:END
       });
     }
     return tab.control.agent(
@@ -3437,7 +3502,11 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+          return await offPrivateHistory(tab, request, () =>
+            executeTabOperation(tab, request, deadlineMs),
+          );
+          // SCIENT-FORK:END
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3447,6 +3516,15 @@ const make = Effect.gen(function* () {
       deadlineMs,
     );
   };
+
+  // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show,
+  // an agent's error included; Scient's own work and the person's own runs go ahead.
+  const offPrivateHistory = <A>(
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    run: () => Promise<A>,
+  ) => (accountsOwnRequest(request) ? run() : outsidePrivateHistory(tab, run));
+  // SCIENT-FORK:END
 
   const executeTabOperation = async (
     tab: ServerTab,
@@ -3463,9 +3541,11 @@ const make = Effect.gen(function* () {
       case "accountWriteCookie":
         return writeAccountCookie(tab.cdp, input);
       case "accountType":
-        return typeAccountValue(tab.page, tab.cdp, input, tab.recording !== null);
+        return typeAccountValue(tab.page, tab.cdp, input, tab.recording !== null, () => tab.dialog);
       case "accountWaitForLoad":
         return waitForAccountPage(tab.page, input, request.timeoutMs);
+      case "accountHistory":
+        return accountHistory(tab.page, tab.cdp, input);
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
       case "networkList":
@@ -4350,6 +4430,10 @@ const make = Effect.gen(function* () {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
               await taking;
+              // SCIENT-FORK:START — Scient analytics: a person took over an agent's tab.
+              if (tab.control.agentId !== null)
+                tabNotes.note({ type: "taken-over", tabId: tab.tabId });
+              // SCIENT-FORK:END
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, async () => {

@@ -746,6 +746,22 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`bbe358e01e99bf0c8ee6a817f62462c11f713698` is recorded in
+[the 2026-12-09 bbe358e01e9 receipt](docs/internals/t3-upstream-sync-20261209-bbe358e01e9.md), Scient PR #1292.
+Literal merge `db311ae3ff01454cc8a5e7587617a3b0d07fe8aa` retains the 105 official commits after
+`42ac72efe7d`, starting from owned base `47b884ce2a1d574ef23d1c4bb60bff56c0a8d069`.
+It adds thread pop-out windows (Labs, off), pinned thread groups and about 100 fixes. Scient's
+awareness stays the single owner of agent browser guidance.
+
+The previous committed alignment through
+`42ac72efe7d45260efdf1fa31e528ebb5a990a4b` is recorded in
+[the 2026-12-08 42ac72efe7d receipt](docs/internals/t3-upstream-sync-20261208-42ac72efe7d.md), Scient PR #1283.
+Literal merge `c192bdbfa92dee320fa7cbf83f6ba179469fe624` retains the 171 official commits after
+`6e864a17b24`, starting from owned base `166d3da93f13b1fd3c27cbd999da958f76b14ae6`.
+It adds thread groups (Labs, off), a custom desktop frontend, Pair directly for Scient Connect
+routes and about 150 fixes. The relay keeps a 40-connection Hyperdrive limit for Scient's PS_5 node.
+
+The previous committed alignment through
 `6e864a17b24898fb91aee5dcb0ef145659c26111` is recorded in
 [the 2026-12-08 6e864a17b24 receipt](docs/internals/t3-upstream-sync-20261208-6e864a17b24.md), Scient PR #1273.
 Literal merge `166d4e6810192dc09c46fc9b09c858c188d199c1` retains the 10 official commits after

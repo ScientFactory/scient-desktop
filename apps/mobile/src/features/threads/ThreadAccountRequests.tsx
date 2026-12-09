@@ -2,7 +2,13 @@ import {
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
-import { BACKUP_CODE_ID, type AccountApproval, type EnvironmentId } from "@t3tools/contracts";
+import {
+  BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
+  type AccountApproval,
+  type AccountHandoffInsertCodeInput,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Alert, View } from "react-native";
 
@@ -11,6 +17,7 @@ import { Button } from "../../components/ui/Button";
 import { accountsEnvironment } from "../../state/accounts";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useTextedCode } from "./useTextedCode";
 import {
   type AccountRequestsScope,
   accountRequestsIn,
@@ -37,12 +44,14 @@ export function ThreadAccountRequests(props: {
   const typeSaved = useAtomCommand(accountsEnvironment.typeSavedInHandoff, "Use saved password");
   const answer = (approval: AccountApproval, decision: "once" | "project" | "always" | "deny") =>
     void respond({ environmentId, input: { approvalId: approval.approvalId, decision } });
-  const insertCode = (handoffId: string, codeId: string) =>
-    void insert({ environmentId, input: { handoffId, codeId } }).then((result) => {
+  const insertInput = (input: AccountHandoffInsertCodeInput) =>
+    void insert({ environmentId, input }).then((result) => {
       // Another click or Scient itself may have put a code in first.
       const message = result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
       if (message) Alert.alert(gt`Code not inserted`, message);
     });
+  const insertCode = (handoffId: string, codeId: string) => insertInput({ handoffId, codeId });
+  const texted = useTextedCode(environmentId, data, insertInput);
   const show = useAtomCommand(accountsEnvironment.showHandoff, "Open sign-in");
   const signInNow = useAtomCommand(accountsEnvironment.signInAsPerson, "Sign in");
   const signInBefore = useAtomCommand(accountsEnvironment.universitySignIn, "Sign in");
@@ -131,13 +140,31 @@ export function ThreadAccountRequests(props: {
               key={code.codeId}
               label={
                 codes.length === 1
-                  ? gt`Insert code from ${{ source: code.source === "mail" ? gt`Mail` : gt`Messages` }}`
+                  ? gt`Insert code from ${{ source: code.app === "whatsapp" ? (code.from ? `${code.from} · WhatsApp` : "WhatsApp") : code.source === "mail" ? gt`Mail` : gt`Messages` }}`
                   : gt`Insert code ${{ number: index + 1 }} of ${{ count: codes.length }}`
               }
               tone={codes.length === 1 ? "primary" : "secondary"}
               onPress={() => insertCode(handoff.handoffId, code.codeId)}
             />
           ))}
+          {handoff.savedKey ? (
+            <Button
+              label={gt`Insert authenticator code`}
+              tone={handoff.codes?.length ? "secondary" : "primary"}
+              onPress={() => insertCode(handoff.handoffId, SAVED_KEY_CODE_ID)}
+            />
+          ) : null}
+          {texted.listeningFor === handoff.handoffId ? (
+            <Text className="font-sans text-sm leading-5 text-foreground-muted">
+              {gt`Waiting for the text`}
+            </Text>
+          ) : handoff.kind === "code" && texted.canRead(handoff.handoffId) ? (
+            <Button
+              label={gt`Read code from text`}
+              tone="secondary"
+              onPress={() => texted.read(handoff.handoffId)}
+            />
+          ) : null}
           {handoff.backupCodes ? (
             <Button
               label={gt`Use a backup code`}

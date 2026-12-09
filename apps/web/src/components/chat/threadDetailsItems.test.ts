@@ -4,13 +4,27 @@ import {
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
+  setThreadDetailsItem,
+  THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
 describe("thread details items", () => {
   // SCIENT-FORK:START — Scient splits Usage into Usage limits and Context window.
   it.each([
-    { legacy: true, items: { context: false }, usageLimits: true, context: false },
-    { legacy: false, items: { context: true, retired: false }, usageLimits: true, context: true },
+    {
+      legacy: true,
+      items: { context: false, repositories: false },
+      usageLimits: true,
+      context: false,
+      gitActions: true,
+    },
+    {
+      legacy: false,
+      items: { context: true, retired: false, gitActions: false },
+      usageLimits: true,
+      context: true,
+      gitActions: false,
+    },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
@@ -19,8 +33,25 @@ describe("thread details items", () => {
     expect(visibility.usageLimits).toBe(row.usageLimits);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
+    expect(visibility.gitActions).toBe(row.gitActions);
+    expect(visibility.repositories).toBe(false);
   });
   // SCIENT-FORK:END
+
+  it.each([{}, { gitActions: false }])(
+    "keeps Repositories where it was when Git actions changes: %o",
+    (items) => {
+      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
+      const before = resolveThreadDetailsVisibility(settings);
+      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
+      const after = resolveThreadDetailsVisibility({
+        ...settings,
+        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
+      });
+      expect(after.gitActions).toBe(!before.gitActions);
+      expect(after.repositories).toBe(before.repositories);
+    },
+  );
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(

@@ -15,8 +15,12 @@ import {
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import {
   ProjectionStoreV2,
   layer as projectionStoreLayer,
@@ -27,7 +31,7 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "../awaitPerson.ts";
-import { accountAgentOperations } from "./AccountAgentService.ts";
+import { AccountAgentService, accountAgentOperations, layer } from "./AccountAgentService.ts";
 import {
   fakeAccounts,
   makeHarness,
@@ -356,4 +360,47 @@ it.effect("an agent with nobody at a window never opens Accounts; it's told to t
     expect(refused.message).toBe(ACCOUNTS_AWAIT_PERSON);
     expect(reads).toEqual([]);
   }).pipe(Effect.provide(projectionStoreLayer.pipe(Layer.provide(sqlitePersistenceMemory)))),
+);
+
+it.effect(
+  "a tab code request given up while the tab is looked at leaves the tab free to watch",
+  () =>
+    Effect.gen(function* () {
+      const firstLook = yield* Deferred.make<void>();
+      let looks = 0;
+      const broker = PreviewAutomationBroker.of({
+        connect: () => Effect.succeed(Stream.empty),
+        focusHost: () => Effect.void,
+        respond: () => Effect.void,
+        // The first look at the tab never comes back; later ones find no tab to answer in.
+        invoke: <A>() =>
+          ++looks === 1
+            ? Deferred.succeed(firstLook, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ available: true, tabs: [] } as unknown as A),
+      });
+      const agent = Context.get(
+        yield* Layer.build(
+          layer.pipe(Layer.provide(Layer.succeed(AccountsService, fakeAccounts().service))),
+        ),
+        AccountAgentService,
+      );
+      const watch = agent
+        .watchTabCode(
+          {
+            threadId: ThreadId.make("thread-fixture"),
+            tabId: "tab-person",
+            origin: "https://example.com",
+            evidence: "sign-in",
+          },
+          EnvironmentId.make("env-fixture"),
+        )
+        .pipe(Effect.provideService(PreviewAutomationBroker, broker));
+      // A renderer reload drops the request while the tab is still being looked at.
+      const request = yield* Effect.forkChild(watch);
+      yield* Deferred.await(firstLook);
+      yield* Fiber.interrupt(request);
+      // regression: the tab stayed "watching" with nothing answering it, until a restart.
+      expect(yield* watch).toEqual({ watching: false });
+      expect(looks).toBe(2);
+    }),
 );

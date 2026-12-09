@@ -708,23 +708,62 @@ Calls to an agent's own MCP servers do not pass through Scient, so their use is 
 
 ### Built-in browser
 
-Browser work is reported at three grains, all from the server, for tabs people and agents drive:
+Browser events report a site as its host only
+([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private, loopback,
+link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts, and names with no public
+suffix (`server.corp`, `john.smith`, checked with `tldts`), are `local`, any other IP address `ip`,
+file pages `file`, other schemes `internal`), never the path,
+query, title, page text, form values or user names. Each browser event has a closed normalizer in
+`contract.ts` that drops any other field and any site that is not a host name; its enum fields,
+`errorCodes` and `actActions` keep listed values only, never another code-shaped string. Tab-level
+events share the tab's `owner` (agent when an agent opened the tab), `takenOver` (a person then
+took control of that agent tab; only server-browser tabs report takeovers), `popup` (another
+tab's page opened it), `runtime`, `headless` and `profile` (main, incognito or another profile,
+never its name).
 
-- `browser.page.loaded` ([`BrowserPageAnalytics.ts`](../../apps/server/src/telemetry/BrowserPageAnalytics.ts)):
-  one per finished main-frame load, from the preview manager's events. `outcome` is loaded,
-  failed or download; `site` is the host only ([`BrowserSite.ts`](../../apps/server/src/telemetry/BrowserSite.ts):
-  private and single-label hosts are `local`, file pages `file`, other schemes `internal`);
-  `loadMs` runs from the first Loading report; failures carry Chromium's `errorCode` and, when it
-  is a Chromium name, `errorName`, once per navigation however often the desktop repeats it.
-  `owner` is agent when an agent opened the tab; a person taking over that tab is not visible
-  here. A Success with no Loading before it (title updates, same-page changes) is not a load.
-- `browser.tab.closed`: the tab's lifetime, loads, failures and distinct sites (counted up to 200).
-- `browser.turn.summary` ([`ScientMcpAnalytics.ts`](../../apps/server/src/telemetry/ScientMcpAnalytics.ts)):
-  one per agent turn that called `preview_*` tools, from the per-thread call ledger: calls,
-  failures, failures a later call of the same tool got past (`recoveredFailures`), the longest
-  failure streak, whether the turn ended on a failure, total/p50/p95/max call time, per-tool
-  `<tool>Calls`/`<tool>Failures`/`<tool>Ms`, the sites and failed sites (most frequent first,
-  at most 16), error codes, page load errors and how often a page needed another account.
+From the server ([`BrowserPageAnalytics.ts`](../../apps/server/src/telemetry/BrowserPageAnalytics.ts)),
+for tabs people and agents drive:
+
+- `browser.page.loaded`: one per finished main-frame load, from the preview manager's events.
+  `outcome` is loaded, failed or download; `loadMs` runs from the first Loading report; failures
+  carry Chromium's `errorCode` and, when it is a Chromium name, `errorName`, once per navigation
+  however often the desktop repeats it. A Success with no Loading before it (title updates,
+  same-page changes) is not a load. `takenOver` appears on loads after the takeover.
+- `browser.tab.closed`: the tab's lifetime, loads, failures and distinct sites (counted up to
+  200), and `openedFor` when a Scient feature opened it (`papers` for paper fetching). The feature
+  names its tab once it has opened, so `openedFor` is on the tab's close, not on its first load.
+- `browser.page.blocked`: a page that stopped a feature, as the feature's own page check names
+  it (`sign_in`, `bot_check`, `paywall`, `terms`, `institution`, `refused`), only when that check
+  ended the fetch, with the page it stopped on. Paper fetching is the only reporter today.
+- `browser.download.finished`: how a server-browser download ended (`saved`, `failed`,
+  `too_large`, `discarded` when its tab was closing) with a `downloadSize` bucket. Its `site` is
+  the file's host, or the page's when the file has no web address (a paper fetched inside the
+  page). Desktop-browser downloads report only their start, as a `download` page outcome.
+
+Takeovers, features and downloads reach the analytics through `BrowserTabNotes`, which browser
+code writes without waiting.
+
+`browser.turn.summary` ([`ScientMcpAnalytics.ts`](../../apps/server/src/telemetry/ScientMcpAnalytics.ts))
+is one per agent turn that called `preview_*` tools, from the per-thread call ledger: calls,
+failures, failures a later call of the same tool got past (`recoveredFailures`), the longest
+failure streak, whether the turn ended on a failure, total/p50/p95/max call time and, per tool
+group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
+250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
+`siteCalls` and `siteFailures` item by item, and `actActions` (the `preview_act` actions, at most 16) has `actActionCalls` and `actActionFailures`, so successes per site and per action are calls
+minus failures. It also lists failed sites, error codes, page load errors and how often a page
+needed another account. With every tool group and the longest host names it stays within the
+wire limits of 64 fields and 16 KiB.
+
+From the desktop renderer, `browser.site.viewed`
+([`browserVisibleTime.ts`](../../apps/web/src/scient/analytics/browserVisibleTime.ts)) gives one
+tab's on-screen time on one site as a `visibleTime` bucket (under 10 s up to over 1 h): the time
+it was the shown tab of a window that was not hidden, at most 16 sites per tab. Each event is one
+on-screen stretch, sent when the tab stops being shown, the window is hidden or the view goes
+away, so a quit or reload loses at most the stretch in progress. A stretch is recorded under the
+consent in force when it began (`recordScientAnalyticsInContext`), so one longer than the client's
+status cache still arrives, and time from before consent is never sent. `AnalyticsUiAdapter`
+rejects a stretch whose context is missing or from before a server restart, as it does for voice
+and operation outcomes. Only the desktop app's hosted tabs report it.
 
 Successful tool calls are still not recorded one by one. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
@@ -736,7 +775,8 @@ elements (`stale_ref`, `bad_locator`, `bad_selector`).
 The desktop renderer records what Accounts and the browser observe about sign-ins, as
 `feature.used` through [`accountBrowserAnalytics.ts`](../../apps/web/src/scient/analytics/accountBrowserAnalytics.ts),
 whose closed field types are the full list. Every event carries `browserPlatform`, the desktop
-app's own platform (`getClientPlatform`), not the server's, which can be another computer.
+app's own platform (`getClientPlatform`), not the server's, which can be another computer, and
+`site` where it knows one (`accountSite`; Google's own events name Google's sign-in host).
 
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
@@ -763,6 +803,74 @@ copy's lifetime is followed only when the copy was made under the consent still 
 local record of copies (versioned, per environment and profile, in the window that owns Accounts)
 keeps that context, forgets a copy once it differs, and holds times and source kinds only, never
 addresses or cookies.
+
+### Credential lifecycles
+
+`credential.*` events give every holder of a sign-in or secret one shape (agent sign-ins,
+connectors, website and university sign-ins, API keys, Source Control, dictation), recorded on the
+server through [`CredentialAnalytics.ts`](../../apps/server/src/telemetry/CredentialAnalytics.ts),
+except `credential.repair`, which the renderer records and `AnalyticsUiAdapter` fences like the
+events above. The contract closes every field: `credentialOwner` comes from a list per kind (agent
+driver, generator or speech engine kind, forge) or, for a connector, the shape of a public MCP
+Registry or Scient catalog name; a website's owner is its site. Sites follow
+[`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts), the browser events' rule,
+so a host with no public suffix is `local` and a public numeric address `ip`. The contract applies
+the same rule again (DNS shape, then the public-suffix list), to credential events and to a
+`feature.used` that names a `site`, so no producer can send a private host name.
+
+- Nothing a holder stores says when a credential last signed in or since when it is broken, so a
+  local ledger (`analytics/credentials.json` in the state directory, keyed by a hash of the local
+  id) keeps those times. With analytics off it is neither read nor written. A broken spell sends
+  `credential.broke` once and only its end sends `credential.restored`; a person's own sign-out
+  removes the credential instead of breaking it.
+- `credential.inventory` (at most one per 20 hours, by kind, status and age bucket) is the survival
+  denominator. A source that cannot list yet (Source Control before its first discovery this run,
+  dictation while Accounts is locked) keeps its kinds' ledger entries rather than dropping them.
+  Ages are intervals seen while Scient ran, not exact lifetimes.
+- Website, university and API-key transitions are read from Accounts snapshots. The code acting on
+  a row names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it
+  ends, so a transition says whether a renewal, a check, an agent or the person caused it; a
+  snapshot alone cannot.
+- An API key's row gets a status at its value's first successful use (Accounts records that one
+  success, and one after a refusal, never every use) or once uses refuse it. A key saved but never
+  used is left out of the inventory, and a new value starts untried again; keys last used before
+  this was recorded count again at their next working use. Two uses refusing a key break it
+  as `rejected`, `detectedBy: "connector_call"` for a connector's or plugin's use and
+  `turn_failure` for any other, when it was seen working; a later use that works restores it. A
+  dictation engine counts as working while the Accounts key it names, directly or through its
+  custom-model connection, is saved, not refused, and not refused to that engine itself (its own
+  401, which alone doesn't mark the key); an engine whose key was never seen working, or is the
+  connection's own (no status), is left out of the count.
+- Recording never waits: the ledger changes in memory, and one background fiber sends the events
+  and saves the file, in order.
+- `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream
+  keeps only the latest), so an entry raised and cleared between two is never seen. Entries already
+  listed when the server starts report neither their raise nor their end. The code that clears an
+  entry says how it ended (`withNeedEnded`): `answered` (the sign-in, approval or secret it asked
+  for), `dismissed` (the person dismissed it or cancelled the sign-in) or `expired` (Scient withdrew
+  it). An entry that leaves without one is `answered` when its sign-in is seen working, else
+  `abandoned`.
+- `credential.transfer` (sign-ins sent to or received from another computer) is sent with
+  `credentialKind: "website"` and no site: the copies of one profile travel as a site count. Count
+  transfers by event name, not by kind, and leave them out of per-kind website counts.
+- `credential.check` before a scheduled run carries the pinned sign-in's kind and site once its row
+  is read; a check that ended before that (Accounts locked or unreadable, or an internal error)
+  carries `credentialKind: "unknown"`. An internal error is `outcome: "error"`, `verdict:
+  "internal_error"`: reading the pin failed, and the run goes ahead (`runProceeds: true`), or the
+  check of a pin it read failed, and the run waits for a sign-in (`runProceeds: false`).
+- `credential.renewal` with `blocked_by_policy` ("Sign in only when I ask") or `limited` for a
+  sign-in the one rule refused is read from the attempt's closed `block`, not its message. A
+  background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
+  anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
+  "whatsapp"`.
+- `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
+  instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
+  turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
+  403 is not one, since it also refuses a model, a region or a request. A status check that finds
+  the provider refused its sign-in (`auth.rejected`) breaks it as `rejected`, else `signed_out`.
+- An agent's Reconnect on Accounts opens its sign-in card in place and records
+  `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
+  `credential.restored`, sent once the provider shows the sign-in working again.
 
 ## Whose failure, and what agents run outside Scient
 

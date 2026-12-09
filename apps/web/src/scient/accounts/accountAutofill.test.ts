@@ -17,21 +17,36 @@ const environmentId = EnvironmentId.make("environment-fixture");
 const tabId = JSON.stringify([environmentId, "thread-fixture", 1, "tab-fixture"]);
 
 /** The saved login the snapshot lists: ada's, with no sign-in seen yet. */
-const listed = vi.hoisted(() => ({ accounts: [] as unknown[] }));
+const listed = vi.hoisted(() => ({ accounts: [] as unknown[], protocol: 3 }));
 // Mocks are hoisted above the imports, so each factory loads what it needs itself.
 vi.mock("./accountsState", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
     accountsState: {
       snapshot: () =>
-        Atom.make(() => AsyncResult.success({ accounts: listed.accounts, agentAccess: true })),
+        Atom.make(() =>
+          AsyncResult.success({
+            accounts: listed.accounts,
+            agentAccess: true,
+            accountsProtocol: listed.protocol,
+          }),
+        ),
       readSnapshot: "readSnapshot",
       fillValues: "fillValues",
       signInSeen: "signInSeen",
+      tabCode: "tabCode",
     },
   };
 });
-vi.mock("~/previewStateStore", () => ({ readThreadPreviewState: () => ({ sessions: {} }) }));
+/** Each tab's close, as the preview store reports it. */
+const closeTab = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("~/previewStateStore", () => ({
+  readThreadPreviewState: () => ({ sessions: {} }),
+  whenPreviewTabClosed: (_ref: unknown, tabId: string, action: () => void) => {
+    closeTab.set(tabId, action);
+    return () => closeTab.delete(tabId);
+  },
+}));
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: { get: () => undefined } }));
 vi.mock("~/state/threads", () => ({
   environmentThreadShells: { threadShellAtom: () => undefined },
@@ -356,4 +371,60 @@ it("answers the person's own submit only for the username and password Scient ty
   expect(results()).toEqual([
     { accountId: "acc_shop_ada01", outcome: "password-rejected", attempt: "attempt-2" },
   ]);
+});
+
+it("hands a code step to the server at once, even while a submit awaits its result, never filling it", async () => {
+  vi.useFakeTimers();
+  server.passwords = ["working-A"];
+  const tab = shopTab();
+  await tab.shows(form("doc-1"));
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  // A server that can't answer it is never asked.
+  await tab.shows(code);
+  expect(server.sent.some(([command]) => command === "tabCode")).toBe(false);
+  listed.protocol = 4;
+  await tab.shows(code);
+  // The sign-in form showed in this tab a moment before: the box is that sign-in's.
+  expect(server.sent.filter(([command]) => command === "tabCode")).toEqual([
+    ["tabCode", { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "sign-in" }],
+  ]);
+  expect(tab.fills).toHaveLength(1);
+  listed.protocol = 3;
+});
+
+it("hands a code box with no sign-in seen to the server with no evidence, for its page to prove", async () => {
+  vi.useFakeTimers();
+  listed.protocol = 4;
+  const tab = shopTab();
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  await tab.shows(code);
+  // A box marked for a one-time code is a sign-in's by its own word.
+  await tab.shows({ ...code, documentId: "doc-3", oneTimeCode: true });
+  // A sign-in form long ago in the tab is no evidence either.
+  await tab.shows(form("doc-4"));
+  vi.advanceTimersByTime(6 * 60_000);
+  await tab.shows({ ...code, documentId: "doc-5" });
+  expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "one-time-code" },
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+  ]);
+  listed.protocol = 3;
+});
+
+it("forgets a tab's sign-in form once the tab closes", async () => {
+  vi.useFakeTimers();
+  listed.protocol = 4;
+  const tab = shopTab();
+  await tab.shows(form("doc-1"));
+  closeTab.get("tab-fixture")!();
+  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+  tab.state.page = { state: "code", url: `${origin}/verify` };
+  await tab.shows(code);
+  expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
+    { threadId: "thread-fixture", tabId: "tab-fixture", origin },
+  ]);
+  listed.protocol = 3;
 });

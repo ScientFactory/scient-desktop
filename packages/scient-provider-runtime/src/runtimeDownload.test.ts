@@ -584,6 +584,7 @@ describe("managed runtime failure classes", () => {
       new Error("Scient could not install it.", { cause: Object.assign(new Error("x"), { code }) });
     expect(managedRuntimeFailureClass(wrapped("ENOSPC"))).toBe("disk_full");
     expect(managedRuntimeFailureClass(wrapped("EACCES"))).toBe("permission");
+    expect(managedRuntimeFailureClass(wrapped("EBUSY"))).toBe("busy");
     for (const local of [damaged, wrapped("ENOSPC"), wrapped("EACCES")])
       expect(managedRuntimeFailureRetryable(local)).toBe(false);
     expect(

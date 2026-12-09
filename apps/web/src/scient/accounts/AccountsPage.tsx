@@ -11,6 +11,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   resolveBrowserProfiles,
   type AccountCodeSources,
+  type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
   type AccountsSnapshot,
@@ -58,6 +59,7 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
@@ -70,7 +72,7 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { useEnvironmentQuery } from "~/state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -81,12 +83,14 @@ import "./accounts.css";
 import { NeedsYouBand } from "./NeedsYouBand";
 import { RemovedBand } from "./RemovedBand";
 import { ProfileChangesBand } from "./ProfileChangesBand";
+import { StoreKeyFileNotice } from "./StoreKeyFileNotice";
 import { activityConversation } from "./activityConversation";
 import { ApiKeyAccountPicker, keyOptions } from "./ApiKeyAccountPicker";
 import { variableKeyFits } from "./VariableAccountKey";
 import type { AccountsLink } from "./accountsLink";
 import { useOverleafTokenSaved } from "../overleaf/overleafStore";
 import { useChatGptDictation } from "../voice/chatGptDictation";
+import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton";
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
@@ -99,6 +103,7 @@ import {
   accountIconUrl,
   accountManagePage,
   accountStatusLabel,
+  automaticSignInReason,
   signInInterrupted,
   activityItemLine,
   activityWithChanges,
@@ -118,7 +123,8 @@ import {
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
 import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { shownUniversities } from "./universityView";
+import { holdEnds, readyToSignIn, shownUniversities } from "./universityView";
+import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
 import {
@@ -138,6 +144,12 @@ import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { useRemoveWithUndo } from "./removeWithUndo";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
+import { accountRepairPrompt, connectorRepairPrompt, startedOutcome } from "./credentialRepair";
+import {
+  observeCredentialRepair,
+  recordCredentialRepair,
+  type CredentialRepairPrompt,
+} from "../analytics/accountBrowserAnalytics";
 import { useWebsiteSessions } from "./useWebsiteSessions";
 import { m } from "~/i18n/messages";
 
@@ -213,14 +225,23 @@ function AccountRow({
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
+  const university = universityDetails(details);
+  const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
   const statusLabel = accountStatusLabel(
     account,
     (iso) => formatRelativeTimeLabel(iso, undefined, messages),
     messages,
     interrupted,
+    snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
   );
-  const university = universityDetails(details);
-  const signIn = useSignIn(environmentId);
+  const signInAsPerson = useSignIn(environmentId);
+  const signIn = (accountId: AccountId) => {
+    const prompt = accountRepairPrompt(account, "accounts");
+    const start = () => signInAsPerson(accountId);
+    return prompt
+      ? observeCredentialRepair(environmentId, prompt, "reconnect", start, startedOutcome)
+      : start();
+  };
   const signInAnyRow = (snapshot?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_1;
   const neverAsk = useAccountCommand(accountsState.neverAsk, environmentId);
   // "Don't ask for this site" was chosen for this login's site: one press asks again.
@@ -229,6 +250,15 @@ function AccountRow({
       details.kind === "website" && details.sites.some((own) => loginSiteKey(own) === origin),
   );
   const held = signInStopped(account.signIn) || interrupted;
+  const minuteMs = Date.parse(`${useNowMinute()}:00Z`);
+  // Why Scient won't sign this row back in by itself; Sign in sits beside it.
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const waiting =
+    snapshot && !university
+      ? automaticSignInReason(account, snapshot, minuteMs, messages, (iso) =>
+          formatShortTimestamp(iso, timestampFormat),
+        )
+      : undefined;
   const signInAgain = held || account.signIn?.state === "signed-out";
   const openSite = async () => {
     if (!site) return;
@@ -326,7 +356,11 @@ function AccountRow({
               <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
                 {statusLabel}
               </TooltipTrigger>
-              {account.signIn?.detail ? <TooltipPopup>{account.signIn.detail}</TooltipPopup> : null}
+              {waiting || account.signIn?.detail ? (
+                <TooltipPopup>
+                  {[waiting, account.signIn?.detail].filter(Boolean).join(". ")}
+                </TooltipPopup>
+              ) : null}
             </Tooltip>
           ) : null}
           {finding ? (
@@ -353,7 +387,10 @@ function AccountRow({
       control={
         <div className="flex items-center gap-2">
           {(university && !signedIntoUniversity(account)) ||
-          (!university && held && signInAnyRow && details.kind === "website") ? (
+          (!university &&
+            (held || waiting !== undefined) &&
+            signInAnyRow &&
+            details.kind === "website") ? (
             <Button
               size="xs"
               variant="outline"
@@ -560,6 +597,8 @@ function ManagedAccountRow({
     state?: string | undefined;
     /** It needs the person: the row offers Reconnect. */
     repair?: boolean;
+    /** What the Reconnect row reports when it is opened. */
+    repairPrompt?: CredentialRepairPrompt | undefined;
     href: "/settings/extensions/installed" | "/settings/synced-folders" | "/settings/voice";
   };
   environmentId: EnvironmentId;
@@ -601,12 +640,17 @@ function ManagedAccountRow({
   );
   const className =
     "cursor-pointer flex min-h-15 items-center gap-3 rounded-lg px-4 py-2 text-foreground hover:bg-accent/40";
+  const repairPrompt = row.repair ? row.repairPrompt : undefined;
+  const onClick = repairPrompt
+    ? () => recordCredentialRepair(environmentId, repairPrompt, "opened")
+    : undefined;
   if (row.connectorId)
     return (
       <Link
         to="/settings/extensions/item/connector/$connectorId"
         params={{ connectorId: row.connectorId }}
         className={className}
+        onClick={onClick}
       >
         {content}
       </Link>
@@ -616,6 +660,7 @@ function ManagedAccountRow({
       to="/settings/extensions/store/$instanceId"
       params={{ instanceId: row.instanceId }}
       className={className}
+      onClick={onClick}
     >
       {content}
     </Link>
@@ -645,7 +690,11 @@ function GitHubIdentityRow({ identity }: { identity: GitHubIdentity }) {
       <span className="grid min-w-0 flex-1 gap-1">
         <span className="truncate text-sm font-medium">{identity.login}</span>
         <span className="flex flex-wrap gap-1">
-          {identity.sourceControl ? (
+          {identity.sourceControl?.signedOut ? (
+            <Badge variant="warning" render={<Link to="/settings/source-control" />}>
+              {gt`Source Control · Sign in again`}
+            </Badge>
+          ) : identity.sourceControl ? (
             <Badge variant="success" render={<Link to="/settings/source-control" />}>
               {via
                 ? gt`Source Control · ${{ via: messages(SOURCE_CONTROL_VIA[via]) }}`
@@ -1382,29 +1431,79 @@ function ApiKeysDialog({
   );
 }
 
-/** Enabled, Off or needing Full Disk Access, on the computer that reads the codes. */
+/** Enabled, Off or needing Full Disk Access on the Mac, then the mailboxes and WhatsApp on. */
 function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof useGT>) {
   const host = snapshot.codeSourcesHost;
+  const connected = (snapshot.connectedCodeSources ?? [])
+    .filter((source) => source.on && source.state === "ready")
+    .map((source) => source.name);
+  if (!host && connected.length) return connected.join(" · ");
   if (!host)
     return snapshot.codeSources?.messages
       ? gt({ context: "the macOS Messages app" })`Messages`
       : gt`You type them in`;
-  if (!snapshot.codeSources?.messages) return gt`Off on ${{ computer: host.computer }}`;
-  return host.readable
-    ? gt`Enabled on ${{ computer: host.computer }}`
-    : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+  const mac = !snapshot.codeSources?.messages
+    ? gt`Off on ${{ computer: host.computer }}`
+    : host.readable
+      ? gt`Enabled on ${{ computer: host.computer }}`
+      : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+  return [mac, ...connected].join(" · ");
+}
+
+/** A mailbox or WhatsApp: its own consent, separate from what agents may use. */
+function ConnectedCodeSourceRow({
+  source,
+  on,
+  canWrite,
+  onChange,
+}: {
+  source: AccountConnectedCodeSource;
+  on: boolean;
+  canWrite: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const gt = useGT();
+  const description =
+    source.state === "unsupported"
+      ? gt`Scient can't read codes from this mailbox yet`
+      : source.state === "needs-sign-in"
+        ? gt`Sign in again in Settings → Extensions`
+        : source.state === "not-linked"
+          ? gt`Link WhatsApp in Settings → Extensions`
+          : source.kind === "whatsapp"
+            ? gt`Use WhatsApp for sign-in codes`
+            : gt`Use this mailbox for sign-in codes`;
+  return (
+    <SettingsRow
+      title={source.name}
+      description={description}
+      control={
+        // A mailbox Scient can't read offers no switch, unless it is on: then only to turn it off.
+        source.state === "unsupported" && !on ? null : (
+          <Switch
+            aria-label={source.name}
+            checked={on}
+            disabled={!canWrite}
+            onCheckedChange={onChange}
+          />
+        )
+      }
+    />
+  );
 }
 
 /** Codes from Messages and Mail on the server's Mac, where sign-ins run. */
 export function SignInCodesDialog({
   sources,
   host,
+  connected = [],
   environmentId,
   canWrite,
   onClose,
 }: {
   sources: AccountCodeSources;
   host: AccountsSnapshot["codeSourcesHost"];
+  connected?: ReadonlyArray<AccountConnectedCodeSource>;
   environmentId: EnvironmentId;
   canWrite: boolean;
   onClose: () => void;
@@ -1456,21 +1555,46 @@ export function SignInCodesDialog({
   };
   const relaunch = window.desktopBridge?.accounts?.relaunch;
   const title = host ? gt`Codes from ${{ computer: host.computer }}` : gt`Codes from this Mac`;
+  const mailboxOn = (id: string) => chosen.mailboxes?.includes(id) === true;
+  const switchConnected = (source: AccountConnectedCodeSource, on: boolean) =>
+    void change(
+      source.kind === "whatsapp"
+        ? { ...chosen, whatsapp: on }
+        : {
+            ...chosen,
+            mailboxes: on
+              ? [...(chosen.mailboxes ?? []), source.id]
+              : (chosen.mailboxes ?? []).filter((id) => id !== source.id),
+          },
+    );
+  // A server that predates the others, or a Mac without them, has only the Mac's row.
+  const macRow = host !== undefined || connected.length === 0;
   return (
     <ListDialog title={gt`Sign-in codes`} onClose={onClose}>
-      <SettingsRow
-        title={title}
-        description={gt`Messages and Mail. Needs Full Disk Access.`}
-        control={
-          <Switch
-            aria-label={title}
-            checked={chosen.messages}
-            disabled={!canWrite}
-            onCheckedChange={(messages) => void change({ messages })}
-          />
-        }
-      />
-      {needsAccess && chosen.messages ? (
+      {macRow ? (
+        <SettingsRow
+          title={title}
+          description={gt`Messages and Mail. Needs Full Disk Access.`}
+          control={
+            <Switch
+              aria-label={title}
+              checked={chosen.messages}
+              disabled={!canWrite}
+              onCheckedChange={(messages) => void change({ ...chosen, messages })}
+            />
+          }
+        />
+      ) : null}
+      {connected.map((source) => (
+        <ConnectedCodeSourceRow
+          key={source.id}
+          source={source}
+          on={source.kind === "whatsapp" ? chosen.whatsapp === true : mailboxOn(source.id)}
+          canWrite={canWrite}
+          onChange={(on) => switchConnected(source, on)}
+        />
+      ))}
+      {macRow && needsAccess && chosen.messages ? (
         <SettingsRow
           title={
             remote
@@ -1641,6 +1765,11 @@ function AccountsContent({
               ? messages(msg("Checking…"))
               : undefined,
       repair: connection === "needs-sign-in" || connection === "failed",
+      // An agent's own connector may carry a name the person chose: only its kind is sent.
+      repairPrompt: {
+        surface: "accounts",
+        credentialKind: "connector",
+      } satisfies CredentialRepairPrompt,
     })),
     ...(inventory.data?.connectors.filter(holdsCredential).map((connector) => ({
       kind: "extension" as const,
@@ -1655,6 +1784,7 @@ function AccountsContent({
             ? messages(msg("Key missing"))
             : undefined,
       repair: connector.status !== "connected",
+      repairPrompt: connectorRepairPrompt(connector, "accounts"),
       href: "/settings/extensions/installed" as const,
     })) ?? []),
     ...(overleaf.saved
@@ -1668,7 +1798,8 @@ function AccountsContent({
           },
         ]
       : []),
-    ...(chatGpt.choices.length
+    // A signed-out dictation is repaired below, where its Reconnect signs the agent in again.
+    ...(chatGpt.choices.length && chatGpt.signInNeeded === undefined
       ? [
           {
             kind: "chatgpt" as const,
@@ -1683,9 +1814,15 @@ function AccountsContent({
   ];
   return (
     <div className="scient-accounts-settings grid gap-8" data-agent-access={snapshot.agentAccess}>
-      <NeedsYouBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
+      <NeedsYouBand
+        environmentId={environmentId}
+        snapshot={snapshot}
+        canWrite={canWrite}
+        onEdit={setEditing}
+      />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
+      <StoreKeyFileNotice protection={snapshot.stores.scient.protection} />
       <SettingsSection
         id="accounts-list"
         title={gt`Accounts`}
@@ -1870,6 +2007,7 @@ function AccountsContent({
           />
         ) : null}
         {snapshot.codeSourcesHost ||
+        snapshot.connectedCodeSources?.length ||
         // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
         ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
           isMacPlatform(navigator.platform)) ? (
@@ -2012,6 +2150,7 @@ function AccountsContent({
         <SignInCodesDialog
           sources={snapshot.codeSources ?? { messages: false }}
           host={snapshot.codeSourcesHost}
+          {...(snapshot.connectedCodeSources ? { connected: snapshot.connectedCodeSources } : {})}
           environmentId={environmentId}
           canWrite={canWrite}
           onClose={() => setDialog(null)}
@@ -2025,12 +2164,29 @@ function AccountsContent({
               title={provider.displayName ?? provider.instanceId}
               description={gt`Signed out`}
               control={
-                <Button size="xs" variant="outline" render={<Link to="/settings/providers" />}>
-                  {gt`Reconnect`}
-                </Button>
+                <ProviderSignInButton
+                  appearance="reconnect"
+                  displayName={provider.displayName ?? provider.instanceId}
+                  environmentId={environmentId}
+                  provider={provider}
+                />
               }
             />
           ))}
+          {chatGpt.signInNeeded ? (
+            <SettingsRow
+              title={gt`ChatGPT dictation`}
+              description={gt`Signed out`}
+              control={
+                <ProviderSignInButton
+                  appearance="reconnect"
+                  displayName={chatGpt.signInNeeded.displayName ?? chatGpt.signInNeeded.instanceId}
+                  environmentId={environmentId}
+                  provider={chatGpt.signInNeeded}
+                />
+              }
+            />
+          ) : null}
           {githubRows.map((identity) => (
             <GitHubIdentityRow key={identity.id} identity={identity} />
           ))}

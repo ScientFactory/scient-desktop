@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type PreviewAutomationLoadError,
+  type PreviewAutomationOperation,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
   type PreviewEvent,
@@ -27,7 +28,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { type BrowserContext, type Page } from "playwright-core";
+import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import {
@@ -35,6 +36,7 @@ import {
   minimalPdf,
 } from "../scient/documentExport/DocumentExportTestUtils.ts";
 import * as ServerConfig from "../config.ts";
+import { personRunSession } from "../scient/accounts/agent/browserOperations.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
@@ -1127,4 +1129,148 @@ it.live("navigates a linked document only with its current controlling viewer ge
       expect(contexts).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+// SCIENT accounts: every agent path on a tab goes through one boundary while a code Scient typed may
+// show there; the person's own runs in Scient go ahead.
+it.live(
+  "an agent gets nothing from a tab on a page a code Scient typed may show, on any path",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // The recording's encoder decodes with Node 26's `Uint8Array.fromBase64`; older Nodes get one.
+        const encoder = makeEncoderPage();
+        yield* Effect.promise(() =>
+          encoder.evaluate(
+            `Uint8Array.fromBase64 ??= (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0))`,
+          ),
+        );
+        encoderPageOverride = encoder as unknown as Page;
+        const launched = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (opened) => Effect.promise(() => opened.close()),
+        );
+        const context = yield* Effect.promise(() => launched.newContext());
+        yield* Effect.promise(() =>
+          context.route("https://**/*", (route) =>
+            route.fulfill({
+              contentType: "text/html; charset=utf-8",
+              body: route.request().url().endsWith("/home")
+                ? "<title>Home</title><h1>Welcome back</h1>"
+                : "<title>Verify</title><input id='code' value='482913'>",
+            }),
+          ),
+        );
+        realContextOverride = context;
+        const { broker, tabId: owned } = yield* ready;
+        // The person's own tab: no agent owns it.
+        const manager = yield* Manager.PreviewManager;
+        const theirs = PreviewTabId.make(
+          (yield* manager.open({ threadId: scope.threadId, runtime: "server" })).tabId,
+        );
+        const call =
+          (caller: typeof scope) =>
+          (tabId: PreviewTabId, operation: PreviewAutomationOperation, input: unknown = {}) =>
+            broker.invoke<unknown>({ scope: caller, tabId, operation, input }).pipe(
+              Effect.match({
+                onFailure: (error): { answer?: unknown; refused?: string } => ({
+                  refused: error.message,
+                }),
+                onSuccess: (answer): { answer?: unknown; refused?: string } => ({ answer }),
+              }),
+            );
+        const agent = call(scope);
+        const person = call({ ...scope, providerSessionId: personRunSession(scope.threadId) });
+        const refused = {
+          refused: expect.stringContaining(
+            "The user is signing in on this tab. Wait for scient_account_sign_in.",
+          ),
+        };
+        /** As the end of a code run marks it: the tab's entry and document now stay off-limits. */
+        const mark = (tabId: PreviewTabId) =>
+          Effect.gen(function* () {
+            const { answer } = (yield* agent(tabId, "accountHistory")) as {
+              answer: { entry: number; document: string };
+            };
+            yield* agent(tabId, "accountHistory", {
+              mark: { entries: [answer.entry], documents: [answer.document] },
+            });
+            return answer;
+          });
+        for (const tabId of [owned, theirs])
+          expect(
+            yield* agent(tabId, "navigate", { url: "https://example.com/verify" }),
+          ).toMatchObject({ answer: { url: "https://example.com/verify" } });
+        expect(yield* agent(theirs, "recordingStart")).toMatchObject({
+          answer: { recording: true },
+        });
+        const marked = yield* mark(theirs);
+        yield* mark(owned);
+        const [ownedPage, page] = context.pages();
+
+        // A read, an existing tab's open (with or without an address) and a recording's stop are refused.
+        expect(
+          yield* agent(theirs, "evaluate", { expression: "document.getElementById('code').value" }),
+        ).toEqual(refused);
+        expect(yield* agent(theirs, "open", { tabId: theirs, reuseExistingTab: true })).toEqual(
+          refused,
+        );
+        expect(
+          yield* agent(theirs, "open", { tabId: theirs, url: "https://example.com/home" }),
+        ).toEqual(refused);
+        expect(page!.url()).toBe("https://example.com/verify");
+        expect(yield* agent(theirs, "recordingStop")).toEqual(refused);
+        // Closing the tab too.
+        expect(yield* agent(owned, "close")).toEqual(refused);
+        expect((yield* manager.list({ threadId: scope.threadId })).sessions).toContainEqual(
+          expect.objectContaining({ tabId: owned }),
+        );
+        // Scient's hand-off still brings the person's tab to them.
+        expect(
+          yield* person(theirs, "open", { tabId: theirs, reuseExistingTab: true, open: true }),
+        ).toMatchObject({ answer: { tabId: theirs, url: null } });
+        /** The page asks for the code in a dialog; the status an agent reads once it waits. */
+        const prompted = Effect.gen(function* () {
+          void page!.evaluate(`setTimeout(() => prompt("Your code is 482913", "482913"))`);
+          let status: PreviewAutomationStatus | undefined;
+          while (!status?.dialog)
+            status = (yield* agent(theirs, "status")).answer as PreviewAutomationStatus | undefined;
+          return status;
+        });
+        // regression: the status withheld the address and title, not what the dialog says.
+        const status = yield* prompted;
+        expect(status).toMatchObject({
+          url: null,
+          title: null,
+          dialog: { type: "prompt", message: "", defaultValue: "" },
+        });
+        expect(JSON.stringify(status)).not.toContain("482913");
+        // An agent's answer to it is refused, and the dialog still waits; the person's goes ahead.
+        expect(yield* agent(theirs, "dialog", { accept: true, promptText: "x" })).toEqual(refused);
+        expect((yield* agent(theirs, "status")).answer).toMatchObject({
+          dialog: { type: "prompt" },
+        });
+        expect(yield* person(theirs, "dialog", { accept: false })).toMatchObject({
+          answer: { url: null, dialog: null },
+        });
+
+        // Shown clear there, the page goes back to agents: the dialog, the read, the stop, the close.
+        yield* agent(theirs, "accountHistory", {
+          clean: { entry: marked.entry, document: marked.document },
+        });
+        expect(yield* prompted).toMatchObject({
+          url: "https://example.com/verify",
+          dialog: { message: "Your code is 482913", defaultValue: "482913" },
+        });
+        expect(yield* agent(theirs, "dialog", { accept: false })).toMatchObject({
+          answer: { url: "https://example.com/verify", dialog: null },
+        });
+        expect(
+          yield* agent(theirs, "evaluate", { expression: "document.getElementById('code').value" }),
+        ).toEqual({ answer: "482913" });
+        expect(yield* agent(theirs, "recordingStop")).not.toEqual(refused);
+        yield* Effect.promise(() => ownedPage!.goto("https://example.com/home"));
+        expect(yield* agent(owned, "close")).toEqual({ answer: {} });
+      }),
+    ).pipe(Effect.provide(layer)),
 );

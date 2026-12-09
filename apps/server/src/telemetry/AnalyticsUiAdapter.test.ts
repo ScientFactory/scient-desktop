@@ -71,6 +71,31 @@ describe("UI operation collection context", () => {
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
+  it.effect("records on-screen browser time only under the current server's context", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const before = yield* makeAnalyticsUiAdapter(f.service, { available: true }).status;
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const current = yield* ui.status;
+      const event = {
+        name: "browser.site.viewed" as const,
+        properties: { site: "example.org", visibleMs: 95_000 },
+      };
+      expect(yield* ui.record(event)).toEqual({ accepted: false });
+      expect(yield* ui.record({ ...event, collectionContext: "wrong-context" })).toEqual({
+        accepted: false,
+      });
+      expect(yield* ui.record({ ...event, collectionContext: before.collectionContext })).toEqual({
+        accepted: false,
+      });
+      expect(f.events).toEqual([]);
+      expect(yield* ui.record({ ...event, collectionContext: current.collectionContext })).toEqual({
+        accepted: true,
+      });
+      expect(f.events).toEqual([event]);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+
   it.effect("keeps the legacy UI protocol and restricts new operations to UI-owned kinds", () =>
     Effect.gen(function* () {
       const f = fixture();
@@ -90,6 +115,28 @@ describe("UI operation collection context", () => {
       expect(yield* disabled.status).toEqual({ available: false, consent: "off" });
       // Older clients still read a consent level; it is always the full one.
       expect(yield* ui.status).toMatchObject({ available: true, consent: "diagnostic" });
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+
+  it.effect("drops a repair answer whose consent context is gone", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const context = (yield* ui.status).collectionContext;
+      const repair = {
+        name: "credential.repair",
+        properties: { surface: "needs_you", action: "reconnect", credentialKind: "website" },
+      };
+      expect(yield* ui.record(repair)).toEqual({ accepted: false });
+      expect(yield* ui.record({ ...repair, collectionContext: context })).toEqual({
+        accepted: true,
+      });
+      // Begun before a restart: the new server's context differs.
+      const restarted = makeAnalyticsUiAdapter(f.service, { available: true });
+      expect(yield* restarted.record({ ...repair, collectionContext: context })).toEqual({
+        accepted: false,
+      });
+      expect(f.events).toEqual([repair]);
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 });

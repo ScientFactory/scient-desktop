@@ -908,6 +908,8 @@ export const buildAppUnderTest = (options?: {
               setProviderMaintenanceActionState: () => Effect.succeed([]),
               setProviderConnectionOperation: () => Effect.succeed([]),
               setProviderAuthenticationFailure: () => Effect.succeed([]),
+              // SCIENT-FORK: a model account's sign-in proven again by a turn.
+              clearProviderAccountAuthenticationFailure: () => Effect.succeed([]),
               streamChanges: Stream.empty,
               ...options?.layers?.providerRegistry,
             }),
@@ -1156,7 +1158,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({
-            latest: Effect.succeedNone,
+            latest: () => Effect.succeedNone,
           }),
         ),
         Layer.provide(DirectEndpoints.layer),

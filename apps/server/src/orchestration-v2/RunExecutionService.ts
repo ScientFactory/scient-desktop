@@ -507,6 +507,8 @@ export function routeProviderEvent(
 
   switch (event.type) {
     case "authentication.invalidated":
+    // SCIENT-FORK: a model account's verified sign-in is the session manager's too.
+    case "authentication.verified":
       // Only the trusted session manager may mutate the instance auth overlay.
       return [false, state];
     case "provider_session.updated":

@@ -478,3 +478,57 @@ it("reads the page right after a change's answer: boxes gone, and its alerts' re
   alert.textContent = "Password changed.";
   expect(window.eval(submitPageLookScript)).toMatchObject({ formGone: true, refusal: false });
 });
+
+it("reports a code step on its own, as a code and never as a form to fill", () => {
+  const reports = (html: string) => {
+    document.body.innerHTML = html;
+    const stack = new DisposableStack();
+    for (const input of document.querySelectorAll("input"))
+      stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+    const sent: Array<{
+      readonly code?: true;
+      readonly oneTimeCode?: true;
+      readonly hasPassword: boolean;
+    }> = [];
+    stack.defer(
+      installLoginFormDetection(
+        () => true,
+        (form) => void sent.push(form),
+      ),
+    );
+    using _stack = stack;
+    return sent.at(-1);
+  };
+  expect(
+    reports('<form><input autocomplete="one-time-code"><button>Verify</button></form>'),
+  ).toMatchObject({ code: true, oneTimeCode: true, hasPassword: false });
+  // A box the kit takes for a code by its words alone: a code step, with no one-time mark.
+  const plain = reports(
+    '<form><label for="c">Verification code</label><input id="c"><button>Verify</button></form>',
+  );
+  expect(plain).toMatchObject({ code: true });
+  expect(plain?.oneTimeCode).toBeUndefined();
+  // Autocomplete values a site sets only to stop autofill hide no code step.
+  for (const purpose of ["nope", "off", "chrome-off"])
+    expect(
+      reports(
+        `<form><label for="c">Verification code</label><input id="c" autocomplete="${purpose}"><button>Verify</button></form>`,
+      )?.code,
+    ).toBe(true);
+  // A checkout: a ZIP, a card's 4-digit security code and a promo box are no sign-in's code.
+  for (const box of [
+    '<label for="z">ZIP code</label><input id="z" inputmode="numeric" maxlength="5">',
+    '<label for="s">Security code (CVV)</label><input id="s" inputmode="numeric" maxlength="4">',
+    '<input name="csc" autocomplete="cc-csc" inputmode="numeric" maxlength="4">',
+    '<label for="d">Code</label><input id="d" autocomplete="shipping postal-code">',
+    '<label for="p">Promo code</label><input id="p">',
+    '<label for="g">Gift card code</label><input id="g">',
+  ])
+    expect(reports(`<form>${box}<button>Apply</button></form>`)?.code).toBeUndefined();
+  // A code box beside the password is the sign-in form itself, filled as before.
+  expect(
+    reports('<form><input type="password"><input autocomplete="one-time-code"></form>')?.code,
+  ).toBeUndefined();
+  expect(reports('<main><input type="search" name="q"></main>')).toBeUndefined();
+  document.body.replaceChildren();
+});

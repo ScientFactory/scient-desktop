@@ -680,6 +680,7 @@ export const make = Effect.gen(function* () {
           debuggee
             .sendCommand("Target.getTargetInfo")
             .then((result: { targetInfo: { targetId: string } }) => result.targetInfo.targetId),
+        frameSession: (targetId) => tab.frameSessions.get(targetId),
         url: () => webContents.getURL(),
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),

@@ -40,6 +40,8 @@ Scient's own panels, such as the Library, documents, Overleaf and Accounts, foll
 editor and Scientific Computing stay in English, left to right, in every language. Your messages,
 agent replies, code, LaTeX and file names are never translated.
 
+To replace the desktop interface with your own build or try live edits, see [Custom frontends on desktop](./custom-frontends.md).
+
 ## Composer context
 
 Git-backed projects show branch and worktree controls below the composer while you create a thread.
