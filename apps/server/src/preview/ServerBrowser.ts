@@ -128,6 +128,9 @@ import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
+// SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
+import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/BrowserTabNotes.ts";
+// SCIENT-FORK:END
 
 const isBrowserPdfExportError = Schema.is(BrowserPdfExportError);
 const decodeBrowserPdfExportSourceSignals = Schema.decodeUnknownEffect(
@@ -836,6 +839,9 @@ const make = Effect.gen(function* () {
     config.baseDir,
   ]);
   const agentScope = yield* AgentScope;
+  // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
+  const tabNotes = yield* BrowserTabNotes;
+  // SCIENT-FORK:END
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
 
   const tabs = new Map<string, ServerTab>();
@@ -2003,6 +2009,10 @@ const make = Effect.gen(function* () {
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
+    // SCIENT-FORK:START — Scient analytics: how the download ended.
+    let ended: BrowserDownloadOutcome = "failed";
+    let endedBytes: number | undefined;
+    // SCIENT-FORK:END
     try {
       if (await download.failure()) return;
       await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
@@ -2012,7 +2022,13 @@ const make = Effect.gen(function* () {
       // saveAs copies with the process umask; a download should stay readable by its owner only.
       await NodeFSP.chmod(path, 0o600);
       const { size } = await NodeFSP.stat(path);
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      endedBytes = size;
+      // SCIENT-FORK:END
       if (tab.closing || size > DOWNLOAD_MAX_BYTES) {
+        // SCIENT-FORK:START — Scient analytics: how the download ended.
+        ended = tab.closing ? "discarded" : "too_large";
+        // SCIENT-FORK:END
         await NodeFSP.rm(path, { force: true });
         return;
       }
@@ -2025,6 +2041,9 @@ const make = Effect.gen(function* () {
         completedAt: new Date().toISOString(),
       };
       tab.downloads.push(saved);
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      ended = "saved";
+      // SCIENT-FORK:END
       for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(constVoid);
       }
@@ -2043,6 +2062,16 @@ const make = Effect.gen(function* () {
       await NodeFSP.rm(path, { force: true }).catch(constVoid);
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
+      // SCIENT-FORK:START — Scient analytics: how the download ended.
+      tabNotes.note({
+        type: "download",
+        tabId: tab.tabId,
+        url: download.url(),
+        pageUrl: tab.page.url(),
+        outcome: ended,
+        ...(endedBytes === undefined ? {} : { sizeBytes: endedBytes }),
+      });
+      // SCIENT-FORK:END
       if (navigation !== null && !tab.closing) {
         settleAbortedNavigation(tab, navigation, download.url(), offered);
       }
@@ -4351,6 +4380,10 @@ const make = Effect.gen(function* () {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
               await taking;
+              // SCIENT-FORK:START — Scient analytics: a person took over an agent's tab.
+              if (tab.control.agentId !== null)
+                tabNotes.note({ type: "taken-over", tabId: tab.tabId });
+              // SCIENT-FORK:END
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, async () => {

@@ -1,4 +1,5 @@
 export {
+  BROWSER_ERROR_CODES,
   modelKey,
   type CommandCategory,
   type FailureCategory,

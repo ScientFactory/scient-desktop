@@ -708,23 +708,61 @@ Calls to an agent's own MCP servers do not pass through Scient, so their use is 
 
 ### Built-in browser
 
-Browser work is reported at three grains, all from the server, for tabs people and agents drive:
+Browser events report a site as its host only
+([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private, loopback,
+link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts are `local`, any other IP
+address `ip`, file pages `file`, other schemes `internal`), never the path,
+query, title, page text, form values or user names. Each browser event has a closed normalizer in
+`contract.ts` that drops any other field and any site that is not a host name; its enum fields,
+`errorCodes` and `actActions` keep listed values only, never another code-shaped string. Tab-level
+events share the tab's `owner` (agent when an agent opened the tab), `takenOver` (a person then
+took control of that agent tab; only server-browser tabs report takeovers), `popup` (another
+tab's page opened it), `runtime`, `headless` and `profile` (main, incognito or another profile,
+never its name).
 
-- `browser.page.loaded` ([`BrowserPageAnalytics.ts`](../../apps/server/src/telemetry/BrowserPageAnalytics.ts)):
-  one per finished main-frame load, from the preview manager's events. `outcome` is loaded,
-  failed or download; `site` is the host only ([`BrowserSite.ts`](../../apps/server/src/telemetry/BrowserSite.ts):
-  private and single-label hosts are `local`, file pages `file`, other schemes `internal`);
-  `loadMs` runs from the first Loading report; failures carry Chromium's `errorCode` and, when it
-  is a Chromium name, `errorName`, once per navigation however often the desktop repeats it.
-  `owner` is agent when an agent opened the tab; a person taking over that tab is not visible
-  here. A Success with no Loading before it (title updates, same-page changes) is not a load.
-- `browser.tab.closed`: the tab's lifetime, loads, failures and distinct sites (counted up to 200).
-- `browser.turn.summary` ([`ScientMcpAnalytics.ts`](../../apps/server/src/telemetry/ScientMcpAnalytics.ts)):
-  one per agent turn that called `preview_*` tools, from the per-thread call ledger: calls,
-  failures, failures a later call of the same tool got past (`recoveredFailures`), the longest
-  failure streak, whether the turn ended on a failure, total/p50/p95/max call time, per-tool
-  `<tool>Calls`/`<tool>Failures`/`<tool>Ms`, the sites and failed sites (most frequent first,
-  at most 16), error codes, page load errors and how often a page needed another account.
+From the server ([`BrowserPageAnalytics.ts`](../../apps/server/src/telemetry/BrowserPageAnalytics.ts)),
+for tabs people and agents drive:
+
+- `browser.page.loaded`: one per finished main-frame load, from the preview manager's events.
+  `outcome` is loaded, failed or download; `loadMs` runs from the first Loading report; failures
+  carry Chromium's `errorCode` and, when it is a Chromium name, `errorName`, once per navigation
+  however often the desktop repeats it. A Success with no Loading before it (title updates,
+  same-page changes) is not a load. `takenOver` appears on loads after the takeover.
+- `browser.tab.closed`: the tab's lifetime, loads, failures and distinct sites (counted up to
+  200), and `openedFor` when a Scient feature opened it (`papers` for paper fetching). The feature
+  names its tab once it has opened, so `openedFor` is on the tab's close, not on its first load.
+- `browser.page.blocked`: a page that stopped a feature, as the feature's own page check names
+  it (`sign_in`, `bot_check`, `paywall`, `terms`, `institution`, `refused`), only when that check
+  ended the fetch, with the page it stopped on. Paper fetching is the only reporter today.
+- `browser.download.finished`: how a server-browser download ended (`saved`, `failed`,
+  `too_large`, `discarded` when its tab was closing) with a `downloadSize` bucket. Its `site` is
+  the file's host, or the page's when the file has no web address (a paper fetched inside the
+  page). Desktop-browser downloads report only their start, as a `download` page outcome.
+
+Takeovers, features and downloads reach the analytics through `BrowserTabNotes`, which browser
+code writes without waiting.
+
+`browser.turn.summary` ([`ScientMcpAnalytics.ts`](../../apps/server/src/telemetry/ScientMcpAnalytics.ts))
+is one per agent turn that called `preview_*` tools, from the per-thread call ledger: calls,
+failures, failures a later call of the same tool got past (`recoveredFailures`), the longest
+failure streak, whether the turn ended on a failure, total/p50/p95/max call time and, per tool
+group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
+250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
+`siteCalls` and `siteFailures` item by item, and `actActions` (the `preview_act` actions, at most 16) has `actActionCalls` and `actActionFailures`, so successes per site and per action are calls
+minus failures. It also lists failed sites, error codes, page load errors and how often a page
+needed another account. With every tool group and the longest host names it stays within the
+wire limits of 64 fields and 16 KiB.
+
+From the desktop renderer, `browser.site.viewed`
+([`browserVisibleTime.ts`](../../apps/web/src/scient/analytics/browserVisibleTime.ts)) gives one
+tab's on-screen time on one site as a `visibleTime` bucket (under 10 s up to over 1 h): the time
+it was the shown tab of a window that was not hidden, at most 16 sites per tab. Each event is one
+on-screen stretch, sent when the tab stops being shown, the window is hidden or the view goes
+away, so a quit or reload loses at most the stretch in progress. A stretch is recorded under the
+consent in force when it began (`recordScientAnalyticsInContext`), so one longer than the client's
+status cache still arrives, and time from before consent is never sent. `AnalyticsUiAdapter`
+rejects a stretch whose context is missing or from before a server restart, as it does for voice
+and operation outcomes. Only the desktop app's hosted tabs report it.
 
 Successful tool calls are still not recorded one by one. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's

@@ -55,6 +55,7 @@ export function makeAnalyticsUiAdapter(
       event.name === "latex.visual.opened" ||
       event.name === "latex.visual.source-fallback" ||
       event.name === "usage.availability" ||
+      event.name === "browser.site.viewed" ||
       (event.name === "feature.used" && FENCED_FEATURES.has(String(event.properties.feature)))
     ) {
       const current = yield* status;
