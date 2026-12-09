@@ -4,6 +4,7 @@ import {
   ACCOUNTS_PROTOCOL_2,
   type AccountId,
   type AccountNeedsYou,
+  type AccountSummary,
   type AccountsSnapshot,
   type EnvironmentId,
   type ThreadId,
@@ -17,6 +18,7 @@ import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayo
 import { Button } from "~/components/ui/button";
 import { environmentShell } from "~/state/shell";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { ConnectorNeedRepair } from "../extensions/ConnectorRecoveryAction";
 import {
   observeCredentialRepair,
   type CredentialRepairOutcome,
@@ -30,12 +32,14 @@ import { useSignIn } from "./useSignIn";
 
 /**
  * Everything waiting for the person, in one place: approvals and sign-ins handed to them, each
- * with its chat. Scient's own upkeep has no chat, so its sign-ins show without one.
+ * with its chat, and keys and connectors to repair. Scient's own upkeep has no chat, so its
+ * sign-ins show without one.
  */
 export function NeedsYouBand({
   environmentId,
   snapshot,
   canWrite,
+  onEdit,
 }: {
   environmentId: EnvironmentId;
   snapshot: Pick<
@@ -43,6 +47,8 @@ export function NeedsYouBand({
     "approvals" | "handoffs" | "needsYou" | "accountsProtocol" | "pendingSecrets" | "accounts"
   >;
   canWrite: boolean;
+  /** Opens a login's editor, where an API key is replaced. */
+  onEdit: (account: AccountSummary) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -152,47 +158,63 @@ export function NeedsYouBand({
           }
         />
       ))}
-      {needs.map((need) => (
-        <SettingsRow
-          key={need.needId}
-          title={need.name}
-          description={need.detail}
-          control={
-            <span className="flex flex-wrap items-center gap-2">
-              {need.action === "sign-in" && need.accountId ? (
+      {needs.map((need) => {
+        const row = need.accountId
+          ? snapshot.accounts.find((account) => account.accountId === need.accountId)
+          : undefined;
+        return (
+          <SettingsRow
+            key={need.needId}
+            title={need.name}
+            description={need.detail}
+            control={
+              <span className="flex flex-wrap items-center gap-2">
+                {need.action === "sign-in" && need.accountId ? (
+                  <Button
+                    size="xs"
+                    disabled={!canWrite}
+                    onClick={() => {
+                      const accountId = need.accountId;
+                      if (accountId)
+                        void answer(need, "reconnect", () => signIn(accountId), startedOutcome);
+                    }}
+                  >
+                    {gt`Sign in`}
+                  </Button>
+                ) : null}
+                {need.action === undefined && row?.details.kind === "api-key" ? (
+                  <Button size="xs" disabled={!canWrite} onClick={() => onEdit(row)}>
+                    {gt`Replace key`}
+                  </Button>
+                ) : null}
+                {need.connectorId ? (
+                  <ConnectorNeedRepair
+                    environmentId={environmentId}
+                    connectorId={need.connectorId}
+                  />
+                ) : null}
+                {need.threadId ? openChat(need.threadId) : null}
                 <Button
-                  size="xs"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Dismiss`}
                   disabled={!canWrite}
-                  onClick={() => {
-                    const accountId = need.accountId;
-                    if (accountId)
-                      void answer(need, "reconnect", () => signIn(accountId), startedOutcome);
-                  }}
+                  onClick={() =>
+                    void answer(
+                      need,
+                      "dismissed",
+                      () => dismiss({ needId: need.needId }),
+                      (result) => (result.ok ? "ok" : "error"),
+                    )
+                  }
                 >
-                  {gt`Sign in`}
+                  <XIcon />
                 </Button>
-              ) : null}
-              {need.threadId ? openChat(need.threadId) : null}
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Dismiss`}
-                disabled={!canWrite}
-                onClick={() =>
-                  void answer(
-                    need,
-                    "dismissed",
-                    () => dismiss({ needId: need.needId }),
-                    (result) => (result.ok ? "ok" : "error"),
-                  )
-                }
-              >
-                <XIcon />
-              </Button>
-            </span>
-          }
-        />
-      ))}
+              </span>
+            }
+          />
+        );
+      })}
       {waiting.map((held) => {
         const site = URL.parse(held.site)?.hostname ?? held.site;
         const what =

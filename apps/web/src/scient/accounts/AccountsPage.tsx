@@ -1814,7 +1814,12 @@ function AccountsContent({
   ];
   return (
     <div className="scient-accounts-settings grid gap-8" data-agent-access={snapshot.agentAccess}>
-      <NeedsYouBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
+      <NeedsYouBand
+        environmentId={environmentId}
+        snapshot={snapshot}
+        canWrite={canWrite}
+        onEdit={setEditing}
+      />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <StoreKeyFileNotice protection={snapshot.stores.scient.protection} />
