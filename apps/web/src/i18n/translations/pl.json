@@ -12526,7 +12526,9 @@
     { "t": "a", "i": 1, "c": "t3.chat" },
     ", a potem wybierz Odśwież."
   ],
-  "dda73321942b5d52": "Ponów Scient Connect",
+  "6fc2d6bf8f646a2d": "Ten komputer nadal jest w Scient Connect.",
+  "47babb20650b2da3": "Nie udało się wczytać konta Scient. Ponów",
+  "737c7f38874fb804": "Zaloguj się do konta Scient",
   "cda5b6fd4f22cb6b": "Zaloguj się do Scient Connect",
   "f9c4c1dfd1505e1f": "Ponów Scient Connect",
   "91d67b91520348cc": "Zaloguj się do Scient Connect",

@@ -77,6 +77,11 @@ Its settings (dashboard **Native applications** and the Backend API):
 - OAuth application "Scient CLI": public, PKCE, redirect `http://127.0.0.1:34338/callback`,
   scopes `openid profile email offline_access`, device authorization grant on.
 - Support email `support@scientfactory.com`, a Google Workspace group that accepts outside mail.
+- Sessions: the workspace is on Clerk's Hobby plan, whose session **Maximum lifetime** is fixed
+  at 7 days for web and native (desktop, phone) sessions alike. A desktop window's sign-in
+  therefore ends a week after it starts; the computer's link does not, because its server keeps
+  its own credentials. Changing the lifetime (dashboard **Sessions**, including a separate
+  **Native sessions** lifetime) needs Clerk Pro and applies only to sessions created afterwards.
 
 Scient owns the sign-in apps behind the social buttons; each uses the redirect
 `https://clerk.scientfactory.com/v1/oauth_callback`:
