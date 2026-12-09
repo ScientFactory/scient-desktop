@@ -1,6 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { codeForPage, normalHost, originBoundCode } from "./scientSignInCode.ts";
+import { codeForPage, codeInText, normalHost, originBoundCode } from "./scientSignInCode.ts";
+
+describe("a text's one sign-in code", () => {
+  it.each([
+    ["482913 is your Example verification code.", "482913"],
+    ["G-482913 is your Google verification code.", "482913"],
+    ["Your code is 2026", "2026"],
+    ["Code 482913, valid until 12/09/2026 10:30", "482913"],
+    ["Pay 1250.00 USD with code 482913", "482913"],
+    ["Code 482913. Questions? +972-50-123-4567", "482913"],
+    ["Your order 482913 has shipped", undefined],
+    // Two numbers: the one following a code word.
+    ["Your Example verification code is 200653. Ref 4471-XQ", "200653"],
+    ["Code 123456, call 0501234567", "123456"],
+    ["קוד האימות שלך הוא 200653. אסמכתא 4471", "200653"],
+    ["Your code is 482913, backup code 551234", undefined],
+  ])("%s", (text, code) => {
+    expect(codeInText(text)).toBe(code);
+  });
+});
 
 describe("origin-bound sign-in codes", () => {
   // The phone's Hermes has no `URL.parse`: every rule here holds without it.
@@ -75,6 +94,8 @@ describe("origin-bound sign-in codes", () => {
     expect(codeForPage("482913 is your Example verification code.", page)).toEqual({
       code: "482913",
     });
-    expect(codeForPage("Your code is 482913, or use 551234", page)).toEqual({ refused: "none" });
+    expect(codeForPage("Your code is 482913, or use code 551234", page)).toEqual({
+      refused: "none",
+    });
   });
 });
