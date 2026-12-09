@@ -414,11 +414,18 @@ export function ScheduledTasksSettings(target: {
       matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
   );
   // SCIENT-FORK:START — changed links open once; a late result cannot replace an edited draft.
+  // A literature watch owns its task, so its link opens the watch, never this editor.
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const openLibrary = useOpenWholeLibrary();
   useScheduledTaskLink(
     target.taskId,
     linkedTask?.id,
     () => {
-      if (editor === null && linkedTask && linkedEnvironmentId !== undefined) {
+      if (!linkedTask || linkedEnvironmentId === undefined) return;
+      const watchId = literatureWatchOfScheduledTask(linkedTask.id);
+      if (watchId !== null) {
+        if (linkedEnvironmentId === primaryEnvironmentId) void openLibrary(watchId);
+      } else if (editor === null) {
         setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
       }
     },

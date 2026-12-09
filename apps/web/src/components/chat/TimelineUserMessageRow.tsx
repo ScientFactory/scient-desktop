@@ -21,6 +21,11 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
+// SCIENT-FORK:START — literature watch runs open their watch.
+import { literatureWatchOfScheduledTask } from "@scientfactory/scient-sources";
+import { OpenWatchButton } from "~/scient/sources/OpenWatchButton";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+// SCIENT-FORK:END
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -359,6 +364,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
     text.trim().split(/\r?\n/, 1)[0] ??
     "";
+  // SCIENT-FORK:START — a literature watch owns its task; this computer's Library can show it.
+  const watchId = scheduledTaskId ? literatureWatchOfScheduledTask(scheduledTaskId) : null;
+  const libraryHere = ctx.activeThreadEnvironmentId === usePrimaryEnvironmentId();
+  // SCIENT-FORK:END
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -407,7 +416,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       {expanded ? (
         <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
           <div className="flex shrink-0 items-center gap-2">
-            {scheduledTaskId ? (
+            {/* SCIENT-FORK:START — a watch's run opens its watch instead of the task. */}
+            {watchId !== null && libraryHere ? (
+              <OpenWatchButton watchId={watchId} />
+            ) : scheduledTaskId ? (
               <Link
                 to="/settings/scheduled-tasks"
                 search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
@@ -416,6 +428,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                 <T>Open automation</T>
               </Link>
             ) : null}
+            {/* SCIENT-FORK:END */}
             <TimelineRowTimestamp
               createdAt={row.message.createdAt}
               timestampFormat={ctx.timestampFormat}

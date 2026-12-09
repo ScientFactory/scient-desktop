@@ -404,7 +404,8 @@ export function ScientSourcesPanel(props: {
   const [showingReviews, setShowingReviews] = useState(false);
   const [showingWatches, setShowingWatches] = useState(false);
   const [creatingWatch, setCreatingWatch] = useState(false);
-  const [requestedWatchId, setRequestedWatchId] = useState<string | null>(null);
+  // Each request remounts Watches, so a link opens its watch even while another one is shown.
+  const [watchRequest, setWatchRequest] = useState({ watchId: null as string | null, count: 0 });
   const [returnToWatch, setReturnToWatch] = useState<WatchPaperLocation | null>(null);
   const [showingDuplicates, setShowingDuplicates] = useState<DuplicatesSection | null>(null);
   const [showingRecentChanges, setShowingRecentChanges] = useState(false);
@@ -454,7 +455,7 @@ export function ScientSourcesPanel(props: {
     setPreviousPanelContext({ context: panelContext });
     setShowingReviews(false);
     setShowingWatches(false);
-    setRequestedWatchId(null);
+    setWatchRequest((request) => ({ ...request, watchId: null }));
     setReturnToWatch(null);
     setShowingDuplicates(null);
     setSelectedSourceId(null);
@@ -612,7 +613,7 @@ export function ScientSourcesPanel(props: {
     setShowingReviews(false);
     setShowingDuplicates(null);
     setReturnToWatch(null);
-    setRequestedWatchId(watchId ?? null);
+    setWatchRequest((request) => ({ watchId: watchId ?? null, count: request.count + 1 }));
     setShowingWatches(true);
   });
   useLibrarySourceRequest(
@@ -2119,12 +2120,13 @@ export function ScientSourcesPanel(props: {
       />
       {activeWatches ? (
         <LiteratureWatchesView
+          key={watchRequest.count}
           creatingWatch={creatingWatch}
           onCreatingWatchChange={setCreatingWatch}
           environmentId={props.environmentId}
           root={props.root}
           list={watchList}
-          initialWatchId={requestedWatchId}
+          initialWatchId={watchRequest.watchId}
           {...(returnToWatch ? { initialPaper: returnToWatch } : {})}
           onOpenSource={(sourceId, location) => {
             setReturnToWatch(location);
