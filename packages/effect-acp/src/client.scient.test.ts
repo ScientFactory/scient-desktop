@@ -194,4 +194,55 @@ it.layer(NodeServices.layer)("effect-acp client (Scient)", (it) => {
       yield* Scope.close(scope, Exit.void);
     }),
   );
+  it.effect("sends the negotiated method for requests built before initialize", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      // A runtime builds its logout request when it is created, before any initialize.
+      const logout = acp.agent.logout({});
+      const authenticate = acp.agent.authenticate({ methodId: "oauth-personal" });
+
+      const initializeFiber = yield* acp.agent
+        .initialize({ protocolVersion: 1 })
+        .pipe(Effect.forkScoped);
+      const initializeRequest = yield* Queue.take(output).pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequestV1))),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(InitializeResponseV1, {
+          jsonrpc: "2.0",
+          id: initializeRequest.id,
+          result: { ...antigravityInitialize, protocolVersion: 1 },
+        }),
+      );
+      yield* Fiber.join(initializeFiber);
+
+      const sentMethod = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.gen(function* () {
+          const fiber = yield* effect.pipe(Effect.forkScoped);
+          const request = yield* Queue.take(output).pipe(
+            Effect.flatMap(
+              Schema.decodeEffect(
+                Schema.fromJsonString(Schema.Struct({ id: Schema.Number, method: Schema.String })),
+              ),
+            ),
+          );
+          yield* Queue.offer(
+            input,
+            yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: {},
+            }),
+          );
+          yield* Fiber.join(fiber);
+          return request.method;
+        });
+      assert.equal(yield* sentMethod(logout), "logout");
+      assert.equal(yield* sentMethod(authenticate), "authenticate");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });
