@@ -26173,6 +26173,7 @@
   "4ce0ed431793c08c": "Logga in med Google",
   "76049dab9c194eb7": "Antigravity är anslutet men rapporterade ingen tillgänglig modell.",
   "c9ccbbf062f38101": "Antigravity behöver åtgärdas",
+  "9fa7eb75d6c8b414": ["Senast verifierad ", ["time"], "."],
   "f677d56798c852bf": ["Ansluten med ", ["credentials"], "."],
   "c2c67dc218e17211": "Ansluten med dina konfigurerade autentiseringsuppgifter.",
   "4dc016f33307bb64": "Antigravity är redo",

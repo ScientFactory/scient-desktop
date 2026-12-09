@@ -21292,6 +21292,7 @@
   "4ce0ed431793c08c": "使用 Google 登录",
   "76049dab9c194eb7": "Antigravity 已连接，但未报告可用的模型。",
   "c9ccbbf062f38101": "Antigravity 需要处理",
+  "9fa7eb75d6c8b414": ["上次验证：", ["time"], "。"],
   "f677d56798c852bf": ["已使用 ", ["credentials"], " 连接。"],
   "c2c67dc218e17211": "已使用你配置的凭据连接。",
   "4dc016f33307bb64": "Antigravity 已就绪",

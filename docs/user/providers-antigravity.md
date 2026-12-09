@@ -262,7 +262,9 @@ times. Limits refresh with provider status, at most every five minutes, and incl
 outside Scient.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
-until a session, a refresh, or a sign-out reports something new.
+until a session, a refresh, or a sign-out reports something new. While Scient shows
+a saved sign-in that its latest check could not confirm, the setup card says when it
+was last verified.
 
 To check access and reload models, use **Refresh provider status** in web or desktop
 provider settings, or **Refresh models** in mobile thread settings. If asked to

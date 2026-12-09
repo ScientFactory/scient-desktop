@@ -60,6 +60,7 @@ import { DiagnosticsSettingsLink } from "./DiagnosticsSettingsLink";
 import { providerSignInPageState, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 
 type PendingAction =
   | "install"
@@ -858,6 +859,11 @@ export function AntigravityInlineSetup(props: {
     );
   }
 
+  // The latest check could not see the sign-in; say when one last verified it.
+  const lastVerifiedAt = props.provider.auth.lastVerifiedAt;
+  const lastVerified = lastVerifiedAt
+    ? gt`Last verified ${{ time: formatRelativeTimeLabel(lastVerifiedAt, undefined, messages) }}.`
+    : null;
   return (
     <AssistedSetupStatusFrame
       accountAction={props.accountAction}
@@ -878,6 +884,7 @@ export function AntigravityInlineSetup(props: {
               is connected.
             </T>
           )}
+          {lastVerified ? ` ${lastVerified}` : null}
         </>
       }
       title={gt`Antigravity is ready`}

@@ -604,7 +604,15 @@ const carrySavedAntigravityAccount = (
   // SCIENT-FORK:END
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  // SCIENT-FORK:START — the restored sign-in says when a check last verified it.
+  return {
+    auth: {
+      ...previousProvider.auth,
+      lastVerifiedAt: previousProvider.auth.lastVerifiedAt ?? previousProvider.checkedAt,
+    },
+    status,
+  };
+  // SCIENT-FORK:END
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */

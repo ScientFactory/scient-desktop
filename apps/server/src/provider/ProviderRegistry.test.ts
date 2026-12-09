@@ -1999,7 +1999,9 @@ it.layer(
         assert.deepStrictEqual(merged, {
           ...probeWithoutMessage,
           status: "ready",
-          auth: signedIn.auth,
+          // SCIENT-FORK:START — the restored sign-in says when a check last verified it.
+          auth: { ...signedIn.auth, lastVerifiedAt: signedIn.checkedAt },
+          // SCIENT-FORK:END
           models: signedIn.models,
         });
         assert.equal("message" in merged, false);

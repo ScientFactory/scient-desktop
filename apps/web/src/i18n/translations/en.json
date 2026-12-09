@@ -30680,6 +30680,7 @@
   "4ce0ed431793c08c": "Sign in with Google",
   "76049dab9c194eb7": "Antigravity is connected, but did not report an available model.",
   "c9ccbbf062f38101": "Antigravity needs attention",
+  "9fa7eb75d6c8b414": ["Last verified ", ["time"], "."],
   "f677d56798c852bf": ["Connected with ", ["credentials"], "."],
   "c2c67dc218e17211": "Connected with your configured credentials.",
   "4dc016f33307bb64": "Antigravity is ready",
