@@ -130,6 +130,7 @@ import {
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
 import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
+import { keyUseSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountVault } from "./AccountVault.ts";
 import {
   AccountPersistence,
@@ -9131,6 +9132,8 @@ export const layer = Layer.effect(
             return next.key === "refused" && !refused ? summary : undefined;
           }),
         ).pipe(
+          // The refusal this write records breaks the key as the use that met it.
+          withAccountSignal(accountId, keyUseSignal(use)),
           Effect.tap((refusedKey) =>
             refusedKey === undefined
               ? Effect.void

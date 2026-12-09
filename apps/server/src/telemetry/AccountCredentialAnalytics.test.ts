@@ -56,6 +56,38 @@ describe("account credential observer", () => {
       ),
     ).toEqual([{ type: "broke", credential, detectedBy: "renewal", state: "needs_2fa" }]);
   });
+
+  it("counts a key as working until a use is refused, then breaks it as rejected", () => {
+    const key = {
+      accountId: "key-1",
+      name: "Lab OpenAI key",
+      details: { kind: "api-key", sites: ["https://api.example.org"], auth: { type: "bearer" } },
+    };
+    const keys = (signIn?: AccountSignIn) =>
+      ({
+        accounts: [{ ...key, ...(signIn === undefined ? {} : { signIn }) }],
+      }) as unknown as AccountsSnapshot;
+    const keyCredential = { kind: "api_key", id: "key-1", site: "https://api.example.org" };
+    const refused = { state: "failed", at: at(1), by: "look" } as const;
+
+    // Never refused: no sign-in on the row, still in the survival denominator.
+    const fresh = createAccountCredentialObserver();
+    fresh.observe(keys(), 0, () => undefined);
+    expect(fresh.states()).toEqual([{ credential: keyCredential, working: true }]);
+    expect(fresh.observe(keys(refused), 1, () => ({ detectedBy: "connector_call" }))).toEqual([
+      { type: "broke", credential: keyCredential, detectedBy: "connector_call", state: "rejected" },
+    ]);
+    expect(fresh.states()).toEqual([{ credential: keyCredential, working: false }]);
+
+    const worked = createAccountCredentialObserver();
+    worked.observe(keys({ state: "signed-in", at: at(0), by: "look" }), 0, () => undefined);
+    expect(worked.observe(keys(refused), 1, () => ({ detectedBy: "turn_failure" }))).toEqual([
+      { type: "broke", credential: keyCredential, detectedBy: "turn_failure", state: "rejected" },
+    ]);
+    expect(
+      worked.observe(keys({ state: "signed-in", at: at(2), by: "look" }), 2, () => undefined),
+    ).toEqual([{ type: "working", credential: keyCredential }]);
+  });
 });
 
 describe("Needs you entries", () => {

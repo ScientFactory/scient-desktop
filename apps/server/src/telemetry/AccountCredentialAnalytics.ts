@@ -1,10 +1,11 @@
 /**
- * Website and university sign-ins as credentials, diffed from Accounts' snapshots. The code acting
- * on a row names itself (`withAccountSignal`) around the writes it causes, since a snapshot alone
- * can't tell a renewal's look from a Check.
+ * Website and university sign-ins, and API keys, as credentials, diffed from Accounts' snapshots.
+ * The code acting on a row names itself (`withAccountSignal`) around the writes it causes, since a
+ * snapshot alone can't tell a renewal's look from a Check.
  */
 import type {
   AccountHandoff,
+  AccountKeyUse,
   AccountNeedsYou,
   AccountSignIn,
   AccountSignInOutcome,
@@ -135,6 +136,14 @@ export function signInSignal(caller: SignInCaller): AccountSignal {
         : { via: "renewal", raisedBy: "scheduled_task", detectedBy: "scheduled_check" };
   }
 }
+
+/** What noticed a key refused: a connector's call, else the request of the work using it. */
+export const keyUseSignal = (use: Pick<AccountKeyUse, "kind">): AccountSignal => ({
+  detectedBy:
+    use.kind === "connector" || use.kind === "plugin" || use.kind === "local-connector"
+      ? "connector_call"
+      : "turn_failure",
+});
 
 /** What started a sign-in attempt. A connector's runs inside an agent's call. */
 export function renewalTrigger(caller: SignInCaller): RenewalFields["trigger"] {
@@ -314,12 +323,16 @@ export function createAccountCredentialObserver() {
 
       for (const row of snapshot.accounts) {
         const credential = accountCredential(row);
-        if (credential === undefined || credential.kind === "api_key") continue;
+        if (credential === undefined) continue;
         const seen = rows.get(row.accountId);
         const { signIn } = row;
+        // A key's row has a sign-in only once a use was refused: until then it works.
+        const key = credential.kind === "api_key";
         // The person's own sign-out ends the credential rather than breaking it.
         const ended = signedOutOnPurpose(signIn);
-        const decisive = ended ? undefined : (decisiveOf(signIn) ?? seen?.decisive);
+        const decisive = ended
+          ? undefined
+          : (decisiveOf(signIn) ?? (key && signIn === undefined ? "working" : seen?.decisive));
         rows.set(row.accountId, { credential, signIn, decisive });
         const before = seen?.signIn;
         if (
@@ -343,7 +356,8 @@ export function createAccountCredentialObserver() {
             type: "broke",
             credential,
             detectedBy: signal?.detectedBy ?? (signIn.by === "action" ? "page" : "account_check"),
-            state: brokenState(signIn),
+            // A key is `failed` only when the service refused it.
+            state: key ? "rejected" : brokenState(signIn),
           });
       }
       // A row in its Undo hour may come back: it is forgotten once that hour ends.
@@ -411,17 +425,24 @@ export function createAccountCredentialObserver() {
       }
       return actions;
     },
-    /** The rows as the last snapshot showed them; imported or copied rows never seen are left out. */
+    /**
+     * The rows as the last snapshot showed them; imported or copied rows never seen are left out.
+     * A key never refused works, its age unknown unless a sign-in was seen.
+     */
     states(): ReadonlyArray<CredentialState> {
       return [...rows.values()].flatMap(({ credential, signIn }) =>
-        signIn === undefined || signIn.from !== undefined || signedOutOnPurpose(signIn)
-          ? []
-          : [
-              {
-                credential,
-                working: signIn.state === "signed-in" || signIn.state === "unknown",
-              },
-            ],
+        signIn === undefined
+          ? credential.kind === "api_key"
+            ? [{ credential, working: true }]
+            : []
+          : signIn.from !== undefined || signedOutOnPurpose(signIn)
+            ? []
+            : [
+                {
+                  credential,
+                  working: signIn.state === "signed-in" || signIn.state === "unknown",
+                },
+              ],
       );
     },
   };
@@ -459,7 +480,7 @@ function accountCredentialObserver(credentials: CredentialAnalytics["Service"]) 
       if (!counted) {
         counted = true;
         yield* credentials.inventorySource(
-          ["website", "university"],
+          ["website", "university", "api_key"],
           Effect.sync(() => observer.states()),
         );
       }
