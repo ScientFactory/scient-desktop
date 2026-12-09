@@ -1286,6 +1286,8 @@ export const AccountHandoff = Schema.Struct({
         at: IsoDateTime,
         /** Who sent a code that names no service, or one others share: the person tells. */
         from: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+        /** The switch it was found under, by source id; absent for this Mac's Messages and Mail. */
+        sourceId: Schema.optional(TrimmedNonEmptyString),
       }),
     ),
   ),

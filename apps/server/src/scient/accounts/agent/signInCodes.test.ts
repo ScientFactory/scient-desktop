@@ -232,7 +232,13 @@ describe("sign-in codes from a connected mailbox", () => {
         site: "example.com",
         kind: "code",
         codes: [
-          { codeId: "chat", source: "messages", app: "whatsapp", at: "1970-01-01T00:00:05Z" },
+          {
+            codeId: "chat",
+            source: "messages",
+            app: "whatsapp",
+            sourceId: "whatsapp",
+            at: "1970-01-01T00:00:05Z",
+          },
         ],
         startedAt: "1970-01-01T00:00:00Z",
         expiresAt: "1970-01-01T00:03:00Z",

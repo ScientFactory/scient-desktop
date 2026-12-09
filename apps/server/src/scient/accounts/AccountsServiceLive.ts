@@ -5327,6 +5327,10 @@ export const layer = Layer.effect(
             const texted = Redacted.isRedacted(choice);
             const backup = choice === BACKUP_CODE_ID;
             const key = choice === SAVED_KEY_CODE_ID;
+            const found =
+              texted || backup || key
+                ? undefined
+                : handoff?.codes?.find((code) => code.codeId === choice);
             // Its sign-in takes a click until the wait's own deadline, and not after.
             if (
               !(texted
@@ -5335,14 +5339,16 @@ export const layer = Layer.effect(
                   ? handoff?.backupCodes
                   : key
                     ? handoff?.savedKey
-                    : handoff?.codes?.some((code) => code.codeId === choice)) ||
+                    : found) ||
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code, the saved key and a text the phone read are the person's own; the
-            // codes switches are about found ones. The code's own source turned off since it was
-            // found stops it when it would go in.
-            if (!texted && !backup && !key && !anyCodeSourceOn())
+            // A backup code, the saved key and a text the phone read are the person's own; a found
+            // code goes in only while the switch it was found under is on, before the click counts.
+            if (
+              found &&
+              !(found.sourceId === undefined ? macCodesOn() : connectedOn(found.sourceId))
+            )
               return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");

@@ -1018,6 +1018,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               source: candidate.source === "whatsapp" ? ("messages" as const) : candidate.source,
               ...(candidate.source === "whatsapp" ? { app: "whatsapp" as const } : {}),
               at: DateTime.formatIso(DateTime.makeUnsafe(candidate.at)),
+              ...(candidate.sourceId === undefined ? {} : { sourceId: candidate.sourceId }),
               // Not this service's by name, or a chat: who sent it is how the person tells.
               ...((candidate.named !== undefined || candidate.source === "whatsapp") &&
               candidate.sender

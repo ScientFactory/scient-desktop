@@ -6264,6 +6264,49 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
   }),
 );
 
+it.effect("refuses a click on a code whose own switch went off, and keeps the card's click", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness({
+      storage: memoryStore(),
+      sourceOverrides: {
+        codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+      },
+    });
+    yield* service.setCodeSources({ messages: true, whatsapp: true });
+    const { accountId } = yield* service.save(website());
+    yield* service.setHandoff(
+      {
+        handoffId: "stale",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          { codeId: "text", source: "messages", at: "2026-10-27T00:00:10Z" },
+          {
+            codeId: "chat",
+            source: "messages",
+            app: "whatsapp",
+            sourceId: "whatsapp",
+            at: "2026-10-27T00:00:20Z",
+          },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      },
+      Effect.void,
+    );
+    // Messages off, WhatsApp still on: the card's text code is stale, its chat code is not.
+    yield* service.setCodeSources({ messages: false });
+    expect((yield* service.insertHandoffCode("stale", "text").pipe(Effect.flip)).reason).toBe(
+      "denied",
+    );
+    yield* service.insertHandoffCode("stale", "chat");
+    expect(yield* service.chosenHandoffCode("stale")).toBe("chat");
+  }),
+);
+
 it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", () =>
   Effect.gen(function* () {
     // Linux: no Mac codes; WhatsApp is on but, mid-sync, isn't listed as ready.
@@ -6285,7 +6328,13 @@ it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", 
         site: "example.com",
         kind: "code",
         codes: [
-          { codeId: "chat", source: "messages", app: "whatsapp", at: "2026-10-27T00:00:10Z" },
+          {
+            codeId: "chat",
+            source: "messages",
+            app: "whatsapp",
+            sourceId: "whatsapp",
+            at: "2026-10-27T00:00:10Z",
+          },
         ],
         startedAt: "1970-01-01T00:00:00Z",
         expiresAt: "1970-01-01T00:03:00Z",
