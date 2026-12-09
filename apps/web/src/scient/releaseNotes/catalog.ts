@@ -9,6 +9,22 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.37",
+    publishedAt: "2026-12-09",
+    format: "paragraphs",
+    headline: "Scient in Hebrew.",
+    highlights: [
+      {
+        id: "hebrew-0637",
+        title: "Use Scient in Hebrew",
+        description:
+          "Choose Hebrew in Settings → General → Language, or from Getting started. The whole interface switches to right to left: the sidebar moves to the right, the side panel to the left, and text aligns to the right. LaTeX and Compute stay in English, and the mobile app isn't in Hebrew yet.",
+      },
+    ],
+    alsoIncluded:
+      "Sign-in codes read from connected mailboxes, WhatsApp and your Android phone; university sign-in from the Library; fixing refused keys and connectors from Needs you; fixes for Antigravity sign-out and Windows updates.",
+  },
+  {
     version: "0.6.36",
     publishedAt: "2026-12-08",
     format: "paragraphs",
