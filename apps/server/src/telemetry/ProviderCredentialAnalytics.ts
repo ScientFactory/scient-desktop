@@ -151,7 +151,8 @@ export function createProviderCredentialMapper() {
             type: "broke",
             credential,
             detectedBy: "status_probe",
-            state: "signed_out",
+            // The provider refused the sign-in with a closed authentication error (`auth.rejected`).
+            state: provider.auth.rejected === true ? "rejected" : "signed_out",
           });
         }
       }

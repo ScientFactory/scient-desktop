@@ -647,6 +647,25 @@ describe("native V2 analytics", () => {
           }),
         );
       });
+
+      it.effect("a sign-in the provider refused breaks as rejected, not signed out", () => {
+        const credentials = credentialFixture();
+        return withCredentials(
+          credentials.service,
+          Effect.gen(function* () {
+            const observer = yield* makeV2AnalyticsObservers;
+            yield* observer.providers([claudeProvider("authenticated")]);
+            const refused = claudeProvider("unauthenticated");
+            yield* observer.providers([{ ...refused, auth: { ...refused.auth, rejected: true } }]);
+            expect(credentials.events).toMatchObject([
+              {
+                name: "credential.broke",
+                properties: { detectedBy: "status_probe", state: "rejected" },
+              },
+            ]);
+          }),
+        );
+      });
     });
   });
   it("tallies an agent's own terminal commands by category once each, never their text", () => {
