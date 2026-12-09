@@ -150,4 +150,27 @@ describe("Report on a failed sign-in in the setup dialog", () => {
       error: { message: "Anthropic refused the sign-in.", code: "scient/sign-in-failed" },
     });
   });
+
+  // Cursor publishes a refused key as `error`, and the banner hides while sign-in is needed.
+  it("reports Cursor's refused sign-in in the composer", async () => {
+    requestFeedback.mockClear();
+    const message = "Cursor SDK authentication failed. Check CURSOR_API_KEY.";
+    const cursor: ServerProvider = {
+      ...base,
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Cursor",
+      status: "error",
+      auth: { status: "unauthenticated", rejected: true },
+      message,
+      connection: { methods: ["cursor_browser"], canDisconnect: false, operation: null },
+    };
+    await using screen = await render(host(cursor, "composer"), { router: false });
+    await expect.element(screen.getByText(message)).toBeVisible();
+    await screen.getByRole("button", { name: "Report" }).click();
+    expect(requestFeedback).toHaveBeenCalledWith({
+      source: "turn-error",
+      error: { message, code: "cursor/sign-in-expired" },
+    });
+  });
 });

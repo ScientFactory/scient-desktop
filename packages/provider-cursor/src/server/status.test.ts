@@ -174,7 +174,8 @@ describe("checkCursorProviderStatus", () => {
 
       expect(provider).toMatchObject({
         status: "error",
-        auth: { status: "unauthenticated" },
+        // SCIENT-FORK: a 401 says the saved key was refused, so Reconnect is a repair.
+        auth: { status: "unauthenticated", rejected: true },
         message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
       });
     }),

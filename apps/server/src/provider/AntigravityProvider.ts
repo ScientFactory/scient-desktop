@@ -686,7 +686,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    // SCIENT-FORK: Antigravity refused the account, which a sign-out is not.
+    rejected: boolean,
+  ) {
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -699,6 +702,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           auth: {
             status: "unauthenticated",
             ...(usesCredentials ? options.auth : {}),
+            ...(rejected ? { rejected: true } : {}),
           },
           status: settings.enabled ? "warning" : "disabled",
           message: signInMessage,
@@ -792,8 +796,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
-    onSignedOut: clearAccountMetadata(),
-    onAuthRequired: clearAccountMetadata(),
+    onSignedOut: clearAccountMetadata(false),
+    onAuthRequired: clearAccountMetadata(true),
     snapshotForCwd,
   };
 });

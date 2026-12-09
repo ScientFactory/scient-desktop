@@ -36,17 +36,18 @@ describe("providerSignInFailure", () => {
       providerSignInFailure({
         ...codex,
         status: "warning",
-        auth: { status: "unauthenticated", required: true },
+        auth: { status: "unauthenticated", required: true, rejected: true },
         message: "Codex sign-in expired. Sign in again.",
       }),
     ).toEqual({
       reason: "sign-in-expired",
       error: { message: "Codex sign-in expired. Sign in again.", code: "codex/sign-in-expired" },
     });
+    // Claude, Droid and Grok report a plain sign-out as a warning: only `rejected` means refused.
     expect(
       providerSignInFailure({
         ...codex,
-        status: "error",
+        status: "warning",
         auth: { status: "unauthenticated", required: true },
         message: "Not signed in.",
       })?.error.code,
@@ -58,6 +59,13 @@ describe("providerSignInFailure", () => {
     expect(providerSignInFailure(codex, failedOperation(true))?.reason).toBe(
       "sign-in-failed-after-sign-in",
     );
+    // Muse's own sign-in flow arrives as a bare attempt while its auth stays unknown.
+    expect(
+      providerSignInFailure(
+        { ...codex, driver: ProviderDriverKind.make("muse"), auth: { status: "unknown" } },
+        { status: "failed", message: "Meta refused the sign-in." },
+      )?.error,
+    ).toEqual({ message: "Meta refused the sign-in.", code: "muse/sign-in-failed" });
     // A model account's Reconnect reports what was shown for it, under its own reason.
     expect(
       providerSignInFailure({ ...codex, driver: ProviderDriverKind.make("scient-agent") }, null, {
