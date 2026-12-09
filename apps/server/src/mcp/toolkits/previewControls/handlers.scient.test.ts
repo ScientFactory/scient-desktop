@@ -268,8 +268,7 @@ it.effect(
           invocation,
           accountId: AccountId.make("acc_site_fixture"),
           accountName: "Example",
-          entries: new Set([1]),
-          documents: new Set(),
+          unsure: false,
           codes: [
             { origin: "https://example.com", selector: "#code", expected: "482913", absent: true },
           ],
@@ -283,7 +282,7 @@ it.effect(
           invoke: <A>(request: { readonly operation: string }) =>
             Effect.succeed(
               (request.operation === "accountHistory"
-                ? { entry: 2, entries: [1, 2], document: "doc-now", documents: [] }
+                ? { entry: 2, document: "doc-now", private: false, marked: true }
                 : {}) as A,
             ),
         });

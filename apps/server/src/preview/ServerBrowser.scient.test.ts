@@ -1193,8 +1193,7 @@ it.live(
               answer: { entry: number; document: string };
             };
             yield* agent(tabId, "accountHistory", {
-              private: [answer.entry],
-              documents: [answer.document],
+              mark: { entries: [answer.entry], documents: [answer.document] },
             });
             return answer;
           });
@@ -1256,7 +1255,9 @@ it.live(
         });
 
         // Shown clear there, the page goes back to agents: the dialog, the read, the stop, the close.
-        yield* agent(theirs, "accountHistory", { private: [], clean: marked.document });
+        yield* agent(theirs, "accountHistory", {
+          clean: { entry: marked.entry, document: marked.document },
+        });
         expect(yield* prompted).toMatchObject({
           url: "https://example.com/verify",
           dialog: { message: "Your code is 482913", defaultValue: "482913" },
