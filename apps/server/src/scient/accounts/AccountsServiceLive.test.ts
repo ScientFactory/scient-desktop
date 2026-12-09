@@ -230,6 +230,22 @@ describe("AccountsService persistence", () => {
         ).toBe("not-found");
       }),
   );
+  it.effect("reports a store key kept in a plain file, and not one kept in a keychain", () =>
+    Effect.gen(function* () {
+      const fallback = yield* makeHarness();
+      expect((yield* fallback.service.snapshot).stores.scient.protection).toBe("file");
+      const items = new Map<string, Redacted.Redacted<string>>();
+      const keyring = yield* makeHarness({
+        keychain: {
+          read: (account) => Effect.sync(() => items.get(account) ?? null),
+          write: (account, value) => Effect.sync(() => void items.set(account, value)),
+          unattendedWaitsForPerson: false,
+        },
+      });
+      expect((yield* keyring.service.snapshot).stores.scient.protection).toBe("keychain");
+      expect(keyring.blobs.has("accounts-master-key")).toBe(false);
+    }),
+  );
   it.effect("preserves unreadable state rather than replacing it", () =>
     Effect.gen(function* () {
       const storage = memoryStore();
