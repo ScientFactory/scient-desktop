@@ -605,7 +605,10 @@ it.live.skipIf(!fullChromium)(
         (opened) => Effect.promise(() => opened.close()),
       );
       const back = yield* releasedThenBack({ on: kept, script: pushOnBack });
-      yield* Effect.promise(() => back.page.waitForURL("**/verify?step=2"));
+      // The restored page's own pushState, not a load state: a page restored whole doesn't load.
+      yield* Effect.promise(() =>
+        back.page.waitForFunction(`location.pathname + location.search === "/verify?step=2"`),
+      );
       expect(back.restore).toBe("BackForwardCacheRestore");
       expect(yield* Effect.promise(() => back.page.locator("#code").inputValue())).toBe(back.typed);
       // regression: the restored document, code and all, was on a new entry, so it wasn't private.
