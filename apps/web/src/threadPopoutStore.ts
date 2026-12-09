@@ -2,6 +2,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
+// SCIENT-FORK: the chat module loads before its pop-out renders (see openThreadPopout).
+import type ChatView from "./components/ChatView";
 import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 
@@ -15,6 +17,8 @@ export interface ThreadPopout {
   readonly chat: HTMLElement;
   /** Where the chat's menus, popovers, tooltips and dialogs mount. */
   readonly popups: HTMLElement;
+  // SCIENT-FORK: the loaded chat module, drawn with no Suspense in between.
+  readonly ChatView: typeof ChatView;
   readonly stopMirroringStyles: () => void;
 }
 
@@ -187,6 +191,11 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
+    // SCIENT-FORK:START — loaded with the first pop-out, so pages without a chat do not download
+    // it, and before the pop-out renders: a suspended chat mounts in a time-sliced retry, where
+    // tiptap destroys the composer's editor before its effects run.
+    const { default: PopoutChatView } = await import("./components/ChatView");
+    // SCIENT-FORK:END
     if (cancelled) return;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return;
@@ -209,6 +218,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
       window: child,
       chat: createPopoutContainer(child.document),
       popups: createPopoutContainer(child.document),
+      ChatView: PopoutChatView, // SCIENT-FORK: drawn directly, see above.
       stopMirroringStyles,
     };
     // The user closing the window returns the thread to the main window.

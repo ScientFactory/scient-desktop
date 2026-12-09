@@ -3,7 +3,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -33,12 +33,11 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
-// Loaded with the first pop-out, so pages without a chat do not download it.
-const ChatView = lazy(() => import("./ChatView"));
-
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const navigate = useNavigate();
-  const { threadRef } = popout;
+  // SCIENT-FORK: the chat module arrives loaded (openThreadPopout), so no lazy boundary can
+  // delay the composer's commit past tiptap's editor teardown.
+  const { threadRef, ChatView } = popout;
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   // An archived or deleted thread leaves the shell, so its own detail says which it was.
@@ -101,14 +100,12 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <SharedTooltipProvider>
             <BackgroundThreadContext value>
               <ComposerHandleContext value={null}>
-                <Suspense fallback={null}>
-                  <ChatView
-                    environmentId={threadRef.environmentId}
-                    threadId={threadRef.threadId}
-                    routeKind="server"
-                    embedded={panel}
-                  />
-                </Suspense>
+                <ChatView
+                  environmentId={threadRef.environmentId}
+                  threadId={threadRef.threadId}
+                  routeKind="server"
+                  embedded={panel}
+                />
               </ComposerHandleContext>
             </BackgroundThreadContext>
           </SharedTooltipProvider>
