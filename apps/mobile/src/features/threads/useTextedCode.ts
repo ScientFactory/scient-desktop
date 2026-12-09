@@ -54,9 +54,19 @@ export function useTextedCode(
       setEnded(key);
       if (read.outcome === "unavailable") setUnavailable(true);
       if (read.outcome !== "read" || !acts) return;
-      const input = textedCodeInput(handoffId, read.text);
-      if (input) insert(input);
-      else Alert.alert(gt`Code not inserted`, gt`That text has no single code.`);
+      // The page the sign-in waits on now: a code bound to another site never goes into it.
+      const handoff = data?.handoffs?.find((each) => each.handoffId === handoffId);
+      const found = handoff && textedCodeInput(handoff, read.text);
+      if (found && "input" in found) insert(found.input);
+      else
+        Alert.alert(
+          gt`Code not inserted`,
+          found === undefined
+            ? gt`No sign-in was waiting for that text any more.`
+            : found.refused === "elsewhere"
+              ? gt`That text's code is for another site or a payment, not this sign-in. If it is the right one, type it on the computer.`
+              : gt`That text has no single code.`,
+        );
     },
   );
   // One listen per code step: a re-render must not restart it, or a text in between is lost.

@@ -1,5 +1,5 @@
-import { siteOf } from "@t3tools/shared/scientSiteMatch";
-import { normalHost, type CodeCandidate } from "./messageCodes.ts";
+import { boundSite, normalHost } from "@t3tools/shared/scientSignInCode";
+import type { CodeCandidate } from "./messageCodes.ts";
 
 /** A message or its digits already went into a page: neither is offered again. */
 export const usedKeys = (candidate: Pick<CodeCandidate, "key" | "code">) => [
@@ -9,9 +9,7 @@ export const usedKeys = (candidate: Pick<CodeCandidate, "key" | "code">) => [
 
 /** Whether a text binds its code to one of these registrable sites; undefined when it binds none. */
 const boundHere = (candidate: CodeCandidate, sites: ReadonlySet<string>) =>
-  candidate.bound === undefined
-    ? undefined
-    : sites.has(siteOf(candidate.bound.replace(/:\d+$/u, "")));
+  candidate.bound === undefined ? undefined : sites.has(boundSite(candidate.bound));
 
 /** Bound to the very host of the code's page (`URL.host`), not only to its registrable site. */
 const boundToPage = (candidate: CodeCandidate, host: string | undefined) =>

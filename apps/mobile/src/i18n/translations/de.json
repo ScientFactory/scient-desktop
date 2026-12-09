@@ -12559,6 +12559,7 @@
   "069473ae5a67fd36": "Code aus SMS lesen",
   "1c08b4acf0e6441d": "Diese SMS enthält keinen eindeutigen Code.",
   "56f9340c66339f5b": "Keine Anmeldung wartete mehr auf diese SMS.",
+  "3a77929bb89a72dd": "Der Code dieser SMS gilt für eine andere Website oder eine Zahlung, nicht für diese Anmeldung. Wenn er doch der richtige ist, gib ihn am Computer ein.",
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
   "71dd7278cd6fdb75": "Open on the computer",

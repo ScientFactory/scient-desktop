@@ -75,11 +75,26 @@ it("decides the unasked listen across every known server", () => {
 });
 
 it("sends only the text's one code, and nothing for a text with none or two", () => {
-  const input = textedCodeInput("a", "482913 is your Example verification code.");
+  const step = { handoffId: "a", site: "login.example.com" };
+  const found = textedCodeInput(step, "482913 is your Example verification code.");
+  const input = "input" in found ? found.input : undefined;
   expect(input?.handoffId).toBe("a");
   expect(input && Redacted.value(input.code)).toBe("482913");
-  expect(textedCodeInput("a", "Your code is 482913, or use 551234")).toBeUndefined();
-  expect(textedCodeInput("a", "Your parcel arrives at 14:30")).toBeUndefined();
+  expect(textedCodeInput(step, "Your code is 482913, or use 551234")).toEqual({ refused: "none" });
+  expect(textedCodeInput(step, "Your parcel arrives at 14:30")).toEqual({ refused: "none" });
+});
+
+it("never sends a code the text binds to another site or a payment's frame", () => {
+  const step = { handoffId: "a", site: "login.example.com" };
+  // The person allows the bank's text for a card payment while a sign-in waits for its code.
+  expect(
+    textedCodeInput(step, "Bank code 123456\n@shop.example.net #123456 @acs.bank.example"),
+  ).toEqual({ refused: "elsewhere" });
+  expect(textedCodeInput(step, "Shop code 482913\n@shop.example.net #482913")).toEqual({
+    refused: "elsewhere",
+  });
+  const bound = textedCodeInput(step, "Example code 482913\n@login.example.com #482913");
+  expect("input" in bound && Redacted.value(bound.input.code)).toBe("482913");
 });
 
 function fakeNative() {

@@ -1,5 +1,9 @@
-import { ACCOUNTS_PROTOCOL_5, type AccountsSnapshot } from "@t3tools/contracts";
-import { codeInText } from "@t3tools/shared/scientSignInCode";
+import {
+  ACCOUNTS_PROTOCOL_5,
+  type AccountHandoff,
+  type AccountsSnapshot,
+} from "@t3tools/contracts";
+import { codeForPage } from "@t3tools/shared/scientSignInCode";
 import * as Redacted from "effect/Redacted";
 
 /** What Android's SMS User Consent gave: the text the person allowed, or why there is none. */
@@ -53,10 +57,16 @@ export function soleTextedCodeStep(steps: ReadonlyArray<WaitingCodeStep>) {
   return first.byText ? first.key : undefined;
 }
 
-/** The Insert for a text the person allowed: its one code, or none when it holds no single code. */
-export function textedCodeInput(handoffId: string, text: string) {
-  const code = codeInText(text);
-  return code === undefined ? undefined : { handoffId, code: Redacted.make(code) };
+/**
+ * The Insert for a text the person allowed, for the sign-in waiting on its page (`site`): the code
+ * the text binds to that page's site, or its one code when it binds none. A code bound to another
+ * site or to a payment's frame is `elsewhere`, a text with no single code `none`: nothing is sent.
+ */
+export function textedCodeInput(handoff: Pick<AccountHandoff, "handoffId" | "site">, text: string) {
+  const found = codeForPage(text, handoff.site);
+  return "refused" in found
+    ? found
+    : { input: { handoffId: handoff.handoffId, code: Redacted.make(found.code) } };
 }
 
 /** A listener's share of a listen's end: every one sees it end, one acts on a text. */

@@ -1220,10 +1220,14 @@ for unasked. A prompt for a text that came while the app
 was in the background is shown when the app is back (Android 10+ blocks background activity
 starts). Each listen starts its prompt with its own request code and closes it when the listen
 ends, so a prompt left on screen never answers a later listen. An end of the listen reaches every
-card, a text one; a text read after every card left gets "Code not inserted". The phone takes the
-text's one code with the server's own parser (`@t3tools/shared/scientSignInCode` `codeInText`) and
-sends only the digits; the consent prompt is started only when it resolves to Play services and
-grants no URI permission.
+card, a text one; a text read after every card left gets "Code not inserted". The phone picks the
+code with the server's own rules (`@t3tools/shared/scientSignInCode` `codeForPage`, against the
+hand-off's `site`, its page's `URL.host`): a text bound to a site (`@site #code`) gives its bound
+code only when that site is the page's registrable site, the rule `chooseCode` offers by; one bound
+to another site or to a frame (`@top #code @frame`, a card's 3-D Secure box) is refused with "Code
+not inserted" and the person can still type it on the computer; an unbound text gives its one code
+(`codeInText`). The phone sends only the digits; the consent prompt is started only when it
+resolves to Play services and grants no URI permission.
 
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
 only when the server is a Mac, so the codes row follows the server, not the viewer, and

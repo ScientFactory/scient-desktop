@@ -9009,6 +9009,7 @@
   "069473ae5a67fd36": "从短信读取验证码",
   "1c08b4acf0e6441d": "这条短信中没有唯一的验证码。",
   "56f9340c66339f5b": "已没有登录在等待这条短信。",
+  "3a77929bb89a72dd": "该短信中的验证码用于其他网站或付款，而不是此次登录。如果确实是正确的验证码，请在电脑上输入。",
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
   "71dd7278cd6fdb75": "Open on the computer",

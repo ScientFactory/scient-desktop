@@ -12380,6 +12380,7 @@
   "069473ae5a67fd36": "Leer código del SMS",
   "1c08b4acf0e6441d": "Ese SMS no contiene un único código.",
   "56f9340c66339f5b": "Ningún inicio de sesión seguía esperando ese SMS.",
+  "3a77929bb89a72dd": "El código de ese SMS es para otro sitio o un pago, no para este inicio de sesión. Si es el correcto, escríbelo en el ordenador.",
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
   "71dd7278cd6fdb75": "Open on the computer",

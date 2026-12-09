@@ -2,7 +2,7 @@
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import { codeInText } from "@t3tools/shared/scientSignInCode";
+import { codeInText, originBoundCode } from "@t3tools/shared/scientSignInCode";
 import { siteHost, siteOf } from "@t3tools/shared/scientSiteMatch";
 
 /** Messages stores dates as nanoseconds since 2001. */
@@ -115,37 +115,6 @@ export function namedCodeInText(
   const named = service.some((word) => words.has(word));
   const code = named ? codeInText(codeText) : undefined;
   return code === undefined ? undefined : { code, shared: false };
-}
-
-/**
- * The host a text binds its code to by its last line, in the origin-bound format: `@site #123456`,
- * that site's alone; `@top #123456 @frame`, the frame's inside that page (a card's 3-D Secure box
- * in a shop's checkout), marked `embedded`.
- */
-export function originBoundCode(text: string) {
-  const last = text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
-  const bound =
-    /^@([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?) #(\d{4,8})(?: @([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?))?$/u.exec(
-      last,
-    );
-  if (!bound) return undefined;
-  const top = normalHost(bound[1]!);
-  const frame = bound[3] === undefined ? undefined : normalHost(bound[3]);
-  if (top === undefined || (bound[3] !== undefined && frame === undefined)) return undefined;
-  return frame === undefined
-    ? { host: top, code: bound[2]! }
-    : { host: frame, code: bound[2]!, embedded: true as const };
-}
-
-/**
- * A host as `URL.host` gives it (lowercase, punycode, no default port), without a trailing dot, so
- * a text's binding and a page's host compare as the same name. Undefined when it is no host.
- */
-export function normalHost(host: string) {
-  const url = URL.parse(`https://${host}`);
-  if (url === null || url.hostname === "") return undefined;
-  const name = url.hostname.replace(/\.$/u, "");
-  return name === "" ? undefined : url.port === "" ? name : `${name}:${url.port}`;
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */

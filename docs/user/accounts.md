@@ -322,7 +322,9 @@ sends its code to that sign-in, and the text stays on the phone. The app needs n
 read your texts. It listens unasked only when one sign-in, on any of your computers, waits for a code
 sent by text and the app can see every one of your computers; otherwise tap **Read code from text**
 on the one the text is for. A text that arrived before the app started listening
-isn't offered: send a new code from the site.
+isn't offered: send a new code from the site. A text that says its code is for another site, or for
+a payment (a bank's card check), never goes into a sign-in: the app says so, and you can still type
+the code on the computer.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,

@@ -1,7 +1,13 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { ACCOUNTS_PROTOCOL_5, type AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
+import {
+  ACCOUNTS_PROTOCOL_5,
+  type AccountHandoffInsertCodeInput,
+  type AccountsSnapshot,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { Alert } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
@@ -11,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   environments: [] as ReadonlyArray<WorkspaceEnvironment>,
   snapshots: new Map<string, AccountsSnapshot>(),
   reads: [] as Array<(read: TextedCodeRead) => void>,
+  inserted: [] as Array<AccountHandoffInsertCodeInput>,
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
@@ -55,7 +62,7 @@ const waitingForText = (handoffId: string) =>
   ({
     accountsProtocol: ACCOUNTS_PROTOCOL_5,
     approvals: [],
-    handoffs: [{ handoffId, kind: "code", via: "text" }],
+    handoffs: [{ handoffId, kind: "code", via: "text", site: "login.example.com" }],
   }) as unknown as AccountsSnapshot;
 
 const nothingWaiting = () => ({ ...waitingForText("b"), handoffs: [] }) as AccountsSnapshot;
@@ -73,7 +80,9 @@ const seen = (rendered: Card) => {
 /** Home filtered to one server: only that server's card is on screen. */
 function HomeCard(props: { readonly environmentId: string }) {
   seen(
-    useTextedCode(props.environmentId, mocks.snapshots.get(props.environmentId), () => undefined),
+    useTextedCode(props.environmentId, mocks.snapshots.get(props.environmentId), (input) =>
+      mocks.inserted.push(input),
+    ),
   );
   return null;
 }
@@ -81,6 +90,7 @@ function HomeCard(props: { readonly environmentId: string }) {
 function mount() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.reads.length = 0;
+  mocks.inserted.length = 0;
   mocks.snapshots.clear();
   const root = createRoot(document.createElement("div"));
   return {
@@ -136,5 +146,26 @@ it("still reads a text on a tap while another server is unknown", async () => {
   await act(async () => card?.read("a"));
   expect(mocks.reads).toHaveLength(1);
   expect(card?.listeningFor).toBe("a");
+  app.unmount();
+});
+
+it("refuses a text bound to another site and says so, sending no code", async () => {
+  const app = mount();
+  mocks.snapshots.set("mac", waitingForText("a"));
+  mocks.snapshots.set("linux", nothingWaiting());
+  await app.render();
+  expect(mocks.reads).toHaveLength(1);
+  // The person allows the bank's text for a card payment made elsewhere.
+  await act(async () =>
+    mocks.reads[0]!({
+      outcome: "read",
+      text: "Bank code 123456\n@shop.example.net #123456 @acs.bank.example",
+    }),
+  );
+  expect(mocks.inserted).toHaveLength(0);
+  expect(Alert.alert).toHaveBeenLastCalledWith(
+    "Code not inserted",
+    expect.stringContaining("another site or a payment"),
+  );
   app.unmount();
 });
