@@ -282,9 +282,9 @@ describe("managed Scient Agent activation check", () => {
           expect(NodeFS.readFileSync(NodePath.join(agent, "models.yml"), "utf8")).toContain(
             "auth: none",
           );
-          expect(NodeFS.readFileSync(NodePath.join(agent, "config.yml"), "utf8")).toContain(
-            "- ollama",
-          );
+          const config = NodeFS.readFileSync(NodePath.join(agent, "config.yml"), "utf8");
+          expect(config).toContain("- ollama");
+          expect(config).toContain("crossInstance: false");
         } finally {
           NodeFS.rmSync(root, { recursive: true, force: true });
         }
@@ -339,6 +339,69 @@ it.live("rolls back a failed RPC check and removes only the native installation"
       NodeFS.rmSync(baseDir, { recursive: true, force: true });
     }
   }),
+);
+
+// A directory the server cannot empty stands in for one a lingering process keeps busy on Windows.
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+  "managed Scient Agent qualification scratch",
+  () => {
+    const installWithUnremovableScratch = (
+      outcome: Effect.Effect<void, ProviderConnectionActionError>,
+    ) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-agent-scratch-"));
+        let locked: string | undefined;
+        try {
+          const runtime = yield* makeQualifiedManagedScientAgentRuntime({
+            baseDir,
+            environment: {},
+            dependencies,
+            qualification: ({ cwd }) =>
+              Effect.sync(() => {
+                locked = NodePath.join(cwd, "run");
+                NodeFS.mkdirSync(locked);
+                NodeFS.writeFileSync(NodePath.join(locked, "daemon.lock"), "");
+                NodeFS.chmodSync(locked, 0o500);
+              }).pipe(Effect.andThen(outcome)),
+          }).pipe(
+            Effect.provideServiceEffect(OmpExecutableGate, makeOmpExecutableGate()),
+            Effect.provide(NodeServices.layer),
+          );
+          const failure = yield* Effect.promise(() =>
+            runtime.install({ artifact, signal: new AbortController().signal }).then(
+              () => undefined,
+              (cause: unknown) => cause,
+            ),
+          );
+          const status = yield* Effect.promise(() => runtime.status(artifact));
+          return { failure, status };
+        } finally {
+          if (locked !== undefined) {
+            NodeFS.chmodSync(locked, 0o700);
+            NodeFS.rmSync(NodePath.dirname(locked), { recursive: true, force: true });
+          }
+          NodeFS.rmSync(baseDir, { recursive: true, force: true });
+        }
+      });
+
+    it.live("activates a runtime that passed even when its scratch directory stays", () =>
+      Effect.gen(function* () {
+        const { failure, status } = yield* installWithUnremovableScratch(Effect.void);
+        expect(failure).toBeUndefined();
+        expect(status.installed && status.selected).toBe(true);
+      }),
+    );
+
+    it.live("reports the qualification failure, not the scratch directory", () =>
+      Effect.gen(function* () {
+        const { failure, status } = yield* installWithUnremovableScratch(
+          Effect.fail(new ProviderConnectionActionError({ message: "incompatible RPC" })),
+        );
+        expect(String(failure)).toContain("incompatible RPC");
+        expect(status.installed).toBe(false);
+      }),
+    );
+  },
 );
 
 for (const { name, info, expectedVersion } of [
