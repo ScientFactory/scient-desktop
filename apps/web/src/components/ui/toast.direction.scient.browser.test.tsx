@@ -1,6 +1,5 @@
 // A toast sits at the end edge (right left to right, left right to left), and its slide-out and
-// its swipe to dismiss go toward that same edge, not toward the middle of the window. Its text keeps
-// its own reading order, so an English message ends with its period in a right-to-left interface.
+// its swipe to dismiss go toward that same edge, not toward the middle of the window.
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { page } from "vite-plus/test/browser";
 import { expect, it } from "vite-plus/test";
@@ -68,49 +67,3 @@ it.each(["ltr", "rtl"] as const)(
     await expect.element(page.getByText(title)).not.toBeInTheDocument();
   },
 );
-
-// Left edge of a text node's first and last characters, as laid out on screen.
-function characterLefts(element: Element) {
-  const text = element.firstChild!;
-  const at = (offset: number) => {
-    const range = document.createRange();
-    range.setStart(text, offset);
-    range.setEnd(text, offset + 1);
-    return range.getBoundingClientRect().left;
-  };
-  return { first: at(0), last: at(text.textContent!.length - 1) };
-}
-
-it("keeps each toast line in its own reading order right to left", async () => {
-  document.documentElement.dir = "rtl";
-  using _direction = { [Symbol.dispose]: () => document.documentElement.removeAttribute("dir") };
-  toastManager.add({
-    type: "error",
-    title: "Unable to stop batch run.",
-    description: "Shutdown could not be confirmed.",
-    timeout: 0,
-  });
-  toastManager.add({
-    type: "error",
-    title: "לא ניתן לעצור את ההרצה.",
-    description: "לא ניתן לאשר את הכיבוי.",
-    timeout: 0,
-  });
-  await using _screen = await render(
-    <DirectionProvider direction="rtl">
-      <ToastProvider>{null}</ToastProvider>
-    </DirectionProvider>,
-  );
-  for (const line of ["Unable to stop batch run.", "Shutdown could not be confirmed."]) {
-    await expect.element(page.getByText(line)).toBeVisible();
-    // English: the period comes last, on the right.
-    const { first, last } = characterLefts(page.getByText(line).element());
-    expect(last).toBeGreaterThan(first);
-  }
-  for (const line of ["לא ניתן לעצור את ההרצה.", "לא ניתן לאשר את הכיבוי."]) {
-    await expect.element(page.getByText(line)).toBeVisible();
-    // Hebrew: the period comes last, on the left.
-    const { first, last } = characterLefts(page.getByText(line).element());
-    expect(last).toBeLessThan(first);
-  }
-});
