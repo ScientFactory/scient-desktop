@@ -144,7 +144,6 @@ export async function evaluateInAccountsWorld(
   timeoutMs: number,
 ) {
   for (let attempt = 0; ; attempt++) {
-    const contextId = await accountsWorld(cdp, attempt > 0);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -153,6 +152,8 @@ export async function evaluateInAccountsWorld(
       }, timeoutMs);
     });
     try {
+      // A script dialog stalls the frame tree as well, so the deadline covers finding the world.
+      const contextId = await Promise.race([accountsWorld(cdp, attempt > 0), expired]);
       const result = await Promise.race([
         cdp.send("Runtime.evaluate", {
           expression,
@@ -840,17 +841,13 @@ const HistoryInput = Schema.Struct({
 const decodeHistory = Schema.decodeUnknownSync(HistoryInput);
 
 /**
- * A page's places no agent operation runs in: history entries (with their addresses, fragment
- * dropped) and documents, by CDP loader id. A document goes private once it is on a private entry,
- * or loaded at a private entry's address, and stays so through its own history changes (a page's
- * `pushState` as Back restores it) until shown clear or gone. `visits` counts arrivals in either.
+ * A page's private places: history entries (addresses, fragment dropped) and documents (CDP loader
+ * ids). A document on a private entry, or loaded at its address, stays private through its own
+ * history changes until shown clear; history names no document, so only that proof unmarks it.
  */
 interface PrivatePlaces {
   entries: ReadonlyMap<number, string | undefined>;
   readonly documents: Set<string>;
-  /** Each document read, with the entries it was on; gone ones are never marked again. */
-  readonly seen: Map<string, Set<number>>;
-  readonly gone: Set<string>;
   /** The main frame, its document and that document's address now; null until known. */
   frame: string | null;
   document: string | null;
@@ -879,8 +876,6 @@ async function placesOf(page: Page, cdp: CDPSession) {
   const places: PrivatePlaces = {
     entries: new Map(),
     documents: new Set(),
-    seen: new Map(),
-    gone: new Set(),
     frame: null,
     document: null,
     url: null,
@@ -898,23 +893,11 @@ async function placesOf(page: Page, cdp: CDPSession) {
   };
   // Back's cache restores a document under its old loader id, with whatever its pageshow pushed
   // already in its address; a reload or refill gets a new id at the entry's own address.
-  cdp.on("Page.frameNavigated", ({ frame, type }) => {
+  cdp.on("Page.frameNavigated", ({ frame }) => {
     if (frame.parentId) return;
     places.frame = frame.id;
     places.document = frame.loaderId;
     arrived(frame.url);
-    if (type === "BackForwardCacheRestore") return;
-    // An entry holds one document: one loaded anew on it leaves none to come back from the cache.
-    void navigationHistory(cdp).then((history) => {
-      const entry = entryHolding(history, frame.url);
-      if (entry === undefined || places.document !== frame.loaderId) return;
-      for (const [document, entries] of places.seen)
-        if (document !== frame.loaderId && entries.has(entry)) {
-          places.seen.delete(document);
-          places.documents.delete(document);
-          places.gone.add(document);
-        }
-    });
   });
   cdp.on("Page.navigatedWithinDocument", ({ frameId, url }) => {
     if (frameId === places.frame) arrived(url);
@@ -948,17 +931,15 @@ const inPrivatePlace = (places: PrivatePlaces, history: NavigationHistory) => {
   const entry = currentEntry(history);
   const document = places.document;
   if (entry === undefined || document === null) return true;
-  if (entryHolding(history, places.url) === entry) {
-    places.seen.set(document, (places.seen.get(document) ?? new Set()).add(entry));
-    if (places.entries.has(entry)) places.documents.add(document);
-  }
+  if (places.entries.has(entry) && entryHolding(history, places.url) === entry)
+    places.documents.add(document);
   return places.entries.has(entry) || places.documents.has(document);
 };
 
 /**
  * The tab's history entry and main-frame document now (null: unreadable), the entries it keeps and
  * its private documents. `private` sets the entries no agent operation may run on, `documents` adds
- * private documents (none gone), `clean` takes one off.
+ * private documents, `clean` takes one off.
  */
 export async function accountHistory(page: Page, cdp: CDPSession, input: unknown) {
   const { private: ids, documents, clean } = decodeHistory(input ?? {});
@@ -972,8 +953,7 @@ export async function accountHistory(page: Page, cdp: CDPSession, input: unknown
         return [id, url === undefined ? undefined : address(url)] as const;
       }),
     );
-  for (const document of documents ?? [])
-    if (!places.gone.has(document)) places.documents.add(document);
+  for (const document of documents ?? []) places.documents.add(document);
   if (clean !== undefined) places.documents.delete(clean);
   inPrivatePlace(places, history);
   return {

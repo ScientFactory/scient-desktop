@@ -1056,7 +1056,11 @@ page usually ends it) or the browser shows the tab gone; tries back off from 2 s
 dismissed hand-off isn't shown again while the tab stays private. Agent sign-ins clear without
 `absent`, and their holds close the tab when the wait ends, as before. The saved key's code
 typed on the person's Insert authenticator code goes in `typedCodes` too, an unanswered send
-included, so it is cleared and held the same way.
+included, so it is cleared and held the same way. Each code is noted (with the entry and document
+in the person's tab) before it is typed, not after: the value can land and a page's handler then
+stall or fail the typing (a synchronous `alert()` times the evaluation out), so a failed or timed-out
+typing is held to the same proof as one that worked. Only the success-only callbacks (the box
+told as the key's or Scient's, `onSavedCode`) wait for the typing to answer.
 Back and forward are covered too. The page a code went in on stays in the tab's history after the
 tab is released. Chromium may bring it back whole on Back (the back-forward cache, where it is on),
 or load it again and refill the box from saved form state. The server browser is launched by
@@ -1070,8 +1074,11 @@ end, `holdTypedCodes` notes those entries and documents, with the codes and thei
 (`PrivatePlaces`): one restored from the cache keeps its loader id, a reload or refill gets a new
 one at the entry's address (`Page.frameNavigated` at a noted address marks it), and a document is
 marked whenever it is seen on a noted entry; its own history changes keep the mark until a proof.
-A document loaded anew on an entry a marked one was seen on means that one is gone (an entry holds
-one document), so its mark goes; each read hands the browser's set back to `privateHistory`.
+History names no document, so a pairing of a document with an entry is a guess by address: it may
+add a mark, never take one off. Only a proof on that document does, so a document that is really
+gone (a refilled page's predecessor, say) keeps its tab in `privateHistory` until the tab closes;
+the tab is private only while it is in a noted place. Each read hands the browser's set back to
+`privateHistory`.
 Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
 asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
 request names only), not taken from navigation events. `watchPrivateHistory` also asks on each

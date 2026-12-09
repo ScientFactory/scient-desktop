@@ -20,7 +20,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
+import { chromium, type Browser, type CDPSession, type Dialog, type Page } from "playwright-core";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
@@ -136,11 +136,19 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
 /**
  * The person taps "Insert authenticator code" in their own tab; the site takes it and redraws
  * "Stay signed in?" with no reload, doing `redraw` to the code box. `script` runs as the code page
- * loads; `/home` is a page with no code.
+ * loads; `/home` is a page with no code. Given `dialogs`, the page's dialogs wait there.
  */
-const tapKeyIn = (redraw: string, { on = browser, script = "" } = {}) =>
+const tapKeyIn = (
+  redraw: string,
+  {
+    on = browser,
+    script = "",
+    dialogs,
+  }: { on?: Browser; script?: string; dialogs?: Dialog[] } = {},
+) =>
   Effect.gen(function* () {
     const page = yield* Effect.promise(() => on.newPage());
+    if (dialogs) page.on("dialog", (dialog) => void dialogs.push(dialog));
     const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
     yield* Effect.promise(() =>
       page.route("https://**/*", (route) =>
@@ -289,6 +297,36 @@ it.live(
         "stays with the user",
       );
       expect(removed.privateTab()).toBe(false);
+    }),
+);
+
+it.live(
+  "a code whose typing a page's dialog stalled after it landed keeps the person's tab private until it clears",
+  () =>
+    Effect.gen(function* () {
+      // The page answers the code going in with alert(): the typing times out, the code in the box.
+      const dialogs: Dialog[] = [];
+      const stalled = yield* tapKeyIn("", {
+        dialogs,
+        script: `document.getElementById("code").addEventListener("input", ({ target }) => { if (target.value) { window.landed = target.value; alert("Checking your code"); } });`,
+      });
+      // regression: the failed typing noted nothing, so the tab went back with the code in it.
+      expect("codeTaken" in stalled.result).toBe(false);
+      expect("message" in stalled.result && stalled.result.message).toContain(
+        "stays with the user",
+      );
+      expect(stalled.privateTab()).toBe(true);
+      expect([...stalled.fake.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      expect(yield* stalled.agentMayRead).toBe(false);
+      expect(dialogs.length).toBeGreaterThan(0);
+      // The person dismisses it: the next try clears the box and shows the code gone.
+      yield* Effect.promise(() => Promise.all(dialogs.map((dialog) => dialog.dismiss())));
+      yield* Queue.take(stalled.released);
+      const landed = yield* Effect.promise(() => stalled.page.evaluate<string>("window.landed"));
+      expect(landed).toMatch(/^\d{6}$/);
+      expect(yield* Effect.promise(() => stalled.shows(landed))).toBe(false);
+      expect(stalled.privateTab()).toBe(false);
+      expect(yield* stalled.agentMayRead).toBe(true);
     }),
 );
 
@@ -486,7 +524,9 @@ it.live(
       // Asked at the read: emptied and shown clear at once, so the read goes ahead, code gone.
       expect(yield* refilled.agentMayRead).toBe(true);
       expect(refilled.privateTab()).toBe(false);
-      expect(refilled.privateHistory.has("tab-fixture")).toBe(false);
+      // The page the code went in on was loaded over, but history names no document to prove it
+      // gone: its mark stays (the tab isn't private while it is elsewhere), the refill's goes.
+      expect(refilled.privateHistory.get("tab-fixture")?.documents.size).toBe(1);
       expect(yield* refilled.agentReads(`document.getElementById("code").value`)).toMatchObject({
         _tag: "Success",
         value: "",

@@ -40,7 +40,7 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   });
   const numbered = () => [...held.entries].filter((entry) => entry !== null);
   // Each read also tells the browser the entries and documents no agent operation may run in, and
-  // takes the browser's documents back: it adds those it finds, and drops those gone or clear.
+  // takes the browser's documents back: it adds those it finds, and drops those shown clear.
   const read = (clean?: string) =>
     Effect.suspend(() =>
       invoke<unknown>(

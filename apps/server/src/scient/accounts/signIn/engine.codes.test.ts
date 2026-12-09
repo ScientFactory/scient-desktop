@@ -97,6 +97,8 @@ const run = (
     clearFails?: number;
     closeFails?: boolean;
     typeFails?: boolean;
+    /** Typing a value lands it in the page, then fails: a handler stalled it past its deadline. */
+    landsThenFails?: boolean;
     /** The accounts world refuses to send a typed key: the page changed at the send. */
     sendRefused?: boolean;
     /** The send ends with the site maybe still having the key: a request unanswered, or silence. */
@@ -128,12 +130,18 @@ const run = (
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
       Effect.suspend(() => {
         if (request.operation === "close") closed.push(String(request.tabId));
+        const landed =
+          request.operation === "accountType" &&
+          trouble.landsThenFails === true &&
+          (request.input as { text: string }).text !== "";
+        if (landed) typed.push((request.input as { text: string }).text);
         const refused =
           (request.operation === "close" && trouble.closeFails === true) ||
           (request.operation === "accountType" &&
             (request.input as { text: string }).text === "" &&
             (trouble.clearFails ?? 0) > 0) ||
           (request.operation === "accountType" && trouble.typeFails === true) ||
+          landed ||
           (request.operation === "accountType" &&
             trouble.removed === true &&
             (request.input as { text: string; gone?: true }).text === "" &&
@@ -1848,4 +1856,101 @@ it.effect("in the person's own tab the saved key's code is held private until it
     );
     expect(silentStuck.privateTab()).toBe(true);
   }),
+);
+
+it.effect(
+  "in the person's own tab a code whose typing failed after it landed is held until shown clear",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      const boxes: string[] = [];
+      let savedCodes = 0;
+      // A found code: the page's handler stalls the typing once the value is in the box.
+      const foundTrouble = { landsThenFails: true, clearFails: Number.POSITIVE_INFINITY };
+      const found = yield* run(
+        {
+          ...own,
+          codes: finding(sure("111222")).codes,
+          onCodeBox: (_box, by) => void boxes.push(by),
+        },
+        "never",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        () => ({}),
+        foundTrouble,
+      );
+      expect(found.typed).toEqual(["111222"]);
+      // regression: the tab went back with the code in its box, held by nothing.
+      expect("message" in found.result && found.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      expect(boxes).not.toContain("other");
+      foundTrouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(found.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        absent: true,
+      });
+      expect(privateTab()).toBe(false);
+      // The saved key's code, tapped in: the same, and it isn't told as the key's.
+      let looks = 0;
+      let tap: (() => void) | undefined;
+      const keyTrouble = { landsThenFails: true, clearFails: Number.POSITIVE_INFINITY };
+      const keyed = yield* run(
+        {
+          ...own,
+          codes: {
+            ...nothingFound,
+            look: () =>
+              Effect.sync(() => {
+                if (looks++ === 2) tap?.();
+                return { automatic: undefined, offered: [] };
+              }),
+          },
+          offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
+          onCodeBox: (_box, by) => void boxes.push(by),
+          onSavedCode: () => void savedCodes++,
+        },
+        "never",
+        undefined,
+        scope,
+        (fake) => {
+          kit = fake;
+          tap = () => fake.chosen.set([...fake.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+        },
+        () => ({
+          otpOnly: true,
+          otpContext: true,
+          otpBox: "5:1",
+          otpField: "5",
+          otpContainer: "1",
+          document: 2,
+        }),
+        keyTrouble,
+      );
+      expect(keyed.typed).toHaveLength(1);
+      expect("message" in keyed.result && keyed.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect(savedCodes).toBe(0);
+      expect(boxes.filter((by) => by === "key" || by === "chosen")).toEqual([]);
+      keyTrouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(keyed.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: keyed.typed[0],
+        absent: true,
+      });
+      expect(privateTab()).toBe(false);
+    }),
 );

@@ -506,6 +506,18 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       typedDocuments.push(place.document);
     }),
   );
+  /**
+   * Types a code Scient will hold private, noted first: a page's handler can stall or fail the
+   * typing after the value landed, and then only a proof of absence gives the tab back.
+   */
+  const typeHeld = <A, E, R>(code: Typed, typing: Effect.Effect<A, E, R>) =>
+    options.codeOnly
+      ? notePlace.pipe(
+          Effect.andThen(Effect.sync(() => typedCodes.push(code))),
+          Effect.andThen(typing),
+          Effect.ensuring(notePlace),
+        )
+      : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
   let signedInAtEnd = false;
   let codeTakenAtEnd = false;
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
@@ -898,27 +910,27 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
-          if (options.codeOnly) yield* notePlace;
-          yield* invoke(
-            "accountType",
+          yield* typeHeld(
             {
               origin: codeOrigin,
               selector: field.page.otp,
-              text: code,
-              clear: true,
-              secret: true,
-              ...inspected(field.page),
+              expected: code,
+              ...identity(field.page),
             },
-            target,
+            invoke(
+              "accountType",
+              {
+                origin: codeOrigin,
+                selector: field.page.otp,
+                text: code,
+                clear: true,
+                secret: true,
+                ...inspected(field.page),
+              },
+              target,
+            ),
           );
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
-          if (options.codeOnly) yield* notePlace;
-          typedCodes.push({
-            origin: codeOrigin,
-            selector: field.page.otp,
-            expected: code,
-            ...identity(field.page),
-          });
           submissions.push({
             origin: field.page.origin,
             fields: ["otp"],
@@ -1287,9 +1299,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           expected: text,
           ...(field.field === "otp" ? identity(page) : {}),
         });
-        const keyHere = options.codeOnly === true && field.field === "otp";
-        if (keyHere) yield* notePlace;
-        yield* invoke(
+        const typing = invoke(
           "accountType",
           {
             origin: page.origin,
@@ -1307,12 +1317,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           },
           target,
         );
-        // Only once it is in. In the person's own tab the key's code is held private like any other.
+        // In the person's own tab the key's code is held private like any other.
+        yield* options.codeOnly === true && field.field === "otp"
+          ? typeHeld(filled.at(-1)!, typing)
+          : typing;
+        // Only once it is in.
         if (field.field === "otp") {
-          if (keyHere) {
-            yield* notePlace;
-            typedCodes.push(filled.at(-1)!);
-          }
           options.onSavedCode?.();
           options.onCodeBox?.(
             codeBoxId(page, field.selector),
