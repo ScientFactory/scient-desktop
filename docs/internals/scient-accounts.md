@@ -1016,12 +1016,24 @@ agent's or a private window's, on the reported https origin, whose profile has l
 one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
 submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
 the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
-the site and asking nothing; the code is then cleared while its box still holds it, a box gone
-from the document counts as cleared (`gone`) unless the document still shows the digits, in a box
-or as text, open shadow roots included, and a box that is still there but won't clear, hidden or
-disabled, goes to `keepPrivateUntil`, as anywhere). The saved key's code typed on the person's
-Insert authenticator code goes in `typedCodes` too, an unanswered send included, so it is cleared
-and held the same way.
+the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
+code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
+goes back only once nothing in it shows the code; when that can't be shown it stays private
+(`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
+(`codeTaken`, or signed in) a box gone from the document counts as cleared (`gone`); a box still
+there that won't clear, hidden or disabled, fails. Then, whatever happened to the box, the clear
+reads the whole tab with CDP's `DOMSnapshot.captureSnapshot` (Chromium's tree, not page script:
+closed shadow roots and fields' live values in), on the page's session and on each out-of-process
+frame's own; the frames read must be every frame Playwright knows, or nothing is proven. Text,
+fields' values and attributes people read (`aria-*`, `title`, `alt`, `placeholder`, `value`, …) are
+matched with any decimal digit as ASCII and separators between digits dropped (spaces of any width,
+invisible marks, dashes, dots, middle dots, slashes), so `482 913`, `482-913` and `４８２９１３` are
+the code; script, style, comments and other attributes as written. A coincidental match only holds
+the tab. Both runtimes prove absence: the server browser attaches to each out-of-process frame, and
+the desktop relay gives a client its own session on one (`CdpRelayTarget.frameSession`); a frame
+either refuses is no proof. Agent sign-ins clear without `absent`, as before. The saved key's code
+typed on the person's Insert authenticator code goes in `typedCodes` too, an unanswered send
+included, so it is cleared and held the same way.
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page), and only while the one rule for automatic sign-ins, caller

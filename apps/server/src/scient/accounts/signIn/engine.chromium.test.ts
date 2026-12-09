@@ -226,3 +226,41 @@ it.live(
       expect(removed.privateTab()).toBe(false);
     }),
 );
+
+it.live("past the step the person's tab goes back only once nothing in it shows the code", () =>
+  Effect.gen(function* () {
+    const copy = (shown: string) =>
+      `const out = document.createElement("output"); out.id = "copy"; out.textContent = "Your code: " + ${shown}; document.querySelector("main").append(out);`;
+    for (const [name, redraw] of [
+      // regression: the box emptied and hidden, the code copied into an <output>.
+      ["copied", `${copy("code.value")} code.value = ""; code.hidden = true;`],
+      // regression: the box removed, the code printed formatted, or in full-width digits.
+      ["spaced", `${copy(`code.value.slice(0, 3) + " " + code.value.slice(3)`)} code.remove();`],
+      [
+        "full-width",
+        `${copy(`code.value.replace(/[0-9]/g, (digit) => String.fromCharCode(0xff10 + Number(digit)))`)} code.remove();`,
+      ],
+      // regression: the box removed, the code in a closed shadow root page script can't see.
+      [
+        "closed",
+        `const out = document.createElement("div"); out.id = "copy"; out.attachShadow({ mode: "closed" }).innerHTML = "<p>" + code.value + "</p>"; document.querySelector("main").append(out); code.remove();`,
+      ],
+    ] as const) {
+      const tapped = yield* tapKeyIn(redraw);
+      expect([name, tapped.result]).toMatchObject([
+        name,
+        { outcome: "needs-user", codeTaken: true },
+      ]);
+      expect([name, "message" in tapped.result && tapped.result.message]).toEqual([
+        name,
+        expect.stringContaining("stays with the user"),
+      ]);
+      expect([name, tapped.privateTab()]).toEqual([name, true]);
+      // The copy goes: the next try finds nothing, and the tab is released.
+      yield* Effect.promise(() => tapped.page.evaluate(`document.getElementById("copy").remove()`));
+      yield* Deferred.await(tapped.released);
+      expect([name, tapped.privateTab(), tapped.fake.handoffs.size]).toEqual([name, false, 0]);
+      yield* Effect.promise(() => tapped.page.close());
+    }
+  }),
+);

@@ -545,21 +545,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let cleanupFailed = false;
   let codeHeld = false;
   /**
-   * Empties each field that still holds what Scient typed; returns those it couldn't. `gone`: past
-   * the code step, a field the page removed counts as cleared.
+   * Empties each field that still holds what Scient typed; returns those it couldn't. `proof`: what
+   * the clear must also show (`browserOperations` `absent`, `gone`).
    */
   const clearTyped = Effect.fn("accounts.signIn.clearTyped")(function* (
     fields: ReadonlyArray<Typed>,
-    gone = false,
+    proof: { readonly absent?: true; readonly gone?: true } = {},
   ) {
     const left: Typed[] = [];
     for (const field of fields)
       if (
-        !(yield* invoke(
-          "accountType",
-          { ...field, text: "", clear: true, ...(gone ? { gone: true } : {}) },
-          target,
-        ).pipe(
+        !(yield* invoke("accountType", { ...field, text: "", clear: true, ...proof }, target).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ))
@@ -1448,10 +1444,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.ensuring(
       Effect.gen(function* () {
         if ((yield* clearTyped(clearFilled ? filled : [])).length > 0) cleanupFailed = true;
-        let codes: ReadonlyArray<Typed> = signedInAtEnd ? [] : typedCodes;
+        let codes: ReadonlyArray<Typed> = signedInAtEnd && !options.codeOnly ? [] : typedCodes;
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's
-        // until it's cleared or the tab really closed.
+        // until it's cleared or the tab really closed. The person's tab goes back only once nothing
+        // in it shows the code; past the step, a box the page dropped is no longer one.
+        const proof = options.codeOnly
+          ? {
+              absent: true as const,
+              ...(codeTakenAtEnd || signedInAtEnd ? { gone: true as const } : {}),
+            }
+          : {};
         codeHeld = !(yield* keepPrivateUntil({
           tabId: target,
           threadId: session.threadId,
@@ -1460,7 +1463,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           site: new URL(codes[0]!.origin).host,
           reason: "Clear the code Scient typed in this tab.",
           waitMs: patience.waitMs,
-          settle: Effect.suspend(() => clearTyped(codes, codeTakenAtEnd)).pipe(
+          settle: Effect.suspend(() => clearTyped(codes, proof)).pipe(
             Effect.map((left) => {
               codes = left;
               return left.length === 0;

@@ -38,9 +38,14 @@ const TypeInput = Schema.Struct({
   focusOnly: Schema.optional(Schema.Literal(true)),
   /**
    * Clearing past the code step: a field gone from the document counts as cleared, unless the
-   * document still shows the digits, in a box or as text.
+   * tab still shows the digits (`absent`, implied).
    */
   gone: Schema.optional(Schema.Literal(true)),
+  /**
+   * Clearing a code in the person's tab: cleared only once nothing in the tab shows its digits,
+   * whatever happened to the field.
+   */
+  absent: Schema.optional(Schema.Literal(true)),
 });
 const WaitInput = Schema.Struct({
   settleMs: Schema.optional(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 5000 }))),
@@ -438,6 +443,89 @@ async function dispatchKey(
   }
 }
 
+/** Attributes people and assistive tools read as words, where a code may be printed formatted. */
+const READ_ATTRIBUTE = /^(?:aria-.+|title|alt|placeholder|label|value|content|summary)$/i;
+/** Elements whose text is program or style, read as written. */
+const UNREAD_TEXT = /^(?:SCRIPT|STYLE)$/;
+/** What people print between a code's digits: spaces of any width, invisible marks, dashes, dots, slashes. */
+const DIGIT_SEPARATORS =
+  /(?<=\d)[\s\p{Cf}\p{Pd}.\u00b7\u2022\u2027\u2219\u22c5\u30fb\uff0e\uff65/\u2044\u2215\uff0f\u2212]+(?=\d)/gu;
+const digitValues = new Map<number, number>();
+/** Any decimal digit as its ASCII one: Unicode keeps each script's 0–9 as one run of ten. */
+const asciiDigits = (text: string) =>
+  text.replace(/(?![0-9])\p{Nd}/gu, (digit) => {
+    const point = digit.codePointAt(0)!;
+    let value = digitValues.get(point);
+    if (value === undefined) {
+      let start = point;
+      while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+      value = (point - start) % 10;
+      digitValues.set(point, value);
+    }
+    return String(value);
+  });
+/** As people read it: one case, ASCII digits, and nothing printed between them. */
+const asRead = (text: string) => asciiDigits(text).toLowerCase().replace(DIGIT_SEPARATORS, "");
+
+/**
+ * Whether the tab may still show `code`, in any frame: as text, a field's value or an attribute,
+ * printed with separators or in another script's digits. A frame that can't be read may show it.
+ */
+async function tabShows(page: Page, cdp: CDPSession, code: string) {
+  // Chromium's own snapshot, not page script: closed shadow roots and live field values are in it.
+  const snapshots = [await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] })];
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    // Only an out-of-process frame has a session of its own; the rest are in their parent's snapshot.
+    const own = await page
+      .context()
+      .newCDPSession(frame)
+      .catch(() => undefined);
+    if (own === undefined) continue;
+    try {
+      snapshots.push(await own.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }));
+    } finally {
+      await own.detach().catch(() => undefined);
+    }
+  }
+  const read = snapshots.reduce((sum, { documents }) => sum + documents.length, 0);
+  if (read !== page.frames().length) return true;
+  const sought = asRead(code);
+  for (const { documents, strings } of snapshots)
+    for (const { nodes } of documents) {
+      const at = (index: number | undefined) =>
+        index === undefined || index < 0 ? "" : (strings[index] ?? "");
+      const text: string[] = [];
+      const said: string[] = [];
+      const written: string[] = [];
+      const unread: boolean[] = [];
+      const names = nodes.nodeName ?? [];
+      for (let node = 0; node < names.length; node++) {
+        const parent = nodes.parentIndex?.[node] ?? -1;
+        unread[node] =
+          parent >= 0 && (unread[parent] === true || UNREAD_TEXT.test(at(names[parent])));
+        const type = nodes.nodeType?.[node];
+        const value = at(nodes.nodeValue?.[node]);
+        if (type === 3 || type === 4) (unread[node] ? written : text).push(value);
+        else if (type === 8) written.push(value);
+        const attributes = nodes.attributes?.[node] ?? [];
+        for (let name = 0; name + 1 < attributes.length; name += 2)
+          (READ_ATTRIBUTE.test(at(attributes[name])) ? said : written).push(
+            at(attributes[name + 1]),
+          );
+      }
+      for (const values of [nodes.inputValue, nodes.textValue])
+        for (const value of values?.value ?? []) said.push(at(value));
+      if (
+        asRead(text.join("")).includes(sought) ||
+        asRead(said.join("\0")).includes(sought) ||
+        asciiDigits(written.join("\0")).toLowerCase().includes(sought)
+      )
+        return true;
+    }
+  return false;
+}
+
 export async function typeAccountValue(
   page: Page,
   cdp: CDPSession,
@@ -475,16 +563,13 @@ export async function typeAccountValue(
       if (instance !== undefined) {
         // Another page load took what was typed with it. In this one, a clear finds the field by
         // its instance, moved or not; a field gone or detached can't be shown clear, so it fails,
-        // unless past the step the page dropped it and nothing left shows the digits.
+        // unless past the step the page dropped it (the tab is read for the digits after).
         if (performance.timeOrigin !== load) return expected !== undefined ? true : "replaced";
         const entry = globalThis.__scientInstances?.elements.get(instance);
         field = entry?.deref();
         if (!field || !field.isConnected) {
           if (expected === undefined) return "replaced";
-          const holds = (root, text) => (text ?? "").includes(expected) || [...root.querySelectorAll("*")].some((element) =>
-            ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value.includes(expected)) ||
-            (element.shadowRoot !== null && holds(element.shadowRoot, element.shadowRoot.textContent)));
-          return gone === true && entry !== undefined && !holds(document, document.documentElement?.textContent);
+          return gone === true && entry !== undefined;
         }
       } else field = document.querySelector(selector);
       // Asked before focus and again at the setter, since focus may change any of it: a clear
@@ -533,6 +618,15 @@ export async function typeAccountValue(
       filled =
         focused === "focused" ? ((await namedCue(cdp)) ? "changed" : await run(fill)) : focused;
     } else filled = await run(fill);
+    // A clear is done only once the tab shows the digits nowhere: a page may copy them anywhere.
+    if (
+      filled === true &&
+      fill.expected !== undefined &&
+      !fill.text &&
+      (fill.absent || fill.gone) &&
+      (await tabShows(page, cdp, fill.expected))
+    )
+      filled = false;
   } catch {
     filled = false;
   }

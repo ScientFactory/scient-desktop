@@ -716,6 +716,8 @@ it.effect(
       expect(privateTab()).toBe(true);
       expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
       expect("message" in held.result && held.result.message).toContain("stays with the user");
+      // An agent's sign-in clears as before: no proof the page shows the code nowhere is asked.
+      expect(held.typedInputs.some((input) => "absent" in input)).toBe(false);
       // Its wait runs out and the close is refused: still private, still asked.
       yield* TestClock.adjust("4 minutes");
       expect(held.closed).toContain("tab-fixture");
@@ -1531,6 +1533,7 @@ it.effect(
       expect(redrawn.typedInputs.at(-1)).toMatchObject({
         text: "",
         expected: "111222",
+        absent: true,
         gone: true,
       });
       expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(false);
@@ -1553,6 +1556,51 @@ it.effect(
         "stays with the user",
       );
       expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(true);
+    }),
+);
+
+it.effect(
+  "in the person's own tab a code that signed them in is cleared before the tab goes back",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      const signedIn = (trouble: Parameters<typeof run>[6]) =>
+        run(
+          { ...own, codes: finding(sure("111222")).codes },
+          "111222",
+          undefined,
+          scope,
+          (fake) => void (kit = fake),
+          (typed) => (typed.includes("111222") ? { otp: null, signedIn: true } : {}),
+          trouble,
+        );
+      // regression: signed in, the tab went back with no clear, whatever the page showed.
+      const clean = yield* signedIn({ removed: true, closeFails: true });
+      expect(clean.result.outcome).toBe("signed-in");
+      expect(clean.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        absent: true,
+        gone: true,
+      });
+      expect(privateTab()).toBe(false);
+      // The page still shows it: the tab stays the person's until it doesn't.
+      const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+      const shown = yield* signedIn(trouble);
+      expect("message" in shown.result && shown.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      trouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(privateTab()).toBe(false);
     }),
 );
 

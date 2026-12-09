@@ -17,6 +17,8 @@ export interface CdpRelayTarget {
   readonly ackScreencastFrame: (frameId: number) => void;
   /** The page's own CDP target id; Playwright keys the main frame by it. */
   readonly targetId: () => Promise<string>;
+  /** An out-of-process frame's own debugger session, by its target id, while it is attached. */
+  readonly frameSession?: (targetId: string) => string | undefined;
   readonly url: () => string;
   readonly title: () => string;
   readonly userAgent: () => string;
@@ -155,6 +157,8 @@ export function createCdpRelayConnection(
   let downloadEventsEnabled = false;
   /** Relay-created page sessions share one real debugger; child frame sessions retain their own ids. */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  /** A client's own session on an out-of-process frame: its relay id, to the frame's debugger session. */
+  const frameSessions = new Map<string, string>();
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
@@ -230,12 +234,17 @@ export function createCdpRelayConnection(
         return { sessionId: newSession("browser") };
       case "Target.attachToTarget": {
         const targetId = command.params?.["targetId"];
-        if (targetId !== (await target.targetId()))
-          throw new Error("Only this preview tab's page can be attached.");
-        return { sessionId: newSession("page") };
+        if (targetId === (await target.targetId())) return { sessionId: newSession("page") };
+        const frame = typeof targetId === "string" ? target.frameSession?.(targetId) : undefined;
+        if (frame === undefined)
+          throw new Error("Only this preview tab's page and its frames can be attached.");
+        const sessionId = `t3-preview-frame-${++sessionSequence}`;
+        frameSessions.set(sessionId, frame);
+        return { sessionId };
       }
       case "Target.detachFromTarget": {
         const sessionId = command.params?.["sessionId"];
+        if (typeof sessionId === "string" && frameSessions.delete(sessionId)) return {};
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
@@ -266,7 +275,9 @@ export function createCdpRelayConnection(
   let runtimeReset: Promise<unknown> | undefined;
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
-    const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
+    const child =
+      frameSessions.get(command.sessionId!) ??
+      (sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId);
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
     if (owner !== undefined) {

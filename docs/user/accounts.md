@@ -274,8 +274,10 @@ it waits for the code, agents can't see that tab. A checkout's ZIP, card securit
 gift card box is not a sign-in code, and Scient leaves it alone.
 When the login has a saved two-factor key and the page asks for an authenticator's code,
 **Insert authenticator code** shows there too; it types the key's current code into that box, and
-never into one that says the code was texted or mailed. As with a found code, if it can't be
-cleared from the page, the tab stays with you, out of agents' reach, until it is.
+never into one that says the code was texted or mailed. In your own tab, after Scient types any
+code there, the tab goes back to agents only once nothing on the page shows that code, in any form
+or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
+reach, until it doesn't.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,
