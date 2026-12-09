@@ -330,14 +330,15 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
   yield* endAttempt(kept.attemptId);
 });
 
-/** Ends the kept attempts of each tab the browser says closed, however it went. */
+/** Ends the kept attempts of each tab the browser says closed, however it went; forgets its codes. */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
       event.type !== "closed"
         ? Effect.void
         : Effect.gen(function* () {
-            const { pending } = yield* (yield* AccountsService).signInAttempts;
+            const { pending, privateHistory } = yield* (yield* AccountsService).signInAttempts;
+            privateHistory.delete(event.tabId);
             for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
           }),
     ),

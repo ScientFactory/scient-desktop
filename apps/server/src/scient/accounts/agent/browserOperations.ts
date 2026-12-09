@@ -831,12 +831,16 @@ export async function waitForAccountPage(page: Page, input: unknown, timeoutMs: 
 }
 
 const HistoryInput = Schema.Struct({
-  /** The entries no agent operation runs on from now: a code Scient typed may still show there. */
-  private: Schema.optional(Schema.Array(Schema.Number)),
-  /** Documents a code Scient typed may still show in, wherever they are in the history. */
-  documents: Schema.optional(Schema.Array(Schema.String)),
-  /** A document shown clear of every code: agents may read it again. */
-  clean: Schema.optional(Schema.String),
+  /** Entries and documents a code Scient typed may show in: no agent operation runs there from now. */
+  mark: Schema.optional(
+    Schema.Struct({ entries: Schema.Array(Schema.Number), documents: Schema.Array(Schema.String) }),
+  ),
+  /** Where a code went is unknown: every document is private until shown clear. */
+  everywhere: Schema.optional(Schema.Boolean),
+  /** The entry and document a proof showed clear of every code: unmarked while the tab is on them. */
+  clean: Schema.optional(
+    Schema.Struct({ entry: Schema.NullOr(Schema.Number), document: Schema.NullOr(Schema.String) }),
+  ),
 });
 const decodeHistory = Schema.decodeUnknownSync(HistoryInput);
 
@@ -846,8 +850,10 @@ const decodeHistory = Schema.decodeUnknownSync(HistoryInput);
  * history changes until shown clear; history names no document, so only that proof unmarks it.
  */
 interface PrivatePlaces {
-  entries: ReadonlyMap<number, string | undefined>;
+  entries: Map<number, string | undefined>;
   readonly documents: Set<string>;
+  /** Where a code went is unknown (unreadable, or marks lost): all but these documents are private. */
+  shownClear: Set<string> | null;
   /** The main frame, its document and that document's address now; null until known. */
   frame: string | null;
   document: string | null;
@@ -868,6 +874,8 @@ const entryHolding = (history: NavigationHistory, url: string | null) => {
     ? current.id
     : undefined;
 };
+const unproven = (places: PrivatePlaces, document: string) =>
+  places.shownClear !== null && !places.shownClear.has(document);
 
 /** Follows the page's main-frame document from its navigation events, set up once per page. */
 async function placesOf(page: Page, cdp: CDPSession) {
@@ -876,6 +884,7 @@ async function placesOf(page: Page, cdp: CDPSession) {
   const places: PrivatePlaces = {
     entries: new Map(),
     documents: new Set(),
+    shownClear: null,
     frame: null,
     document: null,
     url: null,
@@ -886,10 +895,8 @@ async function placesOf(page: Page, cdp: CDPSession) {
     places.url = url;
     const document = places.document;
     if (document === null) return;
-    if (places.documents.has(document) || [...places.entries.values()].includes(address(url))) {
-      places.documents.add(document);
-      places.visits++;
-    }
+    if ([...places.entries.values()].includes(address(url))) places.documents.add(document);
+    if (places.documents.has(document) || unproven(places, document)) places.visits++;
   };
   // Back's cache restores a document under its old loader id, with whatever its pageshow pushed
   // already in its address; a reload or refill gets a new id at the entry's own address.
@@ -933,43 +940,50 @@ const inPrivatePlace = (places: PrivatePlaces, history: NavigationHistory) => {
   if (entry === undefined || document === null) return true;
   if (places.entries.has(entry) && entryHolding(history, places.url) === entry)
     places.documents.add(document);
-  return places.entries.has(entry) || places.documents.has(document);
+  return places.entries.has(entry) || places.documents.has(document) || unproven(places, document);
 };
 
+const marks = (places: PrivatePlaces) =>
+  places.entries.size > 0 || places.documents.size > 0 || places.shownClear !== null;
+
 /**
- * The tab's history entry and main-frame document now (null: unreadable), the entries it keeps and
- * its private documents. `private` sets the entries no agent operation may run on, `documents` adds
- * private documents, `clean` takes one off.
+ * The browser's marks on a tab where Scient typed codes: `mark` and `everywhere` add places,
+ * `clean` takes off those a proof showed clear; entries gone from the history go. Answers the tab's
+ * entry and main-frame document now (null: unreadable), whether it is in a private place, and
+ * whether any is left.
  */
 export async function accountHistory(page: Page, cdp: CDPSession, input: unknown) {
-  const { private: ids, documents, clean } = decodeHistory(input ?? {});
+  const { mark, everywhere, clean } = decodeHistory(input ?? {});
   const places = await placesOf(page, cdp);
   const history = await navigationHistory(cdp);
-  const entries = history?.entries ?? [];
-  if (ids !== undefined)
+  for (const id of mark?.entries ?? [])
+    if (!places.entries.has(id)) places.entries.set(id, undefined);
+  if (history !== undefined)
     places.entries = new Map(
-      ids.map((id) => {
-        const url = entries.find((entry) => entry.id === id)?.url;
-        return [id, url === undefined ? undefined : address(url)] as const;
-      }),
+      history.entries.flatMap(({ id, url }) =>
+        places.entries.has(id) ? [[id, address(url)] as const] : [],
+      ),
     );
-  for (const document of documents ?? []) places.documents.add(document);
-  if (clean !== undefined) places.documents.delete(clean);
-  inPrivatePlace(places, history);
+  for (const document of mark?.documents ?? []) places.documents.add(document);
+  if (everywhere === true) places.shownClear ??= new Set();
+  const entry = currentEntry(history);
+  if (entry !== undefined && clean?.entry === entry) places.entries.delete(entry);
+  if (places.document !== null && clean?.document === places.document) {
+    places.documents.delete(places.document);
+    places.shownClear?.add(places.document);
+  }
   return {
-    entry: currentEntry(history) ?? null,
-    entries: entries.map(({ id }) => id),
+    entry: entry ?? null,
     document: places.document,
-    documents: [...places.documents],
+    private: inPrivatePlace(places, history),
+    marked: marks(places),
   };
 }
 
 /** A page's private places, when it has any. */
 const markedPlaces = (page: Page) => {
   const places = privatePlaces.get(page);
-  return places !== undefined && (places.entries.size > 0 || places.documents.size > 0)
-    ? places
-    : undefined;
+  return places !== undefined && marks(places) ? places : undefined;
 };
 
 /** A tab as the privacy checks see it; `closing` once it is being closed. */

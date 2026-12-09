@@ -1042,20 +1042,21 @@ Back and forward are covered too. The page a code went in on stays in the tab's 
 Chromium may bring it back whole (the back-forward cache, off in the server browser) or load it
 again and refill the box. The page's own script may `pushState` as it shows, putting the tab on a
 new entry with the code on screen, so the mark is on the document as well as the history entry.
-The engine notes the tab's entry and document before and after each code it types;
-`holdTypedCodes` records them in `SignInAttempts.privateHistory`, and the browser keeps the
-documents (`PrivatePlaces`). History names no document, so pairing a document with an entry by
-address is a guess: it may add a mark, never take one off. Only a proof on that document releases
-it, so a document that is really gone keeps its tab noted until the tab closes; the tab is private
-only while it is in a noted place.
+The engine notes the tab's entry and document before and after each code it types, and
+`holdTypedCodes` has the browser mark them (`accountHistory` with `mark`). The browser alone keeps
+the marks and takes them off (`PrivatePlaces`); `SignInAttempts.privateHistory` keeps only the
+codes, the account and whom to hand the tab to, until the browser shows no mark left. History
+names no document, so pairing a document with an entry by address is a guess: it may add a mark,
+never take one off. Only a proof on that document releases it, so a document that is really gone
+keeps its tab noted until the tab closes; the tab is private only while it is in a noted place.
 Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
 asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
-request names only), not taken from navigation events. `watchPrivateHistory` also asks on each
-navigation the preview manager reports, so the hold starts before any agent asks. The hold runs
-the same clear and proof on the page now. In a new page load, `absent` looks for the box by its
-selector, so a box the browser refilled is emptied. The hold never closes the tab. Once the proof
-shows the code absent there, that entry and document stop being private. The browser enforces it
-as well, and both runtimes go through it, since desktop tabs are driven over the relay.
+request names only), not taken from navigation events, so a page the person goes back to gets its
+hand-off when an agent next asks. The hold runs the same clear and proof on the page now. In a new
+page load, `absent` looks for the box by its selector, so a box the browser refilled is emptied.
+The hold never closes the tab. Once the proof shows the code absent there, the browser unmarks
+that entry and document if the tab is still on them. The browser enforces the marks as well, and
+both runtimes go through it, since desktop tabs are driven over the relay.
 `ServerBrowser` runs every agent operation on a tab through one boundary (`offPrivateHistory` →
 `outsidePrivateHistory`): page operations, an existing tab's open, dialog answers, close and a
 recording's stop. It refuses the operation while the tab is in a noted place, and refuses it after
@@ -1072,9 +1073,10 @@ the tab last reported, which no check ties to a document, so a tab with noted hi
 with its address and title withheld (`Idle`); its status gives them, checked. Scient's own account
 work on the tab is exempt, and so are the person's own runs (`user-run:` sessions, such as the
 hand-off that brings the tab to them).
-When the history or the document can't be read, the entry is noted as `null`, and every later read
-of that tab proves its page first. Entries gone from the history are forgotten, and so is the
-closed tab.
+When the history or the document can't be read as a code goes in, the browser can't take the
+marks, or it answers with no marks for a tab Accounts still holds (it lost them, as in a
+reconnect), every document in the tab is private until a proof shows it clear (`everywhere`).
+Entries gone from the history are forgotten, and the closed tab with them (`settleKeptOnClose`).
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page), and only while the one rule for automatic sign-ins, caller

@@ -12,11 +12,9 @@ import {
   defaultBrowserProfileRecord,
   type AccountSummary,
   type PreviewAutomationStatus,
-  type PreviewEvent,
 } from "@t3tools/contracts";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -37,7 +35,6 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
-import { watchPrivateHistory } from "./privateHistory.ts";
 
 const profileId = BrowserProfileId.make("default");
 const scope = {
@@ -404,24 +401,6 @@ it.live(
 /** Full Chromium keeps a page it leaves for Back; the headless shell, as the server browser, never. */
 const fullChromium = NodeFS.existsSync(chromium.executablePath());
 
-/** The preview manager's report that the person's tab committed a navigation. */
-const navigated = (url: string): PreviewEvent => ({
-  type: "navigated",
-  threadId: scope.threadId,
-  tabId: "tab-fixture",
-  createdAt: "2026-12-09T00:00:00.000Z",
-  serverEpoch: "epoch-fixture",
-  revision: 2,
-  snapshot: {
-    threadId: scope.threadId,
-    tabId: "tab-fixture",
-    navStatus: { _tag: "Success", url, title: "" },
-    canGoBack: true,
-    canGoForward: true,
-    updatedAt: "2026-12-09T00:00:00.000Z",
-  },
-});
-
 /**
  * The code goes in and the page hides its box with the code in it, so the tab is held; the person
  * goes on to a page with no code and the tab is released there.
@@ -478,14 +457,8 @@ it.live.skipIf(!fullChromium)(
       expect((yield* back.agentReads(`document.getElementById("code").value`))._tag).toBe(
         "Failure",
       );
-      // The navigation's report holds the tab, with the person asked to clear the code.
-      const events = yield* PubSub.unbounded<PreviewEvent>();
-      yield* watchPrivateHistory(yield* PubSub.subscribe(events)).pipe(
-        Effect.provideService(AccountsService, back.service),
-        Effect.provideService(PreviewAutomationBroker, back.broker),
-        Effect.forkScoped,
-      );
-      yield* PubSub.publish(events, navigated("https://example.com/verify"));
+      // An agent asking holds the tab, with the person asked to clear the code.
+      expect(yield* back.agentMayRead).toBe(false);
       yield* Queue.take(back.held);
       expect(back.privateTab()).toBe(true);
       expect([...back.fake.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
@@ -526,7 +499,10 @@ it.live(
       expect(refilled.privateTab()).toBe(false);
       // The page the code went in on was loaded over, but history names no document to prove it
       // gone: its mark stays (the tab isn't private while it is elsewhere), the refill's goes.
-      expect(refilled.privateHistory.get("tab-fixture")?.documents.size).toBe(1);
+      expect(yield* Effect.promise(() => refilled.operate("accountHistory", {}))).toMatchObject({
+        private: false,
+        marked: true,
+      });
       expect(yield* refilled.agentReads(`document.getElementById("code").value`)).toMatchObject({
         _tag: "Success",
         value: "",
@@ -615,13 +591,7 @@ it.live.skipIf(!fullChromium)(
       expect((yield* back.agentReads(`document.getElementById("code").value`))._tag).toBe(
         "Failure",
       );
-      const events = yield* PubSub.unbounded<PreviewEvent>();
-      yield* watchPrivateHistory(yield* PubSub.subscribe(events)).pipe(
-        Effect.provideService(AccountsService, back.service),
-        Effect.provideService(PreviewAutomationBroker, back.broker),
-        Effect.forkScoped,
-      );
-      yield* PubSub.publish(events, navigated("https://example.com/verify?step=2"));
+      expect(yield* back.agentMayRead).toBe(false);
       yield* Queue.take(back.held);
       expect(back.privateTab()).toBe(true);
       expect(yield* back.agentMayRead).toBe(false);

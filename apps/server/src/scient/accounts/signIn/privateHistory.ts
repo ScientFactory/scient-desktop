@@ -1,7 +1,6 @@
-import type { PreviewAutomationStatus, PreviewEvent, PreviewTabId } from "@t3tools/contracts";
+import type { PreviewAutomationStatus, PreviewTabId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AccountsService } from "../AccountsService.ts";
@@ -13,21 +12,22 @@ import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
 const HELD_WAIT_MS = 10 * 60_000;
 
 /**
- * The browser's `accountHistory`: the tab's entry and main-frame document now (null: unreadable),
- * every entry it has, and the documents it keeps private.
+ * The browser's `accountHistory`, which owns the tab's marks: its entry and main-frame document now
+ * (null: unreadable), whether it is in a private place, and whether any is left.
  */
-const TabHistory = Schema.Struct({
-  entry: Schema.NullOr(Schema.Number),
-  entries: Schema.Array(Schema.Number),
-  document: Schema.NullOr(Schema.String),
-  documents: Schema.Array(Schema.String),
-});
-export const decodeTabHistory = Schema.decodeUnknownOption(TabHistory);
+export const decodeTabHistory = Schema.decodeUnknownOption(
+  Schema.Struct({
+    entry: Schema.NullOr(Schema.Number),
+    document: Schema.NullOr(Schema.String),
+    private: Schema.Boolean,
+    marked: Schema.Boolean,
+  }),
+);
 
 /**
  * Shows the tab's page clear of every code Scient typed in it. `here`: the page now, wherever it
- * is; otherwise only one on a private entry or in a private document. The entry and document shown
- * clear stop being private; entries gone from the history go too; a closed tab is forgotten.
+ * is; otherwise only one in a private place. The browser unmarks the entry and document shown
+ * clear; with none left, or the tab closed, the tab is forgotten.
  */
 const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   tabId: PreviewTabId,
@@ -38,49 +38,19 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   const invoke = previewInvoker(yield* PreviewAutomationBroker, held.invocation, {
     updateCurrentTab: false,
   });
-  const numbered = () => [...held.entries].filter((entry) => entry !== null);
-  // Each read also tells the browser the entries and documents no agent operation may run in, and
-  // takes the browser's documents back: it adds those it finds, and drops those shown clear.
-  const read = (clean?: string) =>
-    Effect.suspend(() =>
-      invoke<unknown>(
-        "accountHistory",
-        {
-          private: numbered(),
-          documents: [...held.documents],
-          ...(clean === undefined ? {} : { clean }),
-        },
-        tabId,
-      ),
-    ).pipe(
+  const read = (input: object) =>
+    invoke<unknown>("accountHistory", input, tabId).pipe(
       Effect.option,
       Effect.map((reply) => Option.getOrUndefined(Option.flatMap(reply, decodeTabHistory))),
-      Effect.tap((reply) =>
-        Effect.sync(() => {
-          if (reply === undefined) return;
-          held.documents.clear();
-          for (const document of reply.documents) held.documents.add(document);
-        }),
-      ),
     );
   const forget = () => {
     if (privateHistory.get(tabId) === held) privateHistory.delete(tabId);
   };
-  const before = yield* read();
-  if (before !== undefined)
-    for (const entry of numbered()) if (!before.entries.includes(entry)) held.entries.delete(entry);
-  const at = before?.entry ?? null;
-  const document = before?.document ?? null;
-  if (
-    !here &&
-    before !== undefined &&
-    at !== null &&
-    document !== null &&
-    !held.entries.has(at) &&
-    !held.entries.has(null) &&
-    !before.documents.includes(document)
-  )
-    return true;
+  let before = yield* read(held.unsure ? { everywhere: true } : {});
+  // A browser with no marks on a tab still held lost them (a reconnect): every page is private.
+  if (before?.marked === false) before = yield* read({ everywhere: true });
+  if (before !== undefined) held.unsure = false;
+  if (!here && before?.private === false) return true;
   for (const code of held.codes) {
     const cleared = yield* invoke("accountType", { ...code, text: "", clear: true }, tabId).pipe(
       Effect.as(true),
@@ -95,13 +65,10 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
     return closed;
   }
   // Shown clear on the entry and in the document read before only if the tab is still on them.
-  const after = yield* read();
-  const dropped = at !== null && after?.entry === at;
-  if (dropped) held.entries.delete(at);
-  const clean = document !== null && after?.document === document ? document : undefined;
-  if (clean !== undefined) held.documents.delete(clean);
-  const last = dropped || clean !== undefined ? yield* read(clean) : after;
-  if (held.entries.size === 0 && last !== undefined && held.documents.size === 0) forget();
+  const after = yield* read({
+    clean: { entry: before?.entry ?? null, document: before?.document ?? null },
+  });
+  if (after?.marked === false) forget();
   return true;
 });
 
@@ -144,13 +111,14 @@ const holdUntilClear = Effect.fn("AccountsAgent.holdHistoryUntilClear")(function
 });
 
 /**
- * At the end of a code run in the person's tab: notes the codes Scient typed and the history
- * entries and documents it typed them in, then keeps the tab private until its page now is shown
- * clear. Those stay private after, each until the tab is shown clear there. True when clear at once.
+ * At the end of a code run in the person's tab: has the browser mark the history entries and
+ * documents Scient typed codes in (`null`: unreadable, so every page), notes the codes, then keeps
+ * the tab private until its page now is shown clear. The marked places stay private after, each
+ * until shown clear there. True when clear at once.
  */
 export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function* (
   tabId: PreviewTabId,
-  typed: Omit<PrivateHistory, "entries" | "documents" | "codes" | "holding"> & {
+  typed: Omit<PrivateHistory, "codes" | "unsure" | "holding"> & {
     readonly entries: ReadonlyArray<number | null>;
     readonly documents: ReadonlyArray<string>;
     readonly codes: ReadonlyArray<HeldCode>;
@@ -158,25 +126,37 @@ export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function
   waitMs: number,
 ) {
   const { privateHistory } = yield* (yield* AccountsService).signInAttempts;
+  const entries = typed.entries.filter((entry) => entry !== null);
+  const marked = yield* previewInvoker(yield* PreviewAutomationBroker, typed.invocation, {
+    updateCurrentTab: false,
+  })(
+    "accountHistory",
+    {
+      mark: { entries, documents: typed.documents },
+      everywhere: entries.length < typed.entries.length,
+    },
+    tabId,
+  ).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
   const held = privateHistory.get(tabId) ?? {
     invocation: typed.invocation,
     accountId: typed.accountId,
     accountName: typed.accountName,
-    entries: new Set<number | null>(),
-    documents: new Set<string>(),
     codes: [],
+    unsure: false,
     holding: false,
   };
-  for (const entry of typed.entries) held.entries.add(entry);
-  for (const document of typed.documents) held.documents.add(document);
   held.codes.push(...typed.codes);
+  held.unsure ||= !marked;
   privateHistory.set(tabId, held);
   return yield* holdUntilClear(tabId, held, true, waitMs);
 });
 
 /**
  * Whether the person's tab is private now for a page in its history that may show a code Scient
- * typed: a hold on it runs, or the tab is on such an entry and isn't shown clear there at once
+ * typed: a hold on it runs, or the tab is in a private place and isn't shown clear there at once
  * (then held until it is). Read at the time of asking, not from navigation events.
  */
 export const historyHeld = Effect.fn("AccountsAgent.historyHeld")(function* (tabId: PreviewTabId) {
@@ -190,21 +170,3 @@ export const historyHeld = Effect.fn("AccountsAgent.historyHeld")(function* (tab
     Effect.provideService(PreviewAutomationBroker, broker.value),
   ));
 });
-
-/**
- * Asks again as each such tab commits a navigation (Back, Forward, a reload or a page's own
- * `history.go`), so a hold starts before any agent asks; a closed tab is forgotten.
- */
-export const watchPrivateHistory = (events: PubSub.Subscription<PreviewEvent>) =>
-  PubSub.take(events).pipe(
-    Effect.flatMap((event) =>
-      event.type === "closed"
-        ? Effect.gen(function* () {
-            (yield* (yield* AccountsService).signInAttempts).privateHistory.delete(event.tabId);
-          })
-        : event.type === "navigated" || event.type === "failed"
-          ? historyHeld(event.tabId).pipe(Effect.ignore)
-          : Effect.void,
-    ),
-    Effect.forever,
-  );

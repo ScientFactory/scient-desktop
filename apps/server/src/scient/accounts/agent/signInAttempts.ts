@@ -74,17 +74,17 @@ export interface HeldCode {
 }
 
 /**
- * The person's tab after Scient typed codes in it: the history entries (`null`: unreadable, so every
- * page is proven first) and documents that may still show one, private to agents while the tab is
- * on or in one until shown clear there. In memory, until the tab closes or none is left.
+ * The person's tab after Scient typed codes in it, while the browser keeps a place in its history
+ * private for them: the codes, and who to hand the tab to. In memory, until the tab closes or the
+ * browser shows no place left.
  */
 export interface PrivateHistory {
   readonly invocation: Invocation;
   readonly accountId: AccountId;
   readonly accountName: string;
-  readonly entries: Set<number | null>;
-  readonly documents: Set<string>;
   readonly codes: Array<HeldCode>;
+  /** A place a code went in wasn't marked: the browser is to keep every page private. */
+  unsure: boolean;
   /** A proof, or the hold it started, runs now. */
   holding: boolean;
 }
