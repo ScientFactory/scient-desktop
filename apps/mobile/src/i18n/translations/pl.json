@@ -13865,6 +13865,8 @@
   "e95373dff93a5ba0": "Czekam na SMS-a",
   "069473ae5a67fd36": "Odczytaj kod z SMS-a",
   "1c08b4acf0e6441d": "Ten SMS nie zawiera jednego kodu.",
+  "1adad0c9634c8b4c": ["Wstawić ", ["code"], "?"],
+  "0b9b3151200b6c0e": "Wstaw",
   "56f9340c66339f5b": "Żadne logowanie nie czekało już na ten SMS.",
   "3a77929bb89a72dd": "Kod z tego SMS-a dotyczy innej witryny lub płatności, a nie tego logowania. Jeśli to właściwy kod, wpisz go na komputerze.",
   "af549c13fbcbae49": "Użyj kodu zapasowego",

@@ -1,5 +1,6 @@
 import type { AccountHandoffInsertCodeInput, AccountsSnapshot } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
+import * as Redacted from "effect/Redacted";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import { Alert } from "react-native";
 
@@ -57,16 +58,23 @@ export function useTextedCode(
       // The page the sign-in waits on now: a code bound to another site never goes into it.
       const handoff = data?.handoffs?.find((each) => each.handoffId === handoffId);
       const found = handoff && textedCodeInput(handoff, read.text);
-      if (found && "input" in found) insert(found.input);
-      else
-        Alert.alert(
-          gt`Code not inserted`,
-          found === undefined
-            ? gt`No sign-in was waiting for that text any more.`
-            : found.refused === "elsewhere"
-              ? gt`That text's code is for another site or a payment, not this sign-in. If it is the right one, type it on the computer.`
-              : gt`That text has no single code.`,
-        );
+      if (found && "input" in found) {
+        const { input } = found;
+        if (found.ambiguous !== true) return insert(input);
+        // A number a code word names among others: the person says whether it is the code.
+        return Alert.alert(gt`Insert ${{ code: Redacted.value(input.code) }}?`, undefined, [
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Insert`, onPress: () => insert(input) },
+        ]);
+      }
+      Alert.alert(
+        gt`Code not inserted`,
+        found === undefined
+          ? gt`No sign-in was waiting for that text any more.`
+          : found.refused === "elsewhere"
+            ? gt`That text's code is for another site or a payment, not this sign-in. If it is the right one, type it on the computer.`
+            : gt`That text has no single code.`,
+      );
     },
   );
   // One listen per code step: a re-render must not restart it, or a text in between is lost.

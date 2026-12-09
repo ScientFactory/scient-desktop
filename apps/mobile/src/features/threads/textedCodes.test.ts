@@ -80,8 +80,14 @@ it("sends only the text's one code, and nothing for a text with none or two", ()
   const input = "input" in found ? found.input : undefined;
   expect(input?.handoffId).toBe("a");
   expect(input && Redacted.value(input.code)).toBe("482913");
-  expect(textedCodeInput(step, "Your code is 482913, or use 551234")).toEqual({ refused: "none" });
+  expect(textedCodeInput(step, "Your code is 482913, or use code 551234")).toEqual({
+    refused: "none",
+  });
   expect(textedCodeInput(step, "Your parcel arrives at 14:30")).toEqual({ refused: "none" });
+  // The number a code word names among others: for the person to confirm.
+  const guessed = textedCodeInput(step, "Your Example code is 200653. Ref 4471-XQ");
+  expect("ambiguous" in guessed && guessed.ambiguous).toBe(true);
+  expect("ambiguous" in found).toBe(false);
 });
 
 it("never sends a code the text binds to another site or a payment's frame", () => {

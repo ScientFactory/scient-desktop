@@ -12179,6 +12179,8 @@
   "e95373dff93a5ba0": "Väntar på sms:et",
   "069473ae5a67fd36": "Läs koden från sms",
   "1c08b4acf0e6441d": "Sms:et innehåller ingen entydig kod.",
+  "1adad0c9634c8b4c": ["Infoga ", ["code"], "?"],
+  "0b9b3151200b6c0e": "Infoga",
   "56f9340c66339f5b": "Ingen inloggning väntade längre på det sms:et.",
   "3a77929bb89a72dd": "Koden i det sms:et gäller en annan webbplats eller en betalning, inte den här inloggningen. Om det är rätt kod skriver du in den på datorn.",
   "af549c13fbcbae49": "Use a backup code",

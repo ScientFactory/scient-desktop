@@ -1288,6 +1288,8 @@ export const AccountHandoff = Schema.Struct({
         from: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
         /** The switch it was found under, by source id; absent for this Mac's Messages and Mail. */
         sourceId: Schema.optional(TrimmedNonEmptyString),
+        /** Scient picked it among the message's numbers: the person checks it before inserting. */
+        ambiguous: Schema.optional(Schema.Literal(true)),
       }),
     ),
   ),

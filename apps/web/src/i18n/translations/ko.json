@@ -17200,6 +17200,7 @@
   "96f98a662a15e44a": ["Insert · ", ["source"], ", ", ["when"]],
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
+  "0d1c24ce09652271": "확실하지 않습니다. 이 메시지에 숫자가 두 개 이상 있습니다. 입력하기 전에 확인하세요.",
   "d13328dad1f7c2cb": ["이전 ", ["agent"], "의 키 사용"],
   "56355a171c6fba4f": ["제거될 때 계정에 보관됨: ", ["keys"]],
   "ffcfc3d5389fdadb": "채팅 열기",

@@ -18637,6 +18637,7 @@
   "96f98a662a15e44a": ["Insert · ", ["source"], ", ", ["when"]],
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
+  "0d1c24ce09652271": "確実ではありません。このメッセージには複数の数字があります。入力する前に確認してください。",
   "d13328dad1f7c2cb": ["以前の ", ["agent"], " のキーを使用"],
   "56355a171c6fba4f": ["削除時にアカウントに保持: ", ["keys"]],
   "ffcfc3d5389fdadb": "チャットを開く",

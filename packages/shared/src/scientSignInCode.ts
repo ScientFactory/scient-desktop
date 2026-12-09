@@ -3,25 +3,30 @@ import { siteOf } from "./scientSiteMatch.ts";
 const CODE_WORDS = /code|otp|passcode|password|verif|one.?time|קוד|סיסמ|אימות/iu;
 // Not part of a date, price or phone number, though Google writes its codes as G-123456.
 const CODE = /(?<![\d/.:,]|(?<!\bG)-)\d{4,8}(?![\d/.:,-]*\d)/gu;
-// Named as the code just before it ("Your code is 2026", "קוד: 2026"): a year-like code counts.
-const SAYS_CODE = /(?:code|otp|passcode|קוד|סיסמ)\S*[\s:]*(?:is[\s:]*)?$/iu;
+// Named as the code just before it ("Your code is 2026", "קוד האימות שלך: 2026").
+const SAYS_CODE =
+  /(?:code|otp|passcode|password|קוד|סיסמ|אימות)\S*[\s:]*(?:(?:is|הוא|שלך)[\s:]*)*$/iu;
 
 /**
- * The sign-in code in a message, whoever it names. A message holding two different codes gives
- * none: which is which can't be told.
+ * The sign-in code in a message, whoever it names. A message holding two different codes gives the
+ * one it names as the code ("code is 200653. Ref 4471"), marked `ambiguous`: a guess the person
+ * confirms, never typed by itself. With none or several named, none: which is which can't be told.
  */
-export function codeInText(text: string) {
+export function codeInText(
+  text: string,
+): { readonly code: string; readonly ambiguous?: true } | undefined {
   if (!CODE_WORDS.test(text)) return undefined;
-  // Every candidate of any length counts: 123456 beside 4821 is two codes, so none (round 6d).
+  // Every candidate of any length counts: 123456 beside 4821 is two codes (round 6d).
   // A year (1900–2099) is no code, unless the message says it is: "Your code is 2026" (6e).
-  const codes = new Set(
-    [...text.matchAll(CODE)].flatMap((found) => {
-      const year = /^(?:19|20)\d{2}$/u.test(found[0]);
-      const said = SAYS_CODE.test(text.slice(Math.max(0, found.index - 24), found.index));
-      return !year || said ? [found[0]] : [];
-    }),
-  );
-  return codes.size === 1 ? [...codes][0] : undefined;
+  const codes = new Set<string>();
+  const named = new Set<string>();
+  for (const found of text.matchAll(CODE)) {
+    const said = SAYS_CODE.test(text.slice(Math.max(0, found.index - 24), found.index));
+    if (said) named.add(found[0]);
+    if (said || !/^(?:19|20)\d{2}$/u.test(found[0])) codes.add(found[0]);
+  }
+  if (codes.size === 1) return { code: [...codes][0]! };
+  return named.size === 1 ? { code: [...named][0]!, ambiguous: true } : undefined;
 }
 
 /**
@@ -66,18 +71,18 @@ export const boundSite = (host: string) => siteOf(host.replace(/:\d+$/u, ""));
 
 /**
  * The code a text the person let the phone read gives the sign-in waiting on the page at `host`
- * (its `URL.host`): the code it binds to that page's site, or, bound to none, its one code. A code
- * bound to another site, or to a frame inside a page (a card's 3-D Secure box), is `elsewhere`.
+ * (its `URL.host`): the code it binds to that page's site, or, bound to none, its one code
+ * (`ambiguous` as `codeInText` marks it). A code bound to another site, or to a frame inside a page
+ * (a card's 3-D Secure box), is `elsewhere`.
  */
 export function codeForPage(
   text: string,
   host: string,
-): { readonly code: string } | { readonly refused: "elsewhere" | "none" } {
+):
+  | { readonly code: string; readonly ambiguous?: true }
+  | { readonly refused: "elsewhere" | "none" } {
   const bound = originBoundCode(text);
-  if (bound === undefined) {
-    const code = codeInText(text);
-    return code === undefined ? { refused: "none" } : { code };
-  }
+  if (bound === undefined) return codeInText(text) ?? { refused: "none" };
   const page = normalHost(host);
   return bound.embedded !== true && page !== undefined && boundSite(bound.host) === boundSite(page)
     ? { code: bound.code }

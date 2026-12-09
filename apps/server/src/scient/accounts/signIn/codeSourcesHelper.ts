@@ -60,7 +60,7 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
       readers.readMailCodes(look.sinceMs, look.service, account, undefined, look.shared === true),
     ),
     // Whether it names the service travels with it: the engine decides by it.
-  ].map(({ key, code, source, at, sender, toAccount, named, bound, embedded }) => ({
+  ].map(({ key, code, source, at, sender, toAccount, named, bound, embedded, ambiguous }) => ({
     key,
     code,
     source,
@@ -70,6 +70,7 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
     ...(named === undefined ? {} : { named }),
     ...(bound === undefined ? {} : { bound }),
     ...(embedded === undefined ? {} : { embedded }),
+    ...(ambiguous === undefined ? {} : { ambiguous }),
   }));
 }
 
@@ -122,7 +123,8 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
     typeof row.at === "number" &&
     typeof row.sender === "string" &&
     (row.bound === undefined || typeof row.bound === "string") &&
-    (row.embedded === undefined || row.embedded === true)
+    (row.embedded === undefined || row.embedded === true) &&
+    (row.ambiguous === undefined || row.ambiguous === true)
   );
 };
 

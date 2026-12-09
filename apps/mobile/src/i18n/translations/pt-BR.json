@@ -12454,6 +12454,8 @@
   "e95373dff93a5ba0": "Aguardando o SMS",
   "069473ae5a67fd36": "Ler código do SMS",
   "1c08b4acf0e6441d": "Esse SMS não contém um único código.",
+  "1adad0c9634c8b4c": ["Inserir ", ["code"], "?"],
+  "0b9b3151200b6c0e": "Inserir",
   "56f9340c66339f5b": "Nenhum login estava mais esperando esse SMS.",
   "3a77929bb89a72dd": "O código desse SMS é de outro site ou de um pagamento, não deste login. Se for o certo, digite-o no computador.",
   "af549c13fbcbae49": "Use a backup code",

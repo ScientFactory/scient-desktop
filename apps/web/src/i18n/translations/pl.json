@@ -23419,6 +23419,7 @@
   "96f98a662a15e44a": ["Wstaw · ", ["source"], ", ", ["when"]],
   "af549c13fbcbae49": "Użyj kodu zapasowego",
   "03893e6a9e395173": "Insert authenticator code",
+  "0d1c24ce09652271": "Nie ma pewności: ta wiadomość zawiera więcej niż jedną liczbę. Sprawdź kod przed wstawieniem.",
   "d13328dad1f7c2cb": ["Użyj kluczy z poprzedniej konfiguracji agenta: ", ["agent"]],
   "56355a171c6fba4f": ["Zachowano w Kontach po usunięciu: ", ["keys"]],
   "ffcfc3d5389fdadb": "Otwórz czat",
