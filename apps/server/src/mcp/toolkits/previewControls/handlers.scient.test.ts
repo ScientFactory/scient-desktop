@@ -230,3 +230,107 @@ it.effect("list hides and close refuses tabs in profiles this session may not se
     expect((yield* manager.list({ threadId })).sessions).toEqual([hidden]);
   }),
 );
+
+it.effect(
+  "lists a tab with a page a code Scient typed may show without the address or title it last had",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("preview-controls-history");
+        const profileId = BrowserProfileId.make("default");
+        const manager = yield* Preview.make.pipe(
+          Effect.provide(
+            Layer.merge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-history-" }).pipe(
+                Layer.provide(NodeServices.layer),
+              ),
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+        // What the manager last heard from the person's tab, on the page the code went in on.
+        const theirs = yield* manager.open({
+          threadId,
+          url: "https://example.com/verify?code=482913",
+          profileId,
+        });
+        const other = yield* manager.open({ threadId, url: "https://example.com/news", profileId });
+        const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
+        const invocation = {
+          environmentId: EnvironmentId.make("preview-history-environment"),
+          threadId,
+          providerSessionId: "preview-history",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview"] as const),
+          issuedAt: 0,
+        };
+        (yield* fake.service.signInAttempts).privateHistory.set(theirs.tabId, {
+          invocation,
+          accountId: AccountId.make("acc_site_fixture"),
+          accountName: "Example",
+          entries: new Set([1]),
+          documents: new Set(),
+          codes: [
+            { origin: "https://example.com", selector: "#code", expected: "482913", absent: true },
+          ],
+          holding: false,
+        });
+        // The browser now: the tab has moved on, so nothing holds it, but the manager hasn't heard.
+        const broker = PreviewAutomationBroker.PreviewAutomationBroker.of({
+          connect: () => Effect.succeed(Stream.empty),
+          focusHost: () => Effect.void,
+          respond: () => Effect.void,
+          invoke: <A>(request: { readonly operation: string }) =>
+            Effect.succeed(
+              (request.operation === "accountHistory"
+                ? { entry: 2, entries: [1, 2], document: "doc-now", documents: [] }
+                : {}) as A,
+            ),
+        });
+        const dependencies = Layer.mergeAll(
+          Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, broker),
+          Layer.succeed(Preview.PreviewManager, manager),
+          Layer.succeed(AccountsService, fake.service),
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: invocation.environmentId,
+            requestNamespace: "preview-history",
+            thread: {
+              threadId,
+              providerSessionId: invocation.providerSessionId,
+              providerInstanceId: invocation.providerInstanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["preview"] as const),
+            issuedAt: 0,
+          }),
+          McpToolAccessTestkit.liveThreadsLayer,
+          Layer.mock(ProjectionStoreV2)({
+            getThreadRecords: () =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(
+                  McpToolAccessTestkit.liveThreadShell(threadId),
+                ),
+              ),
+          }),
+        );
+        const toolkit = yield* PreviewControlsToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(PreviewControlsHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const listed = (yield* toolkit
+          .handle("scient_preview_list", {})
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        // regression: the check passed on the page now, and the list gave the old page's address.
+        expect(listed).toMatchObject({
+          sessions: [
+            { tabId: theirs.tabId, navStatus: { _tag: "Idle" } },
+            { tabId: other.tabId, navStatus: { url: "https://example.com/news" } },
+          ],
+        });
+        expect(JSON.stringify(listed)).not.toContain("482913");
+      }),
+    ),
+);

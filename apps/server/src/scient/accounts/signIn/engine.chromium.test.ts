@@ -103,11 +103,11 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
         throw new Error(`No ${operation} here.`);
     }
   };
-  // As `ServerBrowser`: an agent's operation runs only off the tab's private history entries.
+  // As `ServerBrowser`: an agent's operation runs only outside the tab's private places.
   const run = (operation: string, input: unknown, timeoutMs?: number) =>
-    operation === "status" || operation === "open" || accountsOwnRequest(operation, input)
+    operation === "status" || operation === "open" || accountsOwnRequest({ operation, input })
       ? operate(operation, input, timeoutMs)
-      : outsidePrivateHistory(page, cdp, () => operate(operation, input, timeoutMs));
+      : outsidePrivateHistory({ page, cdp }, () => operate(operation, input, timeoutMs));
   return {
     status,
     operate,
@@ -521,6 +521,81 @@ it.live(
     }),
 );
 
+/** The page pushes a history entry as Back shows it: the tab is then on an entry no code went in on. */
+const pushOnBack = `addEventListener("pageshow", (event) => { if (event.persisted || performance.getEntriesByType("navigation")[0]?.type === "back_forward") history.pushState(null, "", "/verify?step=2"); });`;
+
+it.live(
+  "back to a refilled page that moves itself to a new history entry, the code is cleared before any agent reads it",
+  () =>
+    Effect.gen(function* () {
+      const moved = yield* releasedThenBack({
+        script: `addEventListener("unload", () => {}); ${pushOnBack}`,
+      });
+      yield* Effect.promise(() => moved.page.waitForURL("**/verify?step=2"));
+      expect(moved.restore).toBe("Navigation");
+      expect(yield* Effect.promise(() => moved.page.locator("#code").inputValue())).toBe(
+        moved.typed,
+      );
+      // regression: both checks judged by the entry, a new one, so the read got the refilled code.
+      expect((yield* moved.agentReads(`document.getElementById("code").value`))._tag).toBe(
+        "Failure",
+      );
+      expect(yield* moved.agentMayRead).toBe(true);
+      expect(moved.privateTab()).toBe(false);
+      expect(yield* moved.agentReads(`document.getElementById("code").value`)).toMatchObject({
+        _tag: "Success",
+        value: "",
+      });
+      yield* Effect.promise(() => moved.page.close());
+    }),
+);
+
+it.live.skipIf(!fullChromium)(
+  "back to a page kept whole for Back that moves itself to a new history entry, the tab is private until it clears",
+  () =>
+    Effect.gen(function* () {
+      const kept = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromium.launch({
+            headless: true,
+            channel: "chromium",
+            ignoreDefaultArgs: ["--disable-back-forward-cache"],
+          }),
+        ),
+        (opened) => Effect.promise(() => opened.close()),
+      );
+      const back = yield* releasedThenBack({ on: kept, script: pushOnBack });
+      yield* Effect.promise(() => back.page.waitForURL("**/verify?step=2"));
+      expect(back.restore).toBe("BackForwardCacheRestore");
+      expect(yield* Effect.promise(() => back.page.locator("#code").inputValue())).toBe(back.typed);
+      // regression: the restored document, code and all, was on a new entry, so it wasn't private.
+      expect((yield* back.agentReads(`document.getElementById("code").value`))._tag).toBe(
+        "Failure",
+      );
+      const events = yield* PubSub.unbounded<PreviewEvent>();
+      yield* watchPrivateHistory(yield* PubSub.subscribe(events)).pipe(
+        Effect.provideService(AccountsService, back.service),
+        Effect.provideService(PreviewAutomationBroker, back.broker),
+        Effect.forkScoped,
+      );
+      yield* PubSub.publish(events, navigated("https://example.com/verify?step=2"));
+      yield* Queue.take(back.held);
+      expect(back.privateTab()).toBe(true);
+      expect(yield* back.agentMayRead).toBe(false);
+      // The box shows again: the next try clears it, and the document goes back to agents.
+      yield* Effect.promise(() =>
+        back.page.evaluate(`document.getElementById("code").hidden = false`),
+      );
+      yield* Queue.take(back.released);
+      expect(back.privateTab()).toBe(false);
+      expect(yield* back.agentMayRead).toBe(true);
+      expect(yield* back.agentReads(`document.getElementById("code").value`)).toMatchObject({
+        _tag: "Success",
+        value: "",
+      });
+    }).pipe(Effect.scoped),
+);
+
 it.live(
   "a read the person's Back lands in the middle of gives the agent nothing from the page, a failure included",
   () =>
@@ -539,13 +614,13 @@ it.live(
       // Off the private entry, the page's own error reaches the agent as it is.
       expect(
         yield* failure(() =>
-          outsidePrivateHistory(home.page, home.cdp, () => home.operate("evaluate", throwsBox)),
+          outsidePrivateHistory(home, () => home.operate("evaluate", throwsBox)),
         ),
       ).toContain("box: none");
       // regression: Back lands after the browser's first look, and the evaluation then throws on
       // the page it restored, refilled with the code; the error went to the agent, code and all.
       const refused = yield* failure(() =>
-        outsidePrivateHistory(home.page, home.cdp, async () => {
+        outsidePrivateHistory(home, async () => {
           await home.page.goBack();
           return home.operate("evaluate", throwsBox);
         }),

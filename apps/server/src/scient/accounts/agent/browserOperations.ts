@@ -484,7 +484,10 @@ const documentTree = (session: CDPSession) =>
   session.send("DOM.getDocument", { depth: -1, pierce: true });
 type DomNode = Awaited<ReturnType<typeof documentTree>>["root"];
 
-/** Each document of a snapshot as shown, and how many templates they hold (content not in it). */
+/**
+ * Each document of a snapshot as shown, how many templates they hold (content not in it), and the
+ * session's own frame.
+ */
 function snapshotShown({ documents, strings }: Awaited<ReturnType<typeof captureSnapshot>>) {
   const at = (index: number | undefined) =>
     index === undefined || index < 0 ? "" : (strings[index] ?? "");
@@ -511,14 +514,74 @@ function snapshotShown({ documents, strings }: Awaited<ReturnType<typeof capture
     for (const text of layout.text) seen.drawn.push(at(text));
     return seen;
   });
-  return { shown, templates };
+  return { shown, templates, frame: at(documents[0]?.frameId) };
+}
+
+/** Form controls: what one holds lives in script state, which a template's content keeps. */
+const FIELD = /^(?:INPUT|TEXTAREA)$/i;
+/** Run on a `<template>`: what each field in its content, nested contents and open roots holds. */
+const TEMPLATE_FIELDS = `function () {
+  const values = [];
+  const walk = (root) => {
+    for (const element of root.querySelectorAll("*")) {
+      if (element.localName === "input" || element.localName === "textarea") values.push(element.value);
+      if (element.localName === "template") walk(element.content);
+      if (element.shadowRoot) walk(element.shadowRoot);
+    }
+  };
+  walk(this.content);
+  return values;
+}`;
+
+/**
+ * What each field in these templates' content holds, read in Scient's world: inert nodes can't be
+ * resolved on their own, the live template that holds them can. Undefined: one can't be read.
+ */
+async function templateFields(
+  session: CDPSession,
+  templates: ReadonlyArray<{ readonly nodeId: number; readonly frame: string }>,
+) {
+  const worlds = new Map<string, number>();
+  const values: string[] = [];
+  try {
+    for (const { nodeId, frame } of templates) {
+      let world = worlds.get(frame);
+      if (world === undefined) {
+        ({ executionContextId: world } = await session.send("Page.createIsolatedWorld", {
+          frameId: frame,
+          worldName: ACCOUNTS_WORLD,
+        }));
+        worlds.set(frame, world);
+      }
+      const { object } = await session.send("DOM.resolveNode", {
+        nodeId,
+        executionContextId: world,
+        objectGroup: ACCOUNTS_WORLD,
+      });
+      const { result } = await session.send("Runtime.callFunctionOn", {
+        objectId: object.objectId!,
+        functionDeclaration: TEMPLATE_FIELDS,
+        returnByValue: true,
+      });
+      if (!Array.isArray(result.value)) return undefined;
+      values.push(...result.value.map(String));
+    }
+    return values;
+  } catch {
+    return undefined;
+  } finally {
+    await session
+      .send("Runtime.releaseObjectGroup", { objectGroup: ACCOUNTS_WORLD })
+      .catch(() => undefined);
+  }
 }
 
 /**
  * What the session's `templates` templates hold, nested ones included: inert content is in no
- * snapshot, and `DOM.getDocument` leaves it out, so each is asked for. Undefined: some can't be read.
+ * snapshot, and `DOM.getDocument` leaves it out, so each is asked for, and its fields' values read.
+ * Undefined: some can't be read.
  */
-async function templatesShown(session: CDPSession, templates: number) {
+async function templatesShown(session: CDPSession, templates: number, frame: string) {
   const shown = nothingShown();
   if (templates === 0) return shown;
   const given = new Map<number, DomNode[]>();
@@ -527,10 +590,16 @@ async function templatesShown(session: CDPSession, templates: number) {
   session.on("DOM.setChildNodes", take);
   try {
     const contents: DomNode[] = [];
+    const live: Array<{ nodeId: number; frame: string }> = [];
+    let fields = 0;
     let whole = true;
-    const visit = (node: DomNode, inert: boolean, program: boolean) => {
-      if (node.templateContent) contents.push(node.templateContent);
+    const visit = (node: DomNode, inert: boolean, program: boolean, frame: string) => {
+      if (node.templateContent) {
+        contents.push(node.templateContent);
+        if (!inert) live.push({ nodeId: node.nodeId, frame });
+      }
       if (inert) {
+        if (FIELD.test(node.nodeName)) fields++;
         if (node.nodeType === 3 || node.nodeType === 4)
           (program ? shown.written : shown.text).push(node.nodeValue);
         else if (node.nodeType === 8) shown.written.push(node.nodeValue);
@@ -540,14 +609,13 @@ async function templatesShown(session: CDPSession, templates: number) {
         if ((node.childNodeCount ?? 0) > (node.children?.length ?? 0)) whole = false;
       }
       const inProgram = program || UNREAD_TEXT.test(node.nodeName);
-      for (const child of [
-        ...(node.children ?? []),
-        ...(node.shadowRoots ?? []),
-        ...(node.contentDocument ? [node.contentDocument] : []),
-      ])
-        visit(child, inert, inProgram);
+      for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])])
+        visit(child, inert, inProgram, frame);
+      // A document node names no frame; the element that holds it does.
+      if (node.contentDocument)
+        visit(node.contentDocument, inert, inProgram, node.frameId ?? frame);
     };
-    visit((await documentTree(session)).root, false, false);
+    visit((await documentTree(session)).root, false, false, frame);
     if (contents.length !== templates) return undefined;
     for (let content = contents.shift(); content; content = contents.shift()) {
       if (!content.childNodeCount) continue;
@@ -559,8 +627,14 @@ async function templatesShown(session: CDPSession, templates: number) {
       });
       const children = given.get(content.nodeId);
       if (children === undefined || children.length < content.childNodeCount) return undefined;
-      for (const child of children) visit(child, true, false);
+      for (const child of children) visit(child, true, false, frame);
       if (!whole) return undefined;
+    }
+    if (fields > 0) {
+      // Fewer values than fields: some sit where script can't reach (a closed root).
+      const values = await templateFields(session, live);
+      if (values === undefined || values.length < fields) return undefined;
+      shown.said.push(...values);
     }
     return shown;
   } finally {
@@ -571,17 +645,30 @@ async function templatesShown(session: CDPSession, templates: number) {
 
 /** A session's documents as shown, with its templates' content; undefined if some can't be read. */
 async function sessionShown(session: CDPSession) {
-  const { shown, templates } = snapshotShown(await captureSnapshot(session));
-  const inert = await templatesShown(session, templates);
+  const { shown, templates, frame } = snapshotShown(await captureSnapshot(session));
+  const inert = await templatesShown(session, templates, frame);
   return inert === undefined ? undefined : { documents: shown.length, shown: [...shown, inert] };
 }
 
+/** What a browser dialog on the tab says, while one is open. */
+export type DialogText = () =>
+  | { readonly message: string; readonly defaultValue: string }
+  | null
+  | undefined;
+
 /**
  * Whether the tab may still show `code`, in any frame: as text, generated content, a field's value,
- * an attribute, a template's content, the title or address, printed with separators or in another
- * script's digits. A frame or template that can't be read may show it.
+ * an attribute, a template's content, the title or address, an open dialog, printed with separators
+ * or in another script's digits. A frame or template that can't be read may show it.
  */
-async function tabShows(page: Page, cdp: CDPSession, code: string) {
+async function tabShows(page: Page, cdp: CDPSession, code: string, dialog: DialogText) {
+  const sought = asRead(code);
+  // Read before the page (a page under a script dialog can't be read) and after.
+  const dialogShows = () => {
+    const open = dialog();
+    return open != null && asRead(`${open.message}\0${open.defaultValue}`).includes(sought);
+  };
+  if (dialogShows()) return true;
   // Chromium's own snapshot, not page script: closed shadow roots and live field values are in it.
   const sessions = [await sessionShown(cdp)];
   for (const frame of page.frames()) {
@@ -603,8 +690,7 @@ async function tabShows(page: Page, cdp: CDPSession, code: string) {
     if (session === undefined) return true;
     read += session.documents;
   }
-  if (read !== page.frames().length) return true;
-  const sought = asRead(code);
+  if (read !== page.frames().length || dialogShows()) return true;
   return sessions.some((session) =>
     session!.shown.some(
       ({ text, said, drawn, written }) =>
@@ -621,6 +707,7 @@ export async function typeAccountValue(
   cdp: CDPSession,
   input: unknown,
   recording = false,
+  dialog: DialogText = () => null,
 ) {
   const decoded = decodeType(input);
   if (decoded.secret && decoded.text && browserDebugging())
@@ -720,7 +807,7 @@ export async function typeAccountValue(
       fill.expected !== undefined &&
       !fill.text &&
       (fill.absent || fill.gone) &&
-      (await tabShows(page, cdp, fill.expected))
+      (await tabShows(page, cdp, fill.expected, dialog))
     )
       filled = false;
   } catch {
@@ -745,76 +832,190 @@ export async function waitForAccountPage(page: Page, input: unknown, timeoutMs: 
 const HistoryInput = Schema.Struct({
   /** The entries no agent operation runs on from now: a code Scient typed may still show there. */
   private: Schema.optional(Schema.Array(Schema.Number)),
+  /** Documents a code Scient typed may still show in, wherever they are in the history. */
+  documents: Schema.optional(Schema.Array(Schema.String)),
+  /** A document shown clear of every code: agents may read it again. */
+  clean: Schema.optional(Schema.String),
 });
 const decodeHistory = Schema.decodeUnknownSync(HistoryInput);
 
-/** By page: its private history entries with their addresses, and main-frame loads of those. */
-const privateEntries = new WeakMap<
-  Page,
-  { entries: ReadonlyMap<number, string | undefined>; visits: number }
->();
+/**
+ * A page's places no agent operation runs in: history entries (with their addresses, fragment
+ * dropped) and documents, by CDP loader id. A document goes private once it is on a private entry,
+ * or loaded at a private entry's address, and stays so through its own history changes (a page's
+ * `pushState` as Back restores it) until shown clear or gone. `visits` counts arrivals in either.
+ */
+interface PrivatePlaces {
+  entries: ReadonlyMap<number, string | undefined>;
+  readonly documents: Set<string>;
+  /** Each document read, with the entries it was on; gone ones are never marked again. */
+  readonly seen: Map<string, Set<number>>;
+  readonly gone: Set<string>;
+  /** The main frame, its document and that document's address now; null until known. */
+  frame: string | null;
+  document: string | null;
+  url: string | null;
+  visits: number;
+}
+const privatePlaces = new WeakMap<Page, PrivatePlaces>();
 
 const navigationHistory = (cdp: CDPSession) =>
   cdp.send("Page.getNavigationHistory").catch(() => undefined);
+type NavigationHistory = Awaited<ReturnType<typeof navigationHistory>>;
+const currentEntry = (history: NavigationHistory) => history?.entries[history.currentIndex]?.id;
+const address = (url: string) => url.split("#", 1)[0];
+/** The entry now, if the history agrees it holds the document at `url`; mid-navigation it may not. */
+const entryHolding = (history: NavigationHistory, url: string | null) => {
+  const current = history?.entries[history.currentIndex];
+  return current !== undefined && url !== null && address(current.url) === address(url)
+    ? current.id
+    : undefined;
+};
+
+/** Follows the page's main-frame document from its navigation events, set up once per page. */
+async function placesOf(page: Page, cdp: CDPSession) {
+  const known = privatePlaces.get(page);
+  if (known !== undefined) return known;
+  const places: PrivatePlaces = {
+    entries: new Map(),
+    documents: new Set(),
+    seen: new Map(),
+    gone: new Set(),
+    frame: null,
+    document: null,
+    url: null,
+    visits: 0,
+  };
+  privatePlaces.set(page, places);
+  const arrived = (url: string) => {
+    places.url = url;
+    const document = places.document;
+    if (document === null) return;
+    if (places.documents.has(document) || [...places.entries.values()].includes(address(url))) {
+      places.documents.add(document);
+      places.visits++;
+    }
+  };
+  // Back's cache restores a document under its old loader id, with whatever its pageshow pushed
+  // already in its address; a reload or refill gets a new id at the entry's own address.
+  cdp.on("Page.frameNavigated", ({ frame, type }) => {
+    if (frame.parentId) return;
+    places.frame = frame.id;
+    places.document = frame.loaderId;
+    arrived(frame.url);
+    if (type === "BackForwardCacheRestore") return;
+    // An entry holds one document: one loaded anew on it leaves none to come back from the cache.
+    void navigationHistory(cdp).then((history) => {
+      const entry = entryHolding(history, frame.url);
+      if (entry === undefined || places.document !== frame.loaderId) return;
+      for (const [document, entries] of places.seen)
+        if (document !== frame.loaderId && entries.has(entry)) {
+          places.seen.delete(document);
+          places.documents.delete(document);
+          places.gone.add(document);
+        }
+    });
+  });
+  cdp.on("Page.navigatedWithinDocument", ({ frameId, url }) => {
+    if (frameId === places.frame) arrived(url);
+  });
+  await cdp.send("Page.enable").catch(() => undefined);
+  // A script dialog stalls the frame tree; the next navigation names the document then.
+  const { promise: stalled, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, 2_000);
+  await Promise.race([
+    cdp.send("Page.getFrameTree").then(
+      ({ frameTree }) => {
+        if (places.document !== null) return;
+        places.frame = frameTree.frame.id;
+        places.document = frameTree.frame.loaderId;
+        places.url = frameTree.frame.url;
+      },
+      () => undefined,
+    ),
+    stalled,
+  ]);
+  clearTimeout(timer);
+  return places;
+}
 
 /**
- * The tab's history entry now (null: unreadable) and the entries it keeps; with `private`, the
- * entries no agent operation may run on.
+ * Whether the page is in a private place, by its history read now; unreadable history or an
+ * unknown document is. Its document goes private while on a private entry, noted only when the
+ * history and the document agree.
+ */
+const inPrivatePlace = (places: PrivatePlaces, history: NavigationHistory) => {
+  const entry = currentEntry(history);
+  const document = places.document;
+  if (entry === undefined || document === null) return true;
+  if (entryHolding(history, places.url) === entry) {
+    places.seen.set(document, (places.seen.get(document) ?? new Set()).add(entry));
+    if (places.entries.has(entry)) places.documents.add(document);
+  }
+  return places.entries.has(entry) || places.documents.has(document);
+};
+
+/**
+ * The tab's history entry and main-frame document now (null: unreadable), the entries it keeps and
+ * its private documents. `private` sets the entries no agent operation may run on, `documents` adds
+ * private documents (none gone), `clean` takes one off.
  */
 export async function accountHistory(page: Page, cdp: CDPSession, input: unknown) {
-  const { private: ids } = decodeHistory(input ?? {});
+  const { private: ids, documents, clean } = decodeHistory(input ?? {});
+  const places = await placesOf(page, cdp);
   const history = await navigationHistory(cdp);
   const entries = history?.entries ?? [];
-  if (ids !== undefined) {
-    let held = privateEntries.get(page);
-    if (held === undefined) {
-      const state = { entries: new Map<number, string | undefined>(), visits: 0 };
-      // Counted as it happens, so an operation that went to one and away again is still caught.
-      page.on("framenavigated", (frame) => {
-        if (frame === page.mainFrame() && [...state.entries.values()].includes(frame.url()))
-          state.visits++;
-      });
-      privateEntries.set(page, (held = state));
-    }
-    held.entries = new Map(
-      ids.map((id) => [id, entries.find((entry) => entry.id === id)?.url] as const),
+  if (ids !== undefined)
+    places.entries = new Map(
+      ids.map((id) => {
+        const url = entries.find((entry) => entry.id === id)?.url;
+        return [id, url === undefined ? undefined : address(url)] as const;
+      }),
     );
-  }
+  for (const document of documents ?? [])
+    if (!places.gone.has(document)) places.documents.add(document);
+  if (clean !== undefined) places.documents.delete(clean);
+  inPrivatePlace(places, history);
   return {
-    entry: history?.entries[history.currentIndex]?.id ?? null,
+    entry: currentEntry(history) ?? null,
     entries: entries.map(({ id }) => id),
+    document: places.document,
+    documents: [...places.documents],
   };
 }
 
-/** A page's private entries, when it has any. */
-const markedEntries = (page: Page) => {
-  const held = privateEntries.get(page);
-  return held !== undefined && held.entries.size > 0 ? held : undefined;
+/** A page's private places, when it has any. */
+const markedPlaces = (page: Page) => {
+  const places = privatePlaces.get(page);
+  return places !== undefined && (places.entries.size > 0 || places.documents.size > 0)
+    ? places
+    : undefined;
 };
 
-const onPrivateEntry = async (
-  held: { readonly entries: ReadonlyMap<number, string | undefined> },
-  cdp: CDPSession,
-) => {
-  const history = await navigationHistory(cdp);
-  const entry = history?.entries[history.currentIndex]?.id;
-  return entry === undefined || held.entries.has(entry);
-};
+/** A tab as the privacy checks see it; `closing` once it is being closed. */
+export interface PrivacyTab {
+  readonly page: Page;
+  readonly cdp: CDPSession;
+  readonly closing?: boolean;
+}
 
 /**
- * Watches a page around a read: `now`, whether it is on a private entry; `since()`, whether it
- * was on one at any point from then on. Unreadable history is private.
+ * Watches a tab around a read: `now`, whether it is in a private place; `since()`, whether it was
+ * in one at any point from then on. A tab closed since shows nothing more.
  */
-const privateEntryWatch = async (page: Page, cdp: CDPSession) => {
-  const before = markedEntries(page);
-  const visits = privateEntries.get(page)?.visits ?? 0;
-  const now = before !== undefined && (await onPrivateEntry(before, cdp));
+const privateWatch = async (tab: PrivacyTab) => {
+  const before = markedPlaces(tab.page);
+  const visits = privatePlaces.get(tab.page)?.visits ?? 0;
+  const now = before !== undefined && inPrivatePlace(before, await navigationHistory(tab.cdp));
   return {
     now,
     since: async () => {
       if (now) return true;
-      const held = markedEntries(page);
-      return held !== undefined && (held.visits !== visits || (await onPrivateEntry(held, cdp)));
+      const places = markedPlaces(tab.page);
+      if (places === undefined) return false;
+      if (places.visits !== visits) return true;
+      if (tab.closing === true || tab.page.isClosed()) return false;
+      return inPrivatePlace(places, await navigationHistory(tab.cdp));
     },
   };
 };
@@ -822,15 +1023,11 @@ const privateEntryWatch = async (page: Page, cdp: CDPSession) => {
 const PRIVATE_TAB = "The user is signing in on this tab. Wait for scient_account_sign_in.";
 
 /**
- * Runs an agent's operation only off the tab's private history entries: refused while the tab is
- * on one, and its answer or its error withheld when the tab went to one meanwhile.
+ * Runs an agent's operation on a tab only outside its private places: refused while the tab is in
+ * one, and its answer or its error withheld when the tab went to one meanwhile.
  */
-export async function outsidePrivateHistory<A>(
-  page: Page,
-  cdp: CDPSession,
-  operation: () => Promise<A>,
-) {
-  const watch = await privateEntryWatch(page, cdp);
+export async function outsidePrivateHistory<A>(tab: PrivacyTab, operation: () => Promise<A>) {
+  const watch = await privateWatch(tab);
   if (watch.now) throw new Error(PRIVATE_TAB);
   const outcome = await operation().then(
     (value) => ({ value }),
@@ -843,22 +1040,30 @@ export async function outsidePrivateHistory<A>(
 }
 
 /**
- * Reads the browser's status with no address, title or load error from a tab that was on a
- * private history entry at any point of the read. Its row stays, so the tab still shows open.
+ * Reads the browser's status with no address, title, load error or dialog text from a tab that was
+ * in a private place at any point of the read. Its row stays, so the tab still shows open, and so
+ * does its dialog's kind, so an agent knows why it waits.
  */
 export async function statusOffPrivateHistory(
-  tabs: ReadonlyArray<{ readonly tabId: string; readonly page: Page; readonly cdp: CDPSession }>,
+  tabs: ReadonlyArray<PrivacyTab & { readonly tabId: string }>,
   read: () => Promise<PreviewAutomationStatus>,
 ): Promise<PreviewAutomationStatus> {
-  const watches = await Promise.all(tabs.map(({ page, cdp }) => privateEntryWatch(page, cdp)));
+  const watches = await Promise.all(tabs.map(privateWatch));
   const status = await read();
   const seen = await Promise.all(watches.map((watch) => watch.since()));
   const withheld = new Set(tabs.filter((_, index) => seen[index]).map(({ tabId }) => tabId));
   if (withheld.size === 0) return status;
   let shown = status;
   if (status.tabId !== null && withheld.has(status.tabId)) {
-    const { loadError: _withheld, ...rest } = status;
-    shown = { ...rest, url: null, title: null };
+    const { loadError: _withheld, dialog, ...rest } = status;
+    shown = {
+      ...rest,
+      url: null,
+      title: null,
+      ...(dialog === undefined
+        ? {}
+        : { dialog: dialog && { ...dialog, message: "", defaultValue: "" } }),
+    };
   }
   return status.tabs === undefined
     ? shown
@@ -868,9 +1073,21 @@ export async function statusOffPrivateHistory(
       };
 }
 
-/** Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys. */
-export const accountsOwnRequest = (operation: string, input: unknown) => {
+/** The provider session of the person's own runs in Scient: a code answered in their tab, its hand-off. */
+export const personRunSession = (threadId: string) => `user-run:${threadId}`;
+
+/**
+ * Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys,
+ * and the person's own runs (the broker keys a caller as environment, session, thread).
+ */
+export const accountsOwnRequest = (request: {
+  readonly operation: string;
+  readonly input: unknown;
+  readonly agentSessionId?: string | undefined;
+}) => {
+  const { operation, input, agentSessionId } = request;
   if (operation.startsWith("account")) return true;
+  if (agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true) return true;
   const { world, expression, instance } = (input ?? {}) as {
     world?: unknown;
     expression?: unknown;

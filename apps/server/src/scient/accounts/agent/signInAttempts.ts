@@ -74,15 +74,16 @@ export interface HeldCode {
 }
 
 /**
- * The person's tab after Scient typed codes in it: the history entries whose pages may still show
- * one (`null`: an entry that couldn't be read), private to agents whenever the tab is on one until
- * it is shown clear there. In memory, until the tab closes or no such entry is left.
+ * The person's tab after Scient typed codes in it: the history entries (`null`: unreadable, so every
+ * page is proven first) and documents that may still show one, private to agents while the tab is
+ * on or in one until shown clear there. In memory, until the tab closes or none is left.
  */
 export interface PrivateHistory {
   readonly invocation: Invocation;
   readonly accountId: AccountId;
   readonly accountName: string;
   readonly entries: Set<number | null>;
+  readonly documents: Set<string>;
   readonly codes: Array<HeldCode>;
   /** A proof, or the hold it started, runs now. */
   holding: boolean;

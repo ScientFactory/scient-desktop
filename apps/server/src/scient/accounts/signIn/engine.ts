@@ -491,13 +491,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let requestedAt: number | undefined = options.resume?.submittedAt;
   /** Codes Scient typed: cleared before the tab goes back to anyone, unless the sign-in worked. */
   const typedCodes: Array<Typed> = [];
-  /** In the person's tab: the history entries the codes went in on, read before and after each. */
+  /**
+   * In the person's tab: the history entries and documents the codes went in on, read before and
+   * after each; an unknown document makes the entry unknown too, so every page is proven first.
+   */
   const typedEntries: Array<number | null> = [];
-  const historyEntry = invoke<unknown>("accountHistory", {}, target).pipe(
-    Effect.map((reply) =>
-      Option.match(decodeTabHistory(reply), { onNone: () => null, onSome: ({ entry }) => entry }),
-    ),
-    Effect.orElseSucceed(() => null),
+  const typedDocuments: Array<string> = [];
+  const notePlace = invoke<unknown>("accountHistory", {}, target).pipe(
+    Effect.map((reply) => Option.getOrUndefined(decodeTabHistory(reply))),
+    Effect.orElseSucceed(() => undefined),
+    Effect.map((place) => {
+      if (place === undefined || place.document === null) return void typedEntries.push(null);
+      typedEntries.push(place.entry);
+      typedDocuments.push(place.document);
+    }),
   );
   let signedInAtEnd = false;
   let codeTakenAtEnd = false;
@@ -891,7 +898,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
-          if (options.codeOnly) typedEntries.push(yield* historyEntry);
+          if (options.codeOnly) yield* notePlace;
           yield* invoke(
             "accountType",
             {
@@ -905,7 +912,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             target,
           );
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
-          if (options.codeOnly) typedEntries.push(yield* historyEntry);
+          if (options.codeOnly) yield* notePlace;
           typedCodes.push({
             origin: codeOrigin,
             selector: field.page.otp,
@@ -1281,7 +1288,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           ...(field.field === "otp" ? identity(page) : {}),
         });
         const keyHere = options.codeOnly === true && field.field === "otp";
-        if (keyHere) typedEntries.push(yield* historyEntry);
+        if (keyHere) yield* notePlace;
         yield* invoke(
           "accountType",
           {
@@ -1303,7 +1310,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         // Only once it is in. In the person's own tab the key's code is held private like any other.
         if (field.field === "otp") {
           if (keyHere) {
-            typedEntries.push(yield* historyEntry);
+            yield* notePlace;
             typedCodes.push(filled.at(-1)!);
           }
           options.onSavedCode?.();
@@ -1470,6 +1477,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               accountId: account.accountId,
               accountName: account.name,
               entries: typedEntries,
+              documents: typedDocuments,
               codes: typedCodes.map((code) => ({ ...code, absent: true as const, ...gone })),
             },
             patience.waitMs,

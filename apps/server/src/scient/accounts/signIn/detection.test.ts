@@ -8,6 +8,7 @@ import {
   evaluateInAccountsWorld,
   readAccountCookies,
   typeAccountValue,
+  type DialogText,
 } from "../agent/browserOperations.ts";
 
 const decodeDetection = Schema.decodeUnknownSync(SignInDetection);
@@ -883,6 +884,7 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
       proof: { readonly absent?: true; readonly gone?: true } = { absent: true, gone: true },
       on = page,
       session = cdp,
+      dialog: DialogText = () => null,
     ) => {
       await page.goto("https://login.example.com/verify");
       const seen = decodeDetection(
@@ -898,13 +900,13 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
       await page.evaluate(
         `(async () => { const code = document.getElementById("code"); const main = document.querySelector("main"); ${redraw} })()`,
       );
-      return typeAccountValue(on, session, {
-        ...record,
-        text: "",
-        clear: true,
-        expected: "482913",
-        ...proof,
-      }).then(
+      return typeAccountValue(
+        on,
+        session,
+        { ...record, text: "", clear: true, expected: "482913", ...proof },
+        false,
+        dialog,
+      ).then(
         () => "cleared",
         () => "held",
       );
@@ -1024,6 +1026,42 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
     ).toBe("cleared");
     framed = "<template><p>Stay signed in?</p></template>";
     expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // regression: a filled box moved or copied into a template keeps its value; only script reads it.
+    const kept = `const kept = document.createElement("template"); main.append(kept);`;
+    for (const keep of [
+      "kept.content.append(code);",
+      "kept.content.append(code.cloneNode()); code.remove();",
+      `kept.content.append(document.createElement("textarea")); kept.content.lastChild.value = "482 913"; code.remove();`,
+      `kept.innerHTML = "<template><input></template>"; kept.content.firstChild.content.firstChild.value = "482913"; code.remove();`,
+      `kept.content.append(document.createElement("div")); kept.content.lastChild.attachShadow({ mode: "open" }).innerHTML = "<input>"; kept.content.lastChild.shadowRoot.firstChild.value = "482913"; code.remove();`,
+    ])
+      expect([keep, await clear(`${kept} ${keep}`)]).toEqual([keep, "held"]);
+    framed = `<template id="kept"><input></template><script>document.getElementById("kept").content.firstChild.value = "482913";</script>`;
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    // A field there script can't reach (a closed root) is no proof; empty fields Scient reads are.
+    expect(
+      await clear(
+        `${kept} kept.content.append(document.createElement("div")); kept.content.lastChild.attachShadow({ mode: "closed" }).innerHTML = "<input>"; code.remove();`,
+      ),
+    ).toBe("held");
+    expect(await clear(add("<template><input><textarea></textarea></template>"))).toBe("cleared");
+    framed = "<template><input></template>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // A dialog open on the tab that says the code shows it; one that doesn't is no hold.
+    const dialog =
+      (message: string, defaultValue = "") =>
+      () => ({ message, defaultValue });
+    expect(
+      await clear(`code.remove();`, undefined, page, cdp, dialog("Your code is 482 913")),
+    ).toBe("held");
+    expect(await clear(`code.remove();`, undefined, page, cdp, dialog("Code?", "482913"))).toBe(
+      "held",
+    );
+    expect(await clear(`code.remove();`, undefined, page, cdp, dialog("Leave this page?"))).toBe(
       "cleared",
     );
     // A frame the browser won't let Scient read is no proof.

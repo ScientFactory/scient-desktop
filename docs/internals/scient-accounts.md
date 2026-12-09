@@ -1036,8 +1036,14 @@ knows, or nothing is proven. A `<template>`'s inert content is in no snapshot an
 `DOM.getDocument` leaves it out, so where a snapshot holds templates the clear finds each content
 fragment (`DOM.getDocument` with `pierce`) and asks for its nodes (`DOM.requestChildNodes`, nested
 templates and shadow roots in them included); the fragments found must be every template the
-snapshot holds, each read whole, or nothing is proven. Text, fields' values, every attribute, the
-title, the address and laid-out text are matched with any decimal digit as ASCII and separators
+snapshot holds, each read whole, or nothing is proven. A field in inert content keeps the value
+script gave it (a filled box moved or copied there), which no node read shows and whose nodes can't
+be resolved on their own, so where that content holds fields the clear resolves each live
+`<template>` in Scient's isolated world and reads its fields' values, nested contents and open
+roots included; fewer values than fields (one in a closed root) is no proof. A dialog open on
+the tab whose message or default value shows the code is no proof either. Text, fields' values,
+every attribute, the title, the address and laid-out text are matched with any decimal digit as
+ASCII and separators
 between digits dropped (spaces of any width, invisible marks, dashes, dots, middle dots, slashes),
 so `482 913`, `482-913` and `４８２９１３` are the code; script and style text and comments with
 digits mapped but separators kept, since program text is full of numbers. A coincidental match
@@ -1054,29 +1060,45 @@ included, so it is cleared and held the same way.
 Back and forward are covered too. The page a code went in on stays in the tab's history after the
 tab is released. Chromium may bring it back whole on Back (the back-forward cache, where it is on),
 or load it again and refill the box from saved form state. The server browser is launched by
-Playwright with that cache off, so there only the refill happens. So the engine reads the tab's
-history entry (`Page.getNavigationHistory`, through the `accountHistory` browser operation) before
-and after each code it types in the person's tab. At the end, `holdTypedCodes` notes those entries,
-with the codes and their proofs, in `SignInAttempts.privateHistory`, then holds the tab as above.
-Whenever the tab is on a noted entry, it is private to agents. This is asked when an agent reads,
-lists or opens the tab (`privateTabs` → `historyHeld`), not taken from navigation events.
-`watchPrivateHistory` also asks on each navigation the preview manager reports, so the hold
-starts before any agent asks. The hold runs the same clear and proof on the page now. In a new
-page load, `absent` looks for the box by its selector, so a box the browser refilled is emptied.
-The hold never closes the tab. Once the proof shows the code absent on that entry, the entry stops
-being private. The browser enforces it as well, and both runtimes go through it, since desktop tabs
-are driven over the relay. `outsidePrivateHistory` refuses any agent operation while the tab is on
-a noted entry, and refuses it after if the tab went to one meanwhile, answered or failed: an error
-such as an evaluation's exception can carry the page's text, so it is replaced by the same refusal
-(the entry is read again after the operation, and main-frame loads of a noted address are
-counted). So a navigation between the account check and an operation on the page shows nothing.
-The browser's status gets the same check around its read (`statusOffPrivateHistory`): a tab that
-was on a noted entry at any point of the read shows no address, title or load error, in the status
-and in its tab list. Its row stays, so Scient's own checks still see the tab open. The preview
-manager's tab list (`scient_preview_list`) is read outside the browser and checked after.
-Scient's own account work on the tab is exempt.
-When the history can't be read, the entry is noted as `null`, and every later read of that tab
-proves its page first. Entries gone from the history are forgotten, and so is the closed tab.
+Playwright with that cache off, so there only the refill happens. Either way the page's own script
+may `pushState` as it shows, putting the tab on a new entry with the code still on screen, so the
+mark is on the document as well as the entry. The engine reads the tab's history entry and
+main-frame document (`Page.getNavigationHistory` and the CDP loader id, through the
+`accountHistory` browser operation) before and after each code it types in the person's tab. At the
+end, `holdTypedCodes` notes those entries and documents, with the codes and their proofs, in
+`SignInAttempts.privateHistory`, then holds the tab as above. The browser keeps the documents
+(`PrivatePlaces`): one restored from the cache keeps its loader id, a reload or refill gets a new
+one at the entry's address (`Page.frameNavigated` at a noted address marks it), and a document is
+marked whenever it is seen on a noted entry; its own history changes keep the mark until a proof.
+A document loaded anew on an entry a marked one was seen on means that one is gone (an entry holds
+one document), so its mark goes; each read hands the browser's set back to `privateHistory`.
+Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
+asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
+request names only), not taken from navigation events. `watchPrivateHistory` also asks on each
+navigation the preview manager reports, so the hold starts before any agent asks. The hold runs
+the same clear and proof on the page now. In a new page load, `absent` looks for the box by its
+selector, so a box the browser refilled is emptied. The hold never closes the tab. Once the proof
+shows the code absent there, that entry and document stop being private. The browser enforces it
+as well, and both runtimes go through it, since desktop tabs are driven over the relay.
+`ServerBrowser` runs every agent operation on a tab through one boundary (`offPrivateHistory` →
+`outsidePrivateHistory`): page operations, an existing tab's open, dialog answers, close and a
+recording's stop. It refuses the operation while the tab is in a noted place, and refuses it after
+if the tab went to one meanwhile, answered or failed: an error such as an evaluation's exception
+can carry the page's text, so it is replaced by the same refusal (the place is read again after
+the operation, and arrivals in a noted place are counted from navigation events; a tab closed
+meanwhile shows nothing more). So a navigation between the account check and an operation on the
+page shows nothing. The browser's status gets the same check around its read
+(`statusOffPrivateHistory`): a tab that was in a noted place at any point of the read shows no
+address, title, load error or dialog text (the dialog's kind stays, so an agent knows why it
+waits), in the status and in its tab list. Its row stays, so Scient's own checks still see the tab
+open. The preview manager's tab list (`scient_preview_list`) is read outside the browser from what
+the tab last reported, which no check ties to a document, so a tab with noted history is listed
+with its address and title withheld (`Idle`); its status gives them, checked. Scient's own account
+work on the tab is exempt, and so are the person's own runs (`user-run:` sessions, such as the
+hand-off that brings the tab to them).
+When the history or the document can't be read, the entry is noted as `null`, and every later read
+of that tab proves its page first. Entries gone from the history are forgotten, and so is the
+closed tab.
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page), and only while the one rule for automatic sign-ins, caller

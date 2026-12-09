@@ -12,18 +12,22 @@ import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
 /** How long a held page's hand-off says it waits; the hold itself ends only once the tab is clear. */
 const HELD_WAIT_MS = 10 * 60_000;
 
-/** The browser's `accountHistory`: the tab's entry now (null: unreadable) and every entry it has. */
+/**
+ * The browser's `accountHistory`: the tab's entry and main-frame document now (null: unreadable),
+ * every entry it has, and the documents it keeps private.
+ */
 const TabHistory = Schema.Struct({
   entry: Schema.NullOr(Schema.Number),
   entries: Schema.Array(Schema.Number),
+  document: Schema.NullOr(Schema.String),
+  documents: Schema.Array(Schema.String),
 });
 export const decodeTabHistory = Schema.decodeUnknownOption(TabHistory);
 
 /**
- * Shows the tab's page clear of every code Scient typed in the tab: each emptied where it still
- * holds it, and nothing in the tab showing it. `here`: the page now, on whatever entry; otherwise
- * only a page on a private entry needs it. The entry it showed clear stops being private, and
- * entries gone from the tab's history go too; a closed tab is forgotten.
+ * Shows the tab's page clear of every code Scient typed in it. `here`: the page now, wherever it
+ * is; otherwise only one on a private entry or in a private document. The entry and document shown
+ * clear stop being private; entries gone from the history go too; a closed tab is forgotten.
  */
 const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
   tabId: PreviewTabId,
@@ -35,21 +39,48 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
     updateCurrentTab: false,
   });
   const numbered = () => [...held.entries].filter((entry) => entry !== null);
-  // Each read also tells the browser the entries no agent operation may run on.
-  const read = Effect.suspend(() =>
-    invoke<unknown>("accountHistory", { private: numbered() }, tabId),
-  ).pipe(
-    Effect.option,
-    Effect.map((reply) => Option.getOrUndefined(Option.flatMap(reply, decodeTabHistory))),
-  );
+  // Each read also tells the browser the entries and documents no agent operation may run in, and
+  // takes the browser's documents back: it adds those it finds, and drops those gone or clear.
+  const read = (clean?: string) =>
+    Effect.suspend(() =>
+      invoke<unknown>(
+        "accountHistory",
+        {
+          private: numbered(),
+          documents: [...held.documents],
+          ...(clean === undefined ? {} : { clean }),
+        },
+        tabId,
+      ),
+    ).pipe(
+      Effect.option,
+      Effect.map((reply) => Option.getOrUndefined(Option.flatMap(reply, decodeTabHistory))),
+      Effect.tap((reply) =>
+        Effect.sync(() => {
+          if (reply === undefined) return;
+          held.documents.clear();
+          for (const document of reply.documents) held.documents.add(document);
+        }),
+      ),
+    );
   const forget = () => {
     if (privateHistory.get(tabId) === held) privateHistory.delete(tabId);
   };
-  const before = yield* read;
+  const before = yield* read();
   if (before !== undefined)
     for (const entry of numbered()) if (!before.entries.includes(entry)) held.entries.delete(entry);
   const at = before?.entry ?? null;
-  if (!here && at !== null && !held.entries.has(at) && !held.entries.has(null)) return true;
+  const document = before?.document ?? null;
+  if (
+    !here &&
+    before !== undefined &&
+    at !== null &&
+    document !== null &&
+    !held.entries.has(at) &&
+    !held.entries.has(null) &&
+    !before.documents.includes(document)
+  )
+    return true;
   for (const code of held.codes) {
     const cleared = yield* invoke("accountType", { ...code, text: "", clear: true }, tabId).pipe(
       Effect.as(true),
@@ -63,12 +94,14 @@ const prove = Effect.fn("AccountsAgent.proveHistoryClear")(function* (
     if (closed) forget();
     return closed;
   }
-  // Shown clear on the entry read before only if the tab is still on it.
-  if (at !== null && (yield* read)?.entry === at) {
-    held.entries.delete(at);
-    yield* read;
-  }
-  if (held.entries.size === 0) forget();
+  // Shown clear on the entry and in the document read before only if the tab is still on them.
+  const after = yield* read();
+  const dropped = at !== null && after?.entry === at;
+  if (dropped) held.entries.delete(at);
+  const clean = document !== null && after?.document === document ? document : undefined;
+  if (clean !== undefined) held.documents.delete(clean);
+  const last = dropped || clean !== undefined ? yield* read(clean) : after;
+  if (held.entries.size === 0 && last !== undefined && held.documents.size === 0) forget();
   return true;
 });
 
@@ -112,13 +145,14 @@ const holdUntilClear = Effect.fn("AccountsAgent.holdHistoryUntilClear")(function
 
 /**
  * At the end of a code run in the person's tab: notes the codes Scient typed and the history
- * entries it typed them on, then keeps the tab private until its page now is shown clear. Those
- * entries stay private after, each until the tab is shown clear on it. True when clear at once.
+ * entries and documents it typed them in, then keeps the tab private until its page now is shown
+ * clear. Those stay private after, each until the tab is shown clear there. True when clear at once.
  */
 export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function* (
   tabId: PreviewTabId,
-  typed: Omit<PrivateHistory, "entries" | "codes" | "holding"> & {
+  typed: Omit<PrivateHistory, "entries" | "documents" | "codes" | "holding"> & {
     readonly entries: ReadonlyArray<number | null>;
+    readonly documents: ReadonlyArray<string>;
     readonly codes: ReadonlyArray<HeldCode>;
   },
   waitMs: number,
@@ -129,10 +163,12 @@ export const holdTypedCodes = Effect.fn("AccountsAgent.holdTypedCodes")(function
     accountId: typed.accountId,
     accountName: typed.accountName,
     entries: new Set<number | null>(),
+    documents: new Set<string>(),
     codes: [],
     holding: false,
   };
   for (const entry of typed.entries) held.entries.add(entry);
+  for (const document of typed.documents) held.documents.add(document);
   held.codes.push(...typed.codes);
   privateHistory.set(tabId, held);
   return yield* holdUntilClear(tabId, held, true, waitMs);
