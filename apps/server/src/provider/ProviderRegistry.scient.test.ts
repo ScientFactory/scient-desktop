@@ -538,6 +538,42 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
             modelsRetained: true,
           });
         });
+
+        it("keeps a refused account and its message through inconclusive probes until a verified one", () => {
+          const refused = {
+            ...signedIn,
+            status: "warning",
+            auth: { ...signedIn.auth, status: "unauthenticated", rejected: true },
+            message: "Sign in with Google to use Antigravity.",
+            models: [],
+            slashCommands: [],
+          } satisfies ServerProvider;
+          const booting = mergeProviderSnapshot(refused, {
+            ...restartProbe,
+            installed: false,
+            version: null,
+            message: "Checking Antigravity availability.",
+          });
+          const probed = mergeProviderSnapshot(booting, restartProbe);
+          for (const shown of [booting, probed]) {
+            assert.deepStrictEqual(shown.auth, refused.auth);
+            assert.strictEqual(shown.status, "warning");
+            assert.strictEqual(shown.message, refused.message);
+          }
+
+          const failedMessage =
+            "Antigravity did not respond to its local health check within 90 seconds.";
+          const failed = mergeProviderSnapshot(probed, {
+            ...restartProbe,
+            status: "error",
+            message: failedMessage,
+          });
+          assert.deepStrictEqual(failed.auth, refused.auth);
+          assert.strictEqual(failed.message, failedMessage);
+
+          const verified = { ...signedIn, checkedAt: "2026-09-05T00:02:00.000Z" };
+          assert.deepStrictEqual(mergeProviderSnapshot(probed, verified).auth, signedIn.auth);
+        });
       });
 
       it.effect("does not publish an older provider snapshot after terminal runtime state", () =>
