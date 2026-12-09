@@ -59,6 +59,13 @@ describe("providerSignInFailure", () => {
     expect(providerSignInFailure(codex, failedOperation(true))?.reason).toBe(
       "sign-in-failed-after-sign-in",
     );
+    // Muse's own sign-in flow arrives as a bare attempt while its auth stays unknown.
+    expect(
+      providerSignInFailure(
+        { ...codex, driver: ProviderDriverKind.make("muse"), auth: { status: "unknown" } },
+        { status: "failed", message: "Meta refused the sign-in." },
+      )?.error,
+    ).toEqual({ message: "Meta refused the sign-in.", code: "muse/sign-in-failed" });
     // A model account's Reconnect reports what was shown for it, under its own reason.
     expect(
       providerSignInFailure({ ...codex, driver: ProviderDriverKind.make("scient-agent") }, null, {
