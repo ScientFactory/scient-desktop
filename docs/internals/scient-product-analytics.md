@@ -839,8 +839,8 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   `turn_failure` for any other, when it was seen working; a later use that works restores it. A
   dictation engine counts as working while the Accounts key it names, directly or through its
   custom-model connection, is saved, not refused, and not refused to that engine itself (its own
-  401, which alone doesn't mark the key); an engine whose key is the connection's own has no
-  status, and is left out of the count.
+  401, which alone doesn't mark the key); an engine whose key was never seen working, or is the
+  connection's own (no status), is left out of the count.
 - Recording never waits: the ledger changes in memory, and one background fiber sends the events
   and saves the file, in order.
 - `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream

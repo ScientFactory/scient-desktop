@@ -8,7 +8,7 @@ const key = (id: string) => id as AccountId;
 const at = "2026-12-08T10:00:00.000Z";
 
 describe("dictation inventory", () => {
-  it("counts an engine working only while the Accounts key it names is saved and not refused", () => {
+  it("counts an engine working only while the Accounts key it names worked, is saved and not refused", () => {
     const engine = (
       id: string,
       binding: { accountId?: AccountId; customModelConnectionId?: string },
@@ -17,7 +17,7 @@ describe("dictation inventory", () => {
       [
         engine("refused", { accountId: key("key-refused") }),
         engine("works", { accountId: key("key-works") }),
-        engine("never-refused", { accountId: key("key-fresh") }),
+        engine("never-used", { accountId: key("key-fresh") }),
         engine("removed", { accountId: key("key-gone") }),
         engine("through-connection", { customModelConnectionId: "conn-account" }),
         engine("connection-slot", { customModelConnectionId: "conn-slot" }),
@@ -30,10 +30,10 @@ describe("dictation inventory", () => {
       [{ id: "conn-account", accountId: key("key-refused") }, { id: "conn-slot" }],
       [],
     );
+    // A key never seen working is left out, as API keys are: it may be unused or mistyped.
     expect(states.map(({ credential, working }) => [credential.id, working])).toEqual([
       ["refused", false],
       ["works", true],
-      ["never-refused", true],
       ["removed", false],
       ["through-connection", false],
     ]);

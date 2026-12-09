@@ -29,8 +29,8 @@ type EngineBinding = Pick<
 /**
  * Cloud speech engines with a key, by provider and the host they send audio to. One works while
  * the Accounts key it names, directly or through its custom-model connection, is saved, not
- * refused, and not refused to this engine itself. A connection's own key has no status, so its
- * engine is left out rather than guessed.
+ * refused, and not refused to this engine itself. A key never seen working (unused or mistyped)
+ * and a connection's own key, which has no status, leave their engine out rather than guessed.
  */
 export function dictationStates(
   engines: ReadonlyArray<EngineBinding>,
@@ -44,6 +44,7 @@ export function dictationStates(
       connections.find(({ id }) => id === engine.customModelConnectionId)?.accountId;
     if (accountId === undefined) return [];
     const key = accounts.find((account) => account.accountId === accountId);
+    if (key !== undefined && key.signIn === undefined) return [];
     const site = cloudEngineEndpoint(engine)?.host;
     return [
       {
