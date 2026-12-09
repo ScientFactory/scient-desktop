@@ -1344,9 +1344,13 @@ The server's own browser does the same for its persistent profiles (`keepServerS
 a few seconds after a page's answers), so a sign-in made on a remote computer survives a restart.
 
 Renewal runs on the server (`renewal.ts`), not in a window, so it works with no desktop open. Every
-ten minutes it takes the one row most overdue (`dueRenewals`): a row whose stop has lifted at once,
-unless renewal tried it since; a held row never; any other a day after its last look or renewal, or,
-never seen, once used; used rows first. Each finished turn is recorded (`renewedAt`, persisted), and
+ten minutes it takes the one row most overdue (`dueRenewals`): a row whose login is held never
+(`loginHeld`: `signInHeld` on the newest sign-in among the login's copies, the engine's own hold,
+so a stop on one copy holds every copy and a newer success on any copy lifts an older stop); a row
+whose own stop has lifted at once, unless renewal tried it since; any other a day after its own last
+look or renewal (each copy's session is its profile's, so another copy's sign-in doesn't count),
+or, never seen, once used; used rows first. A deferred row and a row a task waits on obey the same
+hold. Each finished turn is recorded (`renewedAt`, persisted), and
 an unreachable browser is retried next turn, three times at most. It skips every Google site and
 rows signed out on purpose. It runs Check's look in the row's profile, else Main (`renewAccount`,
 OpenAthens asked for its own answer) and, if signed out, one sign-in as caller `renewal`: automatic,

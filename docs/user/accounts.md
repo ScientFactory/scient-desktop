@@ -157,7 +157,8 @@ You stay signed in across restarts and updates, on this computer and on remote o
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
 with the saved password and 2FA key when it finds you signed out. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
-first lockout, rate-limit or CAPTCHA page. It ticks "Remember me" beside saved sign-ins, so codes
+first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
+them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
 come back less often. While you're away from every Scient window, it signs back in by itself
 where nothing reaches you: sites that asked for no code last time, or whose only code comes from
 the saved 2FA key. Sites that text, mail or push a code only get a look while you're away, and
