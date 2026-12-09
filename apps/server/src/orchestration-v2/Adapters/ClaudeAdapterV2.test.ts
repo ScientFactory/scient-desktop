@@ -86,7 +86,10 @@ import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
-import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
+import {
+  buildScientAwareness,
+  buildScientBrowserAwareness,
+} from "../../provider/ScientAwareness.ts";
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
 // SCIENT-FORK:START — check the derived Claude read-only allowlist against ScientToolCatalog.
 import { SCIENT_CATALOG_TOOLS, SCIENT_TOOL_FACTS } from "../../mcp/ScientToolCatalog.ts";
@@ -781,9 +784,12 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
 });
 
 describe("ClaudeAdapterV2 T3 tool instructions", () => {
+  const NOT_INSTALLED_BROWSER_RULE =
+    "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
   const options = (input: {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
+    readonly browserToolsAvailable?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -798,9 +804,17 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         ? { mcpServers: { scient: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
-      // SCIENT-FORK:START — Scient's granted awareness carries the session's device block.
+      browserToolsAvailable: input.browserToolsAvailable ?? false,
+      // SCIENT-FORK:START — Scient's granted awareness carries the session's device and browser blocks.
       scientAwareness: buildScientAwareness(
-        new Set<McpCapability>(input.mcp && input.deviceToolsAvailable ? ["device"] : []),
+        new Set<McpCapability>(
+          input.mcp
+            ? [
+                ...(input.deviceToolsAvailable ? (["device"] as const) : []),
+                ...(input.browserToolsAvailable === true ? (["preview"] as const) : []),
+              ]
+            : [],
+        ),
         CLAUDE_SCIENT_TOOL_PROJECTION,
       ),
       // SCIENT-FORK:END
@@ -811,16 +825,22 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     (options(input).systemPrompt as { readonly append?: string }).append ?? "";
 
   // SCIENT-FORK:START — Scient copy, delivered once through awareness.
-  it("gives a session with device access the device block and the ToolSearch line to load it", () => {
+  const CLAUDE_BROWSER = buildScientBrowserAwareness(CLAUDE_SCIENT_TOOL_PROJECTION);
+
+  it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
     assert.include(text, SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
     assert.equal(text.split("## Scient devices").length, 2);
     assert.include(text, "Use `delegate_task`");
+    const browser = append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true });
+    assert.include(CLAUDE_BROWSER, NOT_INSTALLED_BROWSER_RULE);
+    assert.include(browser, CLAUDE_BROWSER);
+    assert.equal(browser.split("## Scient browser").length, 2);
   });
 
   // SCIENT-FORK:END
 
-  it("gives native subagents the device block only in a session with device access", async () => {
+  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
     const subagentContext = (input: Parameters<typeof options>[0]) =>
       Promise.all(
@@ -849,7 +869,34 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         },
       },
     ]);
+    for (const deviceToolsAvailable of [false, true]) {
+      const result = await subagentContext({
+        mcp: true,
+        deviceToolsAvailable,
+        browserToolsAvailable: true,
+      });
+      assert.deepEqual(result, [
+        {
+          hookSpecificOutput: {
+            hookEventName: "SubagentStart",
+            additionalContext: [
+              // SCIENT-FORK: Scient copy.
+              CLAUDE_BROWSER,
+              ...(deviceToolsAvailable ? [SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+            ].join("\n\n"),
+          },
+        },
+      ]);
+    }
     assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
+    assert.deepEqual(
+      await subagentContext({
+        mcp: false,
+        deviceToolsAvailable: true,
+        browserToolsAvailable: true,
+      }),
+      [],
+    );
     assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
     // A custom subagent can lack T3 tools even when this session has them.
     assert.notInclude(

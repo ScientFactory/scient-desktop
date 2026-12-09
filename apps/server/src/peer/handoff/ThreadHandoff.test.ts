@@ -844,6 +844,15 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
+      // The picker offers no destination it would refuse once accepted.
+      expect(yield* a.handoff.options(threadId)).toEqual([
+        {
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: null,
+          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+        },
+      ]);
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,
@@ -1246,6 +1255,10 @@ it.live(
           threadId,
           worktreePath: null,
         });
+        // The picker offers what the move accepts.
+        const [offered] = yield* a.handoff.options(threadId);
+        expect(offered?.environmentId).toBe(box.environmentId);
+        expect(offered?.reason ?? "").not.toContain("not a Git repository");
         yield* fs.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
         const before = yield* sourceState([folder, laptopRepo]);
         const move = a.handoff.start({

@@ -66,6 +66,7 @@ const layerDesktopClerk = (
     // SCIENT-FORK:START desktop-shell-copy-png
     copyPng: () => Effect.succeed(true),
     // SCIENT-FORK:END desktop-shell-copy-png
+    showItemInFolder: () => Effect.void,
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
@@ -380,6 +381,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
         copyPng: () => Effect.succeed(true),
+        showItemInFolder: () => Effect.void,
       });
       const listeners = new Map<string, (...args: unknown[]) => void>();
       const electronApp = {

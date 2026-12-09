@@ -39,6 +39,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
@@ -412,7 +413,8 @@ describe("MuseAdapterV2", () => {
         // SCIENT-FORK:END
       };
       for (const nativeId of [undefined, "saved-native-session"]) {
-        yield* sessions.set(config);
+        const browser = nativeId === undefined;
+        yield* sessions.set({ ...config, capabilities: new Set(browser ? ["preview"] : []) });
         const fake = yield* makeFakeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
         const harness = yield* makeHarness(fake, INSTANCE_ID, nativeId);
@@ -435,11 +437,12 @@ describe("MuseAdapterV2", () => {
         assert.deepStrictEqual(nativeTurn.params.input, [
           {
             type: "text",
-            text: buildRuntimeInstructions({
-              harness: "Muse Code",
-              model: MODEL,
-              reasoningEffort: "max",
-            }),
+            text:
+              buildRuntimeInstructions({
+                harness: "Muse Code",
+                model: MODEL,
+                reasoningEffort: "max",
+              }) + (browser ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
           },
           { type: "text", text: "Hello Muse" },
         ]);
@@ -452,6 +455,7 @@ describe("MuseAdapterV2", () => {
         });
         const turn = yield* fake.takeCall("turn/start");
         assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        assert.equal(JSON.stringify(turn.params.input).includes("## T3 Code browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

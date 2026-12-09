@@ -1201,7 +1201,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // SCIENT-FORK:START — select host copy without changing MCP availability gating.
         const orchestrationSystemPrompt = (
           options.orchestrationSystemPrompt ?? t3OrchestrationSystemPrompt
-        )(hasT3Mcp, mcpSession?.capabilities?.has("device") === true);
+        )(
+          hasT3Mcp,
+          mcpSession?.capabilities?.has("device") === true,
+          mcpSession?.capabilities?.has("preview") === true,
+        );
         // SCIENT-FORK:END
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>

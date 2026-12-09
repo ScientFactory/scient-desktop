@@ -4936,6 +4936,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         (options.orchestrationSystemPrompt ?? t3OrchestrationSystemPrompt)(
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
+          mcpSession?.capabilities?.has("preview") === true,
         ),
         // SCIENT-FORK:END
         mcpAvailable
