@@ -299,6 +299,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
       invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("Installation must not cancel in driver tests"),
       remove: () => Effect.die("Installation must not remove in driver tests"),
+      selectManaged: Effect.die("Installation must not change its runtime in driver tests"),
     }),
   );
   const observedSpawner = ChildProcessSpawner.make((command) =>

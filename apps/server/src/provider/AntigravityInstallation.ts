@@ -183,6 +183,10 @@ interface AntigravityInstallationService {
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:START — the user's explicit choice of the installed managed runtime, which
+  // `resolve` then prefers over a compatible agy on PATH. Removing the runtime clears it.
+  readonly selectManaged: Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:END
 }
 
 export class AntigravityInstallation extends Context.Service<
@@ -325,6 +329,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
   const activePath = path.join(managedDirectory, "active.json");
+  // SCIENT-FORK:START — see selectManaged. The record lives in the managed directory, so
+  // removing the runtime also removes the choice.
+  const managedSelectionPath = path.join(managedDirectory, "scient-selection.json");
+  const managedSelected = fs.exists(managedSelectionPath).pipe(Effect.orElseSucceed(() => false));
+  // SCIENT-FORK:END
   // SCIENT-FORK: installerFs retries the renames and removals Windows briefly blocks after
   // taskkill or an antivirus scan, so T3's retryWhileWindowsHoldsHandles is not needed here.
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
@@ -1075,6 +1084,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (override) {
         return yield* resolveOverride(override, processEnvironment);
       }
+      // SCIENT-FORK:START — a managed runtime the user chose outranks the agy on PATH.
+      if (yield* managedSelected) {
+        const chosen = yield* resolveManaged();
+        if (chosen !== null) return chosen;
+      }
+      // SCIENT-FORK:END
       const fromPath = yield* resolvePath(processEnvironment);
       if (fromPath?._tag === "compatible") return fromPath.executable;
       const managed = yield* resolveManaged();
@@ -1094,6 +1109,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       ),
     ),
   );
+
+  // SCIENT-FORK:START — see managedSelectionPath.
+  const selectManaged = withManagedLock(
+    "activate",
+    Effect.gen(function* () {
+      yield* ensureRealManagedRoot("activate");
+      if (!(yield* fs.exists(activePath))) {
+        return yield* installationError(
+          "activate",
+          "Install Scient's Antigravity runtime before choosing it.",
+        );
+      }
+      yield* writeFileStringAtomically({
+        filePath: managedSelectionPath,
+        contents: '{"selection":"managed"}\n',
+        mode: 0o600,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+    }),
+  ).pipe(
+    Effect.mapError(
+      wrapFailure("activate", "Scient could not switch Antigravity to its own runtime."),
+    ),
+  );
+  // SCIENT-FORK:END
 
   const resolveCompatiblePath: AntigravityInstallationService["resolveCompatiblePath"] = Effect.fn(
     "AntigravityInstallation.resolveCompatiblePath",
@@ -2303,5 +2345,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       localProbeCache.clear();
     }),
     remove,
+    // SCIENT-FORK:START — see selectManaged.
+    selectManaged,
+    // SCIENT-FORK:END
   });
 });
