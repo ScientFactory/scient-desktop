@@ -831,12 +831,16 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   a row names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it
   ends, so a transition says whether a renewal, a check, an agent or the person caused it; a
   snapshot alone cannot.
-- An API key's row has a status only once a use was refused, so a key never refused counts as
-  working, its age `unknown`. A refusal breaks it as `rejected`, `detectedBy: "connector_call"` for
-  a connector's or plugin's use and `turn_failure` for any other; a later use that works restores
-  it. A dictation engine counts as working while the Accounts key it names, directly or through its
-  custom-model connection, is saved and not refused; an engine whose key is the connection's own
-  has no status, and is left out of the count.
+- An API key's row gets a status at its value's first successful use (Accounts records that one
+  success, and one after a refusal, never every use) or once uses refuse it. A key saved but never
+  used is left out of the inventory, and a new value starts untried again; keys last used before
+  this was recorded count again at their next working use. Two uses refusing a key break it
+  as `rejected`, `detectedBy: "connector_call"` for a connector's or plugin's use and
+  `turn_failure` for any other, when it was seen working; a later use that works restores it. A
+  dictation engine counts as working while the Accounts key it names, directly or through its
+  custom-model connection, is saved, not refused, and not refused to that engine itself (its own
+  401, which alone doesn't mark the key); an engine whose key is the connection's own has no
+  status, and is left out of the count.
 - Recording never waits: the ledger changes in memory, and one background fiber sends the events
   and saves the file, in order.
 - `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream

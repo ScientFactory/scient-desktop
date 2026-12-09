@@ -326,13 +326,11 @@ export function createAccountCredentialObserver() {
         if (credential === undefined) continue;
         const seen = rows.get(row.accountId);
         const { signIn } = row;
-        // A key's row has a sign-in only once a use was refused: until then it works.
+        // A key's row has a sign-in once a use worked or was refused: never used, it is neither.
         const key = credential.kind === "api_key";
         // The person's own sign-out ends the credential rather than breaking it.
         const ended = signedOutOnPurpose(signIn);
-        const decisive = ended
-          ? undefined
-          : (decisiveOf(signIn) ?? (key && signIn === undefined ? "working" : seen?.decisive));
+        const decisive = ended ? undefined : (decisiveOf(signIn) ?? seen?.decisive);
         rows.set(row.accountId, { credential, signIn, decisive });
         const before = seen?.signIn;
         if (
@@ -425,24 +423,17 @@ export function createAccountCredentialObserver() {
       }
       return actions;
     },
-    /**
-     * The rows as the last snapshot showed them; imported or copied rows never seen are left out.
-     * A key never refused works, its age unknown unless a sign-in was seen.
-     */
+    /** The rows as the last snapshot showed them; rows imported, copied or never used are left out. */
     states(): ReadonlyArray<CredentialState> {
       return [...rows.values()].flatMap(({ credential, signIn }) =>
-        signIn === undefined
-          ? credential.kind === "api_key"
-            ? [{ credential, working: true }]
-            : []
-          : signIn.from !== undefined || signedOutOnPurpose(signIn)
-            ? []
-            : [
-                {
-                  credential,
-                  working: signIn.state === "signed-in" || signIn.state === "unknown",
-                },
-              ],
+        signIn === undefined || signIn.from !== undefined || signedOutOnPurpose(signIn)
+          ? []
+          : [
+              {
+                credential,
+                working: signIn.state === "signed-in" || signIn.state === "unknown",
+              },
+            ],
       );
     },
   };

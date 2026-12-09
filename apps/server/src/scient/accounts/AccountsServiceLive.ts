@@ -9092,9 +9092,13 @@ export const layer = Layer.effect(
             const version = account?.values.token;
             if (!account || !version) return undefined;
             const refused = account.summary.signIn?.state === "failed";
-            // Nearly every use works; only one following a refusal changes anything.
+            // Never answered for this value: a new value's row has no sign-in.
+            const untried = account.summary.signIn === undefined;
+            // Nearly every use works; only a value's first success, or one following a refusal,
+            // changes anything.
             if (
               outcome === "ok" &&
+              !untried &&
               !refused &&
               !state.keyRefusals?.some((entry) => entry.accountId === accountId)
             )
@@ -9111,7 +9115,7 @@ export const layer = Layer.effect(
               outcome,
             });
             const summary =
-              next.key === "refused" || (next.key === "works" && refused)
+              next.key === "refused" || (next.key === "works" && (refused || untried))
                 ? withSignIn(
                     account.summary,
                     next.key === "refused"
