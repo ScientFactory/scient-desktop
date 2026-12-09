@@ -149,15 +149,16 @@ export function AssistantCitationCommentEditor({
           </T>
         </p>
       ) : null}
+      {/* SCIENT-FORK: the question gets its own line; the footer row is too narrow beside the voice control. */}
+      {confirmingDiscard ? (
+        <p role="status" className="mt-2 text-xs text-muted-foreground">
+          <T>Discard your comment?</T>
+        </p>
+      ) : null}
       <div
         data-citation-comment-footer="true"
         className="mt-2 flex min-w-0 items-center justify-end gap-2"
       >
-        {confirmingDiscard ? (
-          <p role="status" className="me-auto text-xs text-muted-foreground">
-            <T>Discard your comment?</T>
-          </p>
-        ) : null}
         <ScientVoiceCommentControl
           className={voiceBusy ? "min-w-0 flex-1" : ""}
           disabled={commentTooLong}
@@ -173,7 +174,7 @@ export function AssistantCitationCommentEditor({
           }}
         />
         {confirmingDiscard ? (
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex gap-2">
             <Button variant="destructive-outline" size="xs" onClick={onCancel}>
               <T>Discard</T>
             </Button>

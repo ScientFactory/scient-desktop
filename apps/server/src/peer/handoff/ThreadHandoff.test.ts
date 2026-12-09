@@ -1255,6 +1255,9 @@ it.live(
           threadId,
           worktreePath: null,
         });
+        // The picker offers what the move accepts.
+        const [offered] = yield* a.handoff.options(threadId);
+        expect(offered?.reason ?? "").not.toContain("not a Git repository");
         yield* fs.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
         const before = yield* sourceState([folder, laptopRepo]);
         const move = a.handoff.start({

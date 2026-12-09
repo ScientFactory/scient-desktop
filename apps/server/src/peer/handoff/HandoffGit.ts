@@ -164,7 +164,11 @@ export class HandoffGit extends Context.Service<
   HandoffGit,
   {
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
-    readonly canPack: (cwd: string) => Effect.Effect<boolean>;
+    readonly canPack: (
+      cwd: string,
+      // SCIENT-FORK: a thread in its project folder outside Git moves with its conversation only.
+      conversationOnlyOutsideGit?: boolean,
+    ) => Effect.Effect<boolean>;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -1358,8 +1362,17 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
-    ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
+  // SCIENT-FORK:START — the same checks as `pack`, which a conversation-only move passes outside Git.
+  const canPack: HandoffGit["Service"]["canPack"] = (cwd, conversationOnlyOutsideGit = false) =>
+    insideCheckout(cwd).pipe(
+      Effect.flatMap((inside) =>
+        inside
+          ? ok(cwd, ["rev-parse", "--verify", "HEAD"])
+          : Effect.succeed(conversationOnlyOutsideGit),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  // SCIENT-FORK:END
 
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     // SCIENT-FORK:START

@@ -889,12 +889,17 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      // SCIENT-FORK:START — a thread in an ordinary non-Git project moves with its conversation
-      // only, so just a Git worktree of its own that cannot be packed refuses the move.
-      const cwd = records.thread.worktreePath;
+      const cwd =
+        records.thread.worktreePath ??
+        (yield* projects.getById(records.thread.projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        ));
       // The move would refuse it once accepted, so no destination is offered.
-      const notGit = cwd !== null && !(yield* git.canPack(cwd));
-      // SCIENT-FORK:END
+      const notGit =
+        cwd !== undefined &&
+        // SCIENT-FORK: as `start`, a thread in its project folder outside Git moves without files.
+        !(yield* git.canPack(cwd, records.thread.worktreePath === null));
       return yield* Effect.forEach(
         listed,
         (link) =>
