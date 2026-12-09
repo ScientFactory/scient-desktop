@@ -1884,6 +1884,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // SCIENT-FORK:START — the user's choice of the managed runtime outranks a compatible PATH agy.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "prefers the managed runtime over a compatible PATH agy once the user chooses it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-select-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const externalDirectory = path.join(baseDir, "external");
+        const externalExecutable = path.join(externalDirectory, "agy");
+        yield* fs.makeDirectory(externalDirectory);
+        yield* fs.writeFileString(
+          externalExecutable,
+          "#!/bin/sh\ncase \"$1\" in\n--version) printf '1.5.18\\n';;\nacp) exit 0;;\n*) exit 1;;\nesac\n",
+          { mode: 0o755 },
+        );
+        const { installation } = yield* makeHarness({
+          baseDir,
+          path: externalDirectory,
+          previous: true,
+        });
+        const environment = { PATH: externalDirectory };
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+        });
+        yield* installation.selectManaged;
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "managed",
+        });
+        // An explicit path still outranks the choice.
+        expect(yield* installation.resolve(externalExecutable, environment)).toMatchObject({
+          source: "override",
+        });
+        // Removing the runtime removes the choice with it.
+        yield* installation.remove();
+        expect(yield* installation.resolve(undefined, environment)).toMatchObject({
+          source: "path",
+        });
+        expect(yield* installation.selectManaged.pipe(Effect.flip)).toMatchObject({
+          operation: "activate",
+        });
+      }),
+  );
+  // SCIENT-FORK:END
+
   // SCIENT-FORK:START — Windows launchers find the harness beside the executable they run.
   it.effect("pairs a Windows launcher script with the helper beside the executable it runs", () =>
     Effect.gen(function* () {
