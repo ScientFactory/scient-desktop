@@ -715,17 +715,6 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         const restored = mergeProviderSnapshot(verified, unchecked);
         expect(restored.auth.status).toBe("authenticated");
         expect(restored.connection?.canDisconnect).toBe(true);
-
-        // It says when a check last verified it, through later unchecked restarts too.
-        expect(verified.auth.lastVerifiedAt).toBeUndefined();
-        expect(restored.auth.lastVerifiedAt).toBe(verified.checkedAt);
-        const later = mergeProviderSnapshot(restored, {
-          ...unchecked,
-          checkedAt: "2099-01-01T00:00:00.000Z" as typeof unchecked.checkedAt,
-        });
-        expect(later.auth.lastVerifiedAt).toBe(verified.checkedAt);
-        // A check that verifies the sign-in again replaces it.
-        expect(mergeProviderSnapshot(later, verified).auth.lastVerifiedAt).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 

@@ -513,7 +513,6 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
 
         // regression: c8872fd22a fix(server): keep the Antigravity Google sign-in across server restarts (#10244)
         it("carries the account through the boot probe and a failed probe without hiding them", () => {
-          const restored = { ...signedIn.auth, lastVerifiedAt: signedIn.checkedAt };
           const booting = {
             ...restartProbe,
             installed: false,
@@ -522,7 +521,7 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
           } satisfies ServerProvider;
           assert.deepStrictEqual(mergeProviderSnapshot(signedIn, booting), {
             ...booting,
-            auth: restored,
+            auth: signedIn.auth,
             models: signedIn.models,
           });
 
@@ -533,7 +532,7 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
           } satisfies ServerProvider;
           assert.deepStrictEqual(mergeProviderSnapshot(signedIn, failed), {
             ...failed,
-            auth: restored,
+            auth: signedIn.auth,
             models: signedIn.models,
             // Upstream 1a42ba1b5f: one failed check after a ready one keeps the catalog offered.
             modelsRetained: true,

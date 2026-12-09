@@ -689,6 +689,38 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  // SCIENT-FORK:START — a started session records when it verified the sign-in.
+  it.effect("keeps a session's verification time through later health checks and restarts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const verified = yield* harness.provider.snapshot.getSnapshot;
+      expect(verified.auth.lastVerifiedAt).toBe(verified.checkedAt);
+
+      // A health check only initializes: it advances checkedAt but cannot see the sign-in.
+      yield* TestClock.adjust("1 day");
+      const checked = yield* harness.provider.snapshot.refresh;
+      expect(checked.checkedAt).not.toBe(verified.checkedAt);
+      expect(checked.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+
+      const restarted = yield* makeHarness();
+      yield* restarted.initialize;
+      const restored = mergeProviderSnapshot(
+        checked,
+        yield* restarted.provider.snapshot.getSnapshot,
+      );
+      expect(restored.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+    }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("distinguishes missing executables from a failed installed executable", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

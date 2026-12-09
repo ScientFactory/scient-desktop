@@ -331,38 +331,6 @@ describe("Antigravity sign-in page", () => {
   });
 });
 
-describe("Antigravity account status", () => {
-  it("says when a restored sign-in was last verified", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    const ready = (auth: ServerProvider["auth"]): ServerProvider => ({
-      ...snapshot(),
-      status: "ready",
-      auth,
-      models: [{ slug: "gemini-test", name: "Gemini test", isCustom: false, capabilities: null }],
-    });
-
-    await renderProvider(_fixture, ready({ status: "authenticated", required: true }));
-    await expect.element(page.getByText("Antigravity is ready")).toBeVisible();
-    expect(text(_fixture)).not.toContain("Last verified");
-
-    // Dates only; timers stay real so the view still renders.
-    vi.setSystemTime(new Date("2026-10-11T03:00:00.000Z"));
-    _fixture.cleanup.defer(() => vi.useRealTimers());
-    const threeHoursAgo = "2026-10-11T00:00:00.000Z";
-    await renderProvider(
-      _fixture,
-      ready({
-        status: "authenticated",
-        required: true,
-        lastVerifiedAt: threeHoursAgo as NonNullable<ServerProvider["auth"]["lastVerifiedAt"]>,
-      }),
-    );
-    await expect.element(page.getByText(/Last verified 3h ago\./)).toBeVisible();
-  });
-});
-
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

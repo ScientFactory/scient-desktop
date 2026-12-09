@@ -599,6 +599,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            // SCIENT-FORK:START — a started session is what verifies the sign-in; health checks
+            // only initialize, so they keep this time.
+            lastVerifiedAt: updatedAt,
+            // SCIENT-FORK:END
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {

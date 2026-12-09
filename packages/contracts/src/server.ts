@@ -93,8 +93,8 @@ export const ServerProviderAuth = Schema.Struct({
   // Reconnect is a repair; absent when no sign-in was tried or the person signed out.
   rejected: Schema.optional(Schema.Literal(true)),
   // SCIENT-FORK:END
-  // SCIENT-FORK:START — the latest check could not see the sign-in, so the one shown is the
-  // last verified, at this time; absent when the latest check verified it.
+  // SCIENT-FORK:START — when the provider last verified this sign-in itself, kept through checks
+  // that cannot see it; absent when unknown.
   lastVerifiedAt: Schema.optional(IsoDateTime),
   // SCIENT-FORK:END
 });
