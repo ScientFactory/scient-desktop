@@ -56,6 +56,8 @@ import {
   supportsAssistedProviderSetupSurface,
 } from "./AssistedProviderSetupHost";
 import { useTransientRepairSuccess } from "./useTransientRepairSuccess";
+import { ProviderSignInReportButton } from "./ProviderSignInReport";
+import { providerSignInFailure } from "./providerSignInFailure";
 
 type PendingAction = "browser" | "device" | "submit-code" | "cancel" | "disconnect" | null;
 
@@ -381,6 +383,10 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
   }
 
   const accountLabel = providerAccountIdentity(props.provider) ?? props.provider.auth.type ?? null;
+  // A failed sign-in, or the reason Reconnect is needed, with a Report beside it. A provider that
+  // was never signed in has nothing to report.
+  const failure = providerSignInFailure(props.provider, operation);
+  const signInFailure = failure?.reason === "signed-out" ? null : failure;
   const acceptsAuthorizationCode = operation?.acceptsAuthorizationCode === true;
 
   const openAuthorizationPage = async (url: string) => {
@@ -657,10 +663,13 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                       </p>
                     </div>
                   </div>
-                  {operation?.status === "failed" ? (
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {operation.message}
-                    </p>
+                  {signInFailure ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {signInFailure.error.message}
+                      </p>
+                      <ProviderSignInReportButton provider={props.provider} operation={operation} />
+                    </div>
                   ) : null}
                 </div>
               )}

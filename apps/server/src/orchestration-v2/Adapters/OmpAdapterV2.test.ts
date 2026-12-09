@@ -1192,16 +1192,58 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     {
       caseTitle: "names a failure by the most specific kind Scient Agent reports",
       kinds: ["transient", "auth-failed"],
+      status: 401,
       expectedCode: "auth-failed",
+      signedOutAccount: "test",
     },
     {
       caseTitle: "names a failure by its HTTP status when an older agent sends no kinds",
       kinds: undefined,
+      status: 401,
       expectedCode: "http_401",
+      signedOutAccount: undefined,
     },
-  ])("$caseTitle", ({ kinds, expectedCode }) =>
+    {
+      caseTitle: "offers Reconnect for an expired sign-in whatever its status",
+      kinds: ["oauth-expiry", "auth-failed"],
+      status: 403,
+      expectedCode: "oauth-expiry",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when a refusal is a 403, which a sign-in cannot fix",
+      kinds: ["auth-failed"],
+      status: 403,
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "offers Reconnect for a sign-in refusal that carries no status",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "invalid API key",
+      expectedCode: "auth-failed",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when an in-stream refusal without status is a 403",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "403 Forbidden: request not allowed",
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "keeps the account signed in when its plan or organization refuses the model",
+      kinds: ["account-policy", "auth-failed", "content-blocked"],
+      status: 403,
+      expectedCode: "account-policy",
+      signedOutAccount: undefined,
+    },
+  ])("$caseTitle", ({ kinds, status, errorMessage, expectedCode, signedOutAccount }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const message = errorMessage ?? `${status} invalid API key`;
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
         const h = yield* harness(false, {
           makeProcess: peer.makeProcess,
@@ -1213,8 +1255,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           role: "assistant",
           content: [],
           stopReason: "error",
-          errorStatus: 401,
-          errorMessage: "401 invalid API key",
+          ...(status === undefined ? {} : { errorStatus: status }),
+          errorMessage: message,
         };
         yield* peer.emit([
           { type: "agent_start" },
@@ -1227,8 +1269,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             status: "error",
             sessionSettled: true,
             error: {
-              message: "401 invalid API key",
-              httpStatus: 401,
+              message,
+              ...(status === undefined ? {} : { httpStatus: status }),
               retryable: false,
               ...(kinds === undefined ? {} : { kinds }),
             },
@@ -1238,7 +1280,40 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
         assert.equal(terminal.failure?.class, "provider_error");
         assert.equal(terminal.failure?.code, expectedCode);
-        assert.equal(terminal.failure?.httpStatus, 401);
+        assert.equal(terminal.failure?.httpStatus, status);
+        // A sign-in failure the agent names marks the selected model's account for Reconnect.
+        const invalidated = yield* h
+          .takeUntil((event) => event.type === "authentication.invalidated")
+          .pipe(
+            Effect.map((event) =>
+              event.type === "authentication.invalidated" ? event.account : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+        assert.equal(invalidated, signedOutAccount);
+      }),
+    ),
+  );
+
+  it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.finish();
+        const verified = yield* h.takeUntil((event) => event.type === "authentication.verified");
+        assert.deepEqual(verified, {
+          type: "authentication.verified",
+          driver: verified.driver,
+          account: "test",
+        });
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.status, "completed");
       }),
     ),
   );

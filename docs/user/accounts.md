@@ -288,10 +288,12 @@ profile is used; for Google it offers **Copy from** that profile.
 
 **Apps and connectors** lists connections you sign in to or give a key: Claude, Codex, Droid,
 Source Control, [Extensions](extensions.md), Overleaf and ChatGPT dictation. An agent you turned on
-that reports no sign-in shows as **Signed out** with **Reconnect**. One that stopped working stays,
-with **Reconnect** and what it needs, and opens where it is repaired. A
+that reports no sign-in shows as **Signed out** with **Reconnect**, which opens its sign-in right
+there. One that stopped working stays, with **Reconnect** and what it needs, and opens where it is
+repaired. Signed-out ChatGPT dictation offers **Reconnect** for the agent it uses. A
 connector reported by two agents signed in to the same account is one row. Each GitHub login is one
-row, with its own chip for Source Control and for the GitHub connector.
+row, with its own chip for Source Control and for the GitHub connector. When GitHub no longer
+accepts a login the GitHub CLI still holds, its Source Control chip says **Sign in again**.
 
 ### Two-factor, new passwords and backup codes
 

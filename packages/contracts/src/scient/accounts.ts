@@ -1859,6 +1859,8 @@ export const AccountManagedElsewhereItem = Schema.Struct({
   href: Schema.Literals(["/settings/source-control", "/settings/custom-models"]),
   /** How Source Control holds a GitHub login: the gh CLI, the app sign-in, or a token. */
   via: Schema.optional(Schema.Literals(["gh", "app", "token"])),
+  /** Source Control still holds this GitHub login, but GitHub no longer accepts its sign-in. */
+  signedOut: Schema.optional(Schema.Boolean),
 });
 export type AccountManagedElsewhereItem = typeof AccountManagedElsewhereItem.Type;
 

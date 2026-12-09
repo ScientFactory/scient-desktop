@@ -1035,6 +1035,15 @@ describe("githubIdentities", () => {
           href: "/settings/source-control",
           via: "gh",
         },
+        {
+          kind: "github",
+          id: "github.com:expired",
+          name: "expired",
+          detail: "github.com",
+          href: "/settings/source-control",
+          via: "gh",
+          signedOut: true,
+        },
         { kind: "custom-model", id: "m", name: "Model", href: "/settings/custom-models" },
       ],
       [
@@ -1060,6 +1069,12 @@ describe("githubIdentities", () => {
         host: "github.com",
         login: "second",
         sourceControl: { via: "gh" },
+      },
+      {
+        id: "github.com:expired",
+        host: "github.com",
+        login: "expired",
+        sourceControl: { via: "gh", signedOut: true },
       },
       { id: "github.com:gone", host: "github.com", login: "gone", connector: orphan },
     ]);

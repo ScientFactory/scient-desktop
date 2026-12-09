@@ -866,8 +866,11 @@ export interface GitHubIdentity {
   readonly id: string;
   readonly host: string;
   readonly login: string;
-  /** Source Control holds this login; how, when the server says. */
-  readonly sourceControl?: { readonly via: "gh" | "app" | "token" | undefined };
+  /** Source Control holds this login; how, when the server says, and whether its sign-in ended. */
+  readonly sourceControl?: {
+    readonly via: "gh" | "app" | "token" | undefined;
+    readonly signedOut?: boolean;
+  };
   /** The connector borrowing this login from Source Control. */
   readonly connector?: ConnectorSummary;
 }
@@ -886,7 +889,12 @@ export function githubIdentities(
     if (row.kind !== "github") continue;
     const host = row.detail ?? "github.com";
     const id = keyOf(host, row.name);
-    identities.set(id, { id, host, login: row.name, sourceControl: { via: row.via } });
+    identities.set(id, {
+      id,
+      host,
+      login: row.name,
+      sourceControl: { via: row.via, ...(row.signedOut ? { signedOut: true } : {}) },
+    });
   }
   for (const connector of connectors) {
     if (connector.auth.type !== "source-control") continue;

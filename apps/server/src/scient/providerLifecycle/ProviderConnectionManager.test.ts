@@ -212,6 +212,7 @@ function makeHarness(options?: {
       setProviderMaintenanceActionState: () => SubscriptionRef.get(providersRef),
       setProviderConnectionOperation,
       setProviderAuthenticationFailure: () => SubscriptionRef.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => SubscriptionRef.get(providersRef),
       streamChanges: Stream.empty,
     };
 

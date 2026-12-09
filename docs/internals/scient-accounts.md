@@ -1751,6 +1751,54 @@ from a Keys row with its declared environment name and allowed origins, then
 Extensions binds the saved account id. There is no copy into plugin config or a
 provider environment. The existing proxy redacts reflected values in responses.
 
+### Provider reconnect
+
+A turn that proves an agent's sign-in no longer works publishes `authentication.invalidated`.
+`ProviderSessionManager` hands it to `ProviderRegistry.setProviderAuthenticationFailure`, whose
+transient overlay (`ScientProviderTransientState.ts`) marks the instance unauthenticated, so the
+composer's onboarding picker shows **Reconnect <provider>** and keeps the draft. Each failure
+records `failedAt`. The overlay survives passive refreshes and clears only in
+`refreshInstanceAfterAccountChange` (a sign-in or sign-out Scient ran, or a verified outside
+sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
+
+- **Codex.** `CodexAdapterV2` invalidates when a failed root turn has code or error info
+  `unauthorized`, HTTP 401, or Codex's refresh-token refusal text; 403, 429 and 5xx don't. It
+  can't tell a ChatGPT sign-in from an API key or custom `model_provider`, so a 401 from those
+  also offers Reconnect. `CodexDriver`'s `auth.json` watcher publishes `credentialChanges` with the
+  file's modification time. The registry acts only on a change newer than `failedAt`, re-reads the
+  instance with `onlyIfAuthenticated` and the change's `changedAt`, and clears only when that
+  re-read reports `authenticated` and the failure it reads is still older than the change; a
+  removed `auth.json` publishes nothing. No new token coordinator.
+- **Scient Agent.** `OmpAdapterV2` maps `oauth-expiry`, and `auth-failed` with HTTP 401 or no
+  status, to an `account-signed-out` native update carrying the model's account. `auth-failed`
+  with 403, or with no status and a message naming 403 or "forbidden", and `account-policy` (plan, model or organization refusals, `cyber_policy`) are not
+  sign-in failures. The event's optional `account` makes the overlay per account: entries of
+  `connection.accounts` that share that account's sign-in (`sameAccountAs`, either direction) turn
+  `connected: false`, while the provider stays ready for its other accounts. It needs no
+  provider-wide `methods`, which Scient Agent doesn't list; an account the agent doesn't list is
+  ignored. A sign-in or sign-out that names an account clears only that account's sign-in. A
+  completed turn emits `authentication.verified` for its model's account, which clears that
+  account and republishes the source's own snapshot. A terminal `scient-agent login` clears
+  nothing by itself: Reconnect in Scient or a turn already running on that account that succeeds
+  does, since the composer offers no send while the selected model's account is signed out.
+- **New chat.** `composerNamesProviderToReconnect` names the provider only when the draft, sticky
+  or project choice requested it, or the thread is locked to it; a provider Scient picked on its
+  own keeps **Choose your AI**.
+- **Accounts.** Signed-out agents open `ProviderConnectionDialog` in place. Signed-out ChatGPT
+  dictation exposes `signInNeeded` from `resolveChatGptConnection`. External GitHub identities
+  include gh logins GitHub refused with `signedOut: true`, shown as **Sign in again**: gh's `state`
+  is kept on each account, and only `state: "error"` with an auth refusal (401, "Bad credentials",
+  an invalid token) counts. Offline, DNS, refused connections, EOF, 5xx and timeouts don't.
+- **Report.** `providerSignInFailure` derives a closed reason (`sign-in-failed`,
+  `sign-in-failed-after-sign-in`, `sign-in-expired`, `account-signed-out`) and attaches
+  `<driver>/<reason>` as the feedback error code under the existing `turn-error` source, so the
+  deployed feedback worker accepts it. A provider that was never signed in (`signed-out`) shows no
+  Report. A dedicated source can follow once `infra/scient-feedback` is redeployed with it.
+  `ProviderSignInReportButton` shows in the banner, the generic connection dialog, Codex's and
+  Claude's sign-in failure in the assisted dialog (`reportsSignInFailure`, management only: in the
+  composer the banner reports it), and Scient Agent's failed account sign-in, which passes
+  `accountOperation` explicitly.
+
 ### Assisted adding
 
 - **Search** covers the bundled catalogue, sites the user's Scient browser profiles are signed in to

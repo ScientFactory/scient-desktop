@@ -241,6 +241,10 @@ export type NativeSessionUpdate =
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
   | { readonly type: "continuation-started" }
+  /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
+  | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
+  /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
+  | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
       readonly status: "completed" | "failed" | "cancelled";
@@ -904,6 +908,24 @@ export function makeNativeSessionAdapterV2(
           eventPermit.withPermit(
             Effect.gen(function* () {
               if (budget.closed) return;
+              // SCIENT-FORK: for the session manager to mark the account; never run history.
+              if (update.type === "account-signed-out")
+                return yield* emitBatch(
+                  [
+                    {
+                      type: "authentication.invalidated",
+                      driver,
+                      message: update.message,
+                      account: update.account,
+                    },
+                  ],
+                  true,
+                );
+              if (update.type === "account-signed-in")
+                return yield* emitBatch(
+                  [{ type: "authentication.verified", driver, account: update.account }],
+                  true,
+                );
               // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
               if (update.type === "continuation-started") nativeTurnOpen = true;
               else if (update.type === "terminal") nativeTurnOpen = false;

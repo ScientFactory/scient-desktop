@@ -667,9 +667,15 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
                     message: "Verifying the connected provider account.",
                   }),
                 });
-                const refreshResult = yield* providerRegistry
-                  .refreshInstanceAfterAccountChange(input.instanceId)
-                  .pipe(Effect.result);
+                const refreshResult = yield* (
+                  providerRegistry
+                    // SCIENT-FORK: a sign-in to one model account clears only that account's failure.
+                    .refreshInstanceAfterAccountChange(
+                      input.instanceId,
+                      input.account === undefined ? undefined : { account: input.account },
+                    )
+                    .pipe(Effect.result)
+                );
                 const refreshedProvider =
                   refreshResult._tag === "Success"
                     ? refreshResult.success.find(
@@ -1104,20 +1110,26 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         instanceId: input.instanceId,
         operation: null,
       });
-      const providers = yield* providerRegistry
-        .refreshInstanceAfterAccountChange(input.instanceId)
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ProviderConnectionError({
-                provider: target.provider,
-                instanceId: input.instanceId,
-                reason: "disconnect_failed",
-                message:
-                  "The provider completed sign out, but Scient could not verify the current account state.",
-              }),
-          ),
-        );
+      const providers = yield* (
+        providerRegistry
+          // SCIENT-FORK: signing out of one model account clears only that account's failure.
+          .refreshInstanceAfterAccountChange(
+            input.instanceId,
+            account === undefined ? undefined : { account },
+          )
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ProviderConnectionError({
+                  provider: target.provider,
+                  instanceId: input.instanceId,
+                  reason: "disconnect_failed",
+                  message:
+                    "The provider completed sign out, but Scient could not verify the current account state.",
+                }),
+            ),
+          )
+      );
       return { providers };
     }).pipe(
       (effect) =>

@@ -533,6 +533,8 @@ export const layer: Layer.Layer<
               ];
             }
             case "authentication.invalidated":
+            // SCIENT-FORK: a model account's verified sign-in is a manager control event too.
+            case "authentication.verified":
               // Private manager control event, never part of canonical run history.
               return [];
             case "thread_model_selection.updated": {

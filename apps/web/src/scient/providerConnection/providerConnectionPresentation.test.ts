@@ -4,6 +4,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import {
   activeProviderRuntimeUpdateOperation,
   canManageProviderLifecycle,
+  composerNamesProviderToReconnect,
   hasActiveProviderRuntimeOperation,
   isActiveProviderConnectionOperation,
   isActiveProviderRuntimeOperation,
@@ -391,5 +392,25 @@ describe("providerConnectionPresentation", () => {
         },
       }),
     ).toBe("claude_subscription");
+  });
+});
+
+describe("composerNamesProviderToReconnect", () => {
+  const connected: ServerProvider = {
+    ...provider,
+    status: "ready",
+    auth: { status: "authenticated", required: true },
+  };
+
+  it("names a signed-out provider a new chat chose, but not one Scient picked on its own", () => {
+    expect(
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: true }),
+    ).toBe(true);
+    expect(
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: false }),
+    ).toBe(false);
+    expect(
+      composerNamesProviderToReconnect(connected, { lockedToProvider: true, requested: true }),
+    ).toBe(false);
   });
 });

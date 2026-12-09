@@ -27,6 +27,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
+import { ProviderSignInReportButton } from "../../scient/providerConnection/ProviderSignInReport";
 // SCIENT-FORK:END
 
 function isExpectedAssistedLifecycleState(status: ServerProvider): boolean {
@@ -351,6 +352,11 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             />
             {/* SCIENT-FORK:END */}
             <div className="flex flex-wrap items-center justify-end gap-3">
+              {/* SCIENT-FORK:START — report a failed sign-in to the Scient team. */}
+              {connectionFailed || isUnauthenticated ? (
+                <ProviderSignInReportButton provider={status} />
+              ) : null}
+              {/* SCIENT-FORK:END */}
               {onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
