@@ -419,6 +419,7 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
         });
         assert.strictEqual(failed[0]?.status, "warning");
         assert.strictEqual(failed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(failed[0]?.auth.rejected, true);
         assert.strictEqual(failed[0]?.connection?.canDisconnect, false);
 
         yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));

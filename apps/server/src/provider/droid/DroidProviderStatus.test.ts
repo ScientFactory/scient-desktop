@@ -186,7 +186,12 @@ describe("Droid account rejection", () => {
       yield* status.reportAccountRejected("401 Invalid API key");
       const shown = yield* status.provider.getSnapshot;
       // The key is the environment's: Scient offers no sign-in that would replace it.
-      expect(shown.auth).toEqual({ status: "unauthenticated", required: true, type: "apiKey" });
+      expect(shown.auth).toEqual({
+        status: "unauthenticated",
+        required: true,
+        rejected: true,
+        type: "apiKey",
+      });
       expect(shown.message).toBe(
         "Factory rejected FACTORY_API_KEY: 401 Invalid API key. Correct the key in Droid's environment, then check again.",
       );
