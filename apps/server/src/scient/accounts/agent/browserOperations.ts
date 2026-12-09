@@ -37,8 +37,8 @@ const TypeInput = Schema.Struct({
   /** Focus and check only, nothing typed: the server reads the page again before the value goes in. */
   focusOnly: Schema.optional(Schema.Literal(true)),
   /**
-   * Clearing past the code step: a field gone from the document counts as cleared, unless a box
-   * still in it holds the digits.
+   * Clearing past the code step: a field gone from the document counts as cleared, unless the
+   * document still shows the digits, in a box or as text.
    */
   gone: Schema.optional(Schema.Literal(true)),
 });
@@ -475,16 +475,16 @@ export async function typeAccountValue(
       if (instance !== undefined) {
         // Another page load took what was typed with it. In this one, a clear finds the field by
         // its instance, moved or not; a field gone or detached can't be shown clear, so it fails,
-        // unless past the step the page dropped it and no box left holds the digits.
+        // unless past the step the page dropped it and nothing left shows the digits.
         if (performance.timeOrigin !== load) return expected !== undefined ? true : "replaced";
         const entry = globalThis.__scientInstances?.elements.get(instance);
         field = entry?.deref();
         if (!field || !field.isConnected) {
           if (expected === undefined) return "replaced";
-          const holds = (root) => [...root.querySelectorAll("*")].some((element) =>
+          const holds = (root, text) => (text ?? "").includes(expected) || [...root.querySelectorAll("*")].some((element) =>
             ((element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value.includes(expected)) ||
-            (element.shadowRoot !== null && holds(element.shadowRoot)));
-          return gone === true && entry !== undefined && !holds(document);
+            (element.shadowRoot !== null && holds(element.shadowRoot, element.shadowRoot.textContent)));
+          return gone === true && entry !== undefined && !holds(document, document.documentElement?.textContent);
         }
       } else field = document.querySelector(selector);
       // Asked before focus and again at the setter, since focus may change any of it: a clear

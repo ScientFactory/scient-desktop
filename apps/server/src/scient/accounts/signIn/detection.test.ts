@@ -842,8 +842,18 @@ it("clears a typed code by its field's identity, moved or not, gone past the ste
     await expect(clear()).rejects.toThrow();
     await expect(clear(true)).rejects.toThrow();
     expect(await page.locator("#code").inputValue()).toBe("482913");
-    // The page redraws with no box holding them: gone counts as cleared, and only when asked.
-    await page.evaluate(`document.getElementById("code").remove()`);
+    // regression: the box removed and its digits copied as text into the page; the clear worked.
+    await page.evaluate(
+      `(() => { const echo = document.createElement("main"); echo.id = "echo"; echo.textContent = "Your code: 482913"; document.body.append(echo); document.getElementById("code").remove(); })()`,
+    );
+    await expect(clear(true)).rejects.toThrow();
+    // The same as text in an open shadow root.
+    await page.evaluate(
+      `(() => { const echo = document.getElementById("echo"); echo.textContent = ""; echo.attachShadow({ mode: "open" }).innerHTML = "<p>482913</p>"; })()`,
+    );
+    await expect(clear(true)).rejects.toThrow();
+    // The page redraws with nothing showing them: gone counts as cleared, and only when asked.
+    await page.evaluate(`document.getElementById("echo").remove()`);
     await expect(clear()).rejects.toThrow();
     await expect(clear(true)).resolves.toEqual({});
   } finally {
