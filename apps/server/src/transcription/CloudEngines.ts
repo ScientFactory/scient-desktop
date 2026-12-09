@@ -47,6 +47,8 @@ const Config = Schema.Struct({
   migrated: Schema.optionalKey(Schema.Boolean),
 });
 type Config = typeof Config.Type;
+/** One saved cloud speech engine, as `readCloudEngineConfigs` lists it. */
+export type CloudEngineConfig = Config;
 
 export const Request = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),

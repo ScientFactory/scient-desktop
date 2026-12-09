@@ -1,42 +1,61 @@
 /**
  * The daily credential inventory's Source Control and dictation counts, read from state Scient
  * already keeps: the last discovery of each forge's sign-in, and the configured cloud speech
- * engines. Nothing is probed or read for this alone.
+ * engines with the Accounts status of the key each names. Nothing is probed or read for this alone.
  *
  * @module CredentialInventories
  */
+import type { AccountSummary, CustomModelConnection } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { ServerConfig } from "../config.ts";
-import { cloudEngineEndpoint, readCloudEngineConfigs } from "../transcription/CloudEngines.ts";
+import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import { ScientServerSettings } from "../scientServerSettings.ts";
+import {
+  cloudEngineEndpoint,
+  readCloudEngineConfigs,
+  type CloudEngineConfig,
+} from "../transcription/CloudEngines.ts";
 import { CredentialAnalytics, type CredentialState } from "./CredentialAnalytics.ts";
 import { discoveredSourceControl } from "./SourceControlCredentials.ts";
 
-/** Cloud speech engines with a key, by provider and the host they send audio to. */
-const dictationStates = (stateDir: string) =>
-  readCloudEngineConfigs(stateDir).pipe(
-    Effect.map((engines) =>
-      engines.flatMap((engine): ReadonlyArray<CredentialState> => {
-        if (engine.accountId === undefined && engine.customModelConnectionId === undefined)
-          return [];
-        const site = cloudEngineEndpoint(engine)?.host;
-        return [
-          {
-            credential: {
-              kind: "dictation",
-              id: engine.id,
-              owner: engine.provider,
-              ...(site === undefined ? {} : { site }),
-            },
-            working: true,
-          },
-        ];
-      }),
-    ),
-    Effect.orElseSucceed(() => undefined),
-  );
+type EngineBinding = Pick<
+  CloudEngineConfig,
+  "id" | "provider" | "model" | "baseUrl" | "accountId" | "customModelConnectionId"
+>;
+
+/**
+ * Cloud speech engines with a key, by provider and the host they send audio to. One works while
+ * the Accounts key it names, directly or through its custom-model connection, is saved and not
+ * refused. A connection's own key has no status, so its engine is left out rather than guessed.
+ */
+export function dictationStates(
+  engines: ReadonlyArray<EngineBinding>,
+  accounts: ReadonlyArray<Pick<AccountSummary, "accountId" | "signIn">>,
+  connections: ReadonlyArray<Pick<CustomModelConnection, "id" | "accountId">>,
+): ReadonlyArray<CredentialState> {
+  return engines.flatMap((engine): ReadonlyArray<CredentialState> => {
+    const accountId =
+      engine.accountId ??
+      connections.find(({ id }) => id === engine.customModelConnectionId)?.accountId;
+    if (accountId === undefined) return [];
+    const key = accounts.find((account) => account.accountId === accountId);
+    const site = cloudEngineEndpoint(engine)?.host;
+    return [
+      {
+        credential: {
+          kind: "dictation",
+          id: engine.id,
+          owner: engine.provider,
+          ...(site === undefined ? {} : { site }),
+        },
+        working: key !== undefined && key.signIn?.state !== "failed",
+      },
+    ];
+  });
+}
 
 /** Adds the Source Control and dictation sources, when the server counts credentials at all. */
 export const layer = Layer.effectDiscard(
@@ -44,11 +63,22 @@ export const layer = Layer.effectDiscard(
     const credentials = yield* Effect.serviceOption(CredentialAnalytics);
     if (Option.isNone(credentials)) return;
     const { stateDir } = yield* ServerConfig;
+    const accounts = yield* AccountsService;
+    const settings = yield* ScientServerSettings;
     // Before any discovery this run the source can't list, so the ledger keeps what it has.
     yield* credentials.value.inventorySource(
       ["source_control"],
       Effect.sync(discoveredSourceControl),
     );
-    yield* credentials.value.inventorySource(["dictation"], dictationStates(stateDir));
+    // Locked or unreadable Accounts can't say which keys work, so the ledger keeps what it has.
+    yield* credentials.value.inventorySource(
+      ["dictation"],
+      Effect.all([readCloudEngineConfigs(stateDir), accounts.snapshot]).pipe(
+        Effect.map(([engines, snapshot]) =>
+          dictationStates(engines, snapshot.accounts, settings.committedCustomModels().connections),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    );
   }),
 );

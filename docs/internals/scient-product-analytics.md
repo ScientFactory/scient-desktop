@@ -824,13 +824,19 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   `credential.broke` once and only its end sends `credential.restored`; a person's own sign-out
   removes the credential instead of breaking it.
 - `credential.inventory` (at most one per 20 hours, by kind, status and age bucket) is the survival
-  denominator. A source that cannot list yet (Source Control before its first discovery this run)
-  keeps its kinds' ledger entries rather than dropping them. Ages are intervals seen while Scient
-  ran, not exact lifetimes.
-- Website and university transitions are read from Accounts snapshots. The code acting on a row
-  names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it ends, so a
-  transition says whether a renewal, a check, an agent or the person caused it; a snapshot alone
-  cannot.
+  denominator. A source that cannot list yet (Source Control before its first discovery this run,
+  dictation while Accounts is locked) keeps its kinds' ledger entries rather than dropping them.
+  Ages are intervals seen while Scient ran, not exact lifetimes.
+- Website, university and API-key transitions are read from Accounts snapshots. The code acting on
+  a row names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it
+  ends, so a transition says whether a renewal, a check, an agent or the person caused it; a
+  snapshot alone cannot.
+- An API key's row has a status only once a use was refused, so a key never refused counts as
+  working, its age `unknown`. A refusal breaks it as `rejected`, `detectedBy: "connector_call"` for
+  a connector's or plugin's use and `turn_failure` for any other; a later use that works restores
+  it. A dictation engine counts as working while the Accounts key it names, directly or through its
+  custom-model connection, is saved and not refused; an engine whose key is the connection's own
+  has no status, and is left out of the count.
 - Recording never waits: the ledger changes in memory, and one background fiber sends the events
   and saves the file, in order.
 - `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream
