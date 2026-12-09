@@ -12372,6 +12372,8 @@
   "e95373dff93a5ba0": "En attente du SMS",
   "069473ae5a67fd36": "Lire le code du SMS",
   "1c08b4acf0e6441d": "Ce SMS ne contient pas de code unique.",
+  "1adad0c9634c8b4c": ["Insérer ", ["code"], " ?"],
+  "0b9b3151200b6c0e": "Insérer",
   "56f9340c66339f5b": "Plus aucune connexion n'attendait ce SMS.",
   "3a77929bb89a72dd": "Le code de ce SMS concerne un autre site ou un paiement, pas cette connexion. Si c'est le bon, saisissez-le sur l'ordinateur.",
   "af549c13fbcbae49": "Use a backup code",

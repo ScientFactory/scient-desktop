@@ -125,7 +125,7 @@ export function mailCandidate(
     bySender || shared
       ? undefined
       : namedCodeInText(mail.subject ?? "", service, mail.sender, false, codeText);
-  const named = bySender ?? (bySubject && { code: bySubject.code, shared: true });
+  const named = bySender ?? (bySubject && { ...bySubject, shared: true });
   if (named === undefined) return undefined;
   const sender = (mail.sender ?? "").toLowerCase();
   // Mail from another site is never this site's code, even one that names it.
@@ -145,5 +145,6 @@ export function mailCandidate(
     sender,
     toAccount,
     ...(named.shared ? { named: "shared" as const } : {}),
+    ...(named.ambiguous ? { ambiguous: true as const } : {}),
   };
 }

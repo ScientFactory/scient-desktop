@@ -3,21 +3,26 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { codeForPage, codeInText, normalHost, originBoundCode } from "./scientSignInCode.ts";
 
 describe("a text's one sign-in code", () => {
+  const sure = (code: string) => ({ code });
+  const guess = (code: string) => ({ code, ambiguous: true });
   it.each([
-    ["482913 is your Example verification code.", "482913"],
-    ["G-482913 is your Google verification code.", "482913"],
-    ["Your code is 2026", "2026"],
-    ["Code 482913, valid until 12/09/2026 10:30", "482913"],
-    ["Pay 1250.00 USD with code 482913", "482913"],
-    ["Code 482913. Questions? +972-50-123-4567", "482913"],
+    ["482913 is your Example verification code.", sure("482913")],
+    ["G-482913 is your Google verification code.", sure("482913")],
+    ["Your code is 2026", sure("2026")],
+    ["Code 482913, valid until 12/09/2026 10:30", sure("482913")],
+    ["Pay 1250.00 USD with code 482913", sure("482913")],
+    ["Code 482913. Questions? +972-50-123-4567", sure("482913")],
+    // A phone number is too long to be a code.
+    ["Code 123456, call 0501234567", sure("123456")],
     ["Your order 482913 has shipped", undefined],
-    // Two numbers: the one following a code word.
-    ["Your Example verification code is 200653. Ref 4471-XQ", "200653"],
-    ["Code 123456, call 0501234567", "123456"],
-    ["קוד האימות שלך הוא 200653. אסמכתא 4471", "200653"],
+    // Two numbers: the one following a code word, for the person to confirm, never typed alone.
+    ["Your Example verification code is 200653. Ref 4471-XQ", guess("200653")],
+    ["קוד האימות שלך הוא 200653. אסמכתא 4471", guess("200653")],
+    // The code word can name the wrong number: the person sees 94105 and declines.
+    ["482913 is your Example verification code. Postal code: 94105", guess("94105")],
     ["Your code is 482913, backup code 551234", undefined],
   ])("%s", (text, code) => {
-    expect(codeInText(text)).toBe(code);
+    expect(codeInText(text)).toEqual(code);
   });
 });
 

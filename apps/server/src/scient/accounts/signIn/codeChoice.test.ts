@@ -47,6 +47,9 @@ describe("which found code goes in by itself", () => {
     expect(
       chooseCodeFor([code("messages:1", "111111", { named: false })], sure).automatic,
     ).toBeUndefined();
+    // The number a code word names among others: offered for a click, never typed.
+    const guessed = code("messages:1", "111111", { ambiguous: true });
+    expect(chooseCode([guessed], sure)).toEqual({ automatic: undefined, offered: [guessed] });
     // A sender this site never accepted a code from: one click.
     expect(automatic([code("messages:1", "111111", { sender: "+15550100" })])).toBeUndefined();
     expect(

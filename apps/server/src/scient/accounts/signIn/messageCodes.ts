@@ -97,7 +97,7 @@ export function namedCodeInText(
   shared = false,
   /** Where the code is read, when the service is named only by `text` (a mail's subject). */
   codeText = text,
-): { readonly code: string; readonly shared: boolean } | undefined {
+): { readonly code: string; readonly shared: boolean; readonly ambiguous?: true } | undefined {
   const from = (sender ?? "").toLowerCase();
   if (shared) {
     const host = from.includes("@") ? from.split("@")[1]! : undefined;
@@ -107,14 +107,14 @@ export function namedCodeInText(
         ? word.includes(".") && (host === word || host.endsWith(`.${word}`))
         : !word.includes(".") && from === word,
     );
-    const code = bySender ? codeInText(codeText) : undefined;
-    return code === undefined ? undefined : { code, shared: true };
+    const found = bySender ? codeInText(codeText) : undefined;
+    return found && { ...found, shared: true };
   }
   const lowered = `${from} ${text}`.toLowerCase();
   const words = new Set(lowered.split(/[^\p{L}\p{N}]+/u));
   const named = service.some((word) => words.has(word));
-  const code = named ? codeInText(codeText) : undefined;
-  return code === undefined ? undefined : { code, shared: false };
+  const found = named ? codeInText(codeText) : undefined;
+  return found && { ...found, shared: false };
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */
@@ -177,6 +177,8 @@ export interface CodeCandidate {
   readonly bound?: string;
   /** Bound to a frame inside another site's page (a card's 3-D Secure box): never offered to a sign-in. */
   readonly embedded?: true;
+  /** The number a code word names among others (`codeInText`): offered, never typed by Scient. */
+  readonly ambiguous?: true;
 }
 
 /** Every code received since `sinceMs` that names the service, newest first. Throws without access. */
@@ -205,8 +207,9 @@ export function readMessageCodes(
       const named =
         text === undefined ? undefined : namedCodeInText(text, service, row.sender, shared);
       const bound = text === undefined ? undefined : originBoundCode(text);
-      const code =
-        bound?.code ?? named?.code ?? (text === undefined ? undefined : codeInText(text));
+      // The same text `named` read, so the same code and the same doubt.
+      const found = text === undefined ? undefined : codeInText(text);
+      const code = bound?.code ?? found?.code;
       return code === undefined
         ? []
         : [
@@ -219,6 +222,7 @@ export function readMessageCodes(
               toAccount: undefined,
               ...(bound ? { bound: bound.host } : {}),
               ...(bound?.embedded ? { embedded: true as const } : {}),
+              ...(bound === undefined && found?.ambiguous ? { ambiguous: true as const } : {}),
               ...(named === undefined
                 ? { named: false as const }
                 : named.shared

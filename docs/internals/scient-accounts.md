@@ -1139,8 +1139,11 @@ itself, and its card names the chat (`from`). Its hand-off code is `source: "mes
 `app: "whatsapp"`, which clients before it still decode.
 
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
-for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
-inserts one with no click only when it is certain: the one distinct unused code, in a message that
+for a phone's clock, for offering only); mail only from the site's registrable domain. A message's
+code (`codeInText`) is its one 4–8 digit number that is no date, price, phone number or unnamed year; among
+several, the one a code word names ("code is 200653. Ref 4471"), marked `ambiguous`, which is only
+offered; with none or several named, the message gives no code. `chooseCode` inserts one with no
+click only when it is certain: the one distinct unused code, not `ambiguous`, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
 before (`AccountsService.codeSenders`, learned when a sign-in works after a found code and kept in
@@ -1226,8 +1229,9 @@ hand-off's `site`, its page's `URL.host`): a text bound to a site (`@site #code`
 code only when that site is the page's registrable site, the rule `chooseCode` offers by; one bound
 to another site or to a frame (`@top #code @frame`, a card's 3-D Secure box) is refused with "Code
 not inserted" and the person can still type it on the computer; an unbound text gives its one code
-(`codeInText`). The phone sends only the digits; the consent prompt is started only when it
-resolves to Play services and grants no URI permission.
+(`codeInText`), and an `ambiguous` one only after the person taps Insert on "Insert 200653?". The
+phone sends only the digits; the consent prompt is started only when it resolves to Play services
+and grants no URI permission.
 
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
 only when the server is a Mac, so the codes row follows the server, not the viewer, and

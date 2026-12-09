@@ -9,9 +9,12 @@ const SAYS_CODE =
 
 /**
  * The sign-in code in a message, whoever it names. A message holding two different codes gives the
- * one it names as the code ("code is 200653. Ref 4471"), else none: which is which can't be told.
+ * one it names as the code ("code is 200653. Ref 4471"), marked `ambiguous`: a guess the person
+ * confirms, never typed by itself. With none or several named, none: which is which can't be told.
  */
-export function codeInText(text: string) {
+export function codeInText(
+  text: string,
+): { readonly code: string; readonly ambiguous?: true } | undefined {
   if (!CODE_WORDS.test(text)) return undefined;
   // Every candidate of any length counts: 123456 beside 4821 is two codes (round 6d).
   // A year (1900–2099) is no code, unless the message says it is: "Your code is 2026" (6e).
@@ -22,8 +25,8 @@ export function codeInText(text: string) {
     if (said) named.add(found[0]);
     if (said || !/^(?:19|20)\d{2}$/u.test(found[0])) codes.add(found[0]);
   }
-  const one = codes.size === 1 ? codes : named;
-  return one.size === 1 ? [...one][0] : undefined;
+  if (codes.size === 1) return { code: [...codes][0]! };
+  return named.size === 1 ? { code: [...named][0]!, ambiguous: true } : undefined;
 }
 
 /**
@@ -68,18 +71,18 @@ export const boundSite = (host: string) => siteOf(host.replace(/:\d+$/u, ""));
 
 /**
  * The code a text the person let the phone read gives the sign-in waiting on the page at `host`
- * (its `URL.host`): the code it binds to that page's site, or, bound to none, its one code. A code
- * bound to another site, or to a frame inside a page (a card's 3-D Secure box), is `elsewhere`.
+ * (its `URL.host`): the code it binds to that page's site, or, bound to none, its one code
+ * (`ambiguous` as `codeInText` marks it). A code bound to another site, or to a frame inside a page
+ * (a card's 3-D Secure box), is `elsewhere`.
  */
 export function codeForPage(
   text: string,
   host: string,
-): { readonly code: string } | { readonly refused: "elsewhere" | "none" } {
+):
+  | { readonly code: string; readonly ambiguous?: true }
+  | { readonly refused: "elsewhere" | "none" } {
   const bound = originBoundCode(text);
-  if (bound === undefined) {
-    const code = codeInText(text);
-    return code === undefined ? { refused: "none" } : { code };
-  }
+  if (bound === undefined) return codeInText(text) ?? { refused: "none" };
   const page = normalHost(host);
   return bound.embedded !== true && page !== undefined && boundSite(bound.host) === boundSite(page)
     ? { code: bound.code }

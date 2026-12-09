@@ -41,6 +41,7 @@ function whatsappCandidates(
         ...(from ? { senderName: from } : {}),
         toAccount: undefined,
         ...(named.shared ? { named: "shared" as const } : {}),
+        ...(named.ambiguous ? { ambiguous: true as const } : {}),
       },
     ];
   });

@@ -193,16 +193,23 @@ describe("a code is this service's only when the message says so, and holds one 
     ]);
   });
 
-  it("offers no code from a message holding codes of different lengths", () => {
+  it("offers, never types, the code a message names beside another number", () => {
+    const sender = ["overleaf"];
     const path = messages([
       { from: "Overleaf", text: "Your Overleaf code is 482913. Ticket 4821 if it wasn't you." },
     ]);
-    expect(chosen({ messages: path }, overleafLook, []).offered).toEqual([]);
-    // A year beside it is no code.
-    const dated = messages([{ from: "Overleaf", text: "Overleaf 2026: your code is 482913" }]);
-    expect(chosen({ messages: dated }, overleafLook, []).offered.map(({ code }) => code)).toEqual([
-      "482913",
+    // Through the reader process: the person picks it on the card; the engine never types it.
+    const ticket = chosen({ messages: path }, overleafLook, sender);
+    expect(ticket.offered.map(({ code }) => code)).toEqual(["482913"]);
+    expect(ticket.automatic).toBeUndefined();
+    // Two numbers each named as a code: none is offered.
+    const backup = messages([
+      { from: "Overleaf", text: "Your Overleaf code is 482913, backup code 551234" },
     ]);
+    expect(chosen({ messages: backup }, overleafLook, sender).offered).toEqual([]);
+    // A year beside it is no code, so the one code goes in by itself.
+    const dated = messages([{ from: "Overleaf", text: "Overleaf 2026: your code is 482913" }]);
+    expect(chosen({ messages: dated }, overleafLook, sender).automatic?.code).toBe("482913");
   });
 });
 

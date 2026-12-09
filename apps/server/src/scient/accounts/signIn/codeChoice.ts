@@ -23,8 +23,8 @@ const forSignIn = (candidates: ReadonlyArray<CodeCandidate>) =>
 
 /**
  * Automatic only when certain: the one unused code, sent after the request, no rival on the site,
- * and bound to the code page's own host (`@host #code`), or, bound to none, named for the site
- * alone by a sender it accepted, mailed to this login when mail. A text bound to another site, or
+ * not `ambiguous`, and bound to the code page's host (`@host #code`), or, bound to none, named for
+ * the site alone by a sender it accepted, mailed to this login when mail. Another site's text, or
  * mail to another address, is never offered; one bound to a sibling host is offered for a click.
  */
 export function chooseCode(
@@ -62,6 +62,8 @@ export function chooseCode(
   const certain = (candidate: CodeCandidate) =>
     requestedAt !== undefined &&
     candidate.at > requestedAt &&
+    // A guess among a message's numbers is the person's to make.
+    candidate.ambiguous !== true &&
     (candidate.bound !== undefined
       ? boundToPage(candidate, context.host)
       : // Named only by a sender other services share: the person taps it.

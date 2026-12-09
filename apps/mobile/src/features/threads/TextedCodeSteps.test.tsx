@@ -169,3 +169,21 @@ it("refuses a text bound to another site and says so, sending no code", async ()
   );
   app.unmount();
 });
+
+it("asks before inserting the number a code word names among others", async () => {
+  const app = mount();
+  mocks.snapshots.set("mac", waitingForText("a"));
+  mocks.snapshots.set("linux", nothingWaiting());
+  await app.render();
+  await act(async () =>
+    mocks.reads[0]!({ outcome: "read", text: "Your Example code is 200653. Ref 4471-XQ" }),
+  );
+  // Nothing goes in until the person says it is the code.
+  expect(mocks.inserted).toHaveLength(0);
+  const [title, , buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+  expect(title).toBe("Insert 200653?");
+  expect(buttons?.map(({ text }) => text)).toEqual(["Cancel", "Insert"]);
+  buttons?.find(({ text }) => text === "Insert")?.onPress?.();
+  expect(mocks.inserted.map(({ handoffId }) => handoffId)).toEqual(["a"]);
+  app.unmount();
+});
