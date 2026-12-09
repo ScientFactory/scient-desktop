@@ -760,8 +760,9 @@ it was the shown tab of a window that was not hidden, at most 16 sites per tab. 
 on-screen stretch, sent when the tab stops being shown, the window is hidden or the view goes
 away, so a quit or reload loses at most the stretch in progress. A stretch is recorded under the
 consent in force when it began (`recordScientAnalyticsInContext`), so one longer than the client's
-status cache still arrives, and time from before consent is never sent. Only the desktop app's
-hosted tabs report it.
+status cache still arrives, and time from before consent is never sent. `AnalyticsUiAdapter`
+rejects a stretch whose context is missing or from before a server restart, as it does for voice
+and operation outcomes. Only the desktop app's hosted tabs report it.
 
 Successful tool calls are still not recorded one by one. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
