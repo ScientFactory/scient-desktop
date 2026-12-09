@@ -1794,10 +1794,13 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `<driver>/<reason>` as the feedback error code under the existing `turn-error` source, so the
   deployed feedback worker accepts it. A dedicated source can follow once `infra/scient-feedback`
   is redeployed with it. `sign-in-expired` reads only `auth.rejected`, which the server sets where
-  a provider refused a sign-in it had accepted: the transient overlay (every
+  the provider refused this sign-in with a closed authentication error, whether or not it was
+  accepted before (a first-use invalid Cursor key counts): the transient overlay (every
   `authentication.invalidated`: Codex, Claude), Droid's account rejection, Antigravity's
-  `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Snapshot `status`
-  can't say it: Claude, Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
+  `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Antigravity's
+  refusal, like its verified account, survives a restart's inconclusive probe until a verified
+  session replaces it (`carrySavedAntigravityAccount`). Snapshot `status` can't say it: Claude,
+  Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
   Cursor reports its 401 as `error`, like a missing key. Without `rejected` an unauthenticated
   provider is `signed-out` and shows no Report.
 - **Where Report shows.** The banner (failed sign-in operations), the generic connection dialog,

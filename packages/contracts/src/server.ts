@@ -89,8 +89,8 @@ export const ServerProviderAuth = Schema.Struct({
   // SCIENT-FORK:START — where the custom endpoint was set, so Providers can point to it.
   endpointSource: Schema.optional(Schema.Literals(["claude-settings", "environment"])),
   // SCIENT-FORK:END
-  // SCIENT-FORK:START — the provider refused a sign-in or saved credential it had accepted, so
-  // Reconnect is a repair; absent for a provider that was never signed in or was signed out.
+  // SCIENT-FORK:START — the provider refused this sign-in with a closed authentication error, so
+  // Reconnect is a repair; absent when no sign-in was tried or the person signed out.
   rejected: Schema.optional(Schema.Literal(true)),
   // SCIENT-FORK:END
 });

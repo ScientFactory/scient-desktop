@@ -8,7 +8,7 @@ import type {
 export type ProviderSignInFailureCode =
   | "sign-in-failed"
   | "sign-in-failed-after-sign-in"
-  /** The provider refused a sign-in it had accepted (`auth.rejected`); Reconnect repairs it. */
+  /** The provider refused this sign-in with a closed authentication error (`auth.rejected`). */
   | "sign-in-expired"
   /** One model account of a provider that holds several lost its sign-in. */
   | "account-signed-out"
