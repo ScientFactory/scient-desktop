@@ -190,7 +190,10 @@ describe("composer menu arrows", () => {
       });
       expect(onKey("Enter", { ...keyEvent("Enter", false), [modifier]: true })).toBe(true);
       expect(onSelectComposerItem).not.toHaveBeenCalled();
-      expect(submitComposer).toHaveBeenCalledWith(undefined, "auto", "foreground");
+      // SCIENT-FORK: Scient's submit also says whether the send steers the running turn.
+      expect(submitComposer).toHaveBeenCalledWith(undefined, "auto", "foreground", {
+        steer: false,
+      });
 
       expect(onKey("Enter", keyEvent("Enter", false))).toBe(true);
       expect(onSelectComposerItem).toHaveBeenCalledTimes(1);

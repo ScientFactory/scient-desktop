@@ -1303,6 +1303,8 @@ describe("MessagesTimeline citations", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
       expect(distanceFromEnd()).toBeLessThanOrEqual(2);
+      // SCIENT-FORK: Scient covers an opening until it is positioned; the press must reach the text.
+      expect(screen.container.querySelector("[data-timeline-opening-cover]")).toBeNull();
     });
     const lastAnswer = screen.container.querySelector<HTMLElement>(
       '[data-timeline-row-id="entry-select-assistant-15"]',

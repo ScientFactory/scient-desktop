@@ -100,5 +100,11 @@ it("keeps Codex while it is still being checked", async () => {
     auth: { status: "unknown" },
   });
 
-  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+  // SCIENT-FORK:START — Scient's model button asks to set up an agent that is not installed yet;
+  // the thread keeps Codex rather than moving to Claude.
+  await expect
+    .element(page.getByRole("button", { name: "Choose and connect your AI" }))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Opus 4\.6/ })).not.toBeInTheDocument();
+  // SCIENT-FORK:END
 });
