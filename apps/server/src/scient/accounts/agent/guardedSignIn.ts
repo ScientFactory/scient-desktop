@@ -568,7 +568,6 @@ export function guardedSignIn(request: SignInRequest) {
   return run(request);
 }
 
-/** One `credential.renewal` for an attempt on `account`, counted among its attempts of the hour. */
 /** One `credential.renewal`; a stop before anything was sent (`sent: false`) is not an attempt. */
 export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* (
   account: AccountSummary,
@@ -600,13 +599,36 @@ const attemptCause = (
   return undefined;
 };
 
-/** Each attempt, a fallback's included, names its caller to the row's analytics. */
+/** Refusals the one rule names that are renewal outcomes: the site's limit, the person's setting. */
+const REFUSED: Partial<
+  Record<AutomaticSignInBlock, CredentialEvents["credential.renewal"]["outcome"]>
+> = { limited: "limited", "renewal-off": "blocked_by_policy" };
+
+/**
+ * Each attempt, a fallback's included, names its caller to the row's analytics. A refusal before
+ * anything was sent is read from its closed `block`, and is no attempt.
+ */
 const attempt = (
   request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
   accountId: AccountId,
   fallback = false,
 ): Effect.Effect<SignInAttempt, AccountsError, Needs> =>
   attemptOnce(request, accountId, fallback).pipe(
+    Effect.tap((result) =>
+      Effect.gen(function* () {
+        const outcome = result.block === undefined ? undefined : REFUSED[result.block];
+        if (outcome === undefined) return;
+        const account = (yield* (yield* AccountsService).snapshot).accounts.find(
+          (row) => row.accountId === accountId,
+        );
+        if (account !== undefined)
+          yield* recordRenewal(
+            account,
+            { trigger: renewalTrigger(request.caller), outcome },
+            false,
+          );
+      }),
+    ),
     withAccountSignal(accountId, signInSignal(request.caller)),
   );
 
@@ -642,14 +664,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
-  if (limiting && caller.kind !== "person") {
-    yield* recordRenewal(account, { trigger: renewalTrigger(caller), outcome: "limited" }, false);
+  if (limiting && caller.kind !== "person")
     return {
       outcome: "limited",
       message: "The site is limiting access from this network. Try again in an hour.",
       block: "limited",
     } satisfies SignInAttempt;
-  }
   const endedTooSoon =
     caller.kind === "connector"
       ? // A connector retries each call once; only a session that ends right away is a loop.
@@ -746,11 +766,6 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           threadId: invocation.threadId,
         })
         .pipe(Effect.ignore);
-    yield* recordRenewal(
-      account,
-      { trigger: renewalTrigger(caller), outcome: "blocked_by_policy" },
-      false,
-    );
     return {
       outcome: "failed",
       message: switchedOff,

@@ -21,6 +21,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
+import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -523,6 +524,40 @@ it.effect("names the one rule's reason on every sign-in it stops, the real one f
     });
     expect((yield* stopped(asks, page, hour)).block).toBeUndefined();
     expect((yield* stopped({}, renewal, hour)).block).toBe("site-failed");
+  }),
+);
+
+it.effect("records the site's limit and the person's setting as renewals that sent nothing", () =>
+  Effect.gen(function* () {
+    const renewal: SignInCaller = { kind: "renewal" };
+    const recorded: Array<unknown> = [];
+    const credentials = CredentialAnalytics.of({
+      record: (name: string, _credential: unknown, fields: unknown) =>
+        Effect.sync(() => void recorded.push([name, fields])),
+    } as unknown as CredentialAnalytics["Service"]);
+    const refuse = (patch: Partial<AccountSummary>, change: Partial<AccountsService["Service"]>) =>
+      Effect.gen(function* () {
+        const rows = [row("refused", patch)];
+        const asked = world(rows);
+        return (yield* asked.run(
+          rows[0]!,
+          renewal,
+          AccountsService.of({ ...asked.service, ...change }),
+        )) as SignInAttempt;
+      }).pipe(Effect.provideService(CredentialAnalytics, credentials));
+    expect((yield* refuse(at("limited"), {})).block).toBe("limited");
+    expect((yield* refuse({}, { renewAutomatically: Effect.succeed(false) })).block).toBe(
+      "renewal-off",
+    );
+    // Holding after a refused password sends nothing new: the refusal was its renewal.
+    expect((yield* refuse(at("password-rejected"), {})).block).toBe("password-rejected");
+    expect(recorded).toEqual([
+      ["credential.renewal", { trigger: "background", outcome: "limited", attemptsLastHour: 0 }],
+      [
+        "credential.renewal",
+        { trigger: "background", outcome: "blocked_by_policy", attemptsLastHour: 0 },
+      ],
+    ]);
   }),
 );
 
