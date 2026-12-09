@@ -432,6 +432,138 @@ it.effect("two codes wait for the person's Insert, and only the chosen one goes 
   }),
 );
 
+it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client still reads", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sender: "15550001111@s.whatsapp.net",
+      senderName: "Example",
+    };
+    let shown: AccountHandoff | undefined;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    const { typed } = yield* run(
+      {
+        codes: {
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              shown ??= handoffs && [...handoffs.values()].find(({ codes }) => codes?.length);
+              return { automatic: undefined, offered: [chat] };
+            }),
+          used: () => Effect.void,
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+      },
+    );
+    // Named or not, a chat's code says who sent it: the chat's name, not its number.
+    expect(shown?.codes).toMatchObject([{ source: "messages", app: "whatsapp", from: "Example" }]);
+    // Offered only: nothing went in without the person's Insert.
+    expect(typed).toEqual([]);
+  }),
+);
+
+it.effect("a click on a code whose own source was turned off since puts nothing in", () =>
+  Effect.gen(function* () {
+    const mail: CodeCandidate = {
+      ...candidate("111111"),
+      key: "mailbox:con_outlook:1",
+      source: "mail",
+      sourceId: "mailbox:con_outlook",
+    };
+    const chat: CodeCandidate = {
+      ...candidate("222222"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let mailboxOn = true;
+    let looks = 0;
+    let clickStale: (() => void) | undefined;
+    const asked: string[] = [];
+    const { typed } = yield* run(
+      {
+        codes: {
+          // WhatsApp stays on: codes as a whole are still on.
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              // The person turns the mailbox off, then clicks its code on a card not yet redrawn.
+              if (looks++ === 1) {
+                mailboxOn = false;
+                clickStale?.();
+              }
+              return { automatic: undefined, offered: mailboxOn ? [mail, chat] : [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) =>
+            Effect.sync(() => {
+              asked.push(found.key);
+              return found.sourceId !== "mailbox:con_outlook" || mailboxOn;
+            }),
+        },
+      },
+      "111111",
+      undefined,
+      scope,
+      (kit) => {
+        clickStale = () => {
+          const [handoff] = kit.handoffs.values();
+          const offer = handoff?.codes?.find(({ source }) => source === "mail");
+          if (offer) kit.chosen.set(handoff!.handoffId, offer.codeId);
+        };
+      },
+    );
+    expect(asked).toContain("mailbox:con_outlook:1");
+    expect(typed).toEqual([]);
+  }),
+);
+
+it.effect("a WhatsApp code the person picks goes in while WhatsApp can't be read", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let looks = 0;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    let pick: ((codeId: string) => void) | undefined;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          // Nothing reads as ready (WhatsApp syncing); WhatsApp's own switch is still on.
+          enabled: Effect.succeed(false),
+          look: () =>
+            Effect.sync(() => {
+              const card = handoffs && [...handoffs.values()][0];
+              if (looks++ === 1 && card?.codes) pick?.(card.codes[0]!.codeId);
+              return { automatic: undefined, offered: [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) => Effect.succeed(found.sourceId === "whatsapp"),
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+        pick = (codeId) => void kit.chosen.set([...kit.handoffs.keys()][0]!, codeId);
+      },
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["333333"]);
+  }),
+);
+
 it.effect("a backup code goes in only on the person's tap, the next one, taken off the list", () =>
   Effect.gen(function* () {
     let looks = 0;

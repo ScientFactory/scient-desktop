@@ -1091,6 +1091,53 @@ menu never reads as signed in. Past the step on a backup or key code, the found 
 teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
 closes (`whenPreviewTabClosed`).
 
+Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
+Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
+reader from the Extensions layers (`mailboxCodeSource.ts`), WhatsApp's from the Accounts layers
+(`whatsappCodeSource.ts`), each only when the server has the service. Consent is per source and
+separate from agent access: `codeSources.mailboxes` (source ids, `mailbox:<connectorId>`) and
+`codeSources.whatsapp`, off unless turned on; a `setCodeSources` without them keeps them, so an
+older client's Messages switch never clears them. `codeSourcesOn` is true while any switch is on,
+whether or not its source can be read this moment, so a code already shown stays usable while
+WhatsApp syncs or a connector's status flips: Insert checks it, and the engine's entry checks the
+chosen code's own switch (`sourceOn`). Only sources on and `ready` are read, through
+`readConnectedCodes`, in a background fiber per sign-in (`agent/signInCodes.ts`), tied to the code
+step that asked (`sinceMs`): at most every 10 s, at once for a new code step, again after any
+switch change (`codeSourcesVersion`), each listing and read cut off after 5 s (the connector's
+request is aborted). A new step drops the earlier step's codes and replaces its read, whose late
+answer is discarded, and only codes after the step's `sinceMs` are offered. A source that fails or
+doesn't answer keeps the codes it gave earlier in the same step. The look never waits on a read;
+it uses the latest read's codes, so a hung connector holds up neither the person's Insert nor the
+deadline. Each candidate carries its `sourceId` (`mailbox:<connectorId>`, `whatsapp`, none for this
+Mac): the look drops a source's codes as soon as it is off, and the engine's claim asks `sourceOn`
+for the chosen code, so turning one source off stops a code from it already on a card while other
+sources stay on. A connected candidate's `key` is `connectedCodeKey`: an HMAC of source and message
+id under a per-process random key, stable within a run for claims and used codes, so no message id,
+subject or text leaves the reader. A mailbox is read by
+`ConnectorRuntime.callForCodes`: Scient's own tool call, which skips the agent delivery rules (on,
+project, agent) but not plugin eligibility, calls only a tool the connector lists (else
+`missing-tool`, after which the mailbox shows `unsupported` until the connector changes or ten
+minutes pass, then is asked again), and keeps the answer whole (64 000
+characters) so it parses; the answer goes only to the reader. An Outlook connector
+(`outlook_search_mail`, as in outlook-mcp) is asked one KQL search (the site's registrable domains,
+the login's address when it is one, the sign-in's day) across all folders: the tool's `folder`
+picks one folder and can't leave Junk Email out, and searching only the Inbox would miss mail that
+rules move. `connectorMailCodes` reads outlook-mcp's summary (`from_email`, `received` as Python's
+`str(datetime)`) and Graph's own shape, and applies Mail's rules again (`mailCandidate`, shared with
+Mail on a Mac): sender domain, naming, recipient, time. outlook-mcp's `$select` returns no
+recipients, so its codes have `toAccount` unknown and are offered, never typed alone. Codes match
+the login's own registrable sites only, so a university login's code from a shared provider's domain
+(`microsoft.com`) isn't offered. Other mail connectors are listed as `unsupported`, and services
+that only send an app's mail (SendGrid, Resend and the like) aren't listed; an Outlook-named
+connector or a mailbox provider (IMAP, Gmail) that also sends is still a mailbox; Gmail apps that belong to a
+provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp reads at
+most five one-to-one chats with a message since the wait began and keeps only codes whose message
+names the service (the chat's name as the person saved it, else the sender's, or the text), never
+one that names nothing; wacli exposes no business
+flag, so that is the business test. A chat names no recipient, so a WhatsApp code is never typed by
+itself, and its card names the chat (`from`). Its hand-off code is `source: "messages"` with
+`app: "whatsapp"`, which clients before it still decode.
+
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
 inserts one with no click only when it is certain: the one distinct unused code, in a message that
@@ -1157,7 +1204,9 @@ a code carries `codeSince`; the agent tool turns it into `code: { from, sentAfte
 result never contains a code Scient found.
 
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
-only when the server is a Mac, so the codes row follows the server, not the viewer. The server's own
+only when the server is a Mac, so the codes row follows the server, not the viewer, and
+`connectedCodeSources` (each mailbox and WhatsApp, on or off, and ready, needs sign-in, not linked
+or unsupported) wherever the server runs. The server's own
 desktop opens Full Disk Access (`accounts.openFullDiskAccess`: one read of Messages so macOS lists
 the app, the Privacy_AllFiles pane, the app bundle shown in Finder); any other device names that
 Mac and the step.

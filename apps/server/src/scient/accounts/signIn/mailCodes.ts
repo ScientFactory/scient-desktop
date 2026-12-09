@@ -69,42 +69,81 @@ export function readMailCodes(
     const recipients = db.prepare(
       "SELECT a.address AS address FROM recipients r JOIN addresses a ON a.ROWID = r.address WHERE r.message = ?",
     );
-    const hosts = new Set(codeSenderSites(account.sites));
-    const username = account.username?.includes("@") ? account.username.toLowerCase() : undefined;
     return rows.flatMap((row) => {
-      // Named by its sender only: a subject naming the service only offers the code, for the
-      // person to tap, never typed; a preview's mention is nothing (rounds 6d, 6e).
-      const codeText = `${row.subject ?? ""}\n${row.summary ?? ""}`;
-      const bySender = namedCodeInText("", service, row.sender, shared, codeText);
-      const bySubject =
-        bySender || shared
-          ? undefined
-          : namedCodeInText(row.subject ?? "", service, row.sender, false, codeText);
-      const named = bySender ?? (bySubject && { code: bySubject.code, shared: true });
-      if (named === undefined) return [];
-      const { code } = named;
-      const sender = (row.sender ?? "").toLowerCase();
-      // Mail from another site is never this site's code, even one that names it.
-      if (!hosts.has(siteOf(sender.split("@")[1] ?? ""))) return [];
-      const toAccount =
-        username === undefined
-          ? undefined
-          : (recipients.all(row.id) as unknown as ReadonlyArray<{ readonly address: string }>).some(
-              ({ address }) => address.toLowerCase() === username,
-            );
-      return [
+      const candidate = mailCandidate(
         {
           key: `mail:${row.id}`,
-          code,
-          source: "mail" as const,
-          at: row.received * 1000,
-          sender,
-          toAccount,
-          ...(named.shared ? { named: "shared" as const } : {}),
+          receivedMs: row.received * 1000,
+          subject: row.subject,
+          summary: row.summary,
+          sender: row.sender,
+          recipients: () =>
+            (recipients.all(row.id) as unknown as ReadonlyArray<{ readonly address: string }>).map(
+              ({ address }) => address,
+            ),
         },
-      ];
+        service,
+        account,
+        shared,
+      );
+      return candidate === undefined ? [] : [candidate];
     });
   } finally {
     db.close();
   }
+}
+
+/** One received mail, whichever reader found it; `recipients` is undefined where it can't be known. */
+export interface MailSeen {
+  readonly key: string;
+  readonly receivedMs: number;
+  readonly subject: string | null | undefined;
+  /** The start of its text: Mail's preview, or a mail service's. */
+  readonly summary: string | null | undefined;
+  readonly sender: string | null | undefined;
+  readonly recipients: (() => ReadonlyArray<string>) | undefined;
+}
+
+/**
+ * The code a mail holds for this login, under Mail's rules: named by its sender, or offered when
+ * only its subject names the service; never from another site's domain; `toAccount` says whether
+ * it reached the login when the username is an address.
+ */
+export function mailCandidate(
+  mail: MailSeen,
+  service: ReadonlyArray<string>,
+  account: { readonly sites: ReadonlyArray<string>; readonly username?: string | undefined },
+  shared = false,
+  /** The mailbox it came from; absent for Mail on this Mac. */
+  sourceId?: string,
+): CodeCandidate | undefined {
+  // Named by its sender only: a subject naming the service only offers the code, for the
+  // person to tap, never typed; a preview's mention is nothing (rounds 6d, 6e).
+  const codeText = `${mail.subject ?? ""}\n${mail.summary ?? ""}`;
+  const bySender = namedCodeInText("", service, mail.sender, shared, codeText);
+  const bySubject =
+    bySender || shared
+      ? undefined
+      : namedCodeInText(mail.subject ?? "", service, mail.sender, false, codeText);
+  const named = bySender ?? (bySubject && { code: bySubject.code, shared: true });
+  if (named === undefined) return undefined;
+  const sender = (mail.sender ?? "").toLowerCase();
+  // Mail from another site is never this site's code, even one that names it.
+  if (!new Set(codeSenderSites(account.sites)).has(siteOf(sender.split("@")[1] ?? "")))
+    return undefined;
+  const username = account.username?.includes("@") ? account.username.toLowerCase() : undefined;
+  const toAccount =
+    username === undefined || mail.recipients === undefined
+      ? undefined
+      : mail.recipients().some((address) => address.toLowerCase() === username);
+  return {
+    key: mail.key,
+    code: named.code,
+    source: "mail",
+    ...(sourceId === undefined ? {} : { sourceId }),
+    at: mail.receivedMs,
+    sender,
+    toAccount,
+    ...(named.shared ? { named: "shared" as const } : {}),
+  };
 }

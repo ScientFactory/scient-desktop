@@ -1281,6 +1281,8 @@ export const AccountHandoff = Schema.Struct({
       Schema.Struct({
         codeId: TrimmedNonEmptyString,
         source: Schema.Literals(["messages", "mail"]),
+        /** Found in this app rather than Messages; `source` stays one an older client knows. */
+        app: Schema.optional(Schema.Literal("whatsapp")),
         at: IsoDateTime,
         /** Who sent a code that names no service, or one others share: the person tells. */
         from: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
@@ -1798,8 +1800,34 @@ export type AccountGoogleSessions = typeof AccountGoogleSessions.Type;
 /** Where Scient may look for a sign-in code: Messages and Mail on the server's Mac. On by default. */
 export const AccountCodeSources = Schema.Struct({
   messages: Schema.Boolean,
+  /**
+   * Connected mailboxes the person allowed for sign-in codes, by source id; absent leaves them as
+   * they are (a client that predates them), and a mailbox not listed is off.
+   */
+  mailboxes: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(50),
+    ),
+  ),
+  /** Linked WhatsApp as a code source: off unless the person turned it on; absent leaves it. */
+  whatsapp: Schema.optional(Schema.Boolean),
 });
 export type AccountCodeSources = typeof AccountCodeSources.Type;
+
+/** A code source beside the Mac's Messages and Mail, on the server's computer. */
+export const AccountConnectedCodeSource = Schema.Struct({
+  /** `mailbox:<connector id>` or `whatsapp`: what `AccountCodeSources` lists. */
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literals(["mailbox", "whatsapp"]),
+  name: TrimmedNonEmptyString,
+  on: Schema.Boolean,
+  /**
+   * `ready`: read when on. `needs-sign-in`: the connector lost its sign-in. `not-linked`: WhatsApp
+   * isn't linked. `unsupported`: a mailbox Scient can't read codes from yet.
+   */
+  state: Schema.Literals(["ready", "needs-sign-in", "not-linked", "unsupported"]),
+});
+export type AccountConnectedCodeSource = typeof AccountConnectedCodeSource.Type;
 
 export const AccountCodeSourcesResult = Schema.Struct({
   /** macOS refused to open Messages; Scient needs Full Disk Access. */
@@ -1921,6 +1949,8 @@ export const AccountsSnapshot = Schema.Struct({
   codeSourcesHost: Schema.optional(
     Schema.Struct({ computer: TrimmedNonEmptyString, readable: Schema.Boolean }),
   ),
+  /** Mailboxes and WhatsApp on the server's computer, whatever it runs on; absent when none. */
+  connectedCodeSources: Schema.optional(Schema.Array(AccountConnectedCodeSource)),
   /** Sites (`https://` origins) where the person said not to offer saving a sign-in. */
   neverAsk: Schema.optional(Schema.Array(Schema.String)),
   /**

@@ -944,6 +944,129 @@ describe("AccountsService code sources", () => {
       expect(yield* service.codeSourcesVersion).toBe(0);
     }),
   );
+
+  const look = { sinceMs: 0, service: ["example"], sites: ["https://example.com"] };
+  const connectedReader = (read: Array<string>) => ({
+    sources: Effect.succeed([
+      {
+        id: "mailbox:con_outlook",
+        kind: "mailbox" as const,
+        name: "Outlook",
+        state: "ready" as const,
+      },
+      {
+        id: "mailbox:con_gmail",
+        kind: "mailbox" as const,
+        name: "Gmail",
+        state: "unsupported" as const,
+      },
+      { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "ready" as const },
+    ]),
+    read: (sourceId: string) =>
+      Effect.sync(() => {
+        read.push(sourceId);
+        return [
+          {
+            key: `${sourceId}:1`,
+            code: "482913",
+            source: "mail" as const,
+            at: 1,
+            sender: "no-reply@example.com",
+            toAccount: true,
+          },
+        ];
+      }),
+  });
+
+  it.effect("reads a mailbox or WhatsApp only once the person turns it on, on any computer", () =>
+    Effect.gen(function* () {
+      // Linux: no Messages, but mailboxes and WhatsApp.
+      const { service } = yield* makeHarness();
+      const read: Array<string> = [];
+      yield* service.registerCodeReader(connectedReader(read));
+      expect((yield* service.snapshot).connectedCodeSources?.map(({ id, on }) => [id, on])).toEqual(
+        [
+          ["mailbox:con_outlook", false],
+          ["mailbox:con_gmail", false],
+          ["whatsapp", false],
+        ],
+      );
+      expect(yield* service.codeSourcesOn).toBe(false);
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+
+      const onMac = yield* service.setCodeSources({
+        messages: true,
+        mailboxes: ["mailbox:con_outlook", "mailbox:con_gmail"],
+      });
+      expect(onMac).toBe(false);
+      expect(yield* service.codeSourcesOn).toBe(true);
+      expect(yield* service.macCodesOn).toBe(false);
+      expect(yield* service.codeSourcesVersion).toBe(1);
+      // A mailbox Scient can't read is never asked, though it was switched on.
+      expect(
+        (yield* service.readConnectedCodes(look)).flatMap(({ found }) =>
+          found.map(({ key }) => key),
+        ),
+      ).toEqual(["mailbox:con_outlook:1"]);
+      expect(read).toEqual(["mailbox:con_outlook"]);
+
+      // Off again: nothing is read, and a wait holding a code picked before sees the change.
+      yield* service.setCodeSources({ messages: true, mailboxes: [] });
+      expect(yield* service.codeSourcesVersion).toBe(2);
+      expect(yield* service.codeSourcesOn).toBe(false);
+      read.length = 0;
+      expect(yield* service.readConnectedCodes(look)).toEqual([]);
+      expect(read).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "keeps mailboxes and WhatsApp when a client that predates them sets the Mac's switch",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStore();
+        const { service } = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect(
+          yield* service.setCodeSources({
+            messages: true,
+            mailboxes: ["mailbox:con_outlook"],
+            whatsapp: true,
+          }),
+        ).toBe(true);
+        yield* service.setCodeSources({ messages: false });
+        const restarted = yield* makeHarness({
+          storage,
+          sourceOverrides: {
+            codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: true }),
+          },
+        });
+        expect((yield* restarted.service.snapshot).codeSources).toEqual({
+          messages: false,
+          mailboxes: ["mailbox:con_outlook"],
+          whatsapp: true,
+        });
+        expect(yield* restarted.service.macCodesOn).toBe(false);
+        // The switches decide, not whether a source answers now: WhatsApp syncing or a connector
+        // that flips status leaves a code already shown usable.
+        yield* restarted.service.registerCodeReader({
+          sources: Effect.succeed([
+            { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+          ]),
+          read: () => Effect.succeed([]),
+        });
+        expect(yield* restarted.service.codeSourcesOn).toBe(true);
+        // One source's switch at a time: a code from a source turned off is that source's alone.
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_outlook")).toBe(true);
+        expect(yield* restarted.service.codeSourceOn("mailbox:con_gmail")).toBe(false);
+        expect(yield* restarted.service.codeSourceOn(undefined)).toBe(false);
+      }),
+  );
 });
 
 describe("AccountsService saves during a refresh", () => {
@@ -6138,6 +6261,40 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
       (yield* service.insertHandoffCode("switched-off", SAVED_KEY_CODE_ID).pipe(Effect.flip))
         .reason,
     ).toBe("not-found");
+  }),
+);
+
+it.effect("takes the click on a WhatsApp code while WhatsApp is still syncing", () =>
+  Effect.gen(function* () {
+    // Linux: no Mac codes; WhatsApp is on but, mid-sync, isn't listed as ready.
+    const { service } = yield* makeHarness({ storage: memoryStore() });
+    yield* service.registerCodeReader({
+      sources: Effect.succeed([
+        { id: "whatsapp", kind: "whatsapp" as const, name: "WhatsApp", state: "not-linked" },
+      ]),
+      read: () => Effect.never,
+    });
+    yield* service.setCodeSources({ messages: true, whatsapp: true });
+    const { accountId } = yield* service.save(website());
+    yield* service.setHandoff(
+      {
+        handoffId: "syncing",
+        threadId: scope.threadId,
+        accountId,
+        accountName: "Synthetic",
+        site: "example.com",
+        kind: "code",
+        codes: [
+          { codeId: "chat", source: "messages", app: "whatsapp", at: "2026-10-27T00:00:10Z" },
+        ],
+        startedAt: "1970-01-01T00:00:00Z",
+        expiresAt: "1970-01-01T00:03:00Z",
+      },
+      Effect.void,
+    );
+    yield* service.insertHandoffCode("syncing", "chat");
+    expect(yield* service.chosenHandoffCode("syncing")).toBe("chat");
+    expect(yield* service.codeSourceOn("whatsapp")).toBe(true);
   }),
 );
 

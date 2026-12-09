@@ -88,6 +88,8 @@ export interface SignInOptions {
       readonly offered: ReadonlyArray<CodeCandidate>;
     }>;
     readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
+    /** Whether the source a code came from is still on: one turned off stops its codes alone. */
+    readonly sourceOn?: (candidate: CodeCandidate) => Effect.Effect<boolean>;
   };
   /**
    * The login's attempt budget, asked before an automatic second submission of a password or code
@@ -864,12 +866,18 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           found = false,
           /** A source's code: the switch as it was when the code was picked. */
           pickedUnder?: number,
+          /** The code's own source, whose switch alone decides, ready or not. */
+          candidate?: CodeCandidate,
         ) {
           const fromSources = pickedUnder !== undefined;
           /** On, and not changed since the code was picked. */
           const switchHolds = Effect.gen(function* () {
             if (!fromSources || !options.codes) return true;
-            return (yield* options.codes.enabled) && (yield* switchVersion) === pickedUnder;
+            const on =
+              candidate !== undefined && options.codes.sourceOn !== undefined
+                ? options.codes.sourceOn(candidate)
+                : options.codes.enabled;
+            return (yield* on) && (yield* switchVersion) === pickedUnder;
           });
           const field = yield* inspect(step);
           // Only into the challenge it was found or chosen for; a limit or a check that appeared
@@ -1000,11 +1008,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : undefined;
             const codes = [...offered].map(([codeId, candidate]) => ({
               codeId,
-              source: candidate.source,
+              // A client that predates WhatsApp reads a chat message's code as a text's.
+              source: candidate.source === "whatsapp" ? ("messages" as const) : candidate.source,
+              ...(candidate.source === "whatsapp" ? { app: "whatsapp" as const } : {}),
               at: DateTime.formatIso(DateTime.makeUnsafe(candidate.at)),
-              // Not this service's by name: who sent it is how the person tells.
-              ...(candidate.named !== undefined && candidate.sender
-                ? { from: candidate.sender.slice(0, 120) }
+              // Not this service's by name, or a chat: who sent it is how the person tells.
+              ...((candidate.named !== undefined || candidate.source === "whatsapp") &&
+              candidate.sender
+                ? { from: (candidate.senderName ?? candidate.sender).slice(0, 120) }
                 : {}),
             }));
             // What the site said to the last password tried here, so the card says it, not the step.
@@ -1104,8 +1115,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
             const chosen = claimedId === undefined ? undefined : offered.get(claimedId);
-            if (action.kind === "code" && chosen && options.codes && claimedUnder !== undefined) {
-              const entered = yield* enterCode(chosen.code, false, claimedUnder);
+            // Its own source turned off since it was offered: the click counts for nothing.
+            const chosenOff =
+              chosen !== undefined &&
+              options.codes?.sourceOn !== undefined &&
+              !(yield* options.codes.sourceOn(chosen));
+            if (chosenOff && claimedId !== undefined) offered.delete(claimedId);
+            if (
+              action.kind === "code" &&
+              chosen &&
+              !chosenOff &&
+              options.codes &&
+              claimedUnder !== undefined
+            ) {
+              const entered = yield* enterCode(chosen.code, false, claimedUnder, chosen);
               if (entered === "refused") return entered;
               if (entered !== "spent") {
                 yield* options.codes.used(chosen);
@@ -1161,7 +1184,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               if (claimedId !== undefined && claimed && !offered.has(claimedId))
                 offered.set(claimedId, claimed);
               if (look.automatic) {
-                const entered = yield* enterCode(look.automatic.code, true, lookedUnder);
+                const entered = yield* enterCode(
+                  look.automatic.code,
+                  true,
+                  lookedUnder,
+                  look.automatic,
+                );
                 if (entered === "refused") return entered;
                 if (entered !== "spent") {
                   yield* sources.used(look.automatic);

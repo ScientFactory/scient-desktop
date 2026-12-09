@@ -347,7 +347,10 @@ export const makeAccountsRpcHandlers = ({
       observe(
         WS_METHODS.accountsSetCodeSources,
         accounts.setCodeSources(input).pipe(
-          Effect.andThen(input.messages ? codeSourcesReadable() : Effect.succeed(true)),
+          // Messages and Mail are read only on a Mac: elsewhere nothing needs macOS's access.
+          Effect.flatMap((mac) =>
+            mac && input.messages ? codeSourcesReadable() : Effect.succeed(true),
+          ),
           Effect.map((readable) => ({ messagesNeedAccess: !readable })),
         ),
       ),
@@ -756,6 +759,12 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         undoPasswordUpdate: unavailable,
         codeSourcesOn: Effect.succeed(false),
         codeSourcesVersion: Effect.succeed(0),
+        macCodesOn: Effect.succeed(false),
+        codeSourceOn: Effect.fn("AccountsService.codeSourceOn")(() => Effect.succeed(false)),
+        registerCodeReader: Effect.fn("AccountsService.registerCodeReader")(() => Effect.void),
+        readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")(() =>
+          Effect.succeed([]),
+        ),
         setKeyLink: unavailable,
         setControls: unavailable,
         setAgentAccess: unavailable,
