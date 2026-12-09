@@ -3,6 +3,11 @@ import * as Effect from "effect/Effect";
 import type {
   ScientCitationStyleSetRequest,
   ScientCitationStylesRequest,
+  ScientLiteratureWatchChangeRequest,
+  ScientLiteratureWatchCreateRequest,
+  ScientLiteratureWatchProbeRequest,
+  ScientLiteratureWatchRequest,
+  ScientLiteratureWatchesRequest,
   ScientManagedBibliographySyncRequest,
   ScientSourceAttachmentPreviewRequest,
   ScientSourceDetailRequest,
@@ -1031,5 +1036,99 @@ export const setEnvironmentScientCitationStyle = Effect.fn(
     timeoutMs: METADATA_REFRESH_TIMEOUT_MS,
     group: "scientSources",
     request: ({ client, headers }) => client.citationStyleSet({ headers, payload }),
+  });
+});
+
+export const listEnvironmentScientLiteratureWatches = Effect.fn(
+  "clientRuntime.state.listEnvironmentScientLiteratureWatches",
+)(function* (input: { readonly prepared: PreparedConnection } & ScientLiteratureWatchesRequest) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.literatureWatches(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.literatureWatches({ headers, payload }),
+  });
+});
+
+export const readEnvironmentScientLiteratureWatch = Effect.fn(
+  "clientRuntime.state.readEnvironmentScientLiteratureWatch",
+)(function* (input: { readonly prepared: PreparedConnection } & ScientLiteratureWatchRequest) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.literatureWatch(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.literatureWatch({ headers, payload }),
+  });
+});
+
+export const probeEnvironmentScientLiteratureWatch = Effect.fn(
+  "clientRuntime.state.probeEnvironmentScientLiteratureWatch",
+)(function* (input: { readonly prepared: PreparedConnection } & ScientLiteratureWatchProbeRequest) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.literatureWatchProbe(),
+    timeoutMs: METADATA_REFRESH_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.literatureWatchProbe({ headers, payload }),
+  });
+});
+
+export const createEnvironmentScientLiteratureWatch = Effect.fn(
+  "clientRuntime.state.createEnvironmentScientLiteratureWatch",
+)(function* (
+  input: { readonly prepared: PreparedConnection } & ScientLiteratureWatchCreateRequest,
+) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.literatureWatchCreate(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.literatureWatchCreate({ headers, payload }),
+  });
+});
+
+export const changeEnvironmentScientLiteratureWatch = Effect.fn(
+  "clientRuntime.state.changeEnvironmentScientLiteratureWatch",
+)(function* (
+  input: { readonly prepared: PreparedConnection } & ScientLiteratureWatchChangeRequest,
+) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.literatureWatchChange(),
+    timeoutMs: METADATA_REFRESH_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.literatureWatchChange({ headers, payload }),
   });
 });

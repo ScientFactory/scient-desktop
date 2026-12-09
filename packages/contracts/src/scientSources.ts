@@ -1,4 +1,11 @@
 import {
+  LiteratureWatchBriefing,
+  LiteratureWatchBriefingSummary,
+  LiteratureWatchDefinition,
+  LiteratureWatchQueries,
+  LiteratureWatchService,
+  LiteratureWatchServiceProbe,
+  LiteratureWatchSettingsPatch,
   MAX_SOURCE_IDENTIFIER_BATCH,
   ScientLibraryRecentChanges,
   ScientSourceUses,
@@ -1571,3 +1578,142 @@ export const ScientSourcesDuplicatesResult = Schema.Struct({
   ),
 });
 export type ScientSourcesDuplicatesResult = typeof ScientSourcesDuplicatesResult.Type;
+
+export const ScientLiteratureWatchesRequest = Schema.Struct({ root: NonEmptyString });
+export type ScientLiteratureWatchesRequest = typeof ScientLiteratureWatchesRequest.Type;
+
+export const ScientLiteratureWatchSummary = Schema.Struct({
+  watchId: NonEmptyString,
+  title: NonEmptyString,
+  everyDays: Schema.Int,
+  paused: Schema.Boolean,
+  running: Schema.optionalKey(Schema.Literal(true)),
+  lastBriefingAt: Schema.optionalKey(NonEmptyString),
+  nextRunAt: Schema.optionalKey(NonEmptyString),
+  /** Unopened briefings count (including quiet or incomplete runs). */
+  unread: Count,
+  unfinished: Schema.optionalKey(Schema.Boolean),
+});
+export type ScientLiteratureWatchSummary = typeof ScientLiteratureWatchSummary.Type;
+
+export const ScientLiteratureWatchesResult = Schema.Struct({
+  watches: Schema.Array(ScientLiteratureWatchSummary),
+  unread: Count,
+  unreadable: Schema.optionalKey(Count),
+});
+export type ScientLiteratureWatchesResult = typeof ScientLiteratureWatchesResult.Type;
+
+export const ScientLiteratureWatchRequest = Schema.Struct({
+  root: NonEmptyString,
+  watchId: NonEmptyString,
+  /** Optional briefing ID to load; defaults to the newest briefing. */
+  briefingId: Schema.optionalKey(NonEmptyString),
+});
+export type ScientLiteratureWatchRequest = typeof ScientLiteratureWatchRequest.Type;
+
+export const ScientLiteratureWatchResult = Schema.Struct({
+  watch: Schema.Struct({
+    ...ScientLiteratureWatchSummary.fields,
+    request: NonEmptyString,
+    details: Schema.optionalKey(NonEmptyString),
+    services: Schema.Array(LiteratureWatchService),
+    queries: LiteratureWatchQueries,
+    settingsVersion: NonEmptyString,
+    running: Schema.Boolean,
+    lastRunError: Schema.optionalKey(NonEmptyString),
+    threadId: Schema.optionalKey(NonEmptyString),
+    briefings: Schema.Array(LiteratureWatchBriefingSummary),
+    briefing: Schema.optionalKey(LiteratureWatchBriefing),
+  }),
+});
+export type ScientLiteratureWatchResult = typeof ScientLiteratureWatchResult.Type;
+
+export const ScientLiteratureWatchProbeRequest = Schema.Struct({
+  root: NonEmptyString,
+  queries: LiteratureWatchQueries,
+  days: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 }))),
+});
+export type ScientLiteratureWatchProbeRequest = typeof ScientLiteratureWatchProbeRequest.Type;
+
+export const ScientLiteratureWatchProbeResult = Schema.Struct({
+  services: Schema.Array(LiteratureWatchServiceProbe),
+});
+export type ScientLiteratureWatchProbeResult = typeof ScientLiteratureWatchProbeResult.Type;
+
+export const ScientLiteratureWatchCreateRequest = Schema.Struct({
+  root: NonEmptyString,
+  ...LiteratureWatchDefinition.fields,
+  paused: Schema.optionalKey(Schema.Boolean),
+  runNow: Schema.optionalKey(Schema.Boolean),
+});
+export type ScientLiteratureWatchCreateRequest = typeof ScientLiteratureWatchCreateRequest.Type;
+
+export const ScientLiteratureWatchCreateResult = Schema.Struct({
+  watchId: NonEmptyString,
+  firstRunStarted: Schema.Boolean,
+});
+export type ScientLiteratureWatchCreateResult = typeof ScientLiteratureWatchCreateResult.Type;
+
+export const ScientLiteratureWatchPaperChange = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literals(["keep", "dismiss", "clear"]),
+    briefingId: NonEmptyString,
+    candidateId: NonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("note"),
+    briefingId: NonEmptyString,
+    candidateId: NonEmptyString,
+    note: Schema.String.check(Schema.isMaxLength(4_000)),
+  }),
+]);
+export type ScientLiteratureWatchPaperChange = typeof ScientLiteratureWatchPaperChange.Type;
+
+export const ScientLiteratureWatchChange = Schema.Union([
+  ScientLiteratureWatchPaperChange,
+  Schema.Struct({
+    action: Schema.Literal("keep-many"),
+    briefingId: NonEmptyString,
+    candidateIds: Schema.Array(NonEmptyString).pipe(
+      Schema.check(Schema.isMinLength(1), Schema.isMaxLength(40)),
+    ),
+  }),
+  Schema.Struct({ action: Schema.Literal("opened"), briefingId: NonEmptyString }),
+  Schema.Struct({
+    action: Schema.Literal("update"),
+    ifMatch: NonEmptyString,
+    patch: LiteratureWatchSettingsPatch,
+  }),
+  Schema.Struct({ action: Schema.Literals(["pause", "resume", "delete", "run-now"]) }),
+]);
+export type ScientLiteratureWatchChange = typeof ScientLiteratureWatchChange.Type;
+
+export const ScientLiteratureWatchChangeRequest = Schema.Struct({
+  root: NonEmptyString,
+  watchId: NonEmptyString,
+  change: ScientLiteratureWatchChange,
+});
+export type ScientLiteratureWatchChangeRequest = typeof ScientLiteratureWatchChangeRequest.Type;
+
+export const ScientLiteratureWatchKeepOutcome = Schema.Struct({
+  outcome: Schema.Literals(["imported", "duplicate", "ambiguous", "not-found", "unavailable"]),
+  sourceId: Schema.optionalKey(NonEmptyString),
+});
+export type ScientLiteratureWatchKeepOutcome = typeof ScientLiteratureWatchKeepOutcome.Type;
+
+export const ScientLiteratureWatchChangeResult = Schema.Struct({
+  kept: Schema.optionalKey(ScientLiteratureWatchKeepOutcome),
+  keptMany: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        candidateId: NonEmptyString,
+        ...ScientLiteratureWatchKeepOutcome.fields,
+      }),
+    ),
+  ),
+  itemConflict: Schema.optionalKey(Schema.Literal(true)),
+  settingsConflict: Schema.optionalKey(Schema.Literal(true)),
+  settingsVersion: Schema.optionalKey(NonEmptyString),
+  scheduleCleanupPending: Schema.optionalKey(Schema.Literal(true)),
+});
+export type ScientLiteratureWatchChangeResult = typeof ScientLiteratureWatchChangeResult.Type;

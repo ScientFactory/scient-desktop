@@ -319,6 +319,7 @@ import { paperQueueRecoveryLayer } from "./scient/papers/PaperQueueRecovery.ts";
 import { accountRenewalLayer } from "./scient/accounts/renewal.ts";
 import { taskResumeLayer } from "./scient/accounts/taskResume.ts";
 import { libraryMovePassLayer } from "./scient/sources/LibraryMovePass.ts";
+import { literatureWatchSchedulePassLayer } from "./scient/sources/literatureWatch/LiteratureWatchSchedule.ts";
 import { finishLibraryRestoreAtStart } from "./scient/sources/LibraryRestoreRuns.ts";
 // SCIENT-FORK:START — generated-image temp files a crash left behind.
 import { generatedImageTempSweepLayer } from "./generatedImageAttachments.ts";
@@ -1136,6 +1137,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     scientFeatureUsageLayer,
     documentCaptureStartupSweepLayer,
     libraryMovePassLayer,
+    literatureWatchSchedulePassLayer,
     libraryIndexWarmLayer,
     retiredJournalIconCacheLayer,
     paperQueueRecoveryLayer,

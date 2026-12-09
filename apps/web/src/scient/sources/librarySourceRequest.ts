@@ -6,10 +6,11 @@ import { create } from "zustand";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { scientSourcesSurface } from "~/scient/rightPanel/surfaces";
 
-/** What the Library should show next: one source, or the whole personal library. */
+/** What the Library should show next: one source, the whole personal library, or a watch. */
 type LibraryRequestTarget =
   | { readonly kind: "source"; readonly sourceId: string }
-  | { readonly kind: "library" };
+  | { readonly kind: "library" }
+  | { readonly kind: "watch"; readonly watchId?: string };
 
 interface LibrarySourceRequestState {
   /**
@@ -55,8 +56,13 @@ export function openLibrarySource(input: {
 export function openWholeLibrary(input: {
   readonly threadRef: ScopedThreadRef;
   readonly root: string;
+  readonly watchId?: string;
 }): void {
-  openLibrary(input.threadRef, input.root, { kind: "library" });
+  openLibrary(
+    input.threadRef,
+    input.root,
+    input.watchId ? { kind: "watch", watchId: input.watchId } : { kind: "library" },
+  );
   useRightPanelStore.getState().setMaximized(input.threadRef, true);
 }
 
@@ -75,6 +81,7 @@ export function useLibrarySourceRequest(
   ready: boolean,
   show: (sourceId: string) => void,
   showWholeLibrary: () => void,
+  showWatch?: (watchId?: string) => void,
 ): void {
   const key = requestKey(threadRef, root);
   const request = useLibrarySourceRequestStore((state) => state.byKey[key] ?? null);
@@ -82,9 +89,10 @@ export function useLibrarySourceRequest(
   useEffect(() => {
     if (!request || !ready) return;
     if (request.target.kind === "source") show(request.target.sourceId);
+    else if (request.target.kind === "watch") showWatch?.(request.target.watchId);
     else showWholeLibrary();
     acknowledgeLibrarySourceRequest(key, request.id);
-  }, [key, ready, request, show, showWholeLibrary]);
+  }, [key, ready, request, show, showWholeLibrary, showWatch]);
 }
 
 /** Changes whenever the Library panel shows a changed Library, so documents can read it again. */

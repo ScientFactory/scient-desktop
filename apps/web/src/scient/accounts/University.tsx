@@ -412,7 +412,7 @@ export function UniversityCrest({
           }
         >
           <GraduationCapIcon />
-          <span className="@max-[30rem]:hidden">
+          <span className="@max-[35rem]:hidden">
             <T>Connect your university</T>
           </span>
         </PopoverTrigger>
@@ -456,7 +456,7 @@ export function UniversityCrest({
         >
           <UniversityIcon site={shown.domain ?? ""} className="size-5" />
           {waiting && canWrite ? (
-            <span className="@max-[28rem]:hidden">
+            <span className="@max-[30rem]:hidden">
               <T>Sign in</T>
             </span>
           ) : null}

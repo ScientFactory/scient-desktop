@@ -7,6 +7,7 @@ import { Tool } from "effect/ai";
 import { makeScientOperationCatalog, scientOperationCatalog } from "./ScientOperationCatalog.ts";
 import { ScientOperation } from "./ScientOperationTool.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
+import { ScientLiteratureWatchToolkit } from "./toolkits/literatureWatch/tools.ts";
 import { ScientReferencesToolkit } from "./toolkits/references/tools.ts";
 import { ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
 import { ScientSystematicReviewsToolkit } from "./toolkits/systematicReviews/tools.ts";
@@ -24,6 +25,7 @@ it("preserves automatic Sources writes independently of the Browser grant", () =
     ...Object.values(ScientSourcesToolkit.tools),
     ...Object.values(ScientReferencesToolkit.tools),
     ...Object.values(ScientSystematicReviewsToolkit.tools),
+    ...Object.values(ScientLiteratureWatchToolkit.tools),
     ...Object.values(ScientAnnotationsToolkit.tools),
   ];
   expect(available).toHaveLength(3 + 1 + 1 + 8 + sources.length + 1);
