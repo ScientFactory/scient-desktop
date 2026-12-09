@@ -33,8 +33,10 @@ import {
   ScientReleaseNotesProvider,
 } from "../scient/releaseNotes/ScientReleaseNotes";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — sign-in pages open for the starting client from one app-level watcher.
+// SCIENT-FORK:START — sign-in pages open for the starting client from one app-level watcher,
+// and a sign-in that waits for a code says so when no setup view shows it.
 import { ProviderSignInPageCoordinator } from "../scient/providerConnection/ProviderSignInPageCoordinator";
+import { ProviderSignInInputReminder } from "../scient/providerConnection/ProviderSignInInputReminder";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Add project ▸ Overleaf project's dialog outlives the palette.
 import { OverleafNewProjectDialogHost } from "../scient/overleaf/OverleafNewProject";
@@ -278,8 +280,9 @@ function RootRouteBranch() {
       {/* SCIENT-FORK:START — What's new dialog; the sidebar card and About both open it. */}
       <ScientReleaseNotesDialogHost />
       {/* SCIENT-FORK:END */}
-      {/* SCIENT-FORK:START — app-level sign-in page opener. */}
+      {/* SCIENT-FORK:START — app-level sign-in page opener and code reminder. */}
       <ProviderSignInPageCoordinator />
+      <ProviderSignInInputReminder />
       {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK: the share commands open the room dialog in place of T3's guest link one. */}
       <RoomDialogHost />

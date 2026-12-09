@@ -45,6 +45,28 @@ export function isActiveProviderConnectionOperation(
   );
 }
 
+/**
+ * What an active sign-in waits for the user to do in Scient: read a device code to type on the
+ * provider's page, or paste back what the provider shows. A redirect URL needs pasting only on
+ * another device, where the provider cannot reach the server's local return address.
+ */
+export function providerConnectionInputNeeded(
+  operation: ProviderConnectionOperation | null | undefined,
+  onThisDevice: boolean,
+): "device-code" | "code" | null {
+  if (
+    !operation ||
+    !isActiveProviderConnectionOperation(operation) ||
+    operation.status === "starting" ||
+    operation.status === "verifying"
+  ) {
+    return null;
+  }
+  if (operation.userCode !== undefined) return "device-code";
+  if (operation.acceptsAuthorizationCode !== true) return null;
+  return operation.authorizationResponseKind === "callback_url" && onThisDevice ? null : "code";
+}
+
 export function isActiveProviderRuntimeOperation(
   operation: ProviderRuntimeOperation | null | undefined,
 ): boolean {

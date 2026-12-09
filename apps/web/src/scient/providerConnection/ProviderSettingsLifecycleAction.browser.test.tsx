@@ -355,6 +355,34 @@ describe("row sign-in", () => {
     await commands.connect.mock.results[0]!.value;
     expect(onManage).toHaveBeenCalledTimes(1);
   });
+
+  it("opens the setup view when the browser sign-in shows a code to paste back", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const onManage = vi.fn();
+    const waitingForCode = signedOut(
+      "antigravity",
+      ["antigravity_google"],
+      waiting({
+        authorizationUrlKind: "primary",
+        acceptsAuthorizationCode: true,
+        authorizationResponseKind: "code",
+      }),
+    );
+    commands.connect.mockResolvedValue(waitingForCode);
+    await renderRow(_fixture, signedOut("antigravity", ["antigravity_google"]), onManage);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => commands.connect.mock.calls).toEqual([["antigravity_google"]]);
+    await commands.connect.mock.results[0]!.value;
+    expect(onManage).toHaveBeenCalledTimes(1);
+
+    // Back on the row, it says what the sign-in waits for instead of spinning.
+    await renderRow(_fixture, waitingForCode, onManage);
+    await page.getByRole("button", { name: "Enter code", exact: true }).click();
+    expect(onManage).toHaveBeenCalledTimes(2);
+  });
 });
 
 function _createFixture() {

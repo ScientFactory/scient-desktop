@@ -5,7 +5,14 @@ import type {
   ProviderManagedRuntimeAction,
   ServerProvider,
 } from "@t3tools/contracts";
-import { DownloadIcon, LoaderIcon, LogInIcon, RefreshCwIcon, Settings2Icon } from "lucide-react";
+import {
+  DownloadIcon,
+  KeyRoundIcon,
+  LoaderIcon,
+  LogInIcon,
+  RefreshCwIcon,
+  Settings2Icon,
+} from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -16,6 +23,7 @@ import {
   isActiveProviderConnectionOperation,
   isActiveProviderRuntimeOperation,
   isProviderRuntimePresentedAsInstalled,
+  providerConnectionInputNeeded,
 } from "./providerConnectionPresentation";
 import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
 import { oneClickSignInMethod } from "./oneClickSignIn";
@@ -78,13 +86,31 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
     : externalUpdateActive
       ? gt({ context: "provider status" })`Updating`
       : null;
+  const onThisDevice = useEnvironmentIsOnThisDevice(props.environmentId);
+  const inputNeeded = providerConnectionInputNeeded(
+    props.provider.connection?.operation,
+    onThisDevice,
+  );
   return (
     <ProviderSettingsActions
       displayName={props.displayName}
       onManage={props.onManage}
-      labeled={progressLabel === null && action === "manage"}
+      labeled={progressLabel === null && inputNeeded === null && action === "manage"}
     >
-      {progressLabel !== null ? (
+      {inputNeeded !== null ? (
+        // The sign-in waits for the user: the button says what to do, not that it is busy.
+        <Button
+          onClick={() => props.onManage()}
+          size="compact"
+          type="button"
+          variant="ghost-primary"
+        >
+          <KeyRoundIcon aria-hidden />
+          {inputNeeded === "device-code"
+            ? gt({ context: "verb, shows a sign-in code" })`Show code`
+            : gt({ context: "verb, opens where to paste a sign-in code" })`Enter code`}
+        </Button>
+      ) : progressLabel !== null ? (
         <ActionDetail detail={operationActive ? presentation.detail : null}>
           <Button
             aria-label={gt`${{ status: progressLabel }} ${{ provider: props.displayName }}`}
@@ -203,11 +229,15 @@ function BrowserSignInButton(props: {
 
   const continueSignIn = (provider: ServerProvider) => {
     const operation = provider.connection?.operation;
-    // A flow waiting on a code or pairing continues in the setup view.
+    // A flow waiting on a code or pairing continues in the setup view; a plain browser
+    // sign-in finishes on its own, unless the provider shows a code to paste back.
     if (
       onThisDevice &&
       isActiveProviderConnectionOperation(operation) &&
-      !(operation?.status === "waiting_for_browser" && operation.authorizationUrlKind === "primary")
+      (!(
+        operation?.status === "waiting_for_browser" && operation.authorizationUrlKind === "primary"
+      ) ||
+        providerConnectionInputNeeded(operation, onThisDevice) !== null)
     ) {
       props.onManage();
     }
