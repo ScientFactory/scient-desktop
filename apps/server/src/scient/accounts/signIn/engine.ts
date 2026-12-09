@@ -1160,6 +1160,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 return "continue" as const;
               }
             }
+            // Used once, like a backup code: a field that changed since the text drops it unsent.
             if (action.kind === "code" && textedCode !== undefined) {
               const code = Redacted.value(textedCode);
               textedCode = undefined;

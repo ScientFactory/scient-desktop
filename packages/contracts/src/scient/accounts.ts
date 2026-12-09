@@ -1845,6 +1845,8 @@ export const AccountCodeSourcesResult = Schema.Struct({
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
+ * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
+ * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
  */
 export const ACCOUNTS_PROTOCOL = 5;
 /**
