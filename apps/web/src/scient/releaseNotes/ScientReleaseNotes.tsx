@@ -406,7 +406,7 @@ function ScientReleaseHistory({
               }
               className={
                 isCurrent
-                  ? "block w-full cursor-pointer bg-[linear-gradient(90deg,color-mix(in_srgb,var(--scient-warm-white)_74%,white)_0%,transparent_100%)] px-5 py-4 text-start outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_55%,white)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)] dark:bg-[linear-gradient(90deg,color-mix(in_srgb,var(--scient-burgundy)_12%,transparent)_0%,transparent_100%)]"
+                  ? "block w-full cursor-pointer from-[color-mix(in_srgb,var(--scient-warm-white)_74%,white)] to-transparent ltr:bg-linear-to-r rtl:bg-linear-to-l px-5 py-4 text-start outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_55%,white)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)] dark:from-[color-mix(in_srgb,var(--scient-burgundy)_12%,transparent)]"
                   : "block w-full cursor-pointer px-5 py-4 text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
               }
               onClick={() => onSelect(release)}

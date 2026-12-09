@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 
 import { SCIENT_RELEASE_NOTES } from "./catalog";
+import { requestReleaseHistory } from "./releaseHistoryRequests";
 import {
   ScientReleaseCard,
   ScientReleaseNotesDialogHost,
@@ -102,4 +103,31 @@ it("keeps the English notes left to right in a right-to-left interface", async (
   expect(notes.length).toBeGreaterThan(0);
   expect(new Set(notes.map((note) => getComputedStyle(note).direction))).toEqual(new Set(["ltr"]));
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+});
+
+// The current release's highlight is strongest at the start edge, where its title starts.
+it.each([
+  ["ltr", "to right|90deg"],
+  ["rtl", "to left|270deg"],
+] as const)("starts the current release's highlight at the start edge (%s)", async (dir, runs) => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  document.documentElement.dir = dir;
+  _fixture.cleanup.defer(() => document.documentElement.removeAttribute("dir"));
+  _fixture.host = document.createElement("div");
+  document.body.append(_fixture.host);
+  _fixture.root0 = _fixture.stack.use(
+    await _fixtureRender(null, { container: _fixture.host, router: false }),
+  );
+  await _fixture.root0.rerender(<ScientReleaseNotes />);
+
+  requestReleaseHistory();
+  const current = page.getByRole("button", {
+    name: `Read release notes for Scient ${SCIENT_RELEASE_NOTES[0].version}, current version`,
+  });
+  await expect.element(current).toBeVisible();
+  expect(getComputedStyle(current.element()).backgroundImage).toMatch(
+    new RegExp(`^linear-gradient\\((?:${runs})[ ,]`),
+  );
+  await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
 });
