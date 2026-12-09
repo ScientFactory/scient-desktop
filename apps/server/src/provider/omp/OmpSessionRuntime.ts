@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 
 import type { OmpRpcClient, OmpRpcNotification } from "effect-omp-rpc/client";
 import { isOmpLiveFrame, type OmpLiveVoice } from "./OmpLiveVoice.ts";
-import type { OmpRpcEvent, OmpRpcState } from "effect-omp-rpc/schema";
+import type { OmpAwaitedJob, OmpRpcEvent, OmpRpcState } from "effect-omp-rpc/schema";
 import { isRecord } from "effect-omp-rpc/schema";
 import { encodeOmpModelSlug } from "./OmpModel.ts";
 import { makeOmpAssistantContent, type OmpAssistantContentUpdate } from "./OmpAssistantContent.ts";
@@ -151,7 +151,12 @@ export type OmpSessionUpdate =
    * session again, so no subagent it started is still running.
    */
   | { readonly type: "session-settled" }
-  | { readonly type: "background-work"; readonly pending: boolean }
+  | {
+      readonly type: "background-work";
+      readonly pending: boolean;
+      /** The jobs whose results start the next turn; absent from older Scient Agents and from prompt results. */
+      readonly jobs?: ReadonlyArray<OmpAwaitedJob>;
+    }
   /** OMP injected a finished background job's result into the open turn's run. */
   | { readonly type: "background-result"; readonly id: string; readonly detail?: string }
   | { readonly type: "model-changed"; readonly model?: string; readonly thinkingLevel?: string }
@@ -781,7 +786,12 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
     if (state.isSettled !== undefined) reportsPromptResults = true;
     if (state.isSettled === true) sessionSettled();
     const pending = state.isSettled === undefined ? state.hasPendingAsyncWork : !state.isSettled;
-    if (pending !== undefined) yield* publish({ type: "background-work", pending });
+    if (pending !== undefined)
+      yield* publish({
+        type: "background-work",
+        pending,
+        ...(state.awaitedJobs ? { jobs: state.awaitedJobs } : {}),
+      });
     // An acknowledged prompt may never emit agent_start. Only count time
     // when OMP is idle and no extension is waiting for the user's answer.
     if (turn.phase === "accepted") {

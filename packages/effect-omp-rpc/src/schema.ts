@@ -108,6 +108,15 @@ export const OmpNegotiateResult = Schema.Struct({
 });
 export type OmpNegotiateResult = typeof OmpNegotiateResult.Type;
 
+/** A running background job whose result starts Scient Agent's next turn (`get_state.awaitedJobs`). */
+export const OmpAwaitedJob = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  label: Schema.String,
+  intent: Schema.optional(Schema.String),
+});
+export type OmpAwaitedJob = typeof OmpAwaitedJob.Type;
+
 export const OmpRpcState = Schema.Struct({
   model: Schema.optional(
     Schema.Struct({
@@ -120,6 +129,7 @@ export const OmpRpcState = Schema.Struct({
   isCompacting: Schema.optional(Schema.Boolean),
   isSettled: Schema.optional(Schema.Boolean),
   hasPendingAsyncWork: Schema.optional(Schema.Boolean),
+  awaitedJobs: Schema.optional(Schema.Array(OmpAwaitedJob)),
   sessionFile: Schema.optional(Schema.String),
   sessionId: Schema.optional(Schema.String),
   sessionName: Schema.optional(Schema.String),
