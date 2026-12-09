@@ -725,28 +725,41 @@ export const layer = Layer.effect(
         environmentId: EnvironmentId,
       ) {
         const tab = `${input.threadId}\u0000${input.tabId}`;
-        if (watching.has(tab)) return { watching: true };
-        watching.add(tab);
-        const done = Effect.sync(() => void watching.delete(tab));
-        const inTab = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          effect.pipe(
-            Effect.provideService(AccountsService, accounts),
-            Effect.provideService(
-              AgentInvocationContext,
-              userRunInvocation(input.threadId, environmentId),
-            ),
-          );
-        const found = yield* inTab(tabCodeLogin(input)).pipe(Effect.orElseSucceed(() => undefined));
-        if (!found) {
-          yield* done;
-          return { watching: false };
-        }
-        yield* inTab(answerTabCode(input, found)).pipe(
-          Effect.ignore,
-          Effect.ensuring(done),
-          Effect.forkIn(scope),
+        const admitted = yield* Deferred.make<boolean>();
+        // Reserving the tab and starting its handler are one step, and the handler alone clears
+        // the reservation, however it ends: not admitted, answered, or interrupted while it looks.
+        // A request given up while the tab is still being looked at takes the look with it.
+        const watchingNow = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.suspend(() => {
+            if (watching.has(tab)) return Effect.succeed(true);
+            watching.add(tab);
+            return tabCodeLogin(input).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.tap((found) => Deferred.succeed(admitted, found !== undefined)),
+              Effect.flatMap((found) =>
+                found === undefined ? Effect.void : answerTabCode(input, found),
+              ),
+              Effect.ignore,
+              Effect.ensuring(
+                Deferred.succeed(admitted, false).pipe(
+                  Effect.andThen(Effect.sync(() => void watching.delete(tab))),
+                ),
+              ),
+              Effect.provideService(AccountsService, accounts),
+              Effect.provideService(
+                AgentInvocationContext,
+                userRunInvocation(input.threadId, environmentId),
+              ),
+              Effect.forkIn(scope, { startImmediately: true }),
+              Effect.flatMap((handler) =>
+                restore(Deferred.await(admitted)).pipe(
+                  Effect.onInterrupt(() => Fiber.interrupt(handler)),
+                ),
+              ),
+            );
+          }),
         );
-        return { watching: true };
+        return { watching: watchingNow };
       }),
       signInAsPerson: Effect.fn("AccountAgentService.signInAsPerson")(function* (
         input: AccountSignInAsPersonInput,
