@@ -36,17 +36,18 @@ describe("providerSignInFailure", () => {
       providerSignInFailure({
         ...codex,
         status: "warning",
-        auth: { status: "unauthenticated", required: true },
+        auth: { status: "unauthenticated", required: true, rejected: true },
         message: "Codex sign-in expired. Sign in again.",
       }),
     ).toEqual({
       reason: "sign-in-expired",
       error: { message: "Codex sign-in expired. Sign in again.", code: "codex/sign-in-expired" },
     });
+    // Claude, Droid and Grok report a plain sign-out as a warning: only `rejected` means refused.
     expect(
       providerSignInFailure({
         ...codex,
-        status: "error",
+        status: "warning",
         auth: { status: "unauthenticated", required: true },
         message: "Not signed in.",
       })?.error.code,

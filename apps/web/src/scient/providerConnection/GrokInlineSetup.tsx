@@ -48,6 +48,7 @@ import {
   needsManagedRuntimeRecovery,
   providerAccountIdentity,
 } from "./providerConnectionPresentation";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -107,6 +108,8 @@ export function GrokInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -490,8 +493,13 @@ export function GrokInlineSetup(props: {
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          signInError ??
-          gt`Sign in with your existing Grok subscription. Scient never sees your password.`
+          <ProviderSignInStatusBody
+            localError={localError}
+            provider={props.provider}
+            reportsSignInFailure={props.reportsSignInFailure}
+          >
+            {gt`Sign in with your existing Grok subscription. Scient never sees your password.`}
+          </ProviderSignInStatusBody>
         }
         icon={
           signInError ? (

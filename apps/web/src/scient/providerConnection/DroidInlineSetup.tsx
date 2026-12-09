@@ -32,6 +32,7 @@ import {
   needsManagedRuntimeRecovery,
   providerAccountIdentity,
 } from "./providerConnectionPresentation";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
@@ -68,6 +69,8 @@ export function DroidInlineSetup(props: {
    */
   readonly modelsActions?: { readonly primary: ReactNode; readonly secondary: ReactNode };
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -514,10 +517,15 @@ export function DroidInlineSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={
-            checkError ??
-            signInError ??
-            props.provider.message ??
-            gt`Assisted sign in is unavailable.`
+            checkError ?? (
+              <ProviderSignInStatusBody
+                localError={localError}
+                provider={props.provider}
+                reportsSignInFailure={props.reportsSignInFailure}
+              >
+                {props.provider.message ?? gt`Assisted sign in is unavailable.`}
+              </ProviderSignInStatusBody>
+            )
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role={(checkError ?? signInError) ? "alert" : undefined}
@@ -534,9 +542,15 @@ export function DroidInlineSetup(props: {
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          checkError ??
-          signInError ??
-          gt`Sign in with your existing Factory subscription. Droid owns the secure flow; Scient never sees your password.`
+          checkError ?? (
+            <ProviderSignInStatusBody
+              localError={localError}
+              provider={props.provider}
+              reportsSignInFailure={props.reportsSignInFailure}
+            >
+              {gt`Sign in with your existing Factory subscription. Droid owns the secure flow; Scient never sees your password.`}
+            </ProviderSignInStatusBody>
+          )
         }
         icon={
           (checkError ?? signInError) ? (

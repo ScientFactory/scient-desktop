@@ -43,7 +43,7 @@ import {
 } from "./providerConnectionPresentation";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import { ProviderAuthorizationCodeDisclosure } from "./ProviderAuthorizationCodeForm";
-import { ProviderSignInFailureText } from "./ProviderSignInReport";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -540,26 +540,21 @@ export function ClaudeInlineSetup(props: {
 
   const signInError =
     localError ?? (connectionOperation?.status === "failed" ? connectionOperation.message : null);
-  const reportedFailure =
-    props.reportsSignInFailure && localError === null && connectionOperation?.status === "failed"
-      ? connectionOperation
-      : null;
   const canInstallManaged =
     !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          reportedFailure ? (
-            <ProviderSignInFailureText operation={reportedFailure} provider={props.provider}>
-              {reportedFailure.message}
-            </ProviderSignInFailureText>
-          ) : (
-            (signInError ??
-            (signInMethod === "claude_subscription"
+          <ProviderSignInStatusBody
+            localError={localError}
+            provider={props.provider}
+            reportsSignInFailure={props.reportsSignInFailure}
+          >
+            {signInMethod === "claude_subscription"
               ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
-              : gt`Connect your Anthropic Console account. Scient never sees your password.`))
-          )
+              : gt`Connect your Anthropic Console account. Scient never sees your password.`}
+          </ProviderSignInStatusBody>
         }
         icon={
           signInError ? (

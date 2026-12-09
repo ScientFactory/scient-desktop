@@ -8,7 +8,7 @@ import type {
 export type ProviderSignInFailureCode =
   | "sign-in-failed"
   | "sign-in-failed-after-sign-in"
-  /** A provider that was working lost its sign-in; Reconnect repairs it. */
+  /** The provider refused a sign-in it had accepted (`auth.rejected`); Reconnect repairs it. */
   | "sign-in-expired"
   /** One model account of a provider that holds several lost its sign-in. */
   | "account-signed-out"
@@ -21,10 +21,16 @@ export interface ProviderSignInFailure {
   readonly error: FeedbackErrorContext;
 }
 
+/** A sign-in attempt: a connection operation, or a provider's own sign-in flow in that shape. */
+export type ProviderSignInAttempt = Pick<
+  ProviderConnectionOperation,
+  "status" | "message" | "failedAfterSignIn"
+>;
+
 /** The sign-in failure a provider shows, or null when it shows none. */
 export function providerSignInFailure(
   provider: ServerProvider,
-  operation: ProviderConnectionOperation | null | undefined = provider.connection?.operation,
+  operation: ProviderSignInAttempt | null | undefined = provider.connection?.operation,
   /** A signed-out model account shown with its Reconnect, and the words shown for it. */
   signedOutAccount?: { readonly message: string },
 ): ProviderSignInFailure | null {
@@ -36,7 +42,7 @@ export function providerSignInFailure(
     ? failed.failedAfterSignIn
       ? "sign-in-failed-after-sign-in"
       : "sign-in-failed"
-    : unauthenticated && provider.status === "warning"
+    : unauthenticated && provider.auth.rejected
       ? "sign-in-expired"
       : unauthenticated
         ? "signed-out"
