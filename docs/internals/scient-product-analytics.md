@@ -845,14 +845,22 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   transfers by event name, not by kind, and leave them out of per-kind website counts.
 - `credential.check` before a scheduled run carries the pinned sign-in's kind and site once its row
   is read; a check that ended before that (Accounts locked or unreadable, or an internal error)
-  carries `credentialKind: "unknown"`.
-- `credential.renewal` with `blocked_by_policy` ("Sign in only when I ask") is sent once per
-  signed-out spell; it and a stop during a site's limit sent nothing, so `attemptsBucket` does not
-  count them.
+  carries `credentialKind: "unknown"`. An internal error is `outcome: "error"`, `verdict:
+  "internal_error"`: reading the pin failed, and the run goes ahead (`runProceeds: true`), or the
+  check of a pin it read failed, and the run waits for a sign-in (`runProceeds: false`).
+- `credential.renewal` with `blocked_by_policy` ("Sign in only when I ask") or `limited` for a
+  sign-in the one rule refused is read from the attempt's closed `block`, not its message. A
+  background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
+  anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
+  "whatsapp"`.
 - `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
   instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
   turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
-  403 is not one, since it also refuses a model, a region or a request.
+  403 is not one, since it also refuses a model, a region or a request. A status check that finds
+  the provider refused its sign-in (`auth.rejected`) breaks it as `rejected`, else `signed_out`.
+- An agent's Reconnect on Accounts opens its sign-in card in place and records
+  `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
+  `credential.restored`, sent once the provider shows the sign-in working again.
 
 ## Whose failure, and what agents run outside Scient
 
