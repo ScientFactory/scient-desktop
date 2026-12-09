@@ -58,6 +58,7 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
@@ -70,7 +71,7 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { useEnvironmentQuery } from "~/state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -99,6 +100,7 @@ import {
   accountIconUrl,
   accountManagePage,
   accountStatusLabel,
+  automaticSignInReason,
   signInInterrupted,
   activityItemLine,
   activityWithChanges,
@@ -215,7 +217,7 @@ function AccountRow({
   const snapshot = useAccounts(environmentId).data;
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
-  const nowMs = useNowPast(university ? holdEnds(snapshot?.accounts ?? []) : []);
+  const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
   const statusLabel = accountStatusLabel(
     account,
     (iso) => formatRelativeTimeLabel(iso, undefined, messages),
@@ -232,6 +234,15 @@ function AccountRow({
       details.kind === "website" && details.sites.some((own) => loginSiteKey(own) === origin),
   );
   const held = signInStopped(account.signIn) || interrupted;
+  const minuteMs = Date.parse(`${useNowMinute()}:00Z`);
+  // Why Scient won't sign this row back in by itself; Sign in sits beside it.
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const waiting =
+    snapshot && !university
+      ? automaticSignInReason(account, snapshot, minuteMs, messages, (iso) =>
+          formatShortTimestamp(iso, timestampFormat),
+        )
+      : undefined;
   const signInAgain = held || account.signIn?.state === "signed-out";
   const openSite = async () => {
     if (!site) return;
@@ -329,7 +340,11 @@ function AccountRow({
               <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
                 {statusLabel}
               </TooltipTrigger>
-              {account.signIn?.detail ? <TooltipPopup>{account.signIn.detail}</TooltipPopup> : null}
+              {waiting || account.signIn?.detail ? (
+                <TooltipPopup>
+                  {[waiting, account.signIn?.detail].filter(Boolean).join(". ")}
+                </TooltipPopup>
+              ) : null}
             </Tooltip>
           ) : null}
           {finding ? (
@@ -356,7 +371,10 @@ function AccountRow({
       control={
         <div className="flex items-center gap-2">
           {(university && !signedIntoUniversity(account)) ||
-          (!university && held && signInAnyRow && details.kind === "website") ? (
+          (!university &&
+            (held || waiting !== undefined) &&
+            signInAnyRow &&
+            details.kind === "website") ? (
             <Button
               size="xs"
               variant="outline"

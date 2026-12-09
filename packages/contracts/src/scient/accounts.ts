@@ -398,6 +398,26 @@ export const AccountSignInOutcome = Schema.Literals([
 export type AccountSignInOutcome = typeof AccountSignInOutcome.Type;
 
 /**
+ * Why Scient won't sign in to a login by itself now (`automaticSignInBlocks`), in its order: what
+ * the site said last, the person's choices, then the hour: a failed sign-in of the login or a
+ * network-level limit on its site (`site-failed`; for tab autofill, any failed sign-in on the
+ * site), or a submit by itself not settled yet (`site-busy`).
+ */
+export const AutomaticSignInBlock = Schema.Literals([
+  "limited",
+  "password-rejected",
+  "code-rejected",
+  "needs-you",
+  "failed",
+  "one-session",
+  "signed-out",
+  "renewal-off",
+  "site-failed",
+  "site-busy",
+]);
+export type AutomaticSignInBlock = typeof AutomaticSignInBlock.Type;
+
+/**
  * Where an account's sign-in stands. Besides `signed-in`, a sign-in attempt ends in `needs-you`,
  * `password-rejected`, `code-rejected`, `limited` or `failed`; looking at the site finds
  * `signed-in`, `signed-out` or `unknown`, and can also find `limited` or a session that keeps
@@ -1867,6 +1887,19 @@ export const AccountsSnapshot = Schema.Struct({
    */
   signInFactors: Schema.optional(
     Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
+  ),
+  /**
+   * Logins whose sign-ins by itself wait out the hour (`AccountsService.signInBudget`), until
+   * `until`: a failed sign-in of the login, a limit on its site, or its tab's submit not settled.
+   */
+  signInHours: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        accountId: AccountId,
+        block: Schema.Literals(["site-failed", "site-busy"]),
+        until: IsoDateTime,
+      }),
+    ),
   ),
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */

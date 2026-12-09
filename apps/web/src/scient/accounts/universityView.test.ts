@@ -163,7 +163,7 @@ describe("the Library's word on a university", () => {
     };
     expect(status(failedNow, attemptEnded)).toBe("failed");
     // Ready again once that hold ends, when the screen looks again, the failure beside it.
-    expect(holdEnds([failedNow])).toEqual([Date.parse("2026-12-08T09:20:00.000Z")]);
+    expect(holdEnds({ accounts: [failedNow] })).toEqual([Date.parse("2026-12-08T09:20:00.000Z")]);
     const later = Date.parse("2026-12-08T09:21:00.000Z");
     expect(universityStatus(group(failedNow), attemptEnded, undefined, false, later)).toBe("ready");
     expect(readySession(group(failedNow), attemptEnded)).toBe("failed");
@@ -192,6 +192,46 @@ describe("the Library's word on a university", () => {
       "signed-in",
     );
     expect(status(saved({ ...ended, by: "action" }), able)).toBe("signed-out");
+  });
+
+  it("says Ready only once the login's hour has passed, as the engine refuses until then", () => {
+    const failed = {
+      ...row("acc_huji", { state: "failed", at: "2026-12-08T08:29:00.000Z" }),
+      secrets: { password: { source: { type: "scient" } } },
+    } as AccountSummary;
+    const snapshot = {
+      renewAutomatically: true,
+      signInFactors: { acc_huji: "none" as const },
+      signInEnds: [end("failed", "2026-12-08T08:29:00.000Z")],
+      signInHours: [
+        {
+          accountId: failed.accountId,
+          block: "site-failed" as const,
+          until: "2026-12-08T09:29:00.000Z",
+        },
+      ],
+    };
+    const at = (iso: string) =>
+      universityStatus(group(failed), snapshot, undefined, false, Date.parse(iso));
+    // 31 minutes on, the failure's own half hour has lifted, but a paper would still be refused.
+    expect(at("2026-12-08T09:00:00.000Z")).toBe("failed");
+    expect(holdEnds({ accounts: [failed], ...snapshot })).toContain(
+      Date.parse("2026-12-08T09:29:00.000Z"),
+    );
+    expect(at("2026-12-08T09:30:00.000Z")).toBe("ready");
+    expect(readySession(group(failed), snapshot)).toBe("failed");
+    // The login's own tab submit not yet settled leaves Ready: the person's tab settles it.
+    const signedOut = {
+      ...failed,
+      signIn: { state: "signed-out", at: "2026-12-08T08:00:00.000Z" },
+    } as AccountSummary;
+    const busy = {
+      ...snapshot,
+      signInEnds: [],
+      signInHours: [{ ...snapshot.signInHours[0]!, block: "site-busy" as const }],
+    };
+    const now = Date.parse("2026-12-08T09:00:00.000Z");
+    expect(universityStatus(group(signedOut), busy, undefined, false, now)).toBe("ready");
   });
 
   it("signs in through the row with the saved password, and keeps a sibling's failed try in view", () => {

@@ -166,7 +166,8 @@ says "Signing in · a code is coming". If a site sends a code anyway, **Needs yo
 is Scient signing in to _site_" at once, and Scient tries the code it can read itself. To keep
 Scient from signing in by itself at all, turn off **Renew sign-ins automatically** in Settings →
 Accounts; it then only looks. Only your own **Sign in** and **Check** sign in then; a scheduled task, or
-an agent's request, that needs a sign-in waits for you in **Needs you**. Connectors' own sign-ins are refreshed ahead once a day, so one that has
+an agent's request, that needs a sign-in waits for you in **Needs you**, and a sign-in page in a
+tab is filled but left for you to submit. Connectors' own sign-ins are refreshed ahead once a day, so one that has
 ended says **Sign in** before an agent needs it.
 
 Microsoft work, school and personal accounts stay signed in the same way: Scient answers "Stay
@@ -177,7 +178,12 @@ in in Microsoft Edge**: only Edge on an enrolled computer can pass that check.
 Some sites keep one session per account, so signing in anywhere signs you out everywhere else.
 Turn on **Sign in only when I ask** in the row's menu (or ask an agent to) and Scient never signs in
 there by itself: when its session ends, it asks you in **Needs you** instead of signing you out of
-your own browser.
+your own browser. A sign-in page for it in a Scient tab, in any profile, is filled but not
+submitted, so a session in another profile keeps going until you press the button.
+
+A row that's signed out, or whose last sign-in didn't go through, shows **Sign in** whenever
+Scient won't sign it back in by itself; point at its status to see why, such as "Scient waits for
+a password that works" or when it tries again.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
@@ -196,13 +202,15 @@ save again**. A sign-in waiting for you offers **Use saved** when Scient didn't 
 On the phone, each computer's settings have **Accounts & secrets**: the agent switch, your saved
 logins and keys, each with **Check** and **Turn on/off for agents**.
 
-**When a sign-in doesn't go through**, Scient waits before trying that site by itself again: half
-an hour after a failure, then a day; an hour after the site limits it; until you're back when it
-needs you. A refused password, or a refused code from the saved 2FA key, waits for a new value, so
-Scient never repeats it. A password that worked in the last 30 days and is refused once, without
-the page saying so, counts as an ordinary failure, since the site may have been at fault or Scient
-may have misread the page; the next refusal waits for a new value, in whichever profile's copy of
-that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+**When a sign-in doesn't go through**, Scient waits before trying that login by itself again: an
+hour after a failure, then a day; an hour after the site limits access from your network, for every
+login there; until you're back when it needs you. Scient's own sign-ins to other logins on the same
+site go on, but for that hour a sign-in page on the site in a tab is filled for any of them and left
+for you to submit. A refused password, or a refused code from the saved 2FA key, waits for a new
+value, so Scient never repeats it. A password that worked in the last 30 days and is refused once,
+without the page saying so, counts as an ordinary failure, since the site may have been at fault or
+Scient may have misread the page; the next refusal waits for a new value, in whichever profile's
+copy of that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the

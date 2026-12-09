@@ -264,13 +264,44 @@ cleared, the held version's history entry proven and unrefused; their own sessio
 as they were. A new value clears `doubtedAt` on each copy it reaches. Activity records `refusal: "doubted" | "counted"`. A person's hand-off on a sign-in that typed no saved password offers Use saved,
 which types it through the same attempt (`accounts.handoffs.useSaved`). In the person's own tab,
 `accounts.fillValues` grants a submit by itself (`autoSubmit`), counted once in the same write
-(`autoSubmits`): never with a failed, limited or unsettled sign-in on the site's registrable
+(`autoSubmits`), only when the one rule for automatic sign-ins allows it (`automaticSignInBlocks`,
+caller `tab`): never on a login marked one session or with "Renew sign-ins automatically" off
+(the page is still filled, for the person to submit), and never with a failed, limited or
+unsettled sign-in on the site's registrable
 domain in the past hour, as observed (`signInFailures`); a late result counts on the site its
 fill was typed on, even after the login was edited or removed. A refusal never brings another
 submit by itself: the returning form (a new document, or the same one drawn again, which waits
 for the result; a redraw with fresh boxes is reported again) is filled for the person to submit,
 no submit even requested; in the same document, over a filled box only where Scient's own refused
 typing is left untouched (`passwordExpected`), a fresh empty box as usual.
+
+**One rule for automatic sign-ins** (`automaticSignInBlocks` in
+`@t3tools/shared/scientAccountSignIn`). Tab autofill's submit (`tab`), agents in an open chat
+(`attended`) and everything nobody watches (`unattended`: renewal, scheduled runs, papers,
+connectors, unattended agents, agent pages) ask it; the person's own Sign in and Check never do.
+It returns every closed reason (`AutomaticSignInBlock`) in order: what the site said last
+(`signInHeld` on the newest sign-in among the login's copies; `needs-you` holds only `unattended`),
+the person's choices (`one-session`, not for `attended`; `signed-out` on purpose; `renewal-off`),
+then the hour (not for `attended`). For the tab it is the site's, as above: any failed, limited
+or unsettled sign-in on the origin's registrable domain. For the engine it is the login's
+(`AccountsService.signInBudget`, `loginHours` in `signInHours.ts`, built once per state): a failed
+sign-in of the same login since its newest success, or a `limited` one any login met on a
+registrable domain of its sites (`site-failed`), for the hour; and its own tab submit by itself not
+settled (`site-busy`), for `ATTEMPT_FOR_MS`; with both, the row names the later end.
+`signInFailures` entries carry the row's `accountId`, its `attemptKeys` key then and the outcome; an
+entry is its row's login while the row exists (copies regroup and keys move), else its key's. A
+login's non-stale success strips its own entries down to site and time, so a later look that finds
+it signed out doesn't revive them while the tab keeps the site's hour; entries older builds wrote
+(site and time only) hold the tab alone. A domain of
+`sharedSignInHost` (`microsoftonline.com`, `google.com`, `openathens.net`…) carries no other
+login's hold, a limit included, and a store that can't be read holds nothing. A tab's submit also
+waits while `guardedSignIn` holds the login's attempt lock. `guardedSignIn` checks the reasons in
+that order, the person's own sign-out of the site (`signedOutHere`) and the row's access
+(`mayType`) before the hour, keeps its own messages and Needs you per reason, and names the reason
+on each attempt it stops (`SignInAttempt.block`). Its fallback and a resumed step skip the site's
+answer and the hour, never the person's choices. The Accounts row of a signed-out or stopped login
+with a saved password names the first reason beside its Sign in (`automaticSignInReason`, as
+`unattended`), the hour with when it ends (`AccountsSnapshot.signInHours`).
 
 `accounts.matchSignIn` requires settings-write permission. It resolves candidate passwords and
 compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `new`,
@@ -1494,7 +1525,7 @@ thread id, so its hand-off (push number, codes, the computer's tab) shows on the
 other session, the person's own browser included. While any copy of the login carries the mark,
 `guardedSignIn` refuses every sign-in Scient would make by itself (`byItself`: renewal, papers,
 connectors, unattended agents) with `needs-user`, and sets the one `sign-in:` entry when nobody is
-there to ask. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
+there to ask. Tab autofill fills such a login's page in any profile and never submits it. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
 it with `scient_account_manage edit {oneSession}`, the person with the row's **Sign in only when
 I ask** switch. Renewal only looks at such a login, with or without someone there, and never keeps it waiting,
 so upkeep asks nothing; a task that needs it asks once. Write-back (connectors'
@@ -1751,13 +1782,13 @@ provider environment. The existing proxy redacts reflected values in responses.
   and Settings show one entry per group; paper routes go through groups; Remove removes the
   group's rows. A group with no session says "Ready" rather than "Sign in needed" while the row its
   Sign in goes through (`signInRow`) `signsInAlone`, judged as the engine judges it: saved
-  password, renewal on, last second step `none` in `snapshot.signInFactors`, or `totp` with the
-  2FA key still saved, no
-  purposeful sign-out, no copy (`attemptKeys` over `snapshot.accounts`) `oneSession`, and no
-  `signInHeld` stop on the newest sign-in across those copies. The session's state ("Signed out",
+  password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
+  saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
+  `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
+  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
   "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
-  again when a hold ends (`signInHoldEnds`, `useNowPast`): a failed attempt end gives way to
-  "Ready" once its row's hold has lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
+  again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
+  "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
   (`snapshot.signInEnds`: signed in, needs you, cancelled, failed, timed out), so the Library's
   "Signing in…" always ends, on every window. A server sending `signInEnds` also takes

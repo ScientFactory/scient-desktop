@@ -10,6 +10,7 @@ import {
   type AccountSignInAttempt,
   type AccountSignInOutcome,
   type AccountSummary,
+  type AutomaticSignInBlock,
   type PreviewAutomationStatus,
   type PreviewEvent,
   type PreviewTabId,
@@ -17,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import {
   attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
   signedOutOnPurpose,
   signInsForPage,
 } from "@t3tools/shared/scientAccountSignIn";
@@ -42,7 +45,6 @@ import {
   authorizationDecision,
   siteMatches as siteMatchesOrigin,
   signedInMomentsAgo,
-  signInHeld,
   siteLimiting,
 } from "../AccountDecisions.ts";
 import {
@@ -117,6 +119,8 @@ export interface SignInAttempt {
   readonly codeSince?: number;
   /** The person's own failed sign-in: its last page and what that said, for them alone. */
   readonly siteSaid?: { readonly host: string; readonly text: string };
+  /** Why Scient didn't sign in by itself, when the one rule stopped it before anything was typed. */
+  readonly block?: AutomaticSignInBlock;
 }
 
 export type SignInResult =
@@ -208,6 +212,15 @@ const nobodyToAsk = (caller: SignInCaller) =>
   caller.kind === "paper" ||
   caller.kind === "connector" ||
   (caller.kind === "agent" && caller.scope.unattended);
+
+/** What the site said last, which only the person's press or the login's fallback gets past. */
+const HOLDS: ReadonlySet<AutomaticSignInBlock> = new Set([
+  "limited",
+  "password-rejected",
+  "code-rejected",
+  "needs-you",
+  "failed",
+]);
 
 /** A person has fifteen minutes, looked at often enough to close a university's return at once. */
 const PERSON = { waitMs: 15 * 60_000, lookGapMs: 400 };
@@ -565,13 +578,9 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     if (showing !== undefined && new URL(showing).origin === leftOpen.origin)
       yield* closeTab(leftOpen.invocation, leftOpen.tabId);
   }
-  const keyOf = attemptKeys(rows);
-  const key = keyOf(account);
+  const key = attemptKeys(rows)(account);
   const username = account.details.kind === "website" ? account.details.username : undefined;
-  const newest = rows
-    .filter((row) => keyOf(row) === key)
-    .flatMap((row) => (row.signIn ? [row.signIn] : []))
-    .toSorted((a, b) => b.at.localeCompare(a.at))[0];
+  const { newest, oneSession } = loginSignIn(rows, account);
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
@@ -579,6 +588,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     return {
       outcome: "limited",
       message: "The site is limiting access from this network. Try again in an hour.",
+      block: "limited",
     } satisfies SignInAttempt;
   const endedTooSoon =
     caller.kind === "connector"
@@ -601,13 +611,27 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? undefined
       : waiting;
   const attended = caller.kind === "agent" && !caller.scope.unattended;
+  // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
+  // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
+  // person, typing nothing itself.
+  const governed = !personAction(caller);
+  const offAtStart = governed && !(yield* accounts.renewAutomatically);
+  // Every sign-in but the person's own press asks the one rule tab autofill asks too.
+  const blocks = userPress(caller)
+    ? []
+    : automaticSignInBlocks({
+        account,
+        newest,
+        oneSession,
+        renewAutomatically: !offAtStart,
+        caller: attended ? "attended" : "unattended",
+        nowMs: now,
+        siteBudget: yield* accounts.signInBudget(account.accountId),
+      });
   // A refused password waits for a new one (`signInHeld`); only the person's press, or this
   // login's one fallback to another copy, tries again.
-  const held =
-    !fallback &&
-    !userPress(caller) &&
-    !resume &&
-    signInHeld({ signIn: newest, secrets: account.secrets }, now, attended);
+  const hold = fallback || resume ? undefined : blocks.find((block) => HOLDS.has(block));
+  const held = hold !== undefined;
   // A person can still finish a held sign-in by hand; Scient types nothing into it.
   const handOver = held && attended;
   // Named, so whatever waits on this sign-in can ask the person for it.
@@ -616,14 +640,10 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `${account.name}'s last sign-in didn't go through${newest?.detail ? ` (${newest.detail})` : ""}, so Scient won't repeat it by itself.`,
       accountId: account.accountId,
+      block: hold,
     } satisfies SignInAttempt;
   // One session per account: signing in by itself would end the person's own, so they choose.
-  if (
-    byItself(caller) &&
-    rows.some(
-      (row) => keyOf(row) === key && row.details.kind === "website" && row.details.oneSession,
-    )
-  ) {
+  if (blocks.includes("one-session")) {
     if (nobodyToAsk(caller))
       yield* accounts
         .setNeedsYou({
@@ -639,22 +659,22 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "needs-user",
       message: `${account.name} keeps one session, so Scient won't sign in by itself and end yours. Sign in when you're done there.`,
       accountId: account.accountId,
+      block: "one-session",
     } satisfies SignInAttempt;
   }
-  // Only the person's own Sign in brings back a university they signed out of.
-  if (caller.kind !== "person" && signedOutOnPurpose(account.signIn))
+  // Only the person's own Sign in brings back a university they signed out of, not their Check.
+  if (
+    blocks.includes("signed-out") ||
+    (caller.kind === "check" && signedOutOnPurpose(account.signIn))
+  )
     return {
       outcome: "needs-user",
       message: `${account.name} was signed out on purpose. Sign in from the Library to use it again.`,
       accountId: account.accountId,
+      block: "signed-out",
     } satisfies SignInAttempt;
-  // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
-  // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
-  // person, typing nothing itself.
-  const governed = !personAction(caller);
   const switchedOff = `Renew sign-ins automatically is off, so Scient didn't sign in to ${account.name}.`;
-  const offAtStart = governed && !(yield* accounts.renewAutomatically);
-  if (offAtStart && caller.kind !== "person") {
+  if (blocks.includes("renewal-off")) {
     if (nobodyToAsk(caller))
       yield* accounts
         .setNeedsYou({
@@ -670,6 +690,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: switchedOff,
       accountId: account.accountId,
+      block: "renewal-off",
     } satisfies SignInAttempt;
   }
   // Noted before anything is sent: a sign-out from here on ends this sign-in, at every write.
@@ -680,12 +701,25 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `You signed out of ${account.name}, so Scient won't sign back in by itself.`,
       accountId: account.accountId,
+      block: "signed-out",
     } satisfies SignInAttempt;
   const permitted = yield* mayType(caller, account, agentAccess);
   if (!permitted && caller.kind !== "person")
     return {
       outcome: "needs-user",
       message: `${account.name}'s access doesn't let Scient type its saved password here.`,
+    } satisfies SignInAttempt;
+  // The login's hour, as tab autofill keeps its own: its fallback or a resumed step goes on.
+  const hour = blocks.find((block) => block === "site-failed" || block === "site-busy");
+  if (hour && !fallback && !resume)
+    return {
+      outcome: "failed",
+      message:
+        hour === "site-failed"
+          ? `A sign-in to ${account.name}, or its site, failed within the hour, so Scient won't try again by itself yet.`
+          : `A sign-in to ${account.name} is still finishing, so Scient won't start another by itself.`,
+      accountId: account.accountId,
+      block: hour,
     } satisfies SignInAttempt;
   // A code the site may still be answering keeps its tab as it is: only the person starts over.
   if (

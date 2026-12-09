@@ -523,6 +523,7 @@ export function fakeAccounts(
     peek: () => Effect.succeed({ decision: "allowed" as const }),
     passwordVersion: () => Effect.undefined,
     rowVersion: () => Effect.undefined,
+    signInBudget: () => Effect.undefined,
     takeFallback: (() => {
       const taken = new Set<string>();
       return (key: string) =>

@@ -854,6 +854,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         passwordVersion: Effect.fn("AccountsService.passwordVersion")(() => Effect.undefined),
         rowVersion: Effect.fn("AccountsService.rowVersion")(() => Effect.undefined),
         takeFallback: Effect.fn("AccountsService.takeFallback")(() => Effect.succeed(false)),
+        signInBudget: Effect.fn("AccountsService.signInBudget")(() => Effect.undefined),
         peek: Effect.fn("AccountsService.peek")(() =>
           Effect.succeed({ decision: "denied", reason: "off" } as const),
         ),

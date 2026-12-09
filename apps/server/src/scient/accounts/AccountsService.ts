@@ -791,7 +791,10 @@ export interface AccountsServiceShape {
     tab?: AccountFilledTab,
     /** Recorded in Activity under this client's name: a fill not for this computer's desktop. */
     recordAs?: string,
-    /** The client would submit it by itself: granted (`submit`) only within the site's budget. */
+    /**
+     * The client would submit it by itself: granted (`submit`) only when Scient may sign in to the
+     * login by itself (`automaticSignInBlocks`), within the site's budget.
+     */
     autoSubmit?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
@@ -800,6 +803,14 @@ export interface AccountsServiceShape {
    * a caller that saw a lockout, rate-limit or CAPTCHA page doesn't.
    */
   readonly takeFallback: (key: string) => Effect.Effect<boolean>;
+  /**
+   * The hour a login's site shares across every sign-in by itself (`automaticSignInBlocks`'
+   * `siteBudget`): a failed or limited one on its registrable domains, or a submit by itself
+   * there not proven signed in.
+   */
+  readonly signInBudget: (
+    accountId: AccountId,
+  ) => Effect.Effect<"site-failed" | "site-busy" | undefined>;
   /** An opaque version of the saved password, which changes whenever a new one is saved. */
   readonly passwordVersion: (accountId: AccountId) => Effect.Effect<string | undefined>;
   /** What `authorize` would decide now, this conversation's grants included, without asking. */

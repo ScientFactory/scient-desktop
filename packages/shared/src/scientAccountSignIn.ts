@@ -1,4 +1,10 @@
-import type { AccountSignIn, AccountSignInState, AccountSummary } from "@t3tools/contracts";
+import type {
+  AccountSignIn,
+  AccountSignInState,
+  AccountsSnapshot,
+  AccountSummary,
+  AutomaticSignInBlock,
+} from "@t3tools/contracts";
 import { loginGroups, loginUserKey } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
@@ -119,9 +125,9 @@ export const signInHoldEnds = (account: SignInFields) => {
 
 /**
  * Whether Scient can sign this login in by itself when a paper needs it, as the engine judges it:
- * saved password, renewal on, second step `none`, or `totp` with its 2FA key still saved, not
- * signed out on purpose, no copy (`attemptKeys` over `rows`) `oneSession`, and no hold on the
- * newest sign-in across the copies.
+ * saved password, second step `none`, or `totp` with its 2FA key still saved, and nothing in the
+ * one rule (`automaticSignInBlocks`, unattended) but the login's own tab submit not yet settled,
+ * which the person's tab settles. `siteBudget` is the login's unexpired hour (`signInHourOf`).
  */
 export const signsInAlone = (
   row: AccountSummary,
@@ -129,34 +135,118 @@ export const signsInAlone = (
     readonly rows: ReadonlyArray<AccountSummary>;
     readonly renewAutomatically: boolean | undefined;
     readonly factor: "none" | "totp" | "code" | undefined;
+    readonly siteBudget?: "site-failed" | "site-busy" | undefined;
     readonly nowMs: number;
   },
 ) => {
   if (
     row.details.kind !== "website" ||
     row.secrets["password"] === undefined ||
-    context.renewAutomatically === false ||
     (context.factor !== "none" && context.factor !== "totp") ||
-    (context.factor === "totp" && row.secrets["totp"] === undefined) ||
-    signedOutOnPurpose(row.signIn)
+    (context.factor === "totp" && row.secrets["totp"] === undefined)
   )
     return false;
   const rows = context.rows.some(({ accountId }) => accountId === row.accountId)
     ? context.rows
     : [...context.rows, row];
-  const keyOf = attemptKeys(rows);
-  const copies = rows.filter((other) => keyOf(other) === keyOf(row));
-  if (copies.some(({ details }) => details.kind === "website" && details.oneSession === true))
-    return false;
-  const newest = copies
-    .flatMap(({ signIn }) => (signIn ? [signIn] : []))
-    .sort((a, b) => b.at.localeCompare(a.at))[0];
-  return !signInHeld({ signIn: newest, secrets: row.secrets }, context.nowMs);
+  return automaticSignInBlocks({
+    account: row,
+    ...loginSignIn(rows, row),
+    renewAutomatically: context.renewAutomatically !== false,
+    caller: "unattended",
+    nowMs: context.nowMs,
+    siteBudget: context.siteBudget,
+  }).every((block) => block === "site-busy");
 };
+
+/** The login's hour as the snapshot names it (`AccountsSnapshot.signInHours`), while it lasts. */
+export const signInHourOf = (
+  hours: AccountsSnapshot["signInHours"],
+  accountId: AccountSummary["accountId"],
+  nowMs: number,
+) => hours?.find((hour) => hour.accountId === accountId && Date.parse(hour.until) > nowMs);
 
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */
 export const automaticSignInOnHold = (account: SignInFields, nowMs: number, attended = false) =>
   signInHeld(account, nowMs, attended) || signedInMomentsAgo(account, nowMs);
+
+/**
+ * Who would sign in with nobody pressing Sign in: autofill in the person's own tab, an agent in a
+ * chat they have open (`attended`), or Scient with nobody watching (renewal, scheduled runs,
+ * papers, connectors, unattended agents).
+ */
+export type AutomaticSignInCaller = "tab" | "attended" | "unattended";
+
+/**
+ * Every reason Scient may not sign in to a login by itself now (none: it may). Tab autofill's
+ * submit, agents, scheduled runs and renewal all ask here; the person's own Sign in never does.
+ * `newest` is the newest sign-in among the login's copies (`loginSignIn`).
+ */
+export function automaticSignInBlocks(input: {
+  readonly account: SignInFields;
+  readonly newest: AccountSignIn | undefined;
+  /** A copy of the login says a new sign-in there ends the other session. */
+  readonly oneSession: boolean;
+  readonly renewAutomatically: boolean;
+  readonly caller: AutomaticSignInCaller;
+  readonly nowMs: number;
+  /** On the login's registrable domain within the hour: a failed sign-in, or one not settled. */
+  readonly siteBudget?: "site-failed" | "site-busy" | undefined;
+}): ReadonlyArray<AutomaticSignInBlock> {
+  const { account, newest, caller, nowMs } = input;
+  const login: SignInFields = {
+    ...(newest === undefined ? {} : { signIn: newest }),
+    ...(account.secrets === undefined ? {} : { secrets: account.secrets }),
+  };
+  const blocks: AutomaticSignInBlock[] = [];
+  if (signInHeld(login, nowMs, caller !== "unattended"))
+    blocks.push(
+      account.secrets?.["password"]?.refusedAt !== undefined ||
+        newest?.state === "password-rejected"
+        ? "password-rejected"
+        : newest?.state === "code-rejected" && signInRefused(login)
+          ? "code-rejected"
+          : newest?.state === "limited" || newest?.state === "needs-you"
+            ? newest.state
+            : "failed",
+    );
+  // Someone at the tab or in the chat may still be using the session another sign-in would end;
+  // an agent there asks them itself.
+  if (input.oneSession && caller !== "attended") blocks.push("one-session");
+  if (signedOutOnPurpose(account.signIn)) blocks.push("signed-out");
+  if (!input.renewAutomatically) blocks.push("renewal-off");
+  if (input.siteBudget !== undefined && caller !== "attended") blocks.push(input.siteBudget);
+  return blocks;
+}
+
+type LoginSignIn = { newest: AccountSignIn | undefined; oneSession: boolean };
+
+/**
+ * One pass over `rows`: each login's key (`attemptKeys`), and `of` an account gives its copies'
+ * newest sign-in and whether any keeps one session.
+ */
+export function loginIndex(rows: ReadonlyArray<AccountSummary>) {
+  const keyOf = attemptKeys(rows);
+  const logins = new Map<string, LoginSignIn>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const login = logins.get(key) ?? { newest: undefined, oneSession: false };
+    if (row.signIn && (login.newest === undefined || row.signIn.at > login.newest.at))
+      login.newest = row.signIn;
+    if (row.details.kind === "website" && row.details.oneSession) login.oneSession = true;
+    logins.set(key, login);
+  }
+  const of = (account: Pick<AccountSummary, "accountId" | "details">): LoginSignIn => {
+    const login = logins.get(keyOf(account));
+    return { newest: login?.newest, oneSession: login?.oneSession ?? false };
+  };
+  return { keyOf, of };
+}
+
+/** The newest sign-in among `account`'s copies, and whether any keeps one session. */
+export function loginSignIn(rows: ReadonlyArray<AccountSummary>, account: AccountSummary) {
+  return loginIndex(rows).of(account);
+}
 
 type SignInRow = Pick<AccountSummary, "accountId" | "details" | "secrets" | "lastUsedAt">;
 

@@ -26,6 +26,7 @@ import {
   type AccountStoresStatus,
   type AccountsSnapshot,
   type AccountSummary,
+  type AutomaticSignInBlock,
   type ConnectorSummary,
   type AccountUseAction,
   type AccountSaveInput,
@@ -40,7 +41,13 @@ import {
 } from "@t3tools/contracts";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { authorizationDecision } from "@t3tools/shared/scientAccountAuthorization";
-import { matchingSignIns } from "@t3tools/shared/scientAccountSignIn";
+import {
+  automaticSignInBlocks,
+  loginIndex,
+  matchingSignIns,
+  signInHourOf,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
 import { loginValueFits, type LoginBox } from "@t3tools/shared/scientLoginFields";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import ACCOUNT_ICONS from "./accountIcons.json";
@@ -1094,6 +1101,62 @@ export const signInInterrupted = (
   ![...(snapshot.attempts ?? []), ...(snapshot.handoffs ?? []), ...(snapshot.needsYou ?? [])].some(
     (waiting) => waiting.accountId === account.accountId,
   );
+
+const AUTOMATIC_SIGN_IN_REASONS: Readonly<
+  Record<Exclude<AutomaticSignInBlock, "site-failed" | "site-busy">, string>
+> = {
+  limited: msg("Scient waits an hour, as the site asked"),
+  "password-rejected": msg("Scient waits for a password that works"),
+  "code-rejected": msg("Scient waits for a 2FA key that works"),
+  "needs-you": msg("Scient waits for you to finish signing in"),
+  failed: msg("Scient waits a while before trying again"),
+  "one-session": msg("Scient signs in here only when you ask"),
+  "signed-out": msg("You signed out, so Scient signs in only when you ask"),
+  "renewal-off": msg("Renew sign-ins automatically is off"),
+};
+
+// A snapshot's rows never change in place: one pass over them serves every row on the page.
+const snapshotLogins = new WeakMap<AccountsSnapshot["accounts"], ReturnType<typeof loginIndex>>();
+const loginsOf = (rows: AccountsSnapshot["accounts"]) => {
+  const known = snapshotLogins.get(rows);
+  if (known) return known;
+  const index = loginIndex(rows);
+  snapshotLogins.set(rows, index);
+  return index;
+};
+
+/**
+ * Why Scient won't sign a row that needs it back in by itself (`automaticSignInBlocks`), in a few
+ * words; the row's Sign in gets past each. Nothing for a row Scient can sign in itself. `clock`
+ * names the time the login's hour ends.
+ */
+export function automaticSignInReason(
+  account: AccountSummary,
+  snapshot: Pick<AccountsSnapshot, "accounts" | "renewAutomatically" | "signInHours">,
+  nowMs: number,
+  resolve: MessageResolver = m,
+  clock: (iso: string) => string = (iso) => iso,
+) {
+  if (account.details.kind !== "website" || account.secrets.password === undefined) return;
+  if (account.signIn?.state !== "signed-out" && !signInStopped(account.signIn)) return;
+  const hour = signInHourOf(snapshot.signInHours, account.accountId, nowMs);
+  const [block] = automaticSignInBlocks({
+    account,
+    ...loginsOf(snapshot.accounts).of(account),
+    renewAutomatically: snapshot.renewAutomatically ?? true,
+    caller: "unattended",
+    nowMs,
+    siteBudget: hour?.block,
+  });
+  if (block === undefined) return;
+  if (block !== "site-failed" && block !== "site-busy")
+    return resolve(AUTOMATIC_SIGN_IN_REASONS[block]);
+  if (!hour) return;
+  const time = clock(hour.until);
+  return block === "site-failed"
+    ? resolve(msg`Scient tries again by itself after ${{ time }}`)
+    : resolve(msg`Scient waits for the sign-in in your tab until ${{ time }}`);
+}
 
 /** The account's sign-in state in a few words, or nothing when there is nothing to say. */
 export function accountStatusLabel(

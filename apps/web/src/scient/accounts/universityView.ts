@@ -8,6 +8,7 @@ import {
 import {
   signedOutOnPurpose,
   signInHoldEnds,
+  signInHourOf,
   signsInAlone,
 } from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
@@ -50,7 +51,12 @@ export function universityStatus(
   group: UniversityGroup,
   snapshot: Pick<
     AccountsSnapshot,
-    "attempts" | "signInEnds" | "universitySignOuts" | "renewAutomatically" | "signInFactors"
+    | "attempts"
+    | "signInEnds"
+    | "universitySignOuts"
+    | "renewAutomatically"
+    | "signInFactors"
+    | "signInHours"
   > &
     Partial<Pick<AccountsSnapshot, "accounts">>,
   pressed: { readonly lastEnd: string | undefined } | undefined,
@@ -93,7 +99,7 @@ export const readySession = (
 /** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
 export const readyToSignIn = (
   row: AccountSummary,
-  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors"> &
+  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors" | "signInHours"> &
     Partial<Pick<AccountsSnapshot, "accounts">>,
   nowMs = Date.now(),
 ) =>
@@ -101,15 +107,20 @@ export const readyToSignIn = (
     rows: snapshot.accounts ?? [row],
     renewAutomatically: snapshot.renewAutomatically,
     factor: snapshot.signInFactors?.[row.accountId],
+    siteBudget: signInHourOf(snapshot.signInHours, row.accountId, nowMs)?.block,
     nowMs,
   });
 
-/** When each hold on automatic sign-in lifts by itself: "Ready" may come back then. */
-export const holdEnds = (accounts: ReadonlyArray<AccountSummary>) =>
-  accounts.flatMap((row) => {
+/** When each hold on automatic sign-in lifts, a login's hour too: "Ready" may come back then. */
+export const holdEnds = (
+  snapshot: Partial<Pick<AccountsSnapshot, "accounts" | "signInHours">> | null | undefined,
+) => [
+  ...(snapshot?.accounts ?? []).flatMap((row) => {
     const end = signInHoldEnds(row);
     return end === undefined ? [] : [end];
-  });
+  }),
+  ...(snapshot?.signInHours ?? []).map(({ until }) => Date.parse(until)),
+];
 
 /**
  * A sign-in running on one of the university's rows. One kept at a second factor runs no more: it

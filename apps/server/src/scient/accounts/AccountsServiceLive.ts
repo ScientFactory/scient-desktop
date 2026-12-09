@@ -2,7 +2,6 @@ import type { SignInFactor } from "./signInCodes.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Equal from "effect/Equal";
-import { getDomain } from "tldts";
 import {
   type AccountCodeNotice,
   ACCOUNTS_PROTOCOL,
@@ -184,7 +183,20 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { attemptKeys, refusalCounts, signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
+  refusalCounts,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
+import {
+  ATTEMPT_FOR_MS,
+  FAILURE_WINDOW_MS,
+  loginHours,
+  sharedSite,
+  tabHour,
+} from "./signInHours.ts";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -583,15 +595,6 @@ const SETTLE_FOR_MS = 5 * 60_000;
 const RESERVE_FOR_MS = 15 * 60_000;
 const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
-/** A site with a failed or limited sign-in within this long gets no submit by itself. */
-const FAILURE_WINDOW_MS = 60 * 60_000;
-/** The site a lockout is shared across: its registrable domain (an IP or bare host: itself). */
-const sharedSite = (site: string) => {
-  const host = URL.parse(site.includes("://") ? site : `https://${site}`)?.hostname ?? site;
-  return getDomain(host) ?? host;
-};
-/** A sign-in attempt in the person's tab answers once, within this long. */
-const ATTEMPT_FOR_MS = 30 * 60_000;
 const ATTEMPTS_KEPT = 500;
 
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
@@ -1072,6 +1075,19 @@ export const layer = Layer.effect(
         connections._tag === "Failure" || transcription._tag === "Failure";
       const migratedIds = new Set(modelConsumers.map(({ id }) => id));
       const host = yield* codesHost;
+      const hourOf = loginHours(state, yield* Clock.currentTimeMillis);
+      const signInHours = state.accounts.flatMap(({ summary: { accountId } }) => {
+        const hour = hourOf(accountId);
+        return hour
+          ? [
+              {
+                accountId,
+                block: hour.block,
+                until: DateTime.formatIso(DateTime.makeUnsafe(hour.until)),
+              },
+            ]
+          : [];
+      });
       const managedElsewhere: NonNullable<AccountsSnapshot["managedElsewhere"]> = customModelKeys
         .filter(({ connectionId }) => !migratedIds.has(connectionId))
         .map((connection) => ({
@@ -1142,6 +1158,7 @@ export const layer = Layer.effect(
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
+        ...(signInHours.length ? { signInHours } : {}),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
@@ -4600,9 +4617,8 @@ export const layer = Layer.effect(
       NodeCrypto.createHash("sha256").update(ref).digest("hex").slice(0, 16);
     /**
      * Whether a fill of `ref` on `origin` may be submitted by itself, counted in the same write if
-     * so: a password that worked or was saved on a site's word, not refused, and on the site's
-     * registrable domain no failed or limited sign-in, nor a submit by itself not proven signed
-     * in, within FAILURE_WINDOW_MS. After any refusal the person submits; Scient never retries.
+     * so: a password that worked or was saved on a site's word, not refused, and nothing that
+     * stops a sign-in by itself (`automaticSignInBlocks`). After any refusal the person submits.
      */
     const grantSubmit = Effect.fn("AccountsService.grantSubmit")(function* (
       account: StoredAccount,
@@ -4619,13 +4635,18 @@ export const layer = Layer.effect(
         (account.summary.secrets["password"]?.verifiedAt !== undefined ||
           version?.provenAt !== undefined ||
           version?.auto === true);
-      const failed = (state.signInFailures ?? []).some(
-        (entry) => entry.site === site && recent(entry.at),
-      );
-      const unsettled = (state.autoSubmits ?? []).some(
-        (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
-      );
-      if (!tryable || failed || unsettled) return false;
+      const rows = state.accounts.map((row) => row.summary);
+      // A sign-in Scient runs on this login now settles first: two at once can't tell whose it is.
+      const running = signInAttempts.lockedKeys().includes(attemptKeys(rows)(account.summary));
+      const blocks = automaticSignInBlocks({
+        account: account.summary,
+        ...loginSignIn(rows, account.summary),
+        renewAutomatically: state.renewAutomatically ?? true,
+        caller: "tab",
+        nowMs: atMs,
+        siteBudget: tabHour(state, origin, atMs) ?? (running ? "site-busy" : undefined),
+      });
+      if (!tryable || blocks.length > 0) return false;
       yield* commit(
         {
           ...state,
@@ -7304,6 +7325,15 @@ export const layer = Layer.effect(
           ),
         ),
       ),
+      // A store that can't be read holds nothing here: the hour only spaces attempts out, and the
+      // login's own last sign-in (`signInHeld`, on the snapshot the engine read) still holds it.
+      signInBudget: Effect.fn("AccountsService.signInBudget")((accountId) =>
+        locked(
+          Clock.currentTimeMillis.pipe(
+            Effect.map((atMs) => loginHours(state, atMs)(accountId)?.block),
+          ),
+        ).pipe(Effect.orElseSucceed(() => undefined)),
+      ),
       takeFallback: Effect.fn("AccountsService.takeFallback")((key) =>
         locked(
           Effect.gen(function* () {
@@ -9156,11 +9186,14 @@ export const layer = Layer.effect(
                 // observed now, by registrable domain. A submit by itself is settled once, by a
                 // result for its own login, and a success only by a live attempt.
                 const atMs = yield* Clock.currentTimeMillis;
-                const failed =
+                const failedOutcome =
                   logged.signInOutcome === "password-rejected" ||
                   logged.signInOutcome === "code-rejected" ||
                   logged.signInOutcome === "limited" ||
-                  logged.signInOutcome === "failed";
+                  logged.signInOutcome === "failed"
+                    ? logged.signInOutcome
+                    : undefined;
+                const failed = failedOutcome !== undefined;
                 const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
                 const auto =
                   attempt === undefined
@@ -9179,6 +9212,29 @@ export const layer = Layer.effect(
                     : undefined;
                 // A result for a fill counts on the site it was typed on, whatever its login
                 // is now (edited, or removed); any other on the login's sites.
+                // Whose it was: only a network-level limit holds the site's other logins too.
+                const keyOf = attemptKeys(state.accounts.map((row) => row.summary));
+                const failedKey = before === undefined ? undefined : keyOf(before.summary);
+                // The login's success ends its own failures' hold on its sign-ins for good (a later
+                // look that finds it signed out doesn't revive them); the tab keeps the site's hour.
+                const loginOf = (failure: NonNullable<AccountsState["signInFailures"]>[number]) => {
+                  const row =
+                    failure.accountId === undefined ? undefined : findAccount(failure.accountId);
+                  return row ? keyOf(row.summary) : failure.key;
+                };
+                const succeededKey =
+                  entry.signInOutcome === "signed-in" && account
+                    ? keyOf(account.summary)
+                    : undefined;
+                const lifted =
+                  succeededKey !== undefined &&
+                  (state.signInFailures ?? []).some((failure) => loginOf(failure) === succeededKey)
+                    ? (state.signInFailures ?? []).map((failure) =>
+                        loginOf(failure) === succeededKey
+                          ? { site: failure.site, at: failure.at }
+                          : failure,
+                      )
+                    : undefined;
                 const sites = !failed
                   ? []
                   : opened?.accountId === accountId
@@ -9201,10 +9257,15 @@ export const layer = Layer.effect(
                           ...sites.map((site) => ({
                             site,
                             at: DateTime.formatIso(DateTime.makeUnsafe(atMs)),
+                            accountId,
+                            ...(failedKey === undefined ? {} : { key: failedKey }),
+                            outcome: failedOutcome,
                           })),
                         ],
                       }
-                    : {}),
+                    : lifted
+                      ? { signInFailures: lifted }
+                      : {}),
                 };
                 if (account) {
                   const at = yield* now;

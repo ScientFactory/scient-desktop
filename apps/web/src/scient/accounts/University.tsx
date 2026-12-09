@@ -384,7 +384,7 @@ export function UniversityCrest({
     }
   });
   const gt = useGT();
-  const nowMs = useNowPast(holdEnds(data?.accounts ?? []));
+  const nowMs = useNowPast(holdEnds(data));
   const statusOf = (group: UniversityGroup) =>
     universityStatus(
       group,
