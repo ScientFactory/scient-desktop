@@ -62,6 +62,15 @@ it("gives a client its own session on an out-of-process frame, and on nothing el
     undefined,
   );
   expect(reply(5)).toEqual({ id: 5, result: { documents: [] }, sessionId: own });
+  // The frame's events reach the client's session on it too, as well as the frame's own.
+  const nodes = { parentId: 7, nodes: [] };
+  const delivered = () =>
+    written
+      .filter((message) => message["method"] === "DOM.setChildNodes")
+      .map((message) => message["sessionId"]);
+  relay.event("DOM.setChildNodes", nodes, "FRAME-SESSION");
+  relay.event("DOM.setChildNodes", nodes, "OTHER-FRAME-SESSION");
+  expect(delivered()).toEqual(["FRAME-SESSION", own, "OTHER-FRAME-SESSION"]);
   // Detached, it reaches the frame no more.
   relay.receive(
     JSON.stringify({
@@ -76,4 +85,6 @@ it("gives a client its own session on an out-of-process frame, and on nothing el
   snapshot(7);
   await settle();
   expect(send.mock.lastCall?.[2]).not.toBe("FRAME-SESSION");
+  relay.event("DOM.setChildNodes", nodes, "FRAME-SESSION");
+  expect(delivered()).toEqual(["FRAME-SESSION", own, "OTHER-FRAME-SESSION", "FRAME-SESSION"]);
 });

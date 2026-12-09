@@ -418,6 +418,9 @@ export function createCdpRelayConnection(
       // Electron reports the page's own events with an empty session id.
       if (sessionId) {
         send({ method, params, sessionId });
+        // A client's own session on that frame gets its events too, such as DOM.setChildNodes.
+        for (const [own, frame] of frameSessions)
+          if (frame === sessionId) send({ method, params, sessionId: own });
         return;
       }
       if (method === "Page.screencastFrame") {

@@ -443,10 +443,8 @@ async function dispatchKey(
   }
 }
 
-/** Attributes people and assistive tools read as words, where a code may be printed formatted. */
-const READ_ATTRIBUTE = /^(?:aria-.+|title|alt|placeholder|label|value|content|summary)$/i;
-/** Elements whose text is program or style, read as written. */
-const UNREAD_TEXT = /^(?:SCRIPT|STYLE)$/;
+/** Elements whose text is program or style, matched as written: digits there are mostly numbers. */
+const UNREAD_TEXT = /^(?:SCRIPT|STYLE)$/i;
 /** What people print between a code's digits: spaces of any width, invisible marks, dashes, dots, slashes. */
 const DIGIT_SEPARATORS =
   /(?<=\d)[\s\p{Cf}\p{Pd}.\u00b7\u2022\u2027\u2219\u22c5\u30fb\uff0e\uff65/\u2044\u2215\uff0f\u2212]+(?=\d)/gu;
@@ -468,12 +466,124 @@ const asciiDigits = (text: string) =>
 const asRead = (text: string) => asciiDigits(text).toLowerCase().replace(DIGIT_SEPARATORS, "");
 
 /**
- * Whether the tab may still show `code`, in any frame: as text, a field's value or an attribute,
- * printed with separators or in another script's digits. A frame that can't be read may show it.
+ * What a document shows, for matching: its text in order, words read on their own (attributes,
+ * field values, title, address), laid-out text (generated content included) and program text.
+ */
+interface Shown {
+  readonly text: string[];
+  readonly said: string[];
+  readonly drawn: string[];
+  readonly written: string[];
+}
+const nothingShown = (): Shown => ({ text: [], said: [], drawn: [], written: [] });
+
+// Playwright doesn't export its protocol types; these name the replies used here.
+const captureSnapshot = (session: CDPSession) =>
+  session.send("DOMSnapshot.captureSnapshot", { computedStyles: [] });
+const documentTree = (session: CDPSession) =>
+  session.send("DOM.getDocument", { depth: -1, pierce: true });
+type DomNode = Awaited<ReturnType<typeof documentTree>>["root"];
+
+/** Each document of a snapshot as shown, and how many templates they hold (content not in it). */
+function snapshotShown({ documents, strings }: Awaited<ReturnType<typeof captureSnapshot>>) {
+  const at = (index: number | undefined) =>
+    index === undefined || index < 0 ? "" : (strings[index] ?? "");
+  let templates = 0;
+  const shown = documents.map(({ nodes, layout, title, documentURL }) => {
+    const seen: Shown = { ...nothingShown(), said: [at(title), at(documentURL)] };
+    const unread: boolean[] = [];
+    const names = nodes.nodeName ?? [];
+    for (let node = 0; node < names.length; node++) {
+      if (at(names[node]).toUpperCase() === "TEMPLATE") templates++;
+      const parent = nodes.parentIndex?.[node] ?? -1;
+      unread[node] =
+        parent >= 0 && (unread[parent] === true || UNREAD_TEXT.test(at(names[parent])));
+      const type = nodes.nodeType?.[node];
+      const value = at(nodes.nodeValue?.[node]);
+      if (type === 3 || type === 4) (unread[node] ? seen.written : seen.text).push(value);
+      else if (type === 8) seen.written.push(value);
+      const attributes = nodes.attributes?.[node] ?? [];
+      for (let value = 1; value < attributes.length; value += 2)
+        seen.said.push(at(attributes[value]));
+    }
+    for (const values of [nodes.inputValue, nodes.textValue])
+      for (const value of values?.value ?? []) seen.said.push(at(value));
+    for (const text of layout.text) seen.drawn.push(at(text));
+    return seen;
+  });
+  return { shown, templates };
+}
+
+/**
+ * What the session's `templates` templates hold, nested ones included: inert content is in no
+ * snapshot, and `DOM.getDocument` leaves it out, so each is asked for. Undefined: some can't be read.
+ */
+async function templatesShown(session: CDPSession, templates: number) {
+  const shown = nothingShown();
+  if (templates === 0) return shown;
+  const given = new Map<number, DomNode[]>();
+  const take = ({ parentId, nodes }: { parentId: number; nodes: DomNode[] }) =>
+    void given.set(parentId, nodes);
+  session.on("DOM.setChildNodes", take);
+  try {
+    const contents: DomNode[] = [];
+    let whole = true;
+    const visit = (node: DomNode, inert: boolean, program: boolean) => {
+      if (node.templateContent) contents.push(node.templateContent);
+      if (inert) {
+        if (node.nodeType === 3 || node.nodeType === 4)
+          (program ? shown.written : shown.text).push(node.nodeValue);
+        else if (node.nodeType === 8) shown.written.push(node.nodeValue);
+        const attributes = node.attributes ?? [];
+        for (let value = 1; value < attributes.length; value += 2)
+          shown.said.push(attributes[value]!);
+        if ((node.childNodeCount ?? 0) > (node.children?.length ?? 0)) whole = false;
+      }
+      const inProgram = program || UNREAD_TEXT.test(node.nodeName);
+      for (const child of [
+        ...(node.children ?? []),
+        ...(node.shadowRoots ?? []),
+        ...(node.contentDocument ? [node.contentDocument] : []),
+      ])
+        visit(child, inert, inProgram);
+    };
+    visit((await documentTree(session)).root, false, false);
+    if (contents.length !== templates) return undefined;
+    for (let content = contents.shift(); content; content = contents.shift()) {
+      if (!content.childNodeCount) continue;
+      // The nodes come as an event, sent before the command's reply.
+      await session.send("DOM.requestChildNodes", {
+        nodeId: content.nodeId,
+        depth: -1,
+        pierce: true,
+      });
+      const children = given.get(content.nodeId);
+      if (children === undefined || children.length < content.childNodeCount) return undefined;
+      for (const child of children) visit(child, true, false);
+      if (!whole) return undefined;
+    }
+    return shown;
+  } finally {
+    session.off("DOM.setChildNodes", take);
+    await session.send("DOM.disable").catch(() => undefined);
+  }
+}
+
+/** A session's documents as shown, with its templates' content; undefined if some can't be read. */
+async function sessionShown(session: CDPSession) {
+  const { shown, templates } = snapshotShown(await captureSnapshot(session));
+  const inert = await templatesShown(session, templates);
+  return inert === undefined ? undefined : { documents: shown.length, shown: [...shown, inert] };
+}
+
+/**
+ * Whether the tab may still show `code`, in any frame: as text, generated content, a field's value,
+ * an attribute, a template's content, the title or address, printed with separators or in another
+ * script's digits. A frame or template that can't be read may show it.
  */
 async function tabShows(page: Page, cdp: CDPSession, code: string) {
   // Chromium's own snapshot, not page script: closed shadow roots and live field values are in it.
-  const snapshots = [await cdp.send("DOMSnapshot.captureSnapshot", { computedStyles: [] })];
+  const sessions = [await sessionShown(cdp)];
   for (const frame of page.frames()) {
     if (frame === page.mainFrame()) continue;
     // Only an out-of-process frame has a session of its own; the rest are in their parent's snapshot.
@@ -483,47 +593,27 @@ async function tabShows(page: Page, cdp: CDPSession, code: string) {
       .catch(() => undefined);
     if (own === undefined) continue;
     try {
-      snapshots.push(await own.send("DOMSnapshot.captureSnapshot", { computedStyles: [] }));
+      sessions.push(await sessionShown(own));
     } finally {
       await own.detach().catch(() => undefined);
     }
   }
-  const read = snapshots.reduce((sum, { documents }) => sum + documents.length, 0);
+  let read = 0;
+  for (const session of sessions) {
+    if (session === undefined) return true;
+    read += session.documents;
+  }
   if (read !== page.frames().length) return true;
   const sought = asRead(code);
-  for (const { documents, strings } of snapshots)
-    for (const { nodes } of documents) {
-      const at = (index: number | undefined) =>
-        index === undefined || index < 0 ? "" : (strings[index] ?? "");
-      const text: string[] = [];
-      const said: string[] = [];
-      const written: string[] = [];
-      const unread: boolean[] = [];
-      const names = nodes.nodeName ?? [];
-      for (let node = 0; node < names.length; node++) {
-        const parent = nodes.parentIndex?.[node] ?? -1;
-        unread[node] =
-          parent >= 0 && (unread[parent] === true || UNREAD_TEXT.test(at(names[parent])));
-        const type = nodes.nodeType?.[node];
-        const value = at(nodes.nodeValue?.[node]);
-        if (type === 3 || type === 4) (unread[node] ? written : text).push(value);
-        else if (type === 8) written.push(value);
-        const attributes = nodes.attributes?.[node] ?? [];
-        for (let name = 0; name + 1 < attributes.length; name += 2)
-          (READ_ATTRIBUTE.test(at(attributes[name])) ? said : written).push(
-            at(attributes[name + 1]),
-          );
-      }
-      for (const values of [nodes.inputValue, nodes.textValue])
-        for (const value of values?.value ?? []) said.push(at(value));
-      if (
+  return sessions.some((session) =>
+    session!.shown.some(
+      ({ text, said, drawn, written }) =>
         asRead(text.join("")).includes(sought) ||
         asRead(said.join("\0")).includes(sought) ||
-        asciiDigits(written.join("\0")).toLowerCase().includes(sought)
-      )
-        return true;
-    }
-  return false;
+        asRead(drawn.join("")).includes(sought) ||
+        asciiDigits(written.join("\0")).toLowerCase().includes(sought),
+    ),
+  );
 }
 
 export async function typeAccountValue(

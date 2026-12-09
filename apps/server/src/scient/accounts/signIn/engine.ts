@@ -41,7 +41,7 @@ import {
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
-import { keepPrivateUntil } from "./keepPrivate.ts";
+import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { accountOtp, parseTotp } from "./totp.ts";
 import {
@@ -1448,31 +1448,47 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's
         // until it's cleared or the tab really closed. The person's tab goes back only once nothing
-        // in it shows the code; past the step, a box the page dropped is no longer one.
+        // in it shows the code (a new page included); past the step, a box the page dropped is no
+        // longer one. Scient never closes the person's own tab: they leave or close it.
         const proof = options.codeOnly
           ? {
               absent: true as const,
               ...(codeTakenAtEnd || signedInAtEnd ? { gone: true as const } : {}),
             }
           : {};
+        const cleared = Effect.suspend(() => clearTyped(codes, proof)).pipe(
+          Effect.map((left) => {
+            codes = left;
+            return left.length === 0;
+          }),
+        );
+        const closed = invoke<PreviewAutomationStatus>("status", {}, target).pipe(
+          Effect.map((status) => !showsTab(status, target)),
+          Effect.orElseSucceed(() => false),
+        );
         codeHeld = !(yield* keepPrivateUntil({
           tabId: target,
           threadId: session.threadId,
           accountId: account.accountId,
           accountName: account.name,
           site: new URL(codes[0]!.origin).host,
-          reason: "Clear the code Scient typed in this tab.",
+          reason: options.codeOnly
+            ? "The code Scient typed may still show in this tab. Clear it, leave the page or close the tab."
+            : "Clear the code Scient typed in this tab.",
           waitMs: patience.waitMs,
-          settle: Effect.suspend(() => clearTyped(codes, proof)).pipe(
-            Effect.map((left) => {
-              codes = left;
-              return left.length === 0;
-            }),
-          ),
-          close: invoke("close", {}, target).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          ),
+          ...(options.codeOnly
+            ? {
+                settle: cleared.pipe(
+                  Effect.flatMap((done) => (done ? Effect.succeed(true) : closed)),
+                ),
+              }
+            : {
+                settle: cleared,
+                close: invoke("close", {}, target).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+              }),
           show: invoke("open", { tabId: target, reuseExistingTab: true, open: true }, target).pipe(
             Effect.ignore,
           ),

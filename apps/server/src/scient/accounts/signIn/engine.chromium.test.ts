@@ -264,3 +264,36 @@ it.live("past the step the person's tab goes back only once nothing in it shows 
     }
   }),
 );
+
+it.live(
+  "the person's tab held for a code is released when it goes to a new page, never closed",
+  () =>
+    Effect.gen(function* () {
+      const spaced = `code.value.slice(0, 3) + " " + code.value.slice(3)`;
+      for (const [name, redraw] of [
+        // regression: a data attribute shown by CSS, formatted, was read as no code.
+        [
+          "data attribute",
+          `const main = document.querySelector("main"); main.dataset.code = ${spaced}; document.head.insertAdjacentHTML("beforeend", "<style>main::after { content: attr(data-code) }</style>"); code.remove();`,
+        ],
+        // regression: a template's content was never read.
+        [
+          "template",
+          `const kept = document.createElement("template"); kept.innerHTML = "<p>" + code.value + "</p>"; document.querySelector("main").append(kept); code.remove();`,
+        ],
+      ] as const) {
+        const tapped = yield* tapKeyIn(redraw);
+        expect([name, tapped.result]).toMatchObject([
+          name,
+          { outcome: "needs-user", codeTaken: true },
+        ]);
+        expect([name, tapped.privateTab()]).toEqual([name, true]);
+        // The person goes on to the site's next page: the old one, and what it showed, is gone.
+        yield* Effect.promise(() => tapped.page.goto("https://example.com/home"));
+        yield* Deferred.await(tapped.released);
+        expect([name, tapped.privateTab(), tapped.fake.handoffs.size]).toEqual([name, false, 0]);
+        expect([name, tapped.page.isClosed()]).toEqual([name, false]);
+        yield* Effect.promise(() => tapped.page.close());
+      }
+    }),
+);

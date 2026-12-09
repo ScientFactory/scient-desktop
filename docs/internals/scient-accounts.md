@@ -1019,19 +1019,34 @@ the first step that isn't a code (`codeTaken` when a code Scient typed took the 
 the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
 code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
 goes back only once nothing in it shows the code; when that can't be shown it stays private
-(`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
-(`codeTaken`, or signed in) a box gone from the document counts as cleared (`gone`); a box still
-there that won't clear, hidden or disabled, fails. Then, whatever happened to the box, the clear
-reads the whole tab with CDP's `DOMSnapshot.captureSnapshot` (Chromium's tree, not page script:
-closed shadow roots and fields' live values in), on the page's session and on each out-of-process
-frame's own; the frames read must be every frame Playwright knows, or nothing is proven. Text,
-fields' values and attributes people read (`aria-*`, `title`, `alt`, `placeholder`, `value`, …) are
-matched with any decimal digit as ASCII and separators between digits dropped (spaces of any width,
-invisible marks, dashes, dots, middle dots, slashes), so `482 913`, `482-913` and `４８２９１３` are
-the code; script, style, comments and other attributes as written. A coincidental match only holds
-the tab. Both runtimes prove absence: the server browser attaches to each out-of-process frame, and
-the desktop relay gives a client its own session on one (`CdpRelayTarget.frameSession`); a frame
-either refuses is no proof. Agent sign-ins clear without `absent`, as before. The saved key's code
+(`keepPrivateUntil`). The proof covers everything in the tab's documents that an agent's page
+reading or accessibility tree could show: text, every attribute, fields' values, titles and
+addresses, open and closed shadow roots, template contents, frames, and CSS-generated content
+from attributes or stylesheets. Out of scope, since no proof is possible once the page runs its
+own script: the site's JavaScript memory, storage and network. The clear empties the box while it
+still holds the code; past the step (`codeTaken`, or signed in) a box gone from the document
+counts as cleared (`gone`); a box still there that won't clear, hidden or disabled, fails. Then,
+whatever happened to the box, the clear reads the whole tab with CDP's
+`DOMSnapshot.captureSnapshot` (Chromium's tree, not page script: closed shadow roots, fields' live
+values and laid-out text in, generated content from any stylesheet included), on the page's
+session and on each out-of-process frame's own; the frames read must be every frame Playwright
+knows, or nothing is proven. A `<template>`'s inert content is in no snapshot and
+`DOM.getDocument` leaves it out, so where a snapshot holds templates the clear finds each content
+fragment (`DOM.getDocument` with `pierce`) and asks for its nodes (`DOM.requestChildNodes`, nested
+templates and shadow roots in them included); the fragments found must be every template the
+snapshot holds, each read whole, or nothing is proven. Text, fields' values, every attribute, the
+title, the address and laid-out text are matched with any decimal digit as ASCII and separators
+between digits dropped (spaces of any width, invisible marks, dashes, dots, middle dots, slashes),
+so `482 913`, `482-913` and `４８２９１３` are the code; script and style text and comments with
+digits mapped but separators kept, since program text is full of numbers. A coincidental match
+(two table cells reading `482` and `913`, say) only holds the tab. Both runtimes prove absence: the
+server browser attaches to each out-of-process frame, and the desktop relay gives a client its own
+session on one (`CdpRelayTarget.frameSession`), with the frame's events (templates are read
+through them); a frame either refuses is no proof. The person's own tab is never closed by
+Scient: its hold ends when a clear proves absence (a new page is read the same way, so leaving the
+page usually ends it) or the browser shows the tab gone; tries back off from 2 s to 30 s, and a
+dismissed hand-off isn't shown again while the tab stays private. Agent sign-ins clear without
+`absent`, and their holds close the tab when the wait ends, as before. The saved key's code
 typed on the person's Insert authenticator code goes in `typedCodes` too, an unanswered send
 included, so it is cleared and held the same way.
 A code Scient found goes in by itself there
@@ -1098,7 +1113,7 @@ an agent's code) is the sign-in's one fallback and asks `SignInOptions.fallback`
 attempt budget (`AccountsService.takeFallback` with the login's attempt key); Scient's own fills in the person's sign-in count too. Every password and code is
 typed as `secret`: the tab's recorded traffic (`NetworkStudy`) masks it, every code Scient typed is
 cleared before the tab goes back to anyone unless the sign-in worked (one that won't clear goes to `keepPrivateUntil`: its own attempt keeps the tab private, a hand-off
-asks the person, Scient retries every 2 s and tries to close the tab when their wait ends; a refused
+asks the person, Scient retries every 2 s and tries to close the tab when their wait ends, except the person's own tab, above; a refused
 close changes nothing), nothing secret is typed while
 Playwright's protocol or API debug logging is on, and no code goes into an unmasked field of a tab
 being recorded. A limit is decided before any refusal. A 429 (to the page or its own requests), limit or "account locked" wording stops a

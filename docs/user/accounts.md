@@ -277,7 +277,9 @@ When the login has a saved two-factor key and the page asks for an authenticator
 never into one that says the code was texted or mailed. In your own tab, after Scient types any
 code there, the tab goes back to agents only once nothing on the page shows that code, in any form
 or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
-reach, until it doesn't.
+reach, until it doesn't. Scient never closes that tab: going on to a page that doesn't show the
+code, or closing the tab yourself, ends the wait. Two numbers that happen to read as the code side
+by side hold it the same way.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,

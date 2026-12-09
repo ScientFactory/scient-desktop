@@ -882,6 +882,7 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
       redraw: string,
       proof: { readonly absent?: true; readonly gone?: true } = { absent: true, gone: true },
       on = page,
+      session = cdp,
     ) => {
       await page.goto("https://login.example.com/verify");
       const seen = decodeDetection(
@@ -897,7 +898,7 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
       await page.evaluate(
         `(async () => { const code = document.getElementById("code"); const main = document.querySelector("main"); ${redraw} })()`,
       );
-      return typeAccountValue(on, cdp, {
+      return typeAccountValue(on, session, {
         ...record,
         text: "",
         clear: true,
@@ -910,6 +911,8 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
     };
     const frame = (src: string) =>
       `const frame = document.createElement("iframe"); frame.src = "${src}"; main.append(frame); await new Promise((loaded) => (frame.onload = loaded));`;
+    const add = (html: string) =>
+      `code.remove(); main.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});`;
     // regression: the site copied the code into an <output>, emptied and hid its box; a changed
     // box was taken as cleared.
     expect(
@@ -959,10 +962,67 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
     framed = "<p>Your code: 482913</p>";
     expect(await clear(`code.remove(); ${frame("/frame")}`)).toBe("held");
     expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    // regression: only some attributes were read with separators dropped; a data attribute,
+    // shown by CSS or not, escaped.
+    expect(await clear(`code.remove(); main.dataset.code = "482 913";`)).toBe("held");
+    expect(
+      await clear(
+        `code.remove(); main.dataset.code = "482 913"; document.head.insertAdjacentHTML("beforeend", "<style>main::after { content: attr(data-code) }</style>");`,
+      ),
+    ).toBe("held");
+    // Generated content from a stylesheet no element holds.
+    expect(
+      await clear(
+        `code.remove(); const sheet = new CSSStyleSheet(); sheet.replaceSync('main::after { content: "482 913" }'); document.adoptedStyleSheets = [sheet];`,
+      ),
+    ).toBe("held");
+    // regression: a template's content is in no snapshot, so a code kept there was missed.
+    for (const html of [
+      "<template><p>482913</p></template>",
+      "<template><p>Code 482 913</p></template>",
+      "<template><div><template><b>482-913</b></template></div></template>",
+      "<template><img alt='482 913'></template>",
+    ])
+      expect([html, await clear(add(html))]).toEqual([html, "held"]);
+    expect(await clear(`${closed} root.innerHTML = "<template><p>482 913</p></template>";`)).toBe(
+      "held",
+    );
+    expect(
+      await clear(
+        `code.remove(); const kept = document.createElement("template"); main.append(kept); kept.content.append(document.createElement("span")); kept.content.firstChild.attachShadow({ mode: "closed" }).innerHTML = "<i>482 913</i>";`,
+      ),
+    ).toBe("held");
+    // The title, the address, an option, a meta tag, SVG text.
+    expect(await clear(`code.remove(); document.title = "Code 482 913";`)).toBe("held");
+    expect(await clear(`code.remove(); history.replaceState(null, "", "?code=482913");`)).toBe(
+      "held",
+    );
+    for (const html of [
+      "<select><option>482 913</option></select>",
+      "<meta name='otp' content='482 913'>",
+      "<svg><text>482 913</text></svg>",
+    ])
+      expect([html, await clear(add(html))]).toEqual([html, "held"]);
+    framed = "<title>Code 482 913</title><p>Stay signed in?</p>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    framed = "<template><p>482 913</p></template>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
     // A clean page goes back, an out-of-process frame showing nothing included.
     framed = "<p>Stay signed in?</p>";
     expect(await clear(`code.remove(); main.append("Your code: 482 914");`)).toBe("cleared");
     expect(await clear(`code.value = ""; main.append("Stay signed in?");`)).toBe("cleared");
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // Templates read and found clean, nested and in an out-of-process frame.
+    expect(
+      await clear(
+        add(
+          "<template><p>Stay signed in?</p><template><b>Order 17</b></template></template><p>Stay signed in?</p>",
+        ),
+      ),
+    ).toBe("cleared");
+    framed = "<template><p>Stay signed in?</p></template>";
     expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
       "cleared",
     );
@@ -980,6 +1040,20 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
         unreadable,
       ),
     ).toBe("held");
+    // Nor is a template whose content Scient can't read.
+    const deaf = new Proxy(cdp, {
+      get: (target, key) =>
+        key === "on"
+          ? (event: string, listener: never) =>
+              event === "DOM.setChildNodes" ? target : target.on(event as never, listener)
+          : Reflect.get(target, key),
+    });
+    expect(
+      await clear(add("<template><p>Stay signed in?</p></template>"), undefined, page, deaf),
+    ).toBe("held");
+    expect(
+      await clear(`code.remove(); main.append("Stay signed in?");`, undefined, page, deaf),
+    ).toBe("cleared");
     // Agent sign-ins clear as before: an emptied box is cleared, whatever the page prints.
     expect(await clear(`code.value = ""; main.append("Your code: 482913");`, {})).toBe("cleared");
   } finally {
