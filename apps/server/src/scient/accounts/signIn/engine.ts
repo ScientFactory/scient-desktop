@@ -991,11 +991,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         /** The offer the person's click claimed, read once from the hand-off, and the switch then. */
         let claimedId: string | undefined;
         let claimedUnder: number | undefined;
+        /** A code the person's phone read from a text: theirs, so no switch applies. */
+        let textedCode: Redacted.Redacted<string> | undefined;
         const readClaim = Effect.gen(function* () {
           if (claimedId !== undefined) return;
           const before = yield* switchVersion;
-          claimedId = yield* accounts.chosenHandoffCode(handoffId);
-          if (claimedId !== undefined) claimedUnder = before;
+          const choice = yield* accounts.chosenHandoffCode(handoffId);
+          if (Redacted.isRedacted(choice)) textedCode = choice;
+          else if (choice !== undefined) {
+            claimedId = choice;
+            claimedUnder = before;
+          }
         });
         const wait = Effect.gen(function* () {
           let published = "";
@@ -1153,6 +1159,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 chosenBox = shownBox(page);
                 return "continue" as const;
               }
+            }
+            // Used once, like a backup code: a field that changed since the text drops it unsent.
+            if (action.kind === "code" && textedCode !== undefined) {
+              const code = Redacted.value(textedCode);
+              textedCode = undefined;
+              const entered = yield* enterCode(code);
+              if (entered !== "spent") return entered;
             }
             if (timestamp - startedAt >= waitFor.waitMs) break;
             if (action.kind === "code" && agentCode !== undefined) {

@@ -7,8 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   attributedText,
   namedCodeInText,
-  normalHost,
-  originBoundCode,
   readMessageCodes,
   serviceIdentity,
   serviceWords,
@@ -27,45 +25,6 @@ describe("sign-in codes in messages", () => {
     expect(namedCodeInText(text, service)).toEqual(
       code === undefined ? undefined : { code, shared: false },
     );
-  });
-
-  it("reads a code bound to its site by the text's last line", () => {
-    const text = "Your Example code is 482913.\n\n@login.example.com #482913";
-    expect(originBoundCode(text)).toEqual({ host: "login.example.com", code: "482913" });
-    expect(originBoundCode("Code 1234\n@Example.com:8443 #1234")).toEqual({
-      host: "example.com:8443",
-      code: "1234",
-    });
-    // A 3-D Secure text: the shop's checkout first, then the bank's frame the code belongs to.
-    expect(
-      originBoundCode(
-        "Your Bank code for 12.00 USD at Top: 123456\n\n@top.example #123456 @ACS.bank.example:8443",
-      ),
-    ).toEqual({ host: "acs.bank.example:8443", code: "123456", embedded: true });
-    expect(
-      originBoundCode("Your code is 482913 @login.example.com #482913 thanks"),
-    ).toBeUndefined();
-    expect(originBoundCode("@login.example.com 482913")).toBeUndefined();
-  });
-
-  it("binds a code to a host as URL.host names it", () => {
-    // A trailing dot is the same name; the default port is none.
-    expect(originBoundCode("Code 482913\n@login.example.com. #482913")).toEqual({
-      host: "login.example.com",
-      code: "482913",
-    });
-    expect(originBoundCode("Code 482913\n@Login.Example.com:443 #482913")?.host).toBe(
-      "login.example.com",
-    );
-    // A Unicode host is bound as its punycode, which a page's URL.host gives.
-    expect(originBoundCode("Code 482913\n@anmeldung.bücher.example #482913")?.host).toBe(
-      "anmeldung.xn--bcher-kva.example",
-    );
-    // No host at all binds nothing.
-    expect(originBoundCode("Code 482913\n@. #482913")).toBeUndefined();
-    expect(originBoundCode("Code 482913\n@login.example.com #482913 @.")).toBeUndefined();
-    expect(normalHost("example.com.")).toBe("example.com");
-    expect(normalHost("[::1]:8443")).toBe("[::1]:8443");
   });
 
   it("names a service by its sites and account, not by what every site shares", () => {

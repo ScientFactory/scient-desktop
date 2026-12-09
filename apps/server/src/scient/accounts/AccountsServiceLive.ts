@@ -93,6 +93,7 @@ import {
   type AccountChangeBy,
   type FoundValue,
   type ProfileStore,
+  type HandoffCodeChoice,
 } from "./AccountsService.ts";
 import { withoutProfile, withProfileAsMain, withThreadChoice } from "./profileChoices.ts";
 import {
@@ -848,7 +849,7 @@ export const layer = Layer.effect(
     const filledTabs = new Map<string, { accountId: AccountId; url: string }>();
     const handoffReveals = new Map<string, Effect.Effect<void, AccountsError>>();
     const cancelledHandoffs = new Set<string>();
-    const chosenCodes = new Map<string, string>();
+    const chosenCodes = new Map<string, HandoffCodeChoice>();
     /** Hand-offs whose one click has been made: a second, from any device, is refused. */
     const claimedCodes = new Set<string>();
     /** The card revision each Use saved click was for, by hand-off. */
@@ -5318,31 +5319,35 @@ export const layer = Layer.effect(
           ),
         ),
       ),
-      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, codeId) =>
+      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, choice) =>
         locked(
           Effect.gen(function* () {
             const handoff = handoffs.get(handoffId);
+            // A text the person's phone read is theirs, like a backup code: any code step takes it.
+            const texted = Redacted.isRedacted(choice);
+            const backup = choice === BACKUP_CODE_ID;
+            const key = choice === SAVED_KEY_CODE_ID;
             // Its sign-in takes a click until the wait's own deadline, and not after.
-            const backup = codeId === BACKUP_CODE_ID;
-            const key = codeId === SAVED_KEY_CODE_ID;
             if (
-              !(backup
-                ? handoff?.backupCodes
-                : key
-                  ? handoff?.savedKey
-                  : handoff?.codes?.some((code) => code.codeId === codeId)) ||
+              !(texted
+                ? handoff?.kind === "code"
+                : backup
+                  ? handoff?.backupCodes
+                  : key
+                    ? handoff?.savedKey
+                    : handoff?.codes?.some((code) => code.codeId === choice)) ||
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code and the saved key are the person's own; the codes switches are about
-            // found ones. The code's own source turned off since it was found stops it when it
-            // would go in.
-            if (!backup && !key && !anyCodeSourceOn())
+            // A backup code, the saved key and a text the phone read are the person's own; the
+            // codes switches are about found ones. The code's own source turned off since it was
+            // found stops it when it would go in.
+            if (!texted && !backup && !key && !anyCodeSourceOn())
               return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
-            chosenCodes.set(handoffId, codeId);
+            chosenCodes.set(handoffId, choice);
           }),
         ),
       ),

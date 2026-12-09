@@ -610,6 +610,34 @@ it.effect("a backup code goes in only on the person's tap, the next one, taken o
   }),
 );
 
+it.effect("a code the phone read from a text goes in with the codes switch off", () =>
+  Effect.gen(function* () {
+    let looks = 0;
+    let text: (() => void) | undefined;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          enabled: Effect.succeed(false),
+          look: () =>
+            Effect.sync(() => {
+              if (looks++ === 1) text?.();
+              return { automatic: undefined, offered: [] };
+            }),
+        },
+      },
+      "482913",
+      undefined,
+      scope,
+      (kit) => {
+        text = () => kit.chosen.set([...kit.handoffs.keys()][0]!, Redacted.make("482913"));
+      },
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["482913"]);
+  }),
+);
+
 it.effect("a click on an offer that a newer look no longer lists still wins", () =>
   Effect.gen(function* () {
     let looks = 0;

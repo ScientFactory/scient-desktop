@@ -532,7 +532,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsHandoffInsertCode]: (input) =>
       observeEmpty(
         WS_METHODS.accountsHandoffInsertCode,
-        accounts.insertHandoffCode(input.handoffId, input.codeId),
+        accounts.insertHandoffCode(input.handoffId, "code" in input ? input.code : input.codeId),
       ),
     [WS_METHODS.accountsHandoffUseSaved]: (input) =>
       observeEmpty(

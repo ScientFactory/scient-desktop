@@ -215,6 +215,9 @@ import type * as Stream from "effect/Stream";
 import type { ConnectedCodeRead, ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
 import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
 
+/** A found code's id or `BACKUP_CODE_ID`, or the digits of a text the person's phone read. */
+export type HandoffCodeChoice = string | Redacted.Redacted<string>;
+
 /**
  * Who uses a bound account key. A plugin key may have no site (local servers); then the
  * site check is skipped and the project scope is checked against `projectId` instead.
@@ -452,10 +455,13 @@ export interface AccountsServiceShape {
       readonly use?: Parameters<AccountsServiceShape["authorizeUse"]>[2];
     },
   ) => Effect.Effect<boolean, E | AccountsError>;
-  /** The person chose one of a hand-off's codes; its sign-in takes it on its next look. */
+  /**
+   * The person chose one of a hand-off's codes (its id), or their phone read one from a text
+   * (`Redacted`); its sign-in takes it on its next look.
+   */
   readonly insertHandoffCode: (
     handoffId: string,
-    codeId: string,
+    choice: HandoffCodeChoice,
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Scient's own code claims a hand-off before it goes in: false when the person's Insert came
@@ -463,7 +469,7 @@ export interface AccountsServiceShape {
    */
   readonly claimHandoffCode: (handoffId: string) => Effect.Effect<boolean>;
   /** The code the person chose for a hand-off, taken once. */
-  readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<string | undefined>;
+  readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<HandoffCodeChoice | undefined>;
   /** The person asks a waiting sign-in to type the saved password, through its own guarded path. */
   /** The person's Use saved, for the card revision they clicked; a stale one is refused. */
   readonly useSavedInHandoff: (

@@ -35,7 +35,7 @@ import {
 } from "./AccountVault.ts";
 import * as AccountPersistence from "./AccountPersistence.ts";
 import { AccountSources } from "./AccountSources.ts";
-import { AccountsService } from "./AccountsService.ts";
+import { AccountsService, type HandoffCodeChoice } from "./AccountsService.ts";
 import * as AccountsServiceLive from "./AccountsServiceLive.ts";
 import * as SignInAttemptsStore from "./agent/signInAttempts.ts";
 import { signedOutOfSite } from "./signOuts.ts";
@@ -312,7 +312,7 @@ export function fakeAccounts(
 ) {
   const claimed = new Set<string>();
   const handoffs = new Map<string, AccountHandoff>();
-  const chosen = new Map<string, string>();
+  const chosen = new Map<string, HandoffCodeChoice>();
   const needs = new Map<string, Omit<AccountNeedsYou, "since">>();
   const signOuts: Array<{ profileId: BrowserProfileId; site: string }> = [];
   const attempts = new Map<string, AccountSignInAttempt>();
@@ -371,7 +371,7 @@ export function fakeAccounts(
       Effect.sync(() => {
         cancelled.add(id);
       }),
-    insertHandoffCode: (id, codeId) => Effect.sync(() => void chosen.set(id, codeId)),
+    insertHandoffCode: (id, choice) => Effect.sync(() => void chosen.set(id, choice)),
     // As the service does: a click claims its hand-off when it's made, so Scient's own claim loses.
     claimHandoffCode: (id) =>
       Effect.sync(() => {

@@ -138,6 +138,16 @@
       "purpose": "Home shows sign-ins waiting with no chat in the list, on an empty home and on an empty filtered list."
     },
     {
+      "path": "apps/mobile/src/App.tsx",
+      "anchor": "<TextedCodeSteps />",
+      "purpose": "The phone counts texted code steps on every known server, whatever Home or the screen shows."
+    },
+    {
+      "path": "apps/mobile/vite.config.ts",
+      "anchor": "\"src/features/threads/TextedCodeSteps.test.tsx\",",
+      "purpose": "Run the texted code steps test in the React test project."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
       "anchor": "Layer.provide(secretRequestStoreLayer),",
       "purpose": "One-time card answers are encrypted at rest."

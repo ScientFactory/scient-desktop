@@ -1203,6 +1203,32 @@ run inside an agent's call), then stop with the tab kept as the pending attempt.
 a code carries `codeSince`; the agent tool turns it into `code: { from, sentAfter }`. The agent's
 result never contains a code Scient found.
 
+A text the person's Android phone read is the person's own code, like a backup code: from Accounts
+protocol 5 (`ACCOUNTS_PROTOCOL_5`), `accounts.handoffs.insertCode` takes `code` (4–8 digits,
+redacted) instead of `codeId`, for any `code` hand-off until its `expiresAt`, under the same one
+claim, whatever the codes switches say or whether any Mac reads codes. The engine types it on
+its next look as the person's code (`textedCode`). The phone (`apps/mobile`, module
+`scient-sms-codes`) uses Android's SMS User Consent (`SmsRetriever.startSmsUserConsent`, Play
+services): no SMS permission, one prompt per text, five minutes per listen, and only texts that
+arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`); it starts unasked
+only when exactly one `code` hand-off waits across every server the phone knows and its `via` is
+`text` (`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no
+server, so with two waiting it could go to the wrong site. `TextedCodeSteps`, mounted once in the
+app root, reports each known server's code steps whatever Home's filter or the screen; a server not
+connected or not loaded yet reports them as unknown, and while any is unknown nothing is listened
+for unasked. A prompt for a text that came while the app
+was in the background is shown when the app is back (Android 10+ blocks background activity
+starts). Each listen starts its prompt with its own request code and closes it when the listen
+ends, so a prompt left on screen never answers a later listen. An end of the listen reaches every
+card, a text one; a text read after every card left gets "Code not inserted". The phone picks the
+code with the server's own rules (`@t3tools/shared/scientSignInCode` `codeForPage`, against the
+hand-off's `site`, its page's `URL.host`): a text bound to a site (`@site #code`) gives its bound
+code only when that site is the page's registrable site, the rule `chooseCode` offers by; one bound
+to another site or to a frame (`@top #code @frame`, a card's 3-D Secure box) is refused with "Code
+not inserted" and the person can still type it on the computer; an unbound text gives its one code
+(`codeInText`). The phone sends only the digits; the consent prompt is started only when it
+resolves to Play services and grants no URI permission.
+
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
 only when the server is a Mac, so the codes row follows the server, not the viewer, and
 `connectedCodeSources` (each mailbox and WhatsApp, on or off, and ready, needs sign-in, not linked
