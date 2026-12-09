@@ -39,6 +39,7 @@ import {
 } from "./providerConnectionPresentation";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import { useProviderEnableAction } from "./useProviderEnableAction";
+import { useProviderSignInSurface } from "./providerSignInOpenings";
 import { m } from "~/i18n/messages";
 
 export type AssistedProviderSetupSurface = "composer" | "management";
@@ -138,6 +139,11 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
   const controller = useProviderLifecycleController({
     environmentId: props.environmentId,
     provider: props.provider,
+  });
+  // This view shows the sign-in's code or link, so the app-level reminder stays away.
+  useProviderSignInSurface({
+    environmentId: props.environmentId,
+    instanceId: props.provider.instanceId,
   });
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);

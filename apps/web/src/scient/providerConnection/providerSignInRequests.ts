@@ -41,8 +41,18 @@ export function subscribeToProviderSignIn(listener: () => void): () => void {
   };
 }
 
+let changes = 0;
+
 export function notifyProviderSignIn(): void {
+  changes += 1;
   for (const listener of listeners) listener();
+}
+
+const readChanges = () => changes;
+
+/** Re-renders on every change to this window's sign-in state: requests, page openings, views. */
+export function useProviderSignInChanges(): number {
+  return useSyncExternalStore(subscribeToProviderSignIn, readChanges, readChanges);
 }
 
 function sessionStore(): Storage | null {
