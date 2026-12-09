@@ -82,6 +82,7 @@ import "./accounts.css";
 import { NeedsYouBand } from "./NeedsYouBand";
 import { RemovedBand } from "./RemovedBand";
 import { ProfileChangesBand } from "./ProfileChangesBand";
+import { StoreKeyFileNotice } from "./StoreKeyFileNotice";
 import { activityConversation } from "./activityConversation";
 import { ApiKeyAccountPicker, keyOptions } from "./ApiKeyAccountPicker";
 import { variableKeyFits } from "./VariableAccountKey";
@@ -1713,6 +1714,7 @@ function AccountsContent({
       <NeedsYouBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
+      <StoreKeyFileNotice protection={snapshot.stores.scient.protection} />
       <SettingsSection
         id="accounts-list"
         title={gt`Accounts`}
