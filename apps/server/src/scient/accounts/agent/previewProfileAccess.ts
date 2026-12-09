@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { pickBrowserProfile, profileRows } from "@t3tools/shared/scientBrowserProfileChoice";
 import { onUniversitySignIn } from "../signInTabs.ts";
+import { historyHeld } from "../signIn/privateHistory.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import {
   AccountsService,
@@ -69,12 +70,16 @@ export const profileUnavailable = () =>
   });
 
 /**
- * Tabs whose contents are the user's while they sign in: an attempt's tab, and a university's own
- * sign-in pages, whose address can carry the sign-in's state. No agent reads, drives or lists them.
+ * Tabs whose contents are the user's while they sign in: an attempt's tab, a university's own
+ * sign-in pages, whose address can carry the sign-in's state, and a person's tab back on a page
+ * that may still show a code Scient typed. No agent reads, drives or lists them.
  */
 const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* () {
   const accounts = yield* AccountsService;
-  const signingIn = new Set((yield* accounts.attempts).map((attempt) => attempt.tabId));
+  const signingIn = new Set<string>((yield* accounts.attempts).map((attempt) => attempt.tabId));
+  // Asked now, whatever the tab's navigation said before.
+  for (const tabId of (yield* accounts.signInAttempts).privateHistory.keys())
+    if (!signingIn.has(tabId) && (yield* historyHeld(tabId))) signingIn.add(tabId);
   const { accounts: rows } = yield* accounts.snapshot;
   return (tab: { readonly tabId: string; readonly url?: string | null | undefined }) =>
     signingIn.has(tab.tabId) || (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));

@@ -62,6 +62,32 @@ export interface Typed {
   refusedBack?: boolean;
 }
 
+/** A code Scient typed in the person's tab, where it typed it, and what its clear must show. */
+export interface HeldCode {
+  readonly origin: string;
+  readonly selector: string;
+  readonly expected: string;
+  readonly instance?: string;
+  readonly document?: number;
+  readonly absent: true;
+  readonly gone?: true;
+}
+
+/**
+ * The person's tab after Scient typed codes in it: the history entries whose pages may still show
+ * one (`null`: an entry that couldn't be read), private to agents whenever the tab is on one until
+ * it is shown clear there. In memory, until the tab closes or no such entry is left.
+ */
+export interface PrivateHistory {
+  readonly invocation: Invocation;
+  readonly accountId: AccountId;
+  readonly accountName: string;
+  readonly entries: Set<number | null>;
+  readonly codes: Array<HeldCode>;
+  /** A proof, or the hold it started, runs now. */
+  holding: boolean;
+}
+
 /**
  * Notes a page an attempt looked at. The site refused the person's password only when a new page
  * load on that origin, its answer, shows the form again with no check in the way: the same page
@@ -106,6 +132,8 @@ export class SignInAttempts extends Context.Service<
       string,
       { readonly invocation: Invocation; readonly tabId: PreviewTabId; readonly origin: string }
     >;
+    /** By tab: the person's tabs whose history may still show a code Scient typed. */
+    readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
     readonly exclusive: <A, E, R>(
       key: string,
@@ -133,6 +161,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     codeWaits,
     usedCodes,
     keptFailures,
+    privateHistory: new Map(),
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
@@ -164,6 +193,7 @@ export const layer = Layer.effect(
       Effect.sync(() => {
         attempts.typed.clear();
         attempts.pending.clear();
+        attempts.privateHistory.clear();
       }),
     );
     return attempts;

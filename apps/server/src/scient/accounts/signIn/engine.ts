@@ -41,7 +41,8 @@ import {
   signInStopScript,
   tickRememberScript,
 } from "./detection.ts";
-import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
+import { keepPrivateUntil } from "./keepPrivate.ts";
+import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { accountOtp, parseTotp } from "./totp.ts";
 import {
@@ -490,6 +491,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let requestedAt: number | undefined = options.resume?.submittedAt;
   /** Codes Scient typed: cleared before the tab goes back to anyone, unless the sign-in worked. */
   const typedCodes: Array<Typed> = [];
+  /** In the person's tab: the history entries the codes went in on, read before and after each. */
+  const typedEntries: Array<number | null> = [];
+  const historyEntry = invoke<unknown>("accountHistory", {}, target).pipe(
+    Effect.map((reply) =>
+      Option.match(decodeTabHistory(reply), { onNone: () => null, onSome: ({ entry }) => entry }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
   let signedInAtEnd = false;
   let codeTakenAtEnd = false;
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
@@ -544,18 +553,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let clearFilled = true;
   let cleanupFailed = false;
   let codeHeld = false;
-  /**
-   * Empties each field that still holds what Scient typed; returns those it couldn't. `proof`: what
-   * the clear must also show (`browserOperations` `absent`, `gone`).
-   */
+  /** Empties each field that still holds what Scient typed; returns those it couldn't. */
   const clearTyped = Effect.fn("accounts.signIn.clearTyped")(function* (
     fields: ReadonlyArray<Typed>,
-    proof: { readonly absent?: true; readonly gone?: true } = {},
   ) {
     const left: Typed[] = [];
     for (const field of fields)
       if (
-        !(yield* invoke("accountType", { ...field, text: "", clear: true, ...proof }, target).pipe(
+        !(yield* invoke("accountType", { ...field, text: "", clear: true }, target).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ))
@@ -886,6 +891,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
+          if (options.codeOnly) typedEntries.push(yield* historyEntry);
           yield* invoke(
             "accountType",
             {
@@ -899,6 +905,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             target,
           );
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
+          if (options.codeOnly) typedEntries.push(yield* historyEntry);
           typedCodes.push({
             origin: codeOrigin,
             selector: field.page.otp,
@@ -1273,6 +1280,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           expected: text,
           ...(field.field === "otp" ? identity(page) : {}),
         });
+        const keyHere = options.codeOnly === true && field.field === "otp";
+        if (keyHere) typedEntries.push(yield* historyEntry);
         yield* invoke(
           "accountType",
           {
@@ -1293,7 +1302,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         );
         // Only once it is in. In the person's own tab the key's code is held private like any other.
         if (field.field === "otp") {
-          if (options.codeOnly) typedCodes.push(filled.at(-1)!);
+          if (keyHere) {
+            typedEntries.push(yield* historyEntry);
+            typedCodes.push(filled.at(-1)!);
+          }
           options.onSavedCode?.();
           options.onCodeBox?.(
             codeBoxId(page, field.selector),
@@ -1444,51 +1456,48 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.ensuring(
       Effect.gen(function* () {
         if ((yield* clearTyped(clearFilled ? filled : [])).length > 0) cleanupFailed = true;
-        let codes: ReadonlyArray<Typed> = signedInAtEnd && !options.codeOnly ? [] : typedCodes;
+        if (options.codeOnly) {
+          if (typedCodes.length === 0) return;
+          // The person's tab goes back only once nothing in it shows a code Scient typed (a new
+          // page included); past the step, a box the page dropped is no longer one. The pages it
+          // typed them on stay private in the tab's history until shown clear there. Scient never
+          // closes the person's own tab: they leave or close it.
+          const gone = codeTakenAtEnd || signedInAtEnd ? { gone: true as const } : {};
+          codeHeld = !(yield* holdTypedCodes(
+            target,
+            {
+              invocation: scope,
+              accountId: account.accountId,
+              accountName: account.name,
+              entries: typedEntries,
+              codes: typedCodes.map((code) => ({ ...code, absent: true as const, ...gone })),
+            },
+            patience.waitMs,
+          ).pipe(Effect.provideService(AccountsService, accounts)));
+          return;
+        }
+        let codes: ReadonlyArray<Typed> = signedInAtEnd ? [] : typedCodes;
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's
-        // until it's cleared or the tab really closed. The person's tab goes back only once nothing
-        // in it shows the code (a new page included); past the step, a box the page dropped is no
-        // longer one. Scient never closes the person's own tab: they leave or close it.
-        const proof = options.codeOnly
-          ? {
-              absent: true as const,
-              ...(codeTakenAtEnd || signedInAtEnd ? { gone: true as const } : {}),
-            }
-          : {};
-        const cleared = Effect.suspend(() => clearTyped(codes, proof)).pipe(
-          Effect.map((left) => {
-            codes = left;
-            return left.length === 0;
-          }),
-        );
-        const closed = invoke<PreviewAutomationStatus>("status", {}, target).pipe(
-          Effect.map((status) => !showsTab(status, target)),
-          Effect.orElseSucceed(() => false),
-        );
+        // until it's cleared or the tab really closed.
         codeHeld = !(yield* keepPrivateUntil({
           tabId: target,
           threadId: session.threadId,
           accountId: account.accountId,
           accountName: account.name,
           site: new URL(codes[0]!.origin).host,
-          reason: options.codeOnly
-            ? "The code Scient typed may still show in this tab. Clear it, leave the page or close the tab."
-            : "Clear the code Scient typed in this tab.",
+          reason: "Clear the code Scient typed in this tab.",
           waitMs: patience.waitMs,
-          ...(options.codeOnly
-            ? {
-                settle: cleared.pipe(
-                  Effect.flatMap((done) => (done ? Effect.succeed(true) : closed)),
-                ),
-              }
-            : {
-                settle: cleared,
-                close: invoke("close", {}, target).pipe(
-                  Effect.as(true),
-                  Effect.orElseSucceed(() => false),
-                ),
-              }),
+          settle: Effect.suspend(() => clearTyped(codes)).pipe(
+            Effect.map((left) => {
+              codes = left;
+              return left.length === 0;
+            }),
+          ),
+          close: invoke("close", {}, target).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
           show: invoke("open", { tabId: target, reuseExistingTab: true, open: true }, target).pipe(
             Effect.ignore,
           ),

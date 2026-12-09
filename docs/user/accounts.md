@@ -279,7 +279,10 @@ code there, the tab goes back to agents only once nothing on the page shows that
 or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
 reach, until it doesn't. Scient never closes that tab: going on to a page that doesn't show the
 code, or closing the tab yourself, ends the wait. Two numbers that happen to read as the code side
-by side hold it the same way.
+by side hold it the same way. Going **Back** to that page later counts too: the browser may show
+it again with the code in the box, so the tab is out of agents' reach again until Scient has
+cleared the code there or sees the page doesn't show it. A code a site shows only as a picture
+(an image, a video or a drawing on the page) isn't covered.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,

@@ -646,20 +646,26 @@ export async function typeAccountValue(
     const run = (values: typeof fill) =>
       evaluateInAccountsWorld(
         cdp,
-        `(async ({ origin, selector, text, expected, instance, document: load, container, mode, passwordSent, focusOnly, gone }, unmasked) => {
+        `(async ({ origin, selector, text, expected, instance, document: load, container, mode, passwordSent, focusOnly, gone, absent }, unmasked) => {
       if (location.origin !== origin || location.protocol !== "https:") return expected !== undefined;
       // The very element inspected, in the same page load; a replacement since is refused.
       let field;
       if (instance !== undefined) {
-        // Another page load took what was typed with it. In this one, a clear finds the field by
-        // its instance, moved or not; a field gone or detached can't be shown clear, so it fails,
-        // unless past the step the page dropped it (the tab is read for the digits after).
-        if (performance.timeOrigin !== load) return expected !== undefined ? true : "replaced";
-        const entry = globalThis.__scientInstances?.elements.get(instance);
-        field = entry?.deref();
-        if (!field || !field.isConnected) {
+        // Another page load took what was typed with it, unless the browser refilled the box as it
+        // brought the page back from history (absent: found by its selector). In this one, a clear
+        // finds the field by its instance, moved or not; a field gone or detached can't be shown
+        // clear, so it fails, unless past the step the page dropped it (the tab is read after).
+        if (performance.timeOrigin !== load) {
           if (expected === undefined) return "replaced";
-          return gone === true && entry !== undefined;
+          field = absent === true ? document.querySelector(selector) : null;
+          if (!field) return true;
+        } else {
+          const entry = globalThis.__scientInstances?.elements.get(instance);
+          field = entry?.deref();
+          if (!field || !field.isConnected) {
+            if (expected === undefined) return "replaced";
+            return gone === true && entry !== undefined;
+          }
         }
       } else field = document.querySelector(selector);
       // Asked before focus and again at the setter, since focus may change any of it: a clear
@@ -735,6 +741,88 @@ export async function waitForAccountPage(page: Page, input: unknown, timeoutMs: 
   if (settleMs) await page.waitForTimeout(settleMs);
   return {};
 }
+
+const HistoryInput = Schema.Struct({
+  /** The entries no agent operation runs on from now: a code Scient typed may still show there. */
+  private: Schema.optional(Schema.Array(Schema.Number)),
+});
+const decodeHistory = Schema.decodeUnknownSync(HistoryInput);
+
+/** By page: its private history entries with their addresses, and main-frame loads of those. */
+const privateEntries = new WeakMap<
+  Page,
+  { entries: ReadonlyMap<number, string | undefined>; visits: number }
+>();
+
+const navigationHistory = (cdp: CDPSession) =>
+  cdp.send("Page.getNavigationHistory").catch(() => undefined);
+
+/**
+ * The tab's history entry now (null: unreadable) and the entries it keeps; with `private`, the
+ * entries no agent operation may run on.
+ */
+export async function accountHistory(page: Page, cdp: CDPSession, input: unknown) {
+  const { private: ids } = decodeHistory(input ?? {});
+  const history = await navigationHistory(cdp);
+  const entries = history?.entries ?? [];
+  if (ids !== undefined) {
+    let held = privateEntries.get(page);
+    if (held === undefined) {
+      const state = { entries: new Map<number, string | undefined>(), visits: 0 };
+      // Counted as it happens, so an operation that went to one and away again is still caught.
+      page.on("framenavigated", (frame) => {
+        if (frame === page.mainFrame() && [...state.entries.values()].includes(frame.url()))
+          state.visits++;
+      });
+      privateEntries.set(page, (held = state));
+    }
+    held.entries = new Map(
+      ids.map((id) => [id, entries.find((entry) => entry.id === id)?.url] as const),
+    );
+  }
+  return {
+    entry: history?.entries[history.currentIndex]?.id ?? null,
+    entries: entries.map(({ id }) => id),
+  };
+}
+
+/**
+ * Runs an agent's operation only off the tab's private history entries: refused while the tab is
+ * on one, its answer withheld when the tab went to one meanwhile. Unreadable history is private.
+ */
+export async function outsidePrivateHistory<A>(
+  page: Page,
+  cdp: CDPSession,
+  operation: () => Promise<A>,
+) {
+  const held = privateEntries.get(page);
+  if (held === undefined || held.entries.size === 0) return operation();
+  const onPrivate = async () => {
+    const history = await navigationHistory(cdp);
+    const entry = history?.entries[history.currentIndex]?.id;
+    return entry === undefined || held.entries.has(entry);
+  };
+  const refused = "The user is signing in on this tab. Wait for scient_account_sign_in.";
+  const visits = held.visits;
+  if (await onPrivate()) throw new Error(refused);
+  const result = await operation();
+  if (held.visits !== visits || (await onPrivate())) throw new Error(refused);
+  return result;
+}
+
+/** Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys. */
+export const accountsOwnRequest = (operation: string, input: unknown) => {
+  if (operation.startsWith("account")) return true;
+  const { world, expression, instance } = (input ?? {}) as {
+    world?: unknown;
+    expression?: unknown;
+    instance?: unknown;
+  };
+  if (world !== "accounts") return false;
+  return operation === "evaluate"
+    ? expression === signInDetectionScript
+    : (operation === "click" || operation === "press") && instance !== undefined;
+};
 
 const sessionUrls = (input: unknown) => {
   const { urls } = decodeCookies(input);

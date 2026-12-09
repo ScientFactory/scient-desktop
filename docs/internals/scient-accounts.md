@@ -1023,7 +1023,9 @@ goes back only once nothing in it shows the code; when that can't be shown it st
 reading or accessibility tree could show: text, every attribute, fields' values, titles and
 addresses, open and closed shadow roots, template contents, frames, and CSS-generated content
 from attributes or stylesheets. Out of scope, since no proof is possible once the page runs its
-own script: the site's JavaScript memory, storage and network. The clear empties the box while it
+own script: the site's JavaScript memory, storage and network. Also out of scope, as a deliberate
+limit: a code the site draws as pixels (a canvas, an image, a video). It has no DOM text to prove
+absent, though a screenshot would show it. The clear empties the box while it
 still holds the code; past the step (`codeTaken`, or signed in) a box gone from the document
 counts as cleared (`gone`); a box still there that won't clear, hidden or disabled, fails. Then,
 whatever happened to the box, the clear reads the whole tab with CDP's
@@ -1049,6 +1051,27 @@ dismissed hand-off isn't shown again while the tab stays private. Agent sign-ins
 `absent`, and their holds close the tab when the wait ends, as before. The saved key's code
 typed on the person's Insert authenticator code goes in `typedCodes` too, an unanswered send
 included, so it is cleared and held the same way.
+Back and forward are covered too. The page a code went in on stays in the tab's history after the
+tab is released. Chromium may bring it back whole on Back (the back-forward cache, where it is on),
+or load it again and refill the box from saved form state. The server browser is launched by
+Playwright with that cache off, so there only the refill happens. So the engine reads the tab's
+history entry (`Page.getNavigationHistory`, through the `accountHistory` browser operation) before
+and after each code it types in the person's tab. At the end, `holdTypedCodes` notes those entries,
+with the codes and their proofs, in `SignInAttempts.privateHistory`, then holds the tab as above.
+Whenever the tab is on a noted entry, it is private to agents. This is asked when an agent reads,
+lists or opens the tab (`privateTabs` → `historyHeld`), not taken from navigation events.
+`watchPrivateHistory` also asks on each navigation the preview manager reports, so the hold
+starts before any agent asks. The hold runs the same clear and proof on the page now. In a new
+page load, `absent` looks for the box by its selector, so a box the browser refilled is emptied.
+The hold never closes the tab. Once the proof shows the code absent on that entry, the entry stops
+being private. The browser enforces it as well, and both runtimes go through it, since desktop tabs
+are driven over the relay. `outsidePrivateHistory` refuses any agent operation while the tab is on
+a noted entry, and withholds its answer if the tab went to one meanwhile (the entry is read again
+after the operation, and main-frame loads of a noted address are counted). So a navigation between
+the account check and an operation on the page shows nothing. The browser's status (the tab's
+address and title) is checked after it is read. Scient's own account work on the tab is exempt.
+When the history can't be read, the entry is noted as `null`, and every later read of that tab
+proves its page first. Entries gone from the history are forgotten, and so is the closed tab.
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page), and only while the one rule for automatic sign-ins, caller

@@ -68,6 +68,9 @@ import {
   accountsWorldEvaluation,
   accountsWorldDispatch,
   waitForAccountPage,
+  accountHistory,
+  accountsOwnRequest,
+  outsidePrivateHistory,
 } from "../scient/accounts/agent/browserOperations.ts";
 import {
   openProfileCookieJar,
@@ -3422,7 +3425,9 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+        return agentTabOperation(tab, request, deadlineMs);
+        // SCIENT-FORK:END
       });
     }
     return tab.control.agent(
@@ -3438,7 +3443,9 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+          return await agentTabOperation(tab, request, deadlineMs);
+          // SCIENT-FORK:END
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3448,6 +3455,19 @@ const make = Effect.gen(function* () {
       deadlineMs,
     );
   };
+
+  // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+  const agentTabOperation = (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    deadlineMs: number,
+  ) =>
+    accountsOwnRequest(request.operation, request.input)
+      ? executeTabOperation(tab, request, deadlineMs)
+      : outsidePrivateHistory(tab.page, tab.cdp, () =>
+          executeTabOperation(tab, request, deadlineMs),
+        );
+  // SCIENT-FORK:END
 
   const executeTabOperation = async (
     tab: ServerTab,
@@ -3467,6 +3487,8 @@ const make = Effect.gen(function* () {
         return typeAccountValue(tab.page, tab.cdp, input, tab.recording !== null);
       case "accountWaitForLoad":
         return waitForAccountPage(tab.page, input, request.timeoutMs);
+      case "accountHistory":
+        return accountHistory(tab.page, tab.cdp, input);
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
       case "networkList":

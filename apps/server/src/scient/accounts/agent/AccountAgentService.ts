@@ -59,6 +59,7 @@ import {
 } from "./guardedSignIn.ts";
 import { recordSignInEnd } from "./signInEnds.ts";
 import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
+import { watchPrivateHistory } from "../signIn/privateHistory.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
@@ -702,11 +703,20 @@ export const layer = Layer.effect(
     const accounts = yield* AccountsService;
     // A kept sign-in ends with its tab, however the tab went: the browser's closed event says so.
     const previews = yield* Effect.serviceOption(PreviewManager);
-    if (Option.isSome(previews))
+    if (Option.isSome(previews)) {
       yield* settleKeptOnClose(yield* previews.value.subscribeEvents).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.forkScoped,
       );
+      // A person's tab that goes back to a page that may show a code Scient typed is held as it does.
+      const broker = yield* Effect.serviceOption(PreviewAutomationBroker);
+      if (Option.isSome(broker))
+        yield* watchPrivateHistory(yield* previews.value.subscribeEvents).pipe(
+          Effect.provideService(AccountsService, accounts),
+          Effect.provideService(PreviewAutomationBroker, broker.value),
+          Effect.forkScoped,
+        );
+    }
     /** The person's tabs whose code step is being answered, by thread and tab. */
     const watching = new Set<string>();
     return AccountAgentService.of({

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Full Chromium, which keeps pages for Back, is on some machines only.
+import * as NodeFS from "node:fs";
 import {
   AccountId,
   BrowserProfileId,
@@ -10,10 +12,12 @@ import {
   defaultBrowserProfileRecord,
   type AccountSummary,
   type PreviewAutomationStatus,
+  type PreviewEvent,
 } from "@t3tools/contracts";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
@@ -22,12 +26,17 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { fakeAccounts } from "../Accounts.testkit.ts";
 import { AccountsService } from "../AccountsService.ts";
 import {
+  accountHistory,
+  accountsOwnRequest,
   accountsWorldDispatch,
   accountsWorldEvaluation,
+  outsidePrivateHistory,
   typeAccountValue,
   waitForAccountPage,
 } from "../agent/browserOperations.ts";
+import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
+import { watchPrivateHistory } from "./privateHistory.ts";
 
 const profileId = BrowserProfileId.make("default");
 const scope = {
@@ -84,6 +93,8 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
         return typeAccountValue(page, cdp, input);
       case "accountWaitForLoad":
         return waitForAccountPage(page, input, timeoutMs);
+      case "accountHistory":
+        return accountHistory(page, cdp, input);
       case "click":
       case "press":
         return accountsWorldDispatch(page, cdp, input) ?? null;
@@ -91,13 +102,18 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
         throw new Error(`No ${operation} here.`);
     }
   };
+  // As `ServerBrowser`: an agent's operation runs only off the tab's private history entries.
+  const run = (operation: string, input: unknown, timeoutMs?: number) =>
+    operation === "status" || operation === "open" || accountsOwnRequest(operation, input)
+      ? operate(operation, input, timeoutMs)
+      : outsidePrivateHistory(page, cdp, () => operate(operation, input, timeoutMs));
   return PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
     focusHost: () => Effect.void,
     respond: () => Effect.void,
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
       Effect.tryPromise({
-        try: () => operate(request.operation, request.input, request.timeoutMs) as Promise<A>,
+        try: () => run(request.operation, request.input, request.timeoutMs) as Promise<A>,
         catch: () =>
           new PreviewAutomationTimeoutError({
             operation: request.operation,
@@ -114,11 +130,12 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
 
 /**
  * The person taps "Insert authenticator code" in their own tab; the site takes it and redraws
- * "Stay signed in?" with no reload, doing `redraw` to the code box.
+ * "Stay signed in?" with no reload, doing `redraw` to the code box. `script` runs as the code page
+ * loads; `/home` is a page with no code.
  */
-const tapKeyIn = (redraw: string) =>
+const tapKeyIn = (redraw: string, { on = browser, script = "" } = {}) =>
   Effect.gen(function* () {
-    const page = yield* Effect.promise(() => browser.newPage());
+    const page = yield* Effect.promise(() => on.newPage());
     const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
     yield* Effect.promise(() =>
       page.route("https://**/*", (route) =>
@@ -126,8 +143,11 @@ const tapKeyIn = (redraw: string) =>
           ? route.fulfill({ status: 204 })
           : route.fulfill({
               contentType: "text/html; charset=utf-8",
-              body: `<main><form id="verify"><p>Enter the code from your authenticator app.</p><input id="code" autocomplete="one-time-code"><button>Verify</button></form></main>
+              body: route.request().url().endsWith("/home")
+                ? "<main><h1>Welcome back</h1></main>"
+                : `<main><form id="verify"><p>Enter the code from your authenticator app.</p><input id="code" autocomplete="one-time-code"><button>Verify</button></form></main>
 <script>
+${script}
 document.getElementById("verify").addEventListener("submit", (event) => {
   event.preventDefault();
   fetch("/verify", { method: "POST" }).then(() => {
@@ -146,8 +166,35 @@ document.getElementById("verify").addEventListener("submit", (event) => {
     );
     yield* Effect.promise(() => page.goto("https://example.com/verify"));
     const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
-    /** Done when a privacy hold lets the tab go. */
-    const released = yield* Deferred.make<void>();
+    /** One item each time a privacy hold takes the tab, and each time one lets it go. */
+    const held = yield* Queue.unbounded<void>();
+    const released = yield* Queue.unbounded<void>();
+    const service = AccountsService.of({
+      ...fake.service,
+      setAttempt: (attempt) =>
+        fake.service
+          .setAttempt(attempt)
+          .pipe(
+            Effect.andThen(
+              attempt.attemptId.startsWith("held:") ? Queue.offer(held, undefined) : Effect.void,
+            ),
+          ),
+      removeAttempt: (id) =>
+        fake.service
+          .removeAttempt(id)
+          .pipe(
+            Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
+          ),
+    });
+    const broker = tabBroker(page, cdp);
+    const invocation = {
+      ...scope,
+      environmentId: EnvironmentId.make("env-fixture"),
+      providerSessionId: "session-fixture",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["preview", "accounts"] as const),
+      issuedAt: 0,
+    };
     const result = yield* signIn(scope, account, {}, "tab-fixture", {
       codeOnly: true,
       userRun: true,
@@ -166,26 +213,9 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       },
       offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
     }).pipe(
-      Effect.provideService(AccountsService, {
-        ...fake.service,
-        removeAttempt: (id) =>
-          fake.service
-            .removeAttempt(id)
-            .pipe(
-              Effect.andThen(
-                id.startsWith("held:") ? Deferred.succeed(released, undefined) : Effect.void,
-              ),
-            ),
-      }),
-      Effect.provideService(PreviewAutomationBroker, tabBroker(page, cdp)),
-      Effect.provideService(AgentInvocationContext, {
-        ...scope,
-        environmentId: EnvironmentId.make("env-fixture"),
-        providerSessionId: "session-fixture",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        capabilities: new Set(["preview", "accounts"] as const),
-        issuedAt: 0,
-      }),
+      Effect.provideService(AccountsService, service),
+      Effect.provideService(PreviewAutomationBroker, broker),
+      Effect.provideService(AgentInvocationContext, invocation),
     );
     const privateTab = () =>
       [...fake.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
@@ -193,7 +223,35 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       page.evaluate(
         `document.documentElement.textContent.includes(${JSON.stringify(code)}) || [...document.querySelectorAll("input")].some(({ value }) => value.includes(${JSON.stringify(code)}))`,
       );
-    return { page, fake, result, privateTab, shows, released };
+    /** An agent's read of the tab through the browser, as `preview_evaluate` does it. */
+    const agentReads = (expression: string) =>
+      broker
+        .invoke<unknown>({ scope: invocation, operation: "evaluate", input: { expression } })
+        .pipe(Effect.exit);
+    /** The account check before an agent's read of the tab, asked at the time of the read. */
+    const agentMayRead = broker
+      .invoke<PreviewAutomationStatus>({ scope: invocation, operation: "status", input: {} })
+      .pipe(
+        Effect.flatMap((status) => authorizePreviewTab(scope, status, "tab-fixture")),
+        Effect.provideService(AccountsService, service),
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.exit,
+        Effect.map((exit) => exit._tag === "Success"),
+      );
+    return {
+      page,
+      cdp,
+      fake,
+      service,
+      broker,
+      result,
+      privateTab,
+      shows,
+      held,
+      released,
+      agentReads,
+      agentMayRead,
+    };
   });
 
 it.live(
@@ -213,7 +271,7 @@ it.live(
       yield* Effect.promise(() =>
         hidden.page.evaluate(`document.getElementById("code").hidden = false`),
       );
-      yield* Deferred.await(hidden.released);
+      yield* Queue.take(hidden.released);
       expect(yield* Effect.promise(() => hidden.shows(typed))).toBe(false);
       expect(hidden.privateTab()).toBe(false);
       expect(hidden.fake.handoffs.size).toBe(0);
@@ -258,7 +316,7 @@ it.live("past the step the person's tab goes back only once nothing in it shows 
       expect([name, tapped.privateTab()]).toEqual([name, true]);
       // The copy goes: the next try finds nothing, and the tab is released.
       yield* Effect.promise(() => tapped.page.evaluate(`document.getElementById("copy").remove()`));
-      yield* Deferred.await(tapped.released);
+      yield* Queue.take(tapped.released);
       expect([name, tapped.privateTab(), tapped.fake.handoffs.size]).toEqual([name, false, 0]);
       yield* Effect.promise(() => tapped.page.close());
     }
@@ -290,10 +348,161 @@ it.live(
         expect([name, tapped.privateTab()]).toEqual([name, true]);
         // The person goes on to the site's next page: the old one, and what it showed, is gone.
         yield* Effect.promise(() => tapped.page.goto("https://example.com/home"));
-        yield* Deferred.await(tapped.released);
+        yield* Queue.take(tapped.released);
         expect([name, tapped.privateTab(), tapped.fake.handoffs.size]).toEqual([name, false, 0]);
         expect([name, tapped.page.isClosed()]).toEqual([name, false]);
         yield* Effect.promise(() => tapped.page.close());
       }
+    }),
+);
+
+/** Full Chromium keeps a page it leaves for Back; the headless shell, as the server browser, never. */
+const fullChromium = NodeFS.existsSync(chromium.executablePath());
+
+/** The preview manager's report that the person's tab committed a navigation. */
+const navigated = (url: string): PreviewEvent => ({
+  type: "navigated",
+  threadId: scope.threadId,
+  tabId: "tab-fixture",
+  createdAt: "2026-12-09T00:00:00.000Z",
+  serverEpoch: "epoch-fixture",
+  revision: 2,
+  snapshot: {
+    threadId: scope.threadId,
+    tabId: "tab-fixture",
+    navStatus: { _tag: "Success", url, title: "" },
+    canGoBack: true,
+    canGoForward: true,
+    updatedAt: "2026-12-09T00:00:00.000Z",
+  },
+});
+
+/**
+ * The code goes in and the page hides its box with the code in it, so the tab is held; the person
+ * goes on to a page with no code and the tab is released there. Then an agent goes back.
+ */
+const releasedThenBack = (options: { on?: Browser; script?: string }) =>
+  Effect.gen(function* () {
+    const tapped = yield* tapKeyIn(`code.hidden = true;`, options);
+    const typed = yield* Effect.promise(() => tapped.page.locator("#code").inputValue());
+    expect(tapped.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect(tapped.privateTab()).toBe(true);
+    yield* Queue.take(tapped.held);
+    yield* Effect.promise(() => tapped.page.goto("https://example.com/home"));
+    yield* Queue.take(tapped.released);
+    expect(tapped.privateTab()).toBe(false);
+    expect(yield* tapped.agentMayRead).toBe(true);
+    yield* Effect.promise(() => tapped.cdp.send("Page.enable"));
+    /** How the main frame came back: whole from the cache, or loaded again. */
+    const restored = Promise.withResolvers<string>();
+    tapped.cdp.on("Page.frameNavigated", ({ frame, type }) => {
+      if (!frame.parentId) restored.resolve(type);
+    });
+    yield* tapped.agentReads("history.back()");
+    const restore = yield* Effect.promise(() => restored.promise);
+    const { privateHistory } = yield* tapped.service.signInAttempts;
+    return { ...tapped, typed, restore, privateHistory };
+  });
+
+it.live.skipIf(!fullChromium)(
+  "back to a page kept whole for Back, with the code in it, the tab is private until it clears",
+  () =>
+    Effect.gen(function* () {
+      const kept = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromium.launch({
+            headless: true,
+            channel: "chromium",
+            ignoreDefaultArgs: ["--disable-back-forward-cache"],
+          }),
+        ),
+        (opened) => Effect.promise(() => opened.close()),
+      );
+      const back = yield* releasedThenBack({ on: kept });
+      // regression: the tab, released on the clean page, came back with the code in it.
+      expect(back.restore).toBe("BackForwardCacheRestore");
+      expect(yield* Effect.promise(() => back.page.locator("#code").inputValue())).toBe(back.typed);
+      // The browser refuses an agent's read on that entry before anything else asks.
+      expect((yield* back.agentReads(`document.getElementById("code").value`))._tag).toBe(
+        "Failure",
+      );
+      // The navigation's report holds the tab, with the person asked to clear the code.
+      const events = yield* PubSub.unbounded<PreviewEvent>();
+      yield* watchPrivateHistory(yield* PubSub.subscribe(events)).pipe(
+        Effect.provideService(AccountsService, back.service),
+        Effect.provideService(PreviewAutomationBroker, back.broker),
+        Effect.forkScoped,
+      );
+      yield* PubSub.publish(events, navigated("https://example.com/verify"));
+      yield* Queue.take(back.held);
+      expect(back.privateTab()).toBe(true);
+      expect([...back.fake.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      expect(yield* back.agentMayRead).toBe(false);
+      // The box shows again: the next try clears it, and the tab goes back to agents.
+      yield* Effect.promise(() =>
+        back.page.evaluate(`document.getElementById("code").hidden = false`),
+      );
+      yield* Queue.take(back.released);
+      expect(back.privateTab()).toBe(false);
+      expect(back.privateHistory.has("tab-fixture")).toBe(false);
+      expect(yield* back.agentMayRead).toBe(true);
+      expect(yield* back.agentReads(`document.getElementById("code").value`)).toMatchObject({
+        _tag: "Success",
+        value: "",
+      });
+    }).pipe(Effect.scoped),
+);
+
+it.live(
+  "back to a page the browser loads again and refills with the code, the code is cleared before any agent reads it",
+  () =>
+    Effect.gen(function* () {
+      // Not kept for Back (an unload handler, and the server browser keeps none): loaded again,
+      // and Chromium refills the box with what it held.
+      const unload = `addEventListener("unload", () => {});`;
+      const refilled = yield* releasedThenBack({ script: unload });
+      yield* Effect.promise(() => refilled.page.waitForLoadState("load"));
+      expect(refilled.restore).toBe("Navigation");
+      expect(yield* Effect.promise(() => refilled.page.locator("#code").inputValue())).toBe(
+        refilled.typed,
+      );
+      expect((yield* refilled.agentReads(`document.getElementById("code").value`))._tag).toBe(
+        "Failure",
+      );
+      // Asked at the read: emptied and shown clear at once, so the read goes ahead, code gone.
+      expect(yield* refilled.agentMayRead).toBe(true);
+      expect(refilled.privateTab()).toBe(false);
+      expect(refilled.privateHistory.has("tab-fixture")).toBe(false);
+      expect(yield* refilled.agentReads(`document.getElementById("code").value`)).toMatchObject({
+        _tag: "Success",
+        value: "",
+      });
+      yield* Effect.promise(() => refilled.page.close());
+
+      // The same, where the page won't let the refilled box be emptied: private until it does.
+      const locked = yield* releasedThenBack({
+        script: `${unload} addEventListener("pageshow", () => { if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") document.getElementById("code").readOnly = true; });`,
+      });
+      yield* Effect.promise(() =>
+        locked.page.waitForFunction(`document.getElementById("code").readOnly`),
+      );
+      expect(yield* Effect.promise(() => locked.page.locator("#code").inputValue())).toBe(
+        locked.typed,
+      );
+      expect(yield* locked.agentMayRead).toBe(false);
+      expect(locked.privateTab()).toBe(true);
+      expect((yield* locked.agentReads(`document.getElementById("code").value`))._tag).toBe(
+        "Failure",
+      );
+      yield* Effect.promise(() =>
+        locked.page.evaluate(`document.getElementById("code").readOnly = false`),
+      );
+      yield* Queue.take(locked.released);
+      expect(locked.privateTab()).toBe(false);
+      expect(yield* locked.agentReads(`document.getElementById("code").value`)).toMatchObject({
+        _tag: "Success",
+        value: "",
+      });
+      yield* Effect.promise(() => locked.page.close());
     }),
 );
