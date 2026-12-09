@@ -18,10 +18,9 @@ import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-reques
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { EMPTY_THREAD_HISTORY_META } from "@t3tools/client-runtime/state/threads";
-import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal } from "../../test/render";
-import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../test-fixtures";
+import { makeThreadProjectionFixture } from "../test-fixtures";
 import * as entities from "../state/entities";
 import * as session from "../state/session";
 import * as environments from "../state/environments";
@@ -94,146 +93,6 @@ vi.mock("../scient/voice/useScientVoiceController", async (original) => {
       cancel: () => lab.voice.publish("idle"),
     }),
   };
-});
-
-it("keeps streamed answers live through the real ChatView, composer and voice footer", async () => {
-  await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(() => lab.registry.reset());
-  lab.voice.phase = "idle";
-  lab.listeners.clear();
-  lab.command.mockClear();
-  const storage = new Map<string, string>();
-  using _storage = stubGlobal("localStorage", {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      storage.set(key, value);
-    },
-    removeItem: (key: string) => {
-      storage.delete(key);
-    },
-  });
-  const drafts = useComposerDraftStore.getState();
-  cleanup.defer(() => {
-    useComposerDraftStore.setState(drafts, true);
-  });
-  const environmentId = EnvironmentId.make("mounted-chat-view");
-  const fixture = makeStreamingTimelineFixture("The first live answer");
-  const initial = makeThreadProjectionFixture();
-  const projection = {
-    ...initial,
-    thread: { ...initial.thread, id: fixture.threadId },
-    turnItems: fixture.visibleTurnItems.map(({ item }) => item),
-    visibleTurnItems: fixture.visibleTurnItems,
-  };
-  lab.registry.set(
-    lab.state,
-    AsyncResult.success({
-      data: Option.some(projection),
-      status: "live",
-      error: Option.none(),
-      history: EMPTY_THREAD_HISTORY_META,
-      sequence: 0,
-    }),
-  );
-  const shell = presentThreadShell(
-    environmentId,
-    threadShellFromProjection(projection, threadPullRequestsOf),
-  );
-  using _shell = vi.spyOn(entities, "useQuietThreadShell").mockReturnValue(shell);
-  using _permission = vi.spyOn(session, "useEnvironmentScope").mockReturnValue(true);
-  using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
-  const provider: ServerProvider = {
-    instanceId: ProviderInstanceId.make("codex"),
-    driver: ProviderDriverKind.make("codex"),
-    enabled: true,
-    installed: true,
-    status: "ready",
-    version: "1.0.0",
-    auth: { status: "authenticated", required: true },
-    checkedAt: "2026-10-20T00:00:00Z",
-    models: [],
-    slashCommands: [],
-    skills: [],
-  };
-  using _providers = vi
-    .spyOn(environments, "useEnvironmentProviders")
-    .mockReturnValue(new Map([[environmentId, [provider]]]));
-  using quiet = vi.spyOn(entities, "useQuietThreadProjection");
-  const container = document.createElement("div");
-  container.style.cssText = "height: 1000px; width: 1000px; display:flex;";
-  await using screen = await render(
-    <RegistryContext.Provider value={lab.registry}>
-      <SidebarProvider className="h-full">
-        <ChatView environmentId={environmentId} threadId={fixture.threadId} routeKind="server" />
-      </SidebarProvider>
-    </RegistryContext.Provider>,
-    { container },
-  );
-  await expect.element(screen.getByText("Done", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Expand composer", exact: true }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Dictate a voice message", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "Attach files", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "Environment disconnected", exact: true }))
-    .toBeVisible();
-  await screen.getByRole("button", { name: "Dictate a voice message", exact: true }).click();
-  await expect
-    .element(screen.getByRole("status").filter({ hasText: "Recording" }))
-    .toHaveTextContent("Recording");
-  const voice = screen.container.querySelector("[data-scient-voice-surface]");
-  expect(voice).toBeInstanceOf(HTMLElement);
-  expect(voice?.closest("[data-chat-composer-footer]")).not.toBeNull();
-  expect(voice?.closest('[data-chat-composer-actions="right"]')).not.toBeNull();
-  expect(voice && getComputedStyle(voice).position).not.toBe("absolute");
-  expect(
-    voice?.closest("[data-chat-composer-footer]")?.getAttribute("data-scient-voice-busy"),
-  ).toBe("true");
-  await expect
-    .element(screen.getByRole("button", { name: "Attach files", exact: true }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Environment disconnected", exact: true }))
-    .not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Cancel recording (Esc)", exact: true }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Dictate a voice message", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: "Attach files", exact: true }))
-    .toBeVisible();
-  const visibleTurnItems = fixture.visibleTurnItems.map((row) =>
-    row.item.type === "assistant_message" && row.item.streaming
-      ? { ...row, item: { ...row.item, text: "The live answer has advanced" } }
-      : row,
-  );
-  // Counted inside one synchronous flush: the composer is still settling from the cancelled
-  // recording, and the renders its own size and the timeline's end bring would otherwise land
-  // here whenever the runner is slow.
-  const before = quiet.mock.calls.length;
-  flushSync(() =>
-    lab.registry.set(
-      lab.state,
-      AsyncResult.success({
-        data: Option.some({
-          ...projection,
-          turnItems: visibleTurnItems.map(({ item }) => item),
-          visibleTurnItems,
-        }),
-        status: "live",
-        error: Option.none(),
-        history: EMPTY_THREAD_HISTORY_META,
-        sequence: 0,
-      }),
-    ),
-  );
-  const streamedRenders = quiet.mock.calls.length - before;
-  expect(screen.container.textContent).toContain("The live answer has advanced");
-  await expect.element(screen.getByText("Done", { exact: true })).toBeVisible();
-  expect(streamedRenders).toBe(0);
 });
 
 it("does not replay a pending question the shell already showed once the thread detail loads", async () => {

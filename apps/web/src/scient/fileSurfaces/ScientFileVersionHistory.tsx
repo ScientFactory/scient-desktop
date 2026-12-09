@@ -71,6 +71,22 @@ function ScientFileVersionHistoryPanel(props: {
   const [destination, setDestination] = useState("");
   const [copyMutationId, setCopyMutationId] = useState("");
   const [invalidPath, setInvalidPath] = useState(false);
+  const showOnDisk = (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={props.busy}
+      onClick={() => void props.onReviewCurrent()}
+    >
+      <T>Show file on disk</T>
+    </Button>
+  );
+  const cannotContinue =
+    props.busy ||
+    !props.canWrite ||
+    !props.canAcceptCurrent ||
+    props.currentReview === null ||
+    props.currentReview.readOnly;
   return (
     <div className="mt-2 flex flex-col gap-3 text-xs">
       <p className="text-muted-foreground">
@@ -94,14 +110,7 @@ function ScientFileVersionHistoryPanel(props: {
               Discarding versions doesn’t finish the check.
             </T>
           </p>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={props.busy}
-            onClick={() => void props.onReviewCurrent()}
-          >
-            <T>Show file on disk</T>
-          </Button>
+          {showOnDisk}
           {attention.retainedPaths.map((path) => (
             <Button
               key={path}
@@ -117,13 +126,7 @@ function ScientFileVersionHistoryPanel(props: {
             <Button
               size="xs"
               variant="outline"
-              disabled={
-                props.busy ||
-                !props.canWrite ||
-                !props.canAcceptCurrent ||
-                props.currentReview === null ||
-                props.currentReview.readOnly
-              }
+              disabled={cannotContinue}
               onClick={() =>
                 void props.onAcceptCurrent?.(attention.recoveryId, props.currentReview!.revision)
               }
@@ -138,24 +141,11 @@ function ScientFileVersionHistoryPanel(props: {
           <p>
             <T>Nothing was written. Check the file on disk, then continue. Your text is kept.</T>
           </p>
+          {showOnDisk}
           <Button
             size="xs"
             variant="outline"
-            disabled={props.busy}
-            onClick={() => void props.onReviewCurrent()}
-          >
-            <T>Show file on disk</T>
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={
-              props.busy ||
-              !props.canWrite ||
-              !props.canAcceptCurrent ||
-              props.currentReview === null ||
-              props.currentReview.readOnly
-            }
+            disabled={cannotContinue}
             onClick={() => void props.onAcknowledgeRefusal?.(props.currentReview!.revision)}
           >
             <T>Continue from this version</T>
@@ -470,6 +460,10 @@ export function ScientFileVersionHistory(props: {
   const [history, setHistory] = useState<ProjectListFileVersionsResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fail = (message: string) => {
+    setError(message);
+    return false;
+  };
   const [currentReview, setCurrentReview] = useState<CurrentReview | null>(null);
   const [comparison, setComparison] = useState<{
     readonly version: Version;
@@ -485,8 +479,9 @@ export function ScientFileVersionHistory(props: {
   const load = async () => {
     const result = await list(request);
     if (result._tag === "Failure") {
-      setError(m(msg("Retained versions could not be loaded. Refresh versions to check again.")));
-      return false;
+      return fail(
+        m(msg("Retained versions could not be loaded. Refresh versions to check again.")),
+      );
     }
     setHistory(result.value);
     setCurrentReview(null);
@@ -521,6 +516,13 @@ export function ScientFileVersionHistory(props: {
     const normalized = normalizeMarkdownReadSnapshot({ ...result.value, readOnly: false });
     return { ...normalized, readOnly: result.value.readOnly ?? false };
   };
+  /** The current file as a review, or the missing-file review when it is not on disk. */
+  const readReview = async () => {
+    const result = await read({ ...request, input: request.input });
+    return result._tag === "Failure"
+      ? documentCurrentMissingReview(result.cause, request.input)
+      : normalizeMarkdownReadSnapshot(result.value);
+  };
   const reviewCurrent = async () => {
     let current: CurrentReview;
     try {
@@ -531,14 +533,13 @@ export function ScientFileVersionHistory(props: {
       current = missing;
     }
     if (current.truncated) {
-      setError(
+      return fail(
         m(
           msg(
             "The current file is too large to review completely here. Open it read-only and save a separate copy.",
           ),
         ),
       );
-      return false;
     }
     if (
       displayedAttention &&
@@ -546,14 +547,13 @@ export function ScientFileVersionHistory(props: {
       current.publicationAttention.recoveryId !== displayedAttention.recoveryId
     ) {
       setCurrentReview(null);
-      setError(
+      return fail(
         m(
           msg(
             "The retained operation changed. Refresh versions and review the current file again.",
           ),
         ),
       );
-      return false;
     }
     setCurrentReview(current);
     setComparison(null);
@@ -600,14 +600,13 @@ export function ScientFileVersionHistory(props: {
               if (!(await reviewCurrent())) return false;
               const retained = await readComplete(version.retainedPath);
               if (retained.truncated) {
-                setError(
+                return fail(
                   m(
                     msg(
                       "This retained version is too large for a complete text comparison. Open it read-only and use Save a copy to preserve its original bytes.",
                     ),
                   ),
                 );
-                return false;
               }
               setComparison({ version, retained });
               return true;
@@ -627,14 +626,13 @@ export function ScientFileVersionHistory(props: {
                   run(async () => {
                     const accepted = await props.onReviewCurrent!(currentRevision);
                     if (!accepted) {
-                      setError(
+                      return fail(
                         m(
                           msg(
                             "The displayed revision could not be acknowledged. Local input is preserved; review the current file again.",
                           ),
                         ),
                       );
-                      return false;
                     }
                     return load();
                   }),
@@ -647,11 +645,7 @@ export function ScientFileVersionHistory(props: {
                 accepted = await props.onAcceptCurrent(recoveryId, currentRevision);
               } else {
                 if (!props.canWrite) return false;
-                const before = await read({ ...request, input: request.input });
-                const beforeReview =
-                  before._tag === "Failure"
-                    ? documentCurrentMissingReview(before.cause, request.input)
-                    : normalizeMarkdownReadSnapshot(before.value);
+                const beforeReview = await readReview();
                 if (
                   !beforeReview ||
                   beforeReview.revision !== currentRevision ||
@@ -660,10 +654,9 @@ export function ScientFileVersionHistory(props: {
                   (beforeReview.publicationAttention &&
                     beforeReview.publicationAttention.recoveryId !== recoveryId)
                 ) {
-                  setError(
+                  return fail(
                     m(msg("The reviewed current state changed. Review it again before accepting.")),
                   );
-                  return false;
                 }
                 const resolved = await resolve({
                   ...request,
@@ -675,20 +668,15 @@ export function ScientFileVersionHistory(props: {
                   },
                 });
                 if (resolved._tag === "Failure" || resolved.value.revision !== currentRevision) {
-                  setError(
+                  return fail(
                     m(
                       msg(
                         "The backend did not authorize this reviewed current state. Your retained versions are preserved.",
                       ),
                     ),
                   );
-                  return false;
                 }
-                const after = await read({ ...request, input: request.input });
-                const afterReview =
-                  after._tag === "Failure"
-                    ? documentCurrentMissingReview(after.cause, request.input)
-                    : normalizeMarkdownReadSnapshot(after.value);
+                const afterReview = await readReview();
                 accepted =
                   afterReview !== null &&
                   afterReview.revision === currentRevision &&
@@ -697,14 +685,13 @@ export function ScientFileVersionHistory(props: {
                   afterReview.publicationAttention == null;
               }
               if (!accepted) {
-                setError(
+                return fail(
                   m(
                     msg(
                       "The current disk version could not be accepted. Local input is preserved; review the current file and retained versions again.",
                     ),
                   ),
                 );
-                return false;
               }
               return load();
             })
@@ -714,14 +701,13 @@ export function ScientFileVersionHistory(props: {
               if (!props.canWrite) return false;
               const result = await discard({ ...request, input: { ...request.input, versionId } });
               if (result._tag === "Failure") {
-                setError(
+                return fail(
                   m(
                     msg(
                       "The retained version could not be discarded. Refresh versions to check what remains.",
                     ),
                   ),
                 );
-                return false;
               }
               await load();
               return true;
@@ -740,8 +726,7 @@ export function ScientFileVersionHistory(props: {
                       },
                     });
                     if (result._tag !== "Success") {
-                      setError(gt`The notebook version could not be restored.`);
-                      return false;
+                      return fail(gt`The notebook version could not be restored.`);
                     }
                     refreshProjectEntriesQuery(props.environmentId, props.cwd);
                     return load();
@@ -754,14 +739,13 @@ export function ScientFileVersionHistory(props: {
               if (copyAttempt.current?.mutationId !== mutationId) {
                 const source = await readComplete(version.retainedPath);
                 if (source.truncated) {
-                  setError(
+                  return fail(
                     m(
                       msg(
                         "This retained version could not be read as complete text. Open it read-only and use Save a copy to preserve the original bytes.",
                       ),
                     ),
                   );
-                  return false;
                 }
                 copyAttempt.current = {
                   cwd: props.cwd,
@@ -773,14 +757,13 @@ export function ScientFileVersionHistory(props: {
               }
               const result = await write({ ...request, input: copyAttempt.current });
               if (result._tag === "Failure") {
-                setError(
+                return fail(
                   m(
                     msg(
                       "The new copy could not be confirmed. Existing files are not replaced; review the destination before choosing another path.",
                     ),
                   ),
                 );
-                return false;
               }
               refreshProjectEntriesQuery(props.environmentId, props.cwd);
               props.onOpenFile(result.value.relativePath);

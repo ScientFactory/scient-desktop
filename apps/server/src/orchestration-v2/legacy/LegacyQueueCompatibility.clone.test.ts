@@ -88,7 +88,11 @@ it.effect.each(
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
         restore: () => Effect.void,
-        takeRecreated: () => Effect.undefined,
+        markSetupPending: () => Effect.void,
+        pendingSetup: () => Effect.undefined,
+        setupDone: () => Effect.void,
+        runSetupOnce: (_worktreePath, setup) => setup,
+        restoreLeased: () => Effect.void,
       }),
     ),
   );

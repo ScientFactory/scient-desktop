@@ -62,7 +62,6 @@ export const makeCursorManagedRuntimeResolution = Effect.fn("CursorManagedRuntim
       spawner: input.spawner,
       configuredRuntimeProbeAllowed: input.enabled,
       managedInstallationAllowed: input.managedInstallationAllowed,
-      systemToManagedSwitchAllowed: true,
       sourceLabel: "Official Cursor CLI release",
       managedInstallationLimitation:
         "Scient can use a healthy Cursor CLI here, but managed installation is only enabled in the local desktop app.",

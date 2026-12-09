@@ -5,6 +5,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AnalyticsService } from "./AnalyticsService.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import type { ComputeCaptureSummary } from "../scient/compute/ComputeCaptureStatus.ts";
 import {
@@ -65,11 +66,7 @@ export const makeOperationAnalytics = Effect.gen(function* () {
       }
       const previous = operations.get(input.key);
       if (previous === true || (previous === false && input.status === "active")) return;
-      if (operations.size >= 1_000 && !operations.has(input.key)) {
-        const oldest = operations.keys().next().value;
-        if (oldest !== undefined) operations.delete(oldest);
-      }
-      operations.set(input.key, input.status !== "active");
+      rememberBounded(operations, input.key, input.status !== "active", 1_000);
       // Restored terminal state is not evidence of a new measured operation.
       if (previous === undefined && input.status !== "active") return;
       yield* analytics.record(

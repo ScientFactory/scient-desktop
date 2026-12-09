@@ -209,22 +209,28 @@ export function importKeyboardPreferences(
         { ...old, customMath: Array.isArray(old.customMath) ? old.customMath : [] },
         mac,
       );
+      // Whether `key` overlaps a saved custom key of an owner (that `include` accepts) in `scope`.
+      const ownedByCustomKey = (
+        key: string,
+        scope: KeyboardScope,
+        include: (other: (typeof owners)[number]) => boolean,
+      ) =>
+        owners.some(
+          (other) =>
+            include(other) &&
+            scopesOverlap(scope, other.scope) &&
+            Array.isArray(old.overrides[other.id]) &&
+            old.overrides[other.id]!.some(
+              (custom) => typeof custom === "string" && keysOverlap(key, custom, mac),
+            ),
+        );
       for (const command of commands) {
         if (Object.hasOwn(overrides, command.id)) continue;
         const defaults = effectiveSurfaceBindings({ ...old, overrides: {} }, mac)
           .filter((entry) => entry.command === command.id)
           .map((entry) => entry.keys);
         const remaining = defaults.filter(
-          (key) =>
-            !owners.some(
-              (other) =>
-                typeof other.id === "string" &&
-                scopesOverlap(command.scope, other.scope) &&
-                Array.isArray(old.overrides[other.id]) &&
-                old.overrides[other.id]!.some(
-                  (custom) => typeof custom === "string" && keysOverlap(key, custom, mac),
-                ),
-            ),
+          (key) => !ownedByCustomKey(key, command.scope, (other) => typeof other.id === "string"),
         );
         if (remaining.length !== defaults.length) overrides[command.id] = remaining;
       }
@@ -236,15 +242,7 @@ export function importKeyboardPreferences(
           const remaining = keys.filter(
             (key) =>
               typeof key !== "string" ||
-              !owners.some(
-                (other) =>
-                  other.scope !== "table" &&
-                  scopesOverlap(command.scope, other.scope) &&
-                  Array.isArray(old.overrides[other.id]) &&
-                  old.overrides[other.id]!.some(
-                    (custom) => typeof custom === "string" && keysOverlap(key, custom, mac),
-                  ),
-              ),
+              !ownedByCustomKey(key, command.scope, (other) => other.scope !== "table"),
           );
           if (remaining.length !== keys.length) overrides[command.id] = remaining;
         }

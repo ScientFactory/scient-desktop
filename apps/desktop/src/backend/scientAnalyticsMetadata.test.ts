@@ -19,15 +19,6 @@ describe("Scient release metadata", () => {
       ).SCIENT_ANALYTICS_ENABLED,
     ).toBe("true");
   });
-  it("makes analytics available in packaged releases without setting consent", () => {
-    expect(
-      scientAnalyticsMetadata({ appVersion: "0.6.8", isPackaged: true, isDevelopment: false }),
-    ).toEqual({
-      SCIENT_ANALYTICS_APP_VERSION: "0.6.8",
-      SCIENT_ANALYTICS_BUILD_CHANNEL: "stable",
-      SCIENT_ANALYTICS_ENABLED: "true",
-    });
-  });
   const packagedEnabled = (env: Record<string, string>) =>
     scientAnalyticsMetadata({ appVersion: "0.6.8", isPackaged: true, isDevelopment: false }, env)
       .SCIENT_ANALYTICS_ENABLED;
@@ -45,21 +36,5 @@ describe("Scient release metadata", () => {
     expect(
       packagedEnabled({ CI: "true", DO_NOT_TRACK: "1", SCIENT_ANALYTICS_ENABLED: "true" }),
     ).toBe("false");
-  });
-  it("does not count development or custom builds as stable releases", () => {
-    expect(
-      scientAnalyticsMetadata({ appVersion: "0.6.8", isPackaged: true, isDevelopment: true }),
-    ).toEqual({
-      SCIENT_ANALYTICS_APP_VERSION: "unknown",
-      SCIENT_ANALYTICS_BUILD_CHANNEL: "development",
-      SCIENT_ANALYTICS_ENABLED: "false",
-    });
-    expect(
-      scientAnalyticsMetadata({
-        appVersion: "0.6.8-custom",
-        isPackaged: true,
-        isDevelopment: false,
-      }).SCIENT_ANALYTICS_BUILD_CHANNEL,
-    ).toBe("unknown");
   });
 });

@@ -11,6 +11,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  compareStrings,
   MAX_RELEASE_BYTES,
   MAX_RELEASE_FILES,
   MAX_RESOURCE_BYTES,
@@ -47,9 +48,6 @@ export interface FolderFiles {
   /** Plain-words notes on what was left out. */
   readonly notes: ReadonlyArray<string>;
 }
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 /**
  * A skill folder's files, as the skill limits allow: links and clutter are left out, and a

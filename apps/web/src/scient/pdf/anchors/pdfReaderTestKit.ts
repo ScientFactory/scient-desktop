@@ -1,9 +1,6 @@
 import type { PdfSourceResolver } from "@scientfactory/document-artifacts";
 import { expect, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-
-import { act, fakeTimers } from "../../../../test/render";
-import { waitForTestReceipt } from "../../../../test/receipt";
+import { page } from "vite-plus/test/browser";
 
 /** A minimal text PDF: one Helvetica line per entry, one page per array; `catalog` adds entries. */
 export function pdfBytes(pages: ReadonlyArray<ReadonlyArray<string>>, catalog = ""): Uint8Array {
@@ -57,7 +54,7 @@ export async function waitForText(container: HTMLElement, text: string): Promise
   return vi.waitFor(() => textNode(container, text));
 }
 
-export function textNode(container: HTMLElement, text: string): Text {
+function textNode(container: HTMLElement, text: string): Text {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
@@ -69,53 +66,4 @@ export function textNode(container: HTMLElement, text: string): Text {
       return node;
   }
   throw new Error(`no "${text}" in the text layer`);
-}
-
-/** Drags a selection over `text` the way a pointer would: down, select, up. */
-export async function selectText(node: Text, text: string, signal: AbortSignal) {
-  using _clock = fakeTimers();
-  const viewport = node.parentElement!.closest<HTMLElement>(".scient-pdf-viewer-container")!;
-  const before = { top: viewport.scrollTop, left: viewport.scrollLeft };
-  const scrolled = Promise.withResolvers<void>();
-  const onScrollEnd = () => scrolled.resolve();
-  viewport.addEventListener("scrollend", onScrollEnd);
-  using _scroll = {
-    [Symbol.dispose]: () => viewport.removeEventListener("scrollend", onScrollEnd),
-  };
-  node.parentElement!.scrollIntoView({ block: "center", behavior: "instant" });
-  if (viewport.scrollTop !== before.top || viewport.scrollLeft !== before.left) {
-    await waitForTestReceipt(signal, scrolled.promise);
-  }
-  // Responsive layout chains animation callbacks; finish it before the one gesture.
-  const resized = Promise.withResolvers<void>();
-  const onResizeScroll = () => resized.resolve();
-  viewport.addEventListener("scrollend", onResizeScroll, { once: true });
-  try {
-    const beforeResize = { top: viewport.scrollTop, left: viewport.scrollLeft };
-    await act(() => vi.runAllTimersAsync());
-    if (viewport.scrollTop !== beforeResize.top || viewport.scrollLeft !== beforeResize.left) {
-      await waitForTestReceipt(signal, resized.promise);
-    }
-  } finally {
-    viewport.removeEventListener("scrollend", onResizeScroll);
-  }
-  // Native input flushes the newly mounted reader's passive selection owners.
-  await userEvent.click(node.parentElement!);
-  const target = textNode(viewport, text);
-  const range = document.createRange();
-  range.setStart(target, target.data.indexOf(text));
-  range.setEnd(target, target.data.indexOf(text) + text.length);
-  const box = range.getBoundingClientRect();
-  const at = { clientX: box.right, clientY: box.bottom - 2, button: 0, isPrimary: true };
-  await act(async () => {
-    target.parentElement!.dispatchEvent(new PointerEvent("pointerdown", { ...at, bubbles: true }));
-    const selection = document.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    window.dispatchEvent(new PointerEvent("pointerup", at));
-    window.dispatchEvent(new MouseEvent("mouseup", { ...at, detail: 1 }));
-  });
-  // The selection timeout schedules its animation callback; finish both before restoring the clock.
-  await act(() => vi.runAllTimersAsync());
-  expect(document.getSelection()?.toString()).toBe(text);
 }

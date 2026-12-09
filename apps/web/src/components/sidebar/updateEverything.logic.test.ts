@@ -1,45 +1,17 @@
-import {
-  EnvironmentId,
-  type DesktopUpdateState,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectChannelSwitchTargets,
-  collectRestartingMachines,
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
-  describeUpdateEverything,
+  resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
-  shouldRunUpdateEverything,
-  supportedBulkServerTargets,
-  unsupportedBulkServerMachines,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
-import { installDesktopUpdateNow } from "~/scient/desktopUpdate/updateReadyNotice";
-
-const downloadedState: DesktopUpdateState = {
-  enabled: true,
-  status: "downloaded",
-  channel: "latest",
-  currentVersion: "0.6.1",
-  availableVersion: "0.6.2",
-  downloadedVersion: "0.6.2",
-  hostArch: "arm64",
-  appArch: "arm64",
-  runningUnderArm64Translation: false,
-  releaseNotes: [],
-  omittedReleaseCount: 0,
-  downloadPercent: null,
-  checkedAt: null,
-  message: null,
-  errorContext: null,
-  canRetry: false,
-};
 
 function machine(
   id: string,
@@ -88,6 +60,18 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
   };
 }
 
+describe("resolveFleetTargetVersion", () => {
+  it("moves servers to a newer release on this app's track only", () => {
+    const offered = "0.1.14-nightly.20261201.5550";
+    expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5564")).toBe(
+      "0.1.14-nightly.20261201.5564",
+    );
+    expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530")).toBe(offered);
+    expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
+    expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
+  });
+});
+
 describe("collectServerUpdateTargets", () => {
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
@@ -126,92 +110,8 @@ describe("collectServerUpdateTargets", () => {
       ["no-scope", "no permission"],
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
-      ["wsl-backend", "update Scient on that machine"],
+      ["wsl-backend", "update Scient on that machine"], // SCIENT-FORK: product name
     ]);
-  });
-
-  it("says why a disconnected server was skipped when its connection says", () => {
-    const replaced =
-      "This address now runs a different Scient install (b7a4, not 0359). Remove this connection and add it again.";
-    const { skipped } = collectServerUpdateTargets(
-      [
-        machine("replaced", "0.0.40", "boot-service", {
-          connected: false,
-          serverConfig: null,
-          connectionError: replaced,
-        }),
-        machine("silent", "0.0.40", "boot-service", { connected: false, connectionError: null }),
-        machine("switched-off", "0.0.40", "boot-service", {
-          connected: false,
-          serverConfig: null,
-          turnedOff: true,
-        }),
-      ],
-      "0.0.50",
-    );
-
-    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-      ["replaced", replaced],
-      ["silent", "not connected"],
-      ["switched-off", "turned off"],
-    ]);
-  });
-
-  it("does not offer a Nightly build to a Stable desktop app, whose own feed has nothing newer", () => {
-    const { targets, skipped } = collectServerUpdateTargets(
-      [machine("stable-desktop", "0.1.9", "desktop-managed")],
-      "0.1.10-nightly.20261116.4761",
-    );
-
-    expect(targets.map((target) => target.serverLabel)).toEqual([]);
-    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-      ["stable-desktop", "on the stable channel"],
-    ]);
-  });
-
-  it("skips servers whose policy refuses the update, with the policy's message", () => {
-    const managed = (
-      id: string,
-      updates: { mode: "off" } | { mode: "auto"; allowNightly: false },
-      selfUpdate: "boot-service" | "desktop-managed" = "boot-service",
-    ) => {
-      const base = machine(id, "0.0.40", selfUpdate);
-      return {
-        ...base,
-        serverConfig: {
-          ...base.serverConfig!,
-          managedPolicy: { organization: "Example Corp", lockedSettings: [], limits: { updates } },
-        },
-      };
-    };
-    const machines = [
-      managed("off", { mode: "off" }),
-      managed("no-nightly", { mode: "auto", allowNightly: false }),
-      // A desktop app updates from its own feed, whatever track this app is on.
-      managed("desktop-no-nightly", { mode: "auto", allowNightly: false }, "desktop-managed"),
-    ];
-
-    expect(
-      collectServerUpdateTargets(machines, "0.0.50").skipped.map((entry) => [
-        entry.label,
-        entry.reason,
-      ]),
-    ).toEqual([["off", "Example Corp manages Scient updates."]]);
-    expect(
-      collectServerUpdateTargets(
-        machines.map((entry) => ({
-          ...entry,
-          serverConfig: {
-            ...entry.serverConfig,
-            environment: {
-              ...entry.serverConfig.environment,
-              serverVersion: "0.0.49-nightly.20261027.1",
-            },
-          },
-        })),
-        "0.0.50-nightly.20261028.1",
-      ).skipped.map((entry) => entry.label),
-    ).toEqual(["off", "no-nightly"]);
   });
 });
 
@@ -321,7 +221,8 @@ describe("collectChannelSwitchTargets", () => {
         `its database has changes ${NIGHTLY} does not support yet; stay on Stable until Nightly has them`,
       ],
       ["old-desktop", "change the update track on that machine"],
-      ["behind-desktop", "update Scient on that machine"],
+      ["behind-desktop", "update Scient on that machine"], // SCIENT-FORK: product name
+      // SCIENT-FORK: product name
       ["no-nightly", "Example Corp manages Scient updates. Only stable releases can be installed."],
     ]);
   });
@@ -369,164 +270,7 @@ describe("localSwitchBlockReason", () => {
   });
 });
 
-describe("Scient bulk update authority", () => {
-  it("requires owned exact artifact availability while retaining remote desktop feed authority", () => {
-    const { targets: candidates } = collectServerUpdateTargets(
-      [
-        machine("service", "0.6.1", "boot-service"),
-        machine("desktop", "0.6.1", "desktop-managed"),
-        machine("respawn", "0.6.1", "respawn"),
-      ],
-      "0.6.2",
-    );
-    expect(candidates.map((target) => target.serverLabel)).toEqual([
-      "service",
-      "desktop",
-      "respawn",
-    ]);
-    expect(supportedBulkServerTargets(candidates).map((target) => target.serverLabel)).toEqual([
-      "desktop",
-    ]);
-    expect(
-      supportedBulkServerTargets(candidates, false).map((target) => target.serverLabel),
-    ).toEqual(["desktop"]);
-    expect(
-      supportedBulkServerTargets(candidates, true).map((target) => target.serverLabel),
-    ).toEqual(["service", "desktop"]);
-  });
-
-  it("names each server the bulk filter leaves out, in Scient's words", () => {
-    const { targets } = collectServerUpdateTargets(
-      [
-        machine("service", "0.6.1", "boot-service"),
-        machine("desktop", "0.6.1", "desktop-managed"),
-        machine("respawn", "0.6.1", "respawn"),
-      ],
-      "0.6.2",
-    );
-    const skipped = unsupportedBulkServerMachines(targets, supportedBulkServerTargets(targets));
-    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-      ["service", "Scient server 0.6.2 is not published yet"],
-      ["respawn", "update it separately"],
-    ]);
-    expect(skipped.some((entry) => /npm|t3@/.test(entry.reason))).toBe(false);
-  });
-
-  it("bundles other updates only with this app's download and keeps Restart direct", () => {
-    expect(shouldRunUpdateEverything(true, false, "install")).toBe(false);
-    expect(shouldRunUpdateEverything(true, false, "download")).toBe(true);
-    expect(shouldRunUpdateEverything(true, false, "none")).toBe(false);
-    expect(shouldRunUpdateEverything(true, true, "download")).toBe(false);
-    expect(shouldRunUpdateEverything(false, false, "download")).toBe(false);
-  });
-});
-
-describe("collectRestartingMachines", () => {
-  it("lists updated servers, and this app's servers only when it installs", () => {
-    const withContinuation = (
-      id: string,
-      overrides: Partial<UpdateEverythingMachine> = {},
-      enabled = false,
-    ) => {
-      const base = machine(id, "0.0.40", "boot-service", overrides);
-      return {
-        ...base,
-        serverConfig: {
-          environment: base.serverConfig!.environment,
-          settings: { continueThreadsAfterServerUpdate: enabled },
-        },
-      };
-    };
-    const machines = [
-      withContinuation("this-app", { hostedByThisApp: true }, true),
-      withContinuation("alvin", {}, true),
-      withContinuation("opted-out", {}, false),
-      machine("old", "0.0.40", "boot-service"),
-      withContinuation("providers-only"),
-    ];
-    const servers = collectServerUpdateTargets(machines, "0.0.50").targets.filter((target) =>
-      ["alvin", "opted-out", "old"].includes(target.environmentId),
-    );
-
-    expect(collectRestartingMachines(machines, servers, true)).toEqual([
-      { environmentId: "this-app", continuesThreads: true },
-      { environmentId: "alvin", continuesThreads: true },
-      { environmentId: "opted-out", continuesThreads: false },
-      { environmentId: "old", continuesThreads: false },
-    ]);
-    expect(
-      collectRestartingMachines(machines, servers, false).map((entry) => entry.environmentId),
-    ).toEqual(["alvin", "opted-out", "old"]);
-  });
-});
-
 describe("runUpdateEverything", () => {
-  // SCIENT-FORK:START — bulk and explicit Restart share Scient's one installer.
-  it("composes bulk and explicit install actions through the one Scient installer", async () => {
-    const calls: string[] = [];
-    let finishInstall = () => {};
-    let beganInstall = () => {};
-    const installed = new Promise<void>((resolve) => {
-      finishInstall = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      beganInstall = resolve;
-    });
-    const shell = {
-      onUpdateState: () => () => {},
-      installUpdate: async () => {
-        calls.push("install");
-        beganInstall();
-        await installed;
-        return { accepted: true, completed: true, state: downloadedState };
-      },
-    };
-    const outcome = await runUpdateEverything({
-      downloadLocal: async () => {
-        calls.push("download");
-        return true;
-      },
-      updateProviders: async () => {
-        calls.push("providers");
-      },
-      updateServers: async () => {
-        calls.push("servers");
-      },
-    });
-    expect(outcome.localReady).toBe(true);
-    const reported: string[] = [];
-    const bulkInstall = installDesktopUpdateNow(shell, (title, description) => {
-      reported.push(`${title}: ${description}`);
-    });
-    await started;
-    const explicitRestart = installDesktopUpdateNow(shell);
-    expect(explicitRestart).toBe(bulkInstall);
-    finishInstall();
-    expect(await Promise.all([bulkInstall, explicitRestart])).toEqual([true, true]);
-    expect(calls).toEqual(["download", "providers", "servers", "install"]);
-    expect(reported).toEqual([]);
-  });
-
-  it("reports a failed install to the pass and resolves false", async () => {
-    const reported: string[] = [];
-    const relaunching = await installDesktopUpdateNow(
-      {
-        onUpdateState: () => () => {},
-        installUpdate: async () => ({
-          accepted: true,
-          completed: false,
-          state: { ...downloadedState, status: "error", message: "Signature mismatch" },
-        }),
-      },
-      (title, description) => {
-        reported.push(`${title}: ${description}`);
-      },
-    );
-    expect(relaunching).toBe(false);
-    expect(reported).toEqual(["Could not install update: Signature mismatch"]);
-  });
-  // SCIENT-FORK:END
-
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
     const result = await runUpdateEverything({
@@ -541,121 +285,6 @@ describe("runUpdateEverything", () => {
 
     expect(calls).toEqual(["providers", "servers"]);
     expect(result.localReady).toBe(false);
-  });
-
-  it("stages servers while providers install and updates each once its own stage settles", async () => {
-    const calls: string[] = [];
-    const [slow, fast] = [EnvironmentId.make("slow"), EnvironmentId.make("fast")];
-    let finishProviders = () => {};
-    let failSlowStage = () => {};
-    const providers = new Promise<void>((resolve) => (finishProviders = resolve));
-    const run = runUpdateEverything({
-      updateProviders: () => {
-        calls.push("providers");
-        return providers.then(() => {
-          calls.push("providers done");
-        });
-      },
-      stageServers: () => {
-        calls.push("stage");
-        return new Map([
-          [slow, new Promise((_, reject) => (failSlowStage = () => reject(new Error("failed"))))],
-          [fast, Promise.resolve()],
-        ]);
-      },
-      updateServers: (staged) => {
-        calls.push("servers");
-        return Promise.all(
-          [slow, fast].map(async (id) => {
-            await staged.get(id);
-            calls.push(`server ${id}`);
-            if (id === fast) failSlowStage();
-          }),
-        );
-      },
-    });
-    finishProviders();
-    await run;
-
-    expect(calls).toEqual([
-      "stage",
-      "providers",
-      "providers done",
-      "servers",
-      "server fast",
-      "server slow",
-    ]);
-  });
-});
-
-describe("describeUpdateEverything", () => {
-  it("gives each machine one row with its T3 Code and provider updates", () => {
-    const id = EnvironmentId.make;
-    const { rows } = describeUpdateEverything({
-      localVersion: "1.1.0",
-      localMachines: [
-        { environmentId: id("local"), label: "Mainbook" },
-        { environmentId: id("wsl"), label: "Mainbook WSL" },
-      ],
-      servers: [
-        {
-          environmentId: id("npm"),
-          serverLabel: "bb-1",
-          selfUpdate: "respawn",
-          targetVersion: "1.1.0",
-        },
-      ],
-      providerMachines: [
-        { environmentId: id("npm"), label: "bb-1", providers: ["Codex", "Claude"] },
-        { environmentId: id("local"), label: "Mainbook", providers: ["Codex"] },
-        { environmentId: id("manual"), label: "alvin", providers: ["Claude"] },
-      ],
-      skipped: [
-        { environmentId: id("manual"), label: "alvin", reason: "needs a manual update" },
-        { environmentId: id("offline"), label: "TheoRoom", reason: "not connected" },
-      ],
-    });
-
-    expect(
-      rows.map(({ label, app, skipped, providers }) => [label, app, skipped, providers]),
-    ).toEqual([
-      ["Mainbook", "this-app", null, ["Codex"]],
-      ["Mainbook WSL", "this-app", null, []],
-      ["bb-1", "server", null, ["Codex", "Claude"]],
-      ["alvin", null, "needs a manual update", ["Claude"]],
-      ["TheoRoom", null, "not connected", []],
-    ]);
-  });
-});
-
-describe("describeUpdateCapsule", () => {
-  it("sends failed track switches back through the planner instead of retrying their target", () => {
-    const failed = {
-      machine: {
-        environmentId: EnvironmentId.make("remote"),
-        label: "remote",
-        updatesProviders: false,
-        server: {
-          environmentId: EnvironmentId.make("remote"),
-          serverLabel: "remote",
-          selfUpdate: "boot-service" as const,
-          targetVersion: "0.1.3",
-        },
-        handedOffVersion: null,
-        startedAt: 0,
-        result: "failed" as const,
-        failure: "offline",
-        providerFailure: null,
-      },
-      status: "failed" as const,
-      restoredRetry: null,
-    };
-    const run = { localVersion: null, phase: "servers" as const, restartAt: null, machines: [] };
-
-    expect(describeUpdateCapsule(run, [failed], null, 0).action).toBe("retry");
-    expect(describeUpdateCapsule({ ...run, trackSwitch: true }, [failed], null, 0).action).toBe(
-      "dismiss",
-    );
   });
 });
 
@@ -694,12 +323,5 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
-  });
-
-  it("marks a server already on the target and offers nothing for one that is gone", () => {
-    expect(
-      resolveRestoredRetry(restored("remote"), [machine("remote", "0.1.12", "boot-service")]),
-    ).toBe("current");
-    expect(resolveRestoredRetry(restored("remote"), [])).toBeNull();
   });
 });

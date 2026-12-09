@@ -109,38 +109,6 @@ describe("compute figure presentation", () => {
     ]);
   });
 
-  it("uses an SVG file identity for SVG output", () => {
-    const session = {
-      sessionId: ComputeSessionId.make("session-1"),
-      projectId: ComputeProjectId.make("project-1"),
-      label: "Python",
-    } as ComputeSessionRecord;
-    const output = {
-      _tag: "image",
-      sequence: 1,
-      observedAt: "2026-08-20T12:00:01.000Z",
-      mediaType: "image/svg+xml",
-      contentHash: `sha256:${"b".repeat(64)}`,
-      byteLength: 12,
-      width: null,
-      height: null,
-    } as Extract<ComputeOutput, { _tag: "image" }>;
-
-    const surface = computeFigurePresentation({
-      allowFollowing: false,
-      cwd: "/project",
-      session,
-      executionId: ComputeExecutionId.make("execution-1"),
-      output,
-      displayOrdinal: 2,
-      runtimeDisplayOrdinal: 0,
-      source: { _tag: "console" },
-    }).inline;
-
-    expect(surface.fileName).toBe("figure-2.svg");
-    expect(surface.mediaType).toBe("image/svg+xml");
-  });
-
   it("uses generated project-file provenance as the figure identity", () => {
     const session = {
       sessionId: ComputeSessionId.make("session-1"),

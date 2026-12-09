@@ -80,6 +80,7 @@ export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   // SCIENT-FORK:START — host copy depends on the session's grants, so they are delivered state.
   /** The session's granted MCP capabilities, as its provider-facing manifest lists them. */
   readonly capabilities?: ReadonlySet<string>;
@@ -121,6 +122,7 @@ export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsIn
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
     // SCIENT-FORK: a changed capability grant requires refreshed instructions.
     sameCapabilities(input.previousState.capabilities, input.state.capabilities) &&
     input.previousState.toolExposure === input.state.toolExposure
@@ -133,7 +135,7 @@ export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsIn
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           // SCIENT-FORK:START — host orchestration text.
           (input.content?.orchestration ?? T3_CODE_ORCHESTRATION_INSTRUCTIONS).trim(),
@@ -154,11 +156,15 @@ export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsIn
 
 const orchestrationInstructions = (
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
   // SCIENT-FORK:START — host-owned orchestration and device copy.
   instructions = T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   deviceInstructions = T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   // SCIENT-FORK:END
-) => (hasDeviceTools ? `${instructions}\n${deviceInstructions}\n` : instructions);
+) =>
+  instructions +
+  (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+  (hasDeviceTools ? `\n${deviceInstructions}\n` : "");
 
 function prependT3OrchestrationInstructions(
   prompt: string,
@@ -177,8 +183,10 @@ export function t3OrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   // SCIENT-FORK:START — host copy is optional; delivery conditions stay shared.
   readonly instructions?: string;
   readonly deviceInstructions?: string;
@@ -192,17 +200,25 @@ export function t3OrchestrationPrompt(input: {
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
   const instructions = [
-    !input.orchestrationDelivered
-      ? // SCIENT-FORK: host copy through the shared delivery decision.
-        orchestrationInstructions(
-          input.hasDeviceTools,
-          input.instructions,
-          input.deviceInstructions,
-        )
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
-        ? // SCIENT-FORK: host copy through the shared delivery decision.
-          (input.deviceInstructions ?? T3_CODE_DEVICE_TOOL_INSTRUCTIONS)
-        : undefined,
+    ...(input.orchestrationDelivered
+      ? [
+          input.hasBrowserTools && !input.browserInstructionsDelivered
+            ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasDeviceTools && !input.deviceInstructionsDelivered
+            ? // SCIENT-FORK: host copy through the shared delivery decision.
+              (input.deviceInstructions ?? T3_CODE_DEVICE_TOOL_INSTRUCTIONS)
+            : undefined,
+        ]
+      : [
+          // SCIENT-FORK: host copy through the shared delivery decision.
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.instructions,
+            input.deviceInstructions,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -218,6 +234,7 @@ export function t3OrchestrationPrompt(input: {
 export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

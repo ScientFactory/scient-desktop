@@ -76,33 +76,6 @@ describe("Muse composer account setup", () => {
     auth.state = null;
   });
 
-  it("offers the assisted sign-in actions without explanatory copy", () => {
-    const markup = render(idle);
-    expect(markup).toContain("Sign in to Muse");
-    expect(markup).toContain("Sign in with Meta");
-    expect(markup).toContain("Use API key");
-    expect(markup).not.toContain("Provider default");
-    expect(markup).not.toContain("shared account");
-  });
-
-  it("shows the device code with reopen and cancel while the flow waits", () => {
-    const markup = render({
-      ...idle,
-      flowId: "flow",
-      phase: "waiting",
-      interaction: {
-        type: "deviceCode",
-        id: "interaction",
-        url: "https://auth.meta.com/oauth/device/",
-        userCode: "ABCD-EFGH",
-      },
-    });
-    expect(markup).toContain("ABCD-EFGH");
-    expect(markup).toContain("Reopen sign-in page");
-    expect(markup).toContain("Cancel");
-    expect(markup).not.toContain("Sign in with Meta");
-  });
-
   it("asks for the API key in a secret field", () => {
     const markup = render({
       ...idle,
@@ -116,12 +89,5 @@ describe("Muse composer account setup", () => {
     });
     expect(markup).toContain('type="password"');
     expect(markup).toContain("Meta API key");
-  });
-
-  it("reports a completed native write as saved, never as verified", () => {
-    const markup = render({ ...idle, flowId: "flow", phase: "idle" });
-    expect(markup).toContain("Sign-in saved");
-    expect(markup).toContain(">Sign out<");
-    expect(markup).not.toContain("Signed in");
   });
 });

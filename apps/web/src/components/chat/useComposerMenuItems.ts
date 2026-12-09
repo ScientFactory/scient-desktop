@@ -341,7 +341,7 @@ export function useComposerMenuItems({
       );
       const providerSlashCommandItems = getProviderSlashCommandsForSlashMenu(
         selectedProviderSlashCommands,
-        slashMenuSkills,
+        selectedProviderSkills,
       )
         // SCIENT-FORK: Codex's `/feedback` shows as `/feedback-openai` beside Scient's `/feedback`.
         .map((command) =>

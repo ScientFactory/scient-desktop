@@ -120,7 +120,12 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
+  // Scheduled tasks shows disconnected machines itself and must keep an open editor's draft.
+  if (
+    SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
+    pathname === "/settings/projects" ||
+    pathname === "/settings/scheduled-tasks"
+  ) {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -155,7 +160,9 @@ function SettingsContentLayout() {
   const { search, environment } = useSettingsScope();
   const [restoreSignal, setRestoreSignal] = useState(0);
   const contentResetKey =
-    pathname === "/settings/diagnostics" || pathname === "/settings/providers"
+    pathname === "/settings/diagnostics" ||
+    pathname === "/settings/providers" ||
+    pathname === "/settings/tools"
       ? `${environment?.environmentId}:${restoreSignal}`
       : settingsContentResetKey(search, restoreSignal);
 

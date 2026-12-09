@@ -102,7 +102,10 @@ export function makeAntigravityRuntimeIdentity<E>(input: {
           ...provider,
           connection: {
             methods: [antigravityConnectionMethod(input.authMethod)],
-            canDisconnect: provider.auth.status === "authenticated",
+            // Health checks only initialize, so auth is often unknown here and the registry then
+            // restores the last verified sign-in. Signing out stays available until Antigravity
+            // reports no sign-in, so it never depends on which of the two states is shown.
+            canDisconnect: provider.auth.status !== "unauthenticated",
             operation: null,
             startingMessage: ANTIGRAVITY_STARTING_MESSAGE,
             runtime,

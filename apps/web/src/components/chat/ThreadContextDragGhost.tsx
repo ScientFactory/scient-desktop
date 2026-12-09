@@ -9,6 +9,7 @@ export function ThreadContextDragGhost() {
   return createPortal(
     <div
       aria-hidden="true"
+      // oxlint-disable-next-line t3code/no-physical-direction-classes -- placed at the pointer, measured from the left
       className="pointer-events-none fixed left-0 top-0 z-[100] flex max-w-72 items-center gap-2 rounded-lg border bg-popover px-3 py-2 text-sm shadow-lg"
       style={{ transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
     >

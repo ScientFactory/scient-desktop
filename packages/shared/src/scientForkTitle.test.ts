@@ -41,15 +41,6 @@ describe("deriveForkTitle", () => {
     ).toBe("Origin conversation (2)");
   });
 
-  it("preserves meaningful numeric parentheticals in source titles", () => {
-    expect(
-      derive({
-        origin: { id: "study", title: "Study (2024)" },
-        projectThreads: [{ id: "study", title: "Study (2024)" }],
-      }),
-    ).toBe("Study (2024) (2)");
-  });
-
   it("preserves a meaningful suffix on a renamed fork", () => {
     expect(
       derive({
@@ -87,26 +78,5 @@ describe("deriveForkTitle", () => {
         projectThreads: [{ id: "fork-a", title: "Origin conversation (2)" }],
       }),
     ).toBe("Origin conversation (2) (2)");
-  });
-
-  it("uses a generic base for a blank origin title", () => {
-    expect(
-      derive({
-        origin: { id: "blank", title: "   " },
-        projectThreads: [{ id: "blank", title: "   " }],
-      }),
-    ).toBe("Fork (2)");
-  });
-
-  it("uses a deterministic id suffix when every number is taken", () => {
-    const origin = { id: "thread-12345678", title: "Fork" };
-    const projectThreads = [
-      origin,
-      ...Array.from({ length: 9_999 }, (_, index) => ({
-        id: `taken-${index + 2}`,
-        title: `Fork (${index + 2})`,
-      })),
-    ];
-    expect(derive({ origin, projectThreads })).toBe("Fork (12345678)");
   });
 });

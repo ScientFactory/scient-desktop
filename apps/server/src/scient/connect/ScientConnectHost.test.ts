@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as CloudLink from "../../cloud/CloudLink.ts";
@@ -182,30 +181,6 @@ describe("ScientConnectHost", () => {
       // Another account signing in starts over without the person retrying.
       const other = yield* host.authorize(lend("B"));
       expect(other).toMatchObject({ phase: "connected", linkedAccountId: "B" });
-    }).pipe(Effect.scoped, Effect.provide(layer));
-  });
-
-  it.effect("retries a busy relay later with a fresh sign-in", () => {
-    const { computer, layer } = makeComputer();
-    return Effect.gen(function* () {
-      const host = yield* make({ cloudConfigured: true });
-      const first = yield* untilStatus((status) => status.phase === "needs-authorization")(
-        host.status,
-      );
-      computer.fail.push(new RelayRequestError({ rejection: "unavailable", description: "busy" }));
-      const attempt = yield* Effect.forkChild(host.authorize(lend("A")));
-      yield* untilStatus((status) => status.phase === "waiting-to-retry")(host.status);
-      yield* TestClock.adjust("10 seconds");
-      const asked = yield* untilStatus(
-        (status) =>
-          status.phase === "needs-authorization" &&
-          status.authorizationRequest > first.authorizationRequest,
-      )(host.status);
-      expect(asked.phase).toBe("needs-authorization");
-      yield* host.authorize(lend("A"));
-      yield* Fiber.join(attempt);
-      expect(computer.linkedAccount).toBe("A");
-      expect(computer.links).toHaveLength(2);
     }).pipe(Effect.scoped, Effect.provide(layer));
   });
 

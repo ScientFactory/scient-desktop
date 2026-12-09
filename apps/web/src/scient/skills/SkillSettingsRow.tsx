@@ -52,7 +52,7 @@ export function SkillSettingsRow(props: {
           {props.onOpen ? (
             <button
               type="button"
-              className="cursor-pointer rounded-sm text-left outline-none focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring"
+              className="cursor-pointer rounded-sm text-start outline-none focus-visible:outline-1 focus-visible:outline-solid focus-visible:outline-ring"
               onClick={props.onOpen}
             >
               {displaySkillName(skill.name)}

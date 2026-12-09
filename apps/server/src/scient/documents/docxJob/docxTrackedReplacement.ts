@@ -597,7 +597,7 @@ export interface DocxInventory {
   readonly hebrewLetters: number;
 }
 
-export function docxInventory(xml: string): DocxInventory {
+function docxInventory(xml: string): DocxInventory {
   const tokens = tokenizeXml(xml);
   const counts = {
     commentAnchors: 0,

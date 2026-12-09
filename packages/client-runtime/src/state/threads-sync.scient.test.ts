@@ -7,10 +7,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -27,6 +29,8 @@ import type * as RpcSession from "../rpc/session.ts";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { makeEnvironmentThreadState, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
+
+const isProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -52,7 +56,9 @@ const CACHED: OrchestrationV2ThreadProjection = {
 // A warm client resumes from its cursor; replay overflow sends the server to a snapshot,
 // which for a deleted thread now fails as missing instead of returning a tombstone.
 const makeWarmThread = Effect.fn("ScientThreadsSync.makeWarmThread")(function* () {
-  const failures = yield* Queue.unbounded<OrchestrationV2GetThreadProjectionError>();
+  const failures = yield* Queue.unbounded<
+    OrchestrationV2GetThreadProjectionError | OrchestrationV2ThreadStreamItem
+  >();
   const observed = yield* Queue.unbounded<EnvironmentThreadState>();
   const subscriptions = yield* SubscriptionRef.make(0);
   const afterSequence = yield* Ref.make<number | undefined>(undefined);
@@ -71,11 +77,11 @@ const makeWarmThread = Effect.fn("ScientThreadsSync.makeWarmThread")(function* (
             Stream.fromQueue(failures).pipe(
               Stream.mapEffect(
                 (
-                  error,
+                  next,
                 ): Effect.Effect<
                   OrchestrationV2ThreadStreamItem,
                   OrchestrationV2GetThreadProjectionError
-                > => Effect.fail(error),
+                > => (isProjectionError(next) ? Effect.fail(next) : Effect.succeed(next)),
               ),
             ),
           ),
@@ -192,6 +198,30 @@ describe("EnvironmentThreads (Scient)", () => {
       expect(Option.getOrThrow(state.data)).toEqual(CACHED);
       expect(Option.getOrThrow(state.error)).toBe("Failed to load orchestration V2 thread");
       expect(yield* Ref.get(warm.removed)).toEqual([]);
+    }),
+  );
+
+  // Replay overflow can carry a deletion as a tombstone snapshot instead of thread.deleted.
+  it.effect("retires a tombstone snapshot and stays deleted after synchronization", () =>
+    Effect.gen(function* () {
+      const warm = yield* makeWarmThread();
+      yield* Queue.offer(warm.failures, {
+        kind: "snapshot",
+        snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+        projection: {
+          ...CACHED,
+          thread: { ...CACHED.thread, deletedAt: DateTime.makeUnsafe("2026-10-03T12:00:00.000Z") },
+        },
+      });
+      yield* Queue.offer(warm.failures, { kind: "synchronized" });
+      yield* awaitState(warm.observed, (value) => value.status === "deleted");
+      yield* Queue.offer(warm.failures, { kind: "synchronized" });
+      yield* Effect.yieldNow;
+
+      const state = yield* SubscriptionRef.get(warm.state);
+      expect(state.status).toBe("deleted");
+      expect(Option.isNone(state.data)).toBe(true);
+      expect(yield* Ref.get(warm.removed)).toEqual([THREAD_ID]);
     }),
   );
 });

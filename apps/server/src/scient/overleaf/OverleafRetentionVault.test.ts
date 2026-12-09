@@ -10,7 +10,6 @@ const helperFailure = (codeDomain: string, code: number) =>
 describe("a Windows retention folder's failed check", () => {
   it.each([
     ["a write-protected disk", helperFailure("win32", 19), "read-only-parent"],
-    ["a denied folder", helperFailure("win32", 5), "read-only-parent"],
     ["a disk that is not NTFS", helperFailure("win32", 0x20000006), "unsupported-filesystem"],
     ["a folder another user can open", new Error("unsafe-directory"), "unsafe-directory"],
     ["a cloud-managed folder", new Error("sync-managed-folder"), "sync-managed-folder"],

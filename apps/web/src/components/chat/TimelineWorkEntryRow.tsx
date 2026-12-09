@@ -3,6 +3,10 @@ import { workEntryPathPresentation } from "./MessagesTimeline.logic";
 import { activityIssuePolicy } from "@t3tools/client-runtime/work-log/issue-presentation";
 import { CircleXIcon } from "lucide-react";
 import { TracePathLabel } from "~/scient/presentation/TracePathLabel";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+// SCIENT-FORK:START — work entry labels keep their reading order right to left.
+import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
 import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
@@ -34,6 +38,7 @@ import {
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
   threadReadTarget,
+  turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
@@ -49,6 +54,8 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
+import { useMcpServerIcon } from "./McpServerIconsContext";
+import { McpSignInCard } from "./McpSignInCard";
 // SCIENT-FORK:START — Antigravity plugin sign-in from its notice.
 import { PluginSignInAction } from "~/scient/antigravity/PluginSignInAction";
 import {
@@ -71,11 +78,12 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuerySelector } from "../../state/query";
+import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
+import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -285,8 +293,63 @@ export const toolCallExpandedBodyClassName =
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+function ReasoningTraceEntry({
+  entry,
+  isStreaming,
+}: {
+  readonly entry: TimelineWorkEntry;
+  readonly isStreaming: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
+  const projected = entry.projectedItem;
+  const fetches =
+    projected !== undefined &&
+    projected.item.type === "reasoning" &&
+    turnItemNeedsDetailFetch(projected.item);
+  const detail = useTurnItemDetail(
+    fetches && projected !== undefined
+      ? {
+          environmentId: ctx.activeThreadEnvironmentId,
+          // SCIENT-FORK: the item's own thread, which for a fork's shared history is the fork
+          // that serves its preserved version.
+          threadId: projected.item.threadId,
+          itemId: projected.sourceItemId,
+          revision: turnItemDetailRevision(projected.item),
+        }
+      : null,
+    ctx.turnItemSource?.detail,
+  );
+  const fetchedItem = detail.data?.item;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
+  const pending = fetches && fetchedReasoning === null && detail.isPending;
+  const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
+  const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
+  return (
+    <>
+      {text ? (
+        <ChatMarkdown
+          className="text-foreground"
+          text={text}
+          cwd={ctx.markdownCwd}
+          threadRef={ctx.threadRef ?? undefined}
+          skills={ctx.skills}
+          isStreaming={isStreaming}
+          streamingId={entry.id}
+          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+          onImageExpand={ctx.onImageExpand}
+          lineBreaks
+        />
+      ) : null}
+      {pending || error || unavailable ? (
+        <TurnItemDetailStatus pending={pending} error={error} unavailable={unavailable} />
+      ) : null}
+    </>
+  );
+}
+
+export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
@@ -296,20 +359,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
     <WorkLogDetails kind="reasoning" followLive={entries.some(isStreaming)}>
       {/* SCIENT-FORK:END */}
       {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
+        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
       ))}
     </WorkLogDetails>
   );
@@ -319,17 +369,17 @@ type WorkEntryRowProps = {
   workEntry: TimelineWorkEntry;
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
-  onToggleEntry?: (() => void) | undefined;
+  groupAnchorKey?: string;
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
-  const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
     return <WorkEntryLogRow {...props} />;
   }
+  const ctx = use(TimelineRowCtx);
   return (
     <SubagentNotificationLink
       parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
@@ -377,8 +427,9 @@ export function ViewedImagesTimelineRow({
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
-  const { workEntry, workspaceRoot, displayLabel } = props;
+  const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
@@ -397,19 +448,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
   const groupView = use(WorkGroupViewCtx);
-  const [expanded, setExpanded] = useState(
-    () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
-  );
+  const expandedEntries =
+    groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
+  const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
     const next = !expanded;
-    if (groupView) {
-      groupView.onToggleEntry();
-      if (next) groupView.state.expandedEntries.add(workEntry.id);
-      else groupView.state.expandedEntries.delete(workEntry.id);
-    } else {
-      props.onToggleEntry?.();
-    }
+    if (groupView) groupView.onToggleEntry();
+    else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+    if (next) expandedEntries.add(workEntry.id);
+    else expandedEntries.delete(workEntry.id);
     setExpanded(next);
     syncLayout();
   };
@@ -470,6 +518,23 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  const notice = workEntry.structuredPayload;
+  // The sign-in that finishes a server an agent added for the user; other notices stay rows.
+  if (
+    notice?.type === "system_notice" &&
+    notice.mcpSignIn?.requested === true &&
+    notice.providerThreadId !== null
+  ) {
+    return (
+      <McpSignInCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={notice.threadId}
+        providerThreadId={notice.providerThreadId}
+        server={notice.mcpSignIn.server}
+        noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
+  }
   if (item?.type === "error" && item.status === "failed") {
     const warning = item.failure.class === "usage_limit";
     const resetAt = item.failure.resetAt;
@@ -572,7 +637,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
-      : (workEntry.toolIcon ?? workEntry.toolSource?.icon);
+      : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(
@@ -632,12 +697,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
       : undefined;
-  const plainOutput =
-    toolGroupAction(workEntry) === "read"
-      ? workEntryReadOutput(workEntry, workspaceRoot)
-      : skill
-        ? (skill.args ?? null)
-        : undefined;
+  const fileRead = toolGroupAction(workEntry) === "read";
+  const plainOutput = fileRead
+    ? workEntryReadOutput(workEntry, workspaceRoot)
+    : skill
+      ? (skill.args ?? null)
+      : undefined;
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -677,18 +742,24 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             m,
           )
       : null;
-  const plainOutputFetches =
+  const plainBody = expandedBody ? (
+    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+  ) : null;
+  const showsPlainToolOutput =
     plainOutput !== undefined &&
-    workEntry.projectedItem !== undefined &&
-    turnItemNeedsDetailFetch(workEntry.projectedItem.item);
+    item !== undefined &&
+    (turnItemNeedsDetailFetch(item) ||
+      (fileRead && item.type === "dynamic_tool" && item.output != null));
   const canExpandProjectedItem = labelOnly
     ? expanded || labelCutOff
     : plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
+      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
       : item === undefined
         ? canExpand
         : isReasoning
-          ? Boolean(workEntry.detail?.trim())
+          ? Boolean(
+              workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
+            )
           : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
   // SCIENT-FORK:START — tool icons sit one step lighter (scient-trace.css).
   const iconWrapperClass = cn(
@@ -712,6 +783,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-trace-label"
         : "text-secondary-label";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
+  // SCIENT-FORK:START — a command shown as the label reads left to right, like in a terminal,
+  // even in a right-to-left interface and with a Hebrew file name in it.
+  const labelIsCommand =
+    !isReasoning &&
+    !threadLabel &&
+    Boolean(workEntry.command?.trim()) &&
+    previewText === commandDisplayText(workEntry.command ?? "");
+  // SCIENT-FORK:END
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
@@ -768,6 +847,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
+              {...workEntryLabelDirectionProps(threadLabel?.text ?? previewText, labelIsCommand)}
               onClick={
                 wrapLabel
                   ? (event) => {
@@ -946,7 +1026,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       !workEntry.questionAnswer &&
       canExpandProjectedItem &&
       (expandedBody ||
-        plainOutputFetches ||
+        showsPlainToolOutput ||
         (workEntry.projectedItem && plainOutput === undefined)) ? (
         <WorkLogDetails kind={item?.type === "file_change" ? "compact-panel" : "panel"}>
           {workEntry.projectedItem && plainOutput === undefined ? (
@@ -959,20 +1039,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onImageExpand={expandImage}
               source={ctx.turnItemSource}
             />
+          ) : showsPlainToolOutput && workEntry.projectedItem ? (
+            <FetchedToolOutput
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              fileRead={fileRead}
+              cwd={ctx.markdownCwd ?? workspaceRoot}
+              workspaceRoot={workspaceRoot}
+              fallbackBody={plainBody}
+              onImageExpand={expandImage}
+              source={ctx.turnItemSource}
+              showsViewedImage={Boolean(viewedImage)}
+            />
           ) : (
-            <>
-              {expandedBody ? (
-                <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
-              ) : null}
-              {plainOutputFetches && workEntry.projectedItem ? (
-                <FetchedToolOutput
-                  projectedItem={workEntry.projectedItem}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  onImageExpand={expandImage}
-                  source={ctx.turnItemSource}
-                />
-              ) : null}
-            </>
+            plainBody
           )}
         </WorkLogDetails>
       ) : null}

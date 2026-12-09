@@ -14,10 +14,8 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  analysisArtifactResource,
   artifactDisplayStatus,
   canFollowArtifactInTab,
-  floatingArtifactPositionForDrop,
   interactiveArtifactRepresentation,
   nativeArtifactRepresentation,
   preferredArtifactPreview,
@@ -122,22 +120,6 @@ describe("analysis artifact presentation", () => {
     expect(nativeArtifactRepresentation(artifact)?.representationId).toBe("matlab-figure");
   });
 
-  it("creates a stable producer-owned asset reference", () => {
-    expect(
-      analysisArtifactResource(
-        run({ id: "run-1", status: "succeeded", artifacts: [artifact] }),
-        artifact,
-        artifact.representations[0]!,
-      ),
-    ).toEqual({
-      _tag: "analysis-artifact",
-      projectId: "project-1",
-      runId: "run-1",
-      artifactId: "figure-001",
-      representationId: "static-png",
-    });
-  });
-
   it("keeps the last good figure visible while a new run is active or fails", () => {
     const lastGood = run({ id: "run-good", status: "succeeded", artifacts: [artifact] });
     const running = run({ id: "run-active", status: "running" });
@@ -213,14 +195,5 @@ describe("analysis artifact presentation", () => {
       ),
     ).toBe(false);
     expect(canFollowArtifactInTab(undefined, lastArtifactUrl)).toBe(false);
-  });
-
-  it("centers a floated figure on its drop point in the app window", () => {
-    expect(
-      floatingArtifactPositionForDrop({
-        clientPoint: { x: 620, y: 390 },
-        playerSize: { width: 320, height: 200 },
-      }),
-    ).toEqual({ x: 460, y: 290 });
   });
 });

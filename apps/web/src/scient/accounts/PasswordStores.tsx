@@ -119,9 +119,6 @@ export function PasswordStores({
   const gt = useGT();
   return (
     <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
-      {snapshot.stores.scient.protection === "file" ? (
-        <SettingsRow title="Scient" status={gt`Store key protected by a local file`} />
-      ) : null}
       <SettingsRow
         title={
           <StoreTitle

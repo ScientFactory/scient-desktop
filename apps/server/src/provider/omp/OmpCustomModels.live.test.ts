@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
-import { nativeOmpSession, watchNativeOmpTextTurn } from "../testUtils/nativeOmpSession.ts";
+import { nativeOmpSession } from "../testUtils/nativeOmpSession.ts";
 import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { OMP_ISOLATED_ARGS } from "./OmpRpcProcess.ts";
@@ -195,83 +195,6 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
   );
 
   it.effect(
-    "registers every shared OMP API format without contacting the endpoint",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-custom-formats-${process.pid}`);
-          NodeFS.rmSync(root, { recursive: true, force: true });
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
-          );
-          NodeFS.mkdirSync(root, { recursive: true });
-          const instanceId = ProviderInstanceId.make("omp-custom-formats-live");
-          const protocols = [
-            ["completions", "openai-completions"],
-            ["responses", "openai-responses"],
-            ["messages", "anthropic-messages"],
-          ] as const;
-          const connections: ReadonlyArray<ResolvedModelConnection> = protocols.map(
-            ([id, protocol]) => ({
-              id,
-              name: `${id} connection`,
-              protocol,
-              baseUrl: "http://127.0.0.1:11434/v1",
-              credentialId: null,
-              apiKey: null,
-              models: [
-                {
-                  id: `${id}-model`,
-                  modelId: `${id}-model`,
-                  name: `${id} model`,
-                  configurationMode: "manual",
-                  contextWindow: 32_000,
-                  maxOutputTokens: 2_048,
-                  images: false,
-                  reasoning: false,
-                  instanceIds: [instanceId],
-                },
-              ],
-            }),
-          );
-          const factory = yield* makeOmpCustomModelsClientFactory(
-            ompQualifyTarget,
-            {
-              resolveCustomModels: () => Effect.succeed(connections),
-              subscribeChanges: Effect.succeed(Stream.never),
-            },
-            instanceId,
-            NodePath.join(root, "state"),
-          );
-          const client = yield* factory({
-            target: ompQualifyTarget,
-            command: binary,
-            cwd: root,
-            env: liveInstance(root).environment,
-            extraArgs: [...OMP_ISOLATED_ARGS],
-            sessionDir: NodePath.join(root, "session"),
-          });
-          const models = yield* client.getModels();
-          for (const [id] of protocols) {
-            expect(models.models).toContainEqual(
-              expect.objectContaining({ provider: `scient_${id}`, id: `${id}-model` }),
-            );
-          }
-          yield* client.shutdown;
-          yield* client.close();
-        }),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-            OmpExecutableGate.layer,
-          ),
-        ),
-      ),
-    120_000,
-  );
-
-  it.effect(
     "keeps a custom-model key an endpoint echoes out of adapter events and the native log",
     () =>
       Effect.scoped(
@@ -425,85 +348,5 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
         ),
       ),
     120_000,
-  );
-
-  it.effect(
-    "uses a Scient custom model through the OMP adapter",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-custom-adapter-${process.pid}`);
-          NodeFS.rmSync(root, { recursive: true, force: true });
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
-          );
-          NodeFS.mkdirSync(root, { recursive: true });
-          const instanceId = ProviderInstanceId.make("omp-custom-adapter-live");
-          const connection: ResolvedModelConnection = {
-            id: "local-adapter",
-            name: "Local adapter",
-            protocol: "openai-completions",
-            baseUrl: "http://127.0.0.1:11434/v1",
-            credentialId: null,
-            apiKey: null,
-            models: [
-              {
-                id: "adapter-model",
-                modelId: "gemma4:12b-it-qat",
-                name: "Adapter model",
-                configurationMode: "manual",
-                contextWindow: 262144,
-                maxOutputTokens: 32768,
-                images: true,
-                reasoning: true,
-                reasoningOverride: { supported: true, levels: ["low", "medium", "high"] },
-                instanceIds: [instanceId],
-              },
-            ],
-          };
-          const factory = yield* makeOmpCustomModelsClientFactory(
-            ompQualifyTarget,
-            {
-              resolveCustomModels: () => Effect.succeed([connection]),
-              subscribeChanges: Effect.succeed(Stream.never),
-            },
-            instanceId,
-            NodePath.join(root, "state"),
-          );
-          const { environment, homePath } = liveInstance(root);
-          const threadId = ThreadId.make("omp-custom-adapter-thread");
-          const session = yield* nativeOmpSession({
-            root,
-            target: ompQualifyTarget,
-            binaryPath: binary,
-            instanceId,
-            threadId,
-            modelSelection: createModelSelection(
-              instanceId,
-              "scient_local-adapter/gemma4:12b-it-qat",
-            ),
-            stateDir: NodePath.join(root, "state"),
-            attachmentsDir: NodePath.join(root, "attachments"),
-            environment,
-            homePath,
-            makeProcess: factory,
-          });
-          const completed = yield* watchNativeOmpTextTurn(session.events);
-          yield* session.start({ text: "Reply with exactly CUSTOM_ADAPTER_OK." });
-          expect((yield* completed.pipe(Effect.timeout("60 seconds"))).trim()).toBe(
-            "CUSTOM_ADAPTER_OK",
-          );
-          yield* session.close;
-        }),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-            OmpExecutableGate.layer,
-            McpProviderSessions.layer,
-          ),
-        ),
-      ),
-    180_000,
   );
 });

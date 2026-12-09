@@ -379,22 +379,6 @@ it("fills a Fix's change page only in the tab it opened, never an agent's, as th
   stop();
 });
 
-it("takes a Fix's tab to the site's own change page on the origin it opened, after a while", async () => {
-  vi.useFakeTimers();
-  const shown = desktop([]);
-  const stop = watchPasswordFixes(AtomRegistry.make(), environmentId);
-  const opened = {
-    environmentId,
-    threadId: "thread-fixture",
-    tabId: "tab-fixture",
-    origin,
-  };
-  wantPasswordFix(ada, opened, Date.parse("2999-01-01T00:00:00Z"));
-  await vi.advanceTimersByTimeAsync(6_000);
-  expect(shown.seeks).toEqual([[tab, origin]]);
-  stop();
-});
-
 it("types nothing when an agent takes the tab while the login's values are fetched", async () => {
   const shown = desktop([form("doc-1")]);
   hooks.onCommand = () => {

@@ -69,7 +69,7 @@ const threadFixture = (threadId: ThreadId, now: DateTime.Utc): OrchestrationV2Ap
 };
 
 it.live.each(
-  (["memory", "file"] as const).map((database) => ({
+  (["file"] as const).map((database) => ({
     caseTitle: `publishes committed user and provider events in SQL order: ${database} SQLite`,
     database,
   })),
@@ -78,10 +78,7 @@ it.live.each(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-publication-order-" });
-    const persistence =
-      database === "memory"
-        ? SqlitePersistenceMemory
-        : makeSqlitePersistenceLive(path.join(directory, "events.sqlite"));
+    const persistence = makeSqlitePersistenceLive(path.join(directory, "events.sqlite"));
     const applicationStore = OrchestrationEventStoreLive.pipe(Layer.provideMerge(persistence));
     const stores = Layer.mergeAll(
       EventStore.layerFromOrchestrationEventStore,

@@ -77,7 +77,7 @@ export const providerProjectionForSession = (currentSession: {
         providers.map(redactProviderAuthorizationForReadOnlyClient);
 
 /** The managed-runtime part of an explicit `serverRefreshProviders` request. */
-const refreshManagedRuntimesEffect = Effect.fn(
+export const refreshManagedRuntimes = Effect.fn(
   "ProviderConnectionRpcHandlers.refreshManagedRuntimes",
 )(function* (
   input: { readonly instanceId?: ProviderInstanceId | undefined },
@@ -107,24 +107,6 @@ const refreshManagedRuntimesEffect = Effect.fn(
   // freshness without a UI race.
   yield* reconcileManagedRuntimeProviders(MANAGED_RUNTIME_CATALOG_PROVIDERS);
 });
-
-export const refreshManagedRuntimes = (
-  input: { readonly instanceId?: ProviderInstanceId | undefined },
-  {
-    providerInstances,
-    providerRuntimeManager,
-    managedRuntimeCatalog,
-  }: {
-    readonly providerInstances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
-    readonly providerRuntimeManager: ProviderRuntimeManager.ProviderRuntimeManager["Service"];
-    readonly managedRuntimeCatalog: ManagedRuntimeCatalog.ManagedRuntimeCatalogService;
-  },
-) =>
-  refreshManagedRuntimesEffect(input, {
-    providerInstances,
-    providerRuntimeManager,
-    managedRuntimeCatalog,
-  });
 
 export const makeProviderConnectionRpcHandlers = ({
   observeRpcEffect,

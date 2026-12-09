@@ -27,7 +27,8 @@ differently, and some read-only actions can proceed in **Supervised**. How this 
 on the provider: Codex delegates routine approvals to an AI reviewer, Claude uses its own auto
 permission mode, Cursor uses Smart Auto review, Grok reviews automatically and sends you the
 commands its review blocks, Antigravity uses its own Auto review and sends you the actions it does
-not approve, and fx handles routine actions itself and sends you anything it still asks about.
+not approve, Muse Code uses its own auto-review, and fx handles routine actions itself and sends you
+anything it still asks about.
 Providers without an equivalent (such as OpenCode) fall back to asking, like Supervised.
 
 **Full access**: allow commands and edits without prompts. The default. The agent runs
@@ -37,8 +38,7 @@ Antigravity offers **Auto** only when your Antigravity sign-in provides its Auto
 including some personal Google accounts, do not. Without it, an Antigravity thread already set to
 **Auto** runs in **Supervised**.
 
-Muse Code offers only **Supervised** and **Full access**. A Muse thread already set to another mode
-runs in **Supervised**.
+Muse Code has no **Auto-accept edits**. A Muse thread already set to it runs in **Supervised**.
 
 An administrator can cap the modes available on a machine with a
 [managed policy](./managed-policy.md#permission-modes); modes above the cap show who manages them.

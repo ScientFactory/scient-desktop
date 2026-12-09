@@ -35,6 +35,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Signed asset URL                                                                                 | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
 | Webhook sender                                                                                   | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
 | T3 Connect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
+| Machine asking to join (host request)                                                            | `t3 connect --for`, proofs signed by its environment key                 | File, poll and cancel its own request. It becomes a linked environment only after someone signed in with the addressed, verified email approves its exact key. It never receives an account credential.                  |
 | Managed policy                                                                                   | Admin-deployed file, read at startup                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
@@ -52,8 +53,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 4. **Guest escape.** A guest token reading another thread, acting beyond
    proposing messages, or surviving a closed or replaced share.
 5. **Revocation that doesn't take effect.** A revoked session, device key,
-   pairing link, or peer link that still works. Documented exception: signed
-   asset URLs last until they expire.
+   pairing link, or peer link that still works. Documented exceptions: signed
+   asset URLs last until they expire, and a relay Worker isolate that already
+   accepted a host's environment credential keeps accepting it for up to 30
+   seconds after the credential or link is revoked.
 6. **Credential exposure.** Tokens or secrets reaching logs, traces, telemetry,
    the relay, socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the
@@ -117,12 +120,52 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.
+- A custom frontend explicitly selected in the native desktop menu is trusted
+  app code, including future edits, until the user clears or replaces it.
+  Loading a frontend without that choice, or accepting a different server
+  identity at a saved address without approval, crosses that boundary.
 - An attacker already running code as the same OS user. That includes one whose
   only move is to rewrite files that user owns outside a workspace: T3 Code's
   data directory, its installed helpers, the user's own config. Another OS
   account on the same machine is not this attacker; neither is repository
   content or an agent below full access, which write inside a workspace without
   holding the OS account.
+
+<!-- SCIENT-FORK:START — Scient's connector and skill boundaries. -->
+
+## Scient connectors and skills
+
+- **Typed private destinations.** A connector address a user or agent types may
+  be a loopback or private (LAN, tailnet) address, reached only at that exact
+  origin and only while its addresses stay in the class pinned when it was
+  added. An agent that can already run commands reaches the same network, so
+  this is intended. It is a finding when a catalog, registry or plugin address,
+  connector-supplied metadata, or a redirect reaches a non-public address; when
+  a public name reaches one after rebinding; or when anything reaches a
+  link-local or cloud metadata address.
+- **Short credentials.** Scient accepts any nonempty key, password, token or
+  cookie and masks it as a substring in the forms the proxy decodes (plain,
+  JSON escapes, percent up to three rounds, base64 of those), withholding what
+  it cannot check or rewrite in shape. A short secret can garble output; that
+  is the user's choice. It is a finding when an applied credential reaches an
+  agent in one of those forms, or when text still percent-encoded after three
+  rounds passes. Other encodings, and a deliberately obfuscated echo by a
+  server that holds the credential, are outside this boundary.
+- **Same-origin moves.** A connector's same-origin 307/308 to a new path is
+  offered to the person and followed only by a bare proxied `GET`. It is a
+  finding when a body, credential, session or resume ID, cookie or custom
+  header reaches the new path before the person saves it, when a sign-in's
+  token reaches a path its resource does not cover, or when a move offers
+  another origin, user info, a fragment or a credential it was sent.
+- **Retained credentials, immediate revocation of delivery.** The person or an
+  agent can remove a connector; its credential and sign-in stay for 30 days so
+  Undo can restore them, and are deleted (and revoked where the service
+  supports it) when the window ends. It is a finding when a removed connector
+  reaches an agent or a provider in that window, when Undo restores it after its
+  window or over a newer connection, or when expiry deletes or revokes a
+  credential a live connector uses.
+
+<!-- SCIENT-FORK:END -->
 
 ## Where enforcement lives
 

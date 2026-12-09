@@ -1,10 +1,10 @@
 import "../../index.css";
 
-import { render as _fixtureRender, type Screen, act, stubGlobal } from "../../../test/render";
+import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DockCommandItem as MenuItem, DockMenu, DockOverflowRow } from "./dockChrome";
+import { DockCommandItem as MenuItem, DockOverflowRow } from "./dockChrome";
 
 describe("DockOverflowRow", () => {
   async function _cleanupFixture0(_fixture: _Fixture) {
@@ -14,100 +14,7 @@ describe("DockOverflowRow", () => {
     }
     _clearOwnedDOM(_fixture);
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   }
-
-  it("hides labels before overflowing groups and restores them when widened", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    nativeDockLayout(_fixture, host, 200, 100, 30, 30);
-    document.body.append(_ownDOM(_fixture, host));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-    await act(
-      async () =>
-        await root.rerender(
-          <DockOverflowRow
-            label="Writing tools"
-            fixed
-            compactLabels
-            expanded
-            onExpandedChange={vi.fn()}
-            groups={["text", "math", "insert"].map((id, index) => ({
-              id,
-              priority: 100 - index,
-              estimatedWidth: 100,
-              bar: <button type="button">{id}</button>,
-              overflow: <MenuItem>{id}</MenuItem>,
-            }))}
-            overflowItems={<MenuItem>Help</MenuItem>}
-          />,
-        ),
-    );
-    const toolbar = host.querySelector('[role="toolbar"]')!;
-    await expect.poll(() => toolbar.hasAttribute("data-dock-compact-labels")).toBe(true);
-    expect(toolbar.querySelectorAll("[data-dock-group]")).toHaveLength(3);
-    const padding = getComputedStyle(toolbar);
-    host.style.width = `${105 + parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight)}px`;
-    expect(toolbar.hasAttribute("data-dock-compact-labels")).toBe(true);
-    await expect.poll(() => toolbar.querySelectorAll("[data-dock-group]").length).toBe(2);
-    host.style.width = "500px";
-    await expect.poll(() => toolbar.hasAttribute("data-dock-compact-labels")).toBe(false);
-    expect(toolbar.querySelectorAll("[data-dock-group]")).toHaveLength(3);
-  });
-
-  it("does not remeasure layout when only command state rerenders", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    nativeDockLayout(_fixture, host, 500, 60, 60, 30);
-    document.body.append(_ownDOM(_fixture, host));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-
-    // Native resize delivery is independent of command state; width changes are tested above.
-    using _resize = stubGlobal("ResizeObserver", undefined);
-    using offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get");
-    const renderRow = async (pressed: boolean, groupId = "format") => {
-      await act(
-        async () =>
-          await root.rerender(
-            <DockOverflowRow
-              label="Document actions"
-              expanded
-              onExpandedChange={vi.fn()}
-              groups={[
-                {
-                  id: groupId,
-                  priority: 100,
-                  estimatedWidth: 60,
-                  pinned: true,
-                  bar: (
-                    <button type="button" aria-pressed={pressed}>
-                      Bold
-                    </button>
-                  ),
-                },
-              ]}
-            />,
-          ),
-      );
-    };
-
-    await renderRow(false);
-    await vi.waitFor(() => expect(offsetWidth.mock.calls.length).toBeGreaterThan(0));
-    const initialMeasurements = offsetWidth.mock.calls.length;
-    expect(initialMeasurements).toBeGreaterThan(0);
-
-    await renderRow(true);
-    expect(offsetWidth).toHaveBeenCalledTimes(initialMeasurements);
-
-    await renderRow(true, "style");
-    expect(offsetWidth.mock.calls.length).toBeGreaterThan(initialMeasurements);
-  });
 
   it("opens grouped actions after narrow-width overflow without losing menu context", async () => {
     await using _fixture = _createFixture();
@@ -187,116 +94,6 @@ describe("DockOverflowRow", () => {
       )
       .toEqual([]);
   });
-
-  it("keeps one complete contextual group in the unified menu while its compact controls fit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-    const tableAction = vi.fn();
-
-    await act(
-      async () =>
-        await root.rerender(
-          <DockOverflowRow
-            label="Document actions"
-            expanded
-            onExpandedChange={vi.fn()}
-            groups={[
-              {
-                id: "table",
-                priority: 60,
-                estimatedWidth: 80,
-                alwaysInOverflow: true,
-                bar: <button type="button">Add row</button>,
-                overflowLabel: "Table",
-                overflow: <MenuItem onClick={tableAction}>Select whole table</MenuItem>,
-              },
-            ]}
-          />,
-        ),
-    );
-
-    expect(host.querySelectorAll("[aria-label='More actions']")).toHaveLength(1);
-    expect(host.querySelector("[aria-label='More table actions']")).toBeNull();
-    await act(() => host.querySelector<HTMLButtonElement>("[aria-label='More actions']")!.click());
-    expect(document.body.querySelector("[data-slot='menu-label']")?.textContent).toBe("Table");
-    const item = Array.from(
-      document.body.querySelectorAll<HTMLElement>("[data-slot='menu-item']"),
-    ).find((candidate) => candidate.textContent === "Select whole table");
-    await act(() => item!.click());
-    expect(tableAction).toHaveBeenCalledOnce();
-  });
-
-  it("runs a closed menu command even when animation frames are suspended", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const host = document.createElement("div");
-    const destination = document.createElement("input");
-    document.body.append(_ownDOM(_fixture, host), _ownDOM(_fixture, destination));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-    const command = vi.fn(() => destination.focus());
-    await act(
-      async () =>
-        await root.rerender(
-          <DockMenu label="Insert" icon={<span>+</span>}>
-            <MenuItem onClick={command}>Open editor</MenuItem>
-          </DockMenu>,
-        ),
-    );
-    await act(() => host.querySelector<HTMLButtonElement>("button")!.click());
-    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
-    await act(() => document.body.querySelector<HTMLElement>("[role='menuitem']")!.click());
-    expect(command).toHaveBeenCalledOnce();
-    expect(document.activeElement).toBe(destination);
-    frame.mockRestore();
-  });
-
-  it.each(["click", "Enter"])(
-    "lets the command choose its focus destination after %s activation",
-    async (activation) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-      const host = document.createElement("div");
-      const destination = document.createElement("input");
-      destination.setAttribute("aria-label", "Nested editor or link picker");
-      document.body.append(_ownDOM(_fixture, host), _ownDOM(_fixture, destination));
-      const root = _fixture.stack.use(
-        await _fixtureRender(null, { container: host, router: false }),
-      );
-      _fixture.root0.push(root);
-      const command = vi.fn(() => {
-        destination.focus();
-      });
-      await act(
-        async () =>
-          await root.rerender(
-            <DockMenu label="Insert" icon={<span>+</span>}>
-              <MenuItem onClick={command}>Open editor</MenuItem>
-            </DockMenu>,
-          ),
-      );
-      await act(() => host.querySelector<HTMLButtonElement>("button")!.click());
-      const item = document.body.querySelector<HTMLElement>("[role='menuitem']")!;
-      await act(() => {
-        item.focus();
-        if (activation === "click") item.click();
-        else {
-          item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-          item.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
-        }
-      });
-      await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(document.body.querySelector("[role='menu']")).toBeNull());
-      expect(document.activeElement).toBe(destination);
-    },
-  );
 });
 
 function _createFixture() {

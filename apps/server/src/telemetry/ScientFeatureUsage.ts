@@ -87,25 +87,17 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.analysisPromoteRun]: () => use("analysis.run.promote"),
   [WS_METHODS.analysisCleanupRun]: () => use("analysis.cleanup", "run"),
   [WS_METHODS.analysisCleanupProject]: () => use("analysis.cleanup", "project"),
-  // Accounts and papers
-  [WS_METHODS.accountsSave]: () => use("accounts.save"),
+  // Accounts and papers. Save, test, fill, university sign-in, password import, key link and
+  // getting a paper record their own outcome (`AccountsRpcHandlers`), so they are not here.
   [WS_METHODS.accountsRemove]: () => use("accounts.remove"),
-  [WS_METHODS.accountsTest]: () => use("accounts.test"),
-  [WS_METHODS.accountsLinkKey]: () => use("accounts.key.link"),
-  [WS_METHODS.accountsPaperForSource]: () => use("papers.get", "source"),
-  [WS_METHODS.accountsPapersRequest]: () => use("papers.get", "request"),
   [WS_METHODS.accountsPapersContinue]: () => use("papers.continue"),
   [WS_METHODS.accountsUniversitySearch]: () => use("university.search"),
-  [WS_METHODS.accountsSignInAsPerson]: () => use("university.sign_in"),
-  [WS_METHODS.accountsUniversitySignIn]: () => use("university.sign_in"),
   [WS_METHODS.accountsUniversityBrowse]: () => use("university.browse"),
   [WS_METHODS.accountsSetAgentAccess]: () => use("accounts.agent_access.set"),
   [WS_METHODS.accountsSetRenewAutomatically]: () => use("accounts.renew_automatically.set"),
   [WS_METHODS.accountsProfileChoose]: () => use("accounts.profile.choose"),
   [WS_METHODS.accountsApprovalRespond]: () => use("accounts.approval.respond"),
   [WS_METHODS.accountsOnePasswordConnect]: () => use("accounts.password_manager.connect"),
-  [WS_METHODS.accountsImportPasswords]: () => use("accounts.passwords.import"),
-  [WS_METHODS.accountsFillValues]: () => use("accounts.fill"),
   // Extensions and skills
   [WS_METHODS.extensionsProviderStoreSearch]: () => use("providers.store.search"),
   [WS_METHODS.extensionsDiscoverSearch]: () => use("extensions.discover.search"),
@@ -195,7 +187,7 @@ const ROUTE_FEATURES: Readonly<Record<string, FeatureUsage>> = {
 };
 
 /** The Scient feature an HTTP request uses, or undefined when it is not one. */
-export function scientRouteFeatureUsage(method: string, url: string): FeatureUsage | undefined {
+function scientRouteFeatureUsage(method: string, url: string): FeatureUsage | undefined {
   if (method !== "POST") return undefined;
   return ROUTE_FEATURES[url.split("?", 1)[0] ?? ""];
 }

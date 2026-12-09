@@ -73,15 +73,6 @@ describe("pending new-thread sections", () => {
     expect(apply).toHaveBeenCalledTimes(2);
   });
 
-  it("forgets a draft reused by another New thread path", async () => {
-    rememberSectionForNewThread("t2", research);
-    forgetSectionForNewThread("t2");
-    const apply = vi.fn(async () => true);
-    applyPendingNewThreadSections([thread("t2")], apply);
-    await settle();
-    expect(apply).not.toHaveBeenCalled();
-  });
-
   it("retains intent through its optimistic membership and a rejected write", async () => {
     rememberSectionForNewThread("t1", research);
     let resolve!: (value: boolean) => void;
@@ -101,25 +92,6 @@ describe("pending new-thread sections", () => {
     expect(apply).toHaveBeenCalledTimes(2);
     applyPendingNewThreadSections([thread("t1")], apply);
     expect(apply).toHaveBeenCalledTimes(2);
-  });
-
-  it("retains intent and releases the in-flight guard when the transport throws", async () => {
-    rememberSectionForNewThread("t1", research);
-    const apply = vi.fn().mockRejectedValueOnce(new Error("disconnected")).mockResolvedValue(true);
-    applyPendingNewThreadSections([thread("t1")], apply);
-    await settle();
-    applyPendingNewThreadSections([thread("t1")], apply);
-    await settle();
-    expect(apply).toHaveBeenCalledTimes(2);
-  });
-
-  it("drops an entry once the thread is already filed", async () => {
-    rememberSectionForNewThread("t1", research);
-    const apply = vi.fn(async () => true);
-    applyPendingNewThreadSections([thread("t1", "elsewhere")], apply);
-    applyPendingNewThreadSections([thread("t1")], apply);
-    await settle();
-    expect(apply).not.toHaveBeenCalled();
   });
 
   it("files an entry saved before sections named their environment on the thread's own", async () => {

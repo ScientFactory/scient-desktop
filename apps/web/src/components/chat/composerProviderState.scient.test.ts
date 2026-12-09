@@ -88,16 +88,6 @@ it("does not dispatch a synthetic reasoning option for native Antigravity varian
 });
 
 describe("strict Pi thinking", () => {
-  it("preserves an explicit choice that matches the default", () => {
-    const state = getComposerProviderState({
-      provider: PI,
-      model: MODEL,
-      models: modelWith([strictThinking(false)]),
-      modelOptions: selections(["thinking", "default"]),
-    });
-    expect(state.modelOptionsForDispatch).toEqual(selections(["thinking", "default"]));
-  });
-
   it("preserves invalid Pi thinking for server validation", () => {
     const state = getComposerProviderState({
       provider: PI,

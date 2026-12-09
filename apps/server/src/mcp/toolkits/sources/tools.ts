@@ -319,7 +319,7 @@ const sourcesListTool = (mode: SourcesBackendMode) =>
     description:
       mode === "project"
         ? `List a page of this project's Library; total is its size. Use it before literature or citation work and web search; never edit .scient/sources directly.${LIST_FILTERS}`
-        : "Page project pins (scope library: the whole Library). libraryCopies gives backup, restore and join status. total counts normal list matches. Use before literature or citation work and web search. Never edit .scient files directly. query matches citation key, title, authors, year, journal, identifiers and tags. tags all match. collectionId includes subcollections. Use savedSearchId from scient_sources_collections. Alternate views: libraryCopies, inTrash (removed), citationStyles (CSL by journal/name, project style), duplicates (pairs at offset, merges at mergeOffset, allMerges includes nonundoable), mergeId (one receipt), recentChanges (bulk edits, merges, imports, joins, restores and Trash, newest first). Pass duplicates.revision as revision. Undo unfinished bulk edit parts' batchIds in reverse array order.",
+        : "List Library sources (scope library: the whole Library). libraryCopies gives backup, restore and join status. total counts normal list matches. Use before literature or citation work and web search. Never edit .scient files directly. query matches citation key, title, authors, year, journal, identifiers and tags. tags all match. collectionId includes subcollections. Use savedSearchId from scient_sources_collections. Alternate views: libraryCopies, inTrash (removed), citationStyles (CSL by journal/name, project style), duplicates (pairs at offset, merges at mergeOffset, allMerges includes nonundoable), mergeId (one receipt), recentChanges (bulk edits, merges, imports, joins, restores and Trash, newest first). Pass duplicates.revision as revision. Undo unfinished bulk edit parts' batchIds in reverse array order.",
     parameters:
       mode === "project"
         ? Schema.Struct(listParameters)
@@ -402,21 +402,23 @@ const sourceNoteUpdateTool = (mode: SourcesBackendMode) =>
 
 const ScientSourceNoteUpdateTool = sourceNoteUpdateTool("project");
 
+const SourceDuplicateCheck = Schema.Struct({
+  kind: Schema.Literals([
+    "same-origin",
+    "same-identifier",
+    "same-pdf",
+    "possible-metadata-match",
+    "new",
+  ]),
+  matchingSourceIds: Schema.Array(NonEmptyString),
+  reason: NonEmptyString,
+});
+
 const ScientSourceMetadataUpdateToolResult = Schema.Struct({
   outcome: Schema.Literals(["updated", "unchanged", "stale", "duplicate"]),
   sourceId: NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
-  duplicate: Schema.Struct({
-    kind: Schema.Literals([
-      "same-origin",
-      "same-identifier",
-      "same-pdf",
-      "possible-metadata-match",
-      "new",
-    ]),
-    matchingSourceIds: Schema.Array(NonEmptyString),
-    reason: NonEmptyString,
-  }),
+  duplicate: SourceDuplicateCheck,
   validationIssues: Schema.Array(ScientSourceMetadataValidationIssue),
   citationKeyRenamedIn: Schema.optionalKey(Schema.Array(NonEmptyString)),
   citationKeyRenameSkipped: Schema.optionalKey(
@@ -654,17 +656,7 @@ export const ScientSourceAddResult = Schema.Struct({
   ]),
   sourceId: Schema.NullOr(NonEmptyString),
   revision: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
-  duplicate: Schema.Struct({
-    kind: Schema.Literals([
-      "same-origin",
-      "same-identifier",
-      "same-pdf",
-      "possible-metadata-match",
-      "new",
-    ]),
-    matchingSourceIds: Schema.Array(NonEmptyString),
-    reason: NonEmptyString,
-  }),
+  duplicate: SourceDuplicateCheck,
   validationIssues: Schema.Array(ScientSourceMetadataValidationIssue),
   verification: Schema.optionalKey(ScientSourceVerification.fields.state),
   editorialStatus: Schema.optionalKey(ScientSourceEditorialStatus.fields.state),
@@ -1004,15 +996,7 @@ export const ScientSourcesZoteroImportResult = Schema.Struct({
     Schema.Struct({
       itemKey: NonEmptyString,
       outcome: Schema.Literals(["imported", "skipped", "failed", "pending"]),
-      duplicate: Schema.optionalKey(
-        Schema.Literals([
-          "same-origin",
-          "same-identifier",
-          "same-pdf",
-          "possible-metadata-match",
-          "new",
-        ]),
-      ),
+      duplicate: Schema.optionalKey(SourceDuplicateCheck.fields.kind),
       sourceId: NullableText,
       message: NullableText,
     }),

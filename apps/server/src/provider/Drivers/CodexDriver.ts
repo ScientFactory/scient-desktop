@@ -3,12 +3,17 @@ import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -39,12 +44,19 @@ import {
 // SCIENT-FORK:START — Scient Extensions: provider-native plugin and MCP server management.
 import { makeCodexNativeInventory } from "../CodexPluginInventory.ts";
 // SCIENT-FORK:END
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeCodexConnectionActions } from "../../scient/providerLifecycle/CodexConnectionActions.ts";
 import {
   isStandInForManagedCodex,
@@ -74,6 +86,7 @@ import {
 } from "./CodexHomeLayout.ts";
 import { CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE } from "../../scient/providerLifecycle/codexSubscriptionSharingPolicy.ts";
 
+import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -233,9 +246,8 @@ export const CodexDriver: ScientProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
@@ -264,13 +276,21 @@ export const CodexDriver: ScientProviderDriver<
       spawner,
       managedInstallationAllowed: serverConfig.mode === "desktop",
     });
-    const stampIdentity = withInstanceIdentity({
+    const stampInstance = withInstanceIdentity({
       instanceId,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
       runtime: managedRuntime.summary,
       pluginHome: homeLayout.sharedHomePath,
+    });
+    const stampIdentity: typeof stampInstance = (draft) => ({
+      ...stampInstance(draft),
+      // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
+      setup: {
+        canAuthenticate: true,
+        canInstall: ["", "codex"].includes(config.binaryPath.trim()),
+      },
     });
     const effectiveConfig = {
       ...config,
@@ -469,6 +489,23 @@ export const CodexDriver: ScientProviderDriver<
           }),
       ),
     );
+    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
+    // conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    const auth = yield* makeCodexCliAuth({
+      instanceId,
+      credentialKey: `codex:${accountKey}`,
+      launch: {
+        binaryPath: effectiveConfig.binaryPath,
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        environment: processEnv,
+      },
+      onChanged: codexHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
@@ -504,8 +541,6 @@ export const CodexDriver: ScientProviderDriver<
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
-    // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
@@ -555,17 +590,66 @@ export const CodexDriver: ScientProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
+    // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
+    // is ready: a login written before then produces no event.
+    const authChanges = (
+      recheckWhenReady: boolean,
+    ): Stream.Stream<unknown, PlatformError.PlatformError> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const ready = yield* Deferred.make<void>();
+          const changes = fileSystem
+            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
+          return recheckWhenReady
+            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+            : changes;
+        }),
+      ).pipe(
+        Stream.catchReason("PlatformError", "NotFound", () =>
+          Stream.fromEffect(
+            fileSystem
+              .exists(accountKey)
+              .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
+          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
+        ),
+      );
+    // A watch follows the folder it opened, so when the home is replaced, watch the new one.
+    let homeWatched = false;
+    const homeChanges = watchDirectoryReplacements(
+      (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+      Stream.suspend(() => {
+        const replaced = homeWatched;
+        homeWatched = true;
+        return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
+      }),
+    );
+    // SCIENT-FORK:START — the registry verifies a sign-in saved outside Scient before dropping
+    // Reconnect; the file's own time tells a sign-in saved after a failure from one before it.
+    const credentialChanges = yield* PubSub.unbounded<{ readonly changedAt: number }>();
+    const authSavedAt = fileSystem.stat(pathService.join(accountKey, "auth.json")).pipe(
+      Effect.map((info) => Option.map(info.mtime, (mtime) => mtime.getTime())),
+      Effect.orElseSucceed(() => Option.none<number>()),
+    );
+    // SCIENT-FORK:END
     if (effectiveConfig.enabled) {
-      yield* fileSystem.watch(accountKey).pipe(
-        Stream.filter((event) => pathService.basename(event.path) === "auth.json"),
+      yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
             Effect.andThen(snapshot.refresh),
             Effect.ignoreCause({ log: true }),
+            // SCIENT-FORK: tell the registry when the sign-in was saved.
+            Effect.andThen(authSavedAt),
+            Effect.flatMap(
+              Option.match({
+                // A removed auth.json is a sign-out, which ends no failure.
+                onNone: () => Effect.void,
+                onSome: (changedAt) => PubSub.publish(credentialChanges, { changedAt }),
+              }),
+            ),
           ),
         ),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );
@@ -580,6 +664,7 @@ export const CodexDriver: ScientProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      auth,
       orchestrationAdapter,
       textGeneration,
       voiceTranscriptCorrection,
@@ -598,6 +683,7 @@ export const CodexDriver: ScientProviderDriver<
       // SCIENT-FORK:START — Scient Extensions: provider-native plugins and MCP servers.
       pluginActions: nativeInventory.actions,
       nativeInventoryChanges: nativeInventory.reports,
+      credentialChanges: Stream.fromPubSub(credentialChanges),
       workspaceInventory: nativeInventory.workspace,
       // SCIENT-FORK:END
     } satisfies ScientProviderInstance;

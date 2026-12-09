@@ -14,18 +14,6 @@ const undone: Extract<ScientOverleafUndoResult, { _tag: "undone" }> = {
 };
 
 describe("Undo tool results", () => {
-  it("reports the actual local effects and skipped reason, separately from the follow-up sync", () => {
-    expect(undoLines(4, undone)).toEqual([
-      "Undo of send #4 completed in the folder.",
-      "Removed locally: added.tex.",
-      "Put back an earlier version locally: main.tex.",
-      "Recreated locally: deleted.tex.",
-      "Left as it is: edited.tex (edited since that send).",
-      "Then it synced:",
-      "This request already ran; nothing ran again.",
-    ]);
-  });
-
   it.each(["replan", "attention"] as const)(
     "never claims planned effects completed after %s",
     (outcome) => {

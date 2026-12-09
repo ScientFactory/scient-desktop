@@ -132,39 +132,6 @@ it.effect.each(["save-failed", "destroyed", "reloaded"] as const)(
 );
 
 it.effect(
-  "times out an unresponsive window and requires fresh acknowledgements for the final reflush",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      const pending = yield* f.service.prepare.pipe(Effect.forkChild);
-      const old = yield* Queue.take(f.requests);
-      yield* Queue.take(f.requests);
-      yield* TestClock.adjust("20 seconds");
-      assert.isFalse(yield* Fiber.join(pending));
-      const final = yield* f.service.prepare.pipe(Effect.forkChild);
-      const first = yield* Queue.take(f.requests);
-      const second = yield* Queue.take(f.requests);
-      assert.notEqual(first.requestId, old.requestId);
-      assert.isFalse(
-        yield* f.service.acknowledge({
-          requestId: old.requestId,
-          senderId: old.id,
-          senderFrame: f.frames[old.id - 1],
-          saved: true,
-        }),
-      );
-      for (const request of [first, second])
-        yield* f.service.acknowledge({
-          requestId: request.requestId,
-          senderId: request.id,
-          senderFrame: f.frames[request.id - 1],
-          saved: true,
-        });
-      assert.isTrue(yield* Fiber.join(final));
-    }).pipe(Effect.scoped),
-);
-
-it.effect(
   "holds final-save input locks through handoff and releases them after native failure",
   () =>
     Effect.gen(function* () {

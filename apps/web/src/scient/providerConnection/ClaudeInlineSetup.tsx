@@ -22,15 +22,13 @@ import {
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
 import {
-  startClaudeSignIn,
-  startReviewedClaudeRuntimeAction,
-  updateClaudeRuntime,
-} from "./claudeLifecycleActions";
-import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
+  startReviewedProviderRuntimeAction,
+  updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
 import {
   cancelRuntimeActionLabel,
@@ -45,6 +43,7 @@ import {
 } from "./providerConnectionPresentation";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import { ProviderAuthorizationCodeDisclosure } from "./ProviderAuthorizationCodeForm";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -89,6 +88,8 @@ export function ClaudeInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -161,127 +162,70 @@ export function ClaudeInlineSetup(props: {
   const needsRuntimeRepair =
     !props.managedRuntimePresentedExternally && needsManagedRuntimeRecovery(props.provider);
 
-  const install = async () => {
-    setLocalError(null);
-    setPendingAction("install");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await startReviewedClaudeRuntimeAction(props.controller, "install");
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Claude.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const view = { setPending: setPendingAction, setError: setLocalError };
 
-  const update = async () => {
-    setLocalError(null);
-    setPendingAction(updateOffer?.path === "external" ? "external-update" : "update");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await updateClaudeRuntime(props.controller, props.provider);
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Claude.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+  const install = () =>
+    runProviderSetupAction(view, "install", gt`Scient could not install Claude.`, () =>
+      startReviewedProviderRuntimeAction(props.controller, "install"),
+    );
 
-  const repair = async () => {
-    setLocalError(null);
-    setPendingAction("repair");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        const provider = await startReviewedClaudeRuntimeAction(props.controller, "repair");
-        if (
-          provider.connection?.runtime?.operation?.action === "repair" &&
-          provider.connection.runtime.operation.status === "succeeded"
-        ) {
-          props.onRepairSucceeded?.();
-        }
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not repair Claude.`));
+  const update = () =>
+    runProviderSetupAction(
+      view,
+      updateOffer?.path === "external" ? "external-update" : "update",
+      gt`Scient could not update Claude.`,
+      () =>
+        updateManagedOrExternalProviderRuntime(
+          props.controller,
+          props.provider,
+          "No Claude update is currently available.",
+        ),
+    );
+
+  const repair = () =>
+    runProviderSetupAction(view, "repair", gt`Scient could not repair Claude.`, async () => {
+      const provider = await startReviewedProviderRuntimeAction(props.controller, "repair");
+      if (
+        provider.connection?.runtime?.operation?.action === "repair" &&
+        provider.connection.runtime.operation.status === "succeeded"
+      ) {
+        props.onRepairSucceeded?.();
       }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+    });
 
   const cancelRuntime = async () => {
     if (!activeRuntimeOperation) return;
-    setLocalError(null);
-    setPendingAction("cancel-runtime");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Claude setup.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-runtime",
+      gt`Scient could not cancel Claude setup.`,
+      () => props.controller.cancelRuntime(activeRuntimeOperation.operationId),
+    );
   };
 
   const signIn = async (method: ClaudeSignInMethod | null = signInMethod) => {
     if (!method) return;
-    setLocalError(null);
-    setPendingAction("sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await startClaudeSignIn(props.controller, method);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not start Claude sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    // Claude Code owns the primary browser launch. Opening the captured URL here
+    // as well can create two identical tabs. The active setup view retains the
+    // validated URL as an explicit "Reopen browser" recovery action.
+    await runProviderSetupAction(view, "sign-in", gt`Scient could not start Claude sign in.`, () =>
+      props.controller.startConnection(method),
+    );
   };
 
   const submitCode = async () => {
     if (!activeConnectionOperation || authorizationCode.trim().length === 0) return;
     const code = authorizationCode;
     setAuthorizationCode("");
-    setLocalError(null);
-    setPendingAction("submit-code");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+    await runProviderSetupAction(
+      view,
+      "submit-code",
+      gt`Scient could not return the one-time code to Claude.`,
+      async () => {
         await props.controller.submitAuthorizationCode(activeConnectionOperation.operationId, code);
         setShowAuthorizationCode(false);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(
-            error,
-            gt`Scient could not return the one-time code to Claude.`,
-          ),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+      },
+    );
   };
 
   const openManualFallback = async () => {
@@ -302,23 +246,13 @@ export function ClaudeInlineSetup(props: {
 
   const cancelSignIn = async () => {
     if (!activeConnectionOperation) return;
-    setLocalError(null);
     setAuthorizationCode("");
-    setPendingAction("cancel-sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelConnection(activeConnectionOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Claude sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-sign-in",
+      gt`Scient could not cancel Claude sign in.`,
+      () => props.controller.cancelConnection(activeConnectionOperation.operationId),
+    );
   };
 
   const runtimeDiagnostics = (
@@ -612,10 +546,15 @@ export function ClaudeInlineSetup(props: {
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          signInError ??
-          (signInMethod === "claude_subscription"
-            ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
-            : gt`Connect your Anthropic Console account. Scient never sees your password.`)
+          <ProviderSignInStatusBody
+            localError={localError}
+            provider={props.provider}
+            reportsSignInFailure={props.reportsSignInFailure}
+          >
+            {signInMethod === "claude_subscription"
+              ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
+              : gt`Connect your Anthropic Console account. Scient never sees your password.`}
+          </ProviderSignInStatusBody>
         }
         icon={
           signInError ? (

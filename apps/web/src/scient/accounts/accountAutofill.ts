@@ -1,5 +1,5 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  ACCOUNTS_PROTOCOL_4,
   INCOGNITO_BROWSER_PROFILE_ID,
   ThreadId,
   type AccountId,
@@ -8,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import { automaticSignInOnHold } from "@t3tools/shared/scientAccountSignIn";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { readThreadPreviewState } from "~/previewStateStore";
+import { readThreadPreviewState, whenPreviewTabClosed } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
 import { accountsState } from "./accountsState";
+import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { agentMayUse, automaticSignIn, fillableAccounts, fillChoice } from "./accountsView";
 import { signInEvidence, type CookieMetadata } from "./sessionDetection";
 
@@ -61,6 +63,8 @@ const UNPROVEN_LOOKS = 3;
 const OTP_REFRESHES = 10;
 /** A page whose keep failed is read and sealed again after this pause, once. */
 const KEEP_RETRY_MS = 1_000;
+/** A code box this soon after a sign-in form on the same site, in the same tab, is that sign-in's. */
+const SIGN_IN_EVIDENCE_MS = 5 * 60_000;
 
 /**
  * Whether a sign-in sent from `submitted` (origin and path) finished: past every login and code
@@ -126,12 +130,7 @@ export function watchAccountAutofill(
   const snapshot = async () => {
     const current = registry.get(accountsState.snapshot({ environmentId, input: {} }));
     if (AsyncResult.isSuccess(current)) return current.value;
-    const read = await runAtomCommand(
-      registry,
-      accountsState.readSnapshot,
-      { environmentId, input: { omitExternalIdentities: true } },
-      { reportFailure: false },
-    );
+    const read = await readSnapshotQuietly(registry, environmentId);
     return read._tag === "Success" ? read.value : undefined;
   };
   /**
@@ -150,12 +149,10 @@ export function watchAccountAutofill(
     for (let turn = 0; turn < OTP_REFRESHES; turn++) {
       await new Promise((settled) => setTimeout(settled, periodMs - (Date.now() % periodMs) + 500));
       if (!(await stillShows(form.tabId, form.documentId, form.url))) return;
-      const next = await runAtomCommand(
-        registry,
-        accountsState.pending,
-        { environmentId, input: { type: "code", pendingId } },
-        { reportFailure: false },
-      );
+      const next = await runQuietly(registry, accountsState.pending, environmentId, {
+        type: "code",
+        pendingId,
+      });
       if (next._tag !== "Success" || !next.value.code) return;
       if (next.value.code === last) continue;
       const typed = await bridge
@@ -174,6 +171,26 @@ export function watchAccountAutofill(
   };
   /** What Scient last typed as a password in each tab, and in which document. */
   const typedIn = new Map<string, { documentId: string; password: string }>();
+  /** When each tab last showed a username or password box, and on which site; gone with the tab. */
+  const loginShown = new Map<string, { readonly at: number; readonly site: string }>();
+  const loginShownStops = new Map<string, () => void>();
+  const noteLoginShown = (form: DesktopLoginForm) => {
+    loginShown.set(form.tabId, { at: Date.now(), site: siteOfOrigin(form.url) });
+    const tab = runtimeTab(form.tabId);
+    if (loginShownStops.has(form.tabId) || tab?.environmentId !== environmentId) return;
+    const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
+    loginShownStops.set(
+      form.tabId,
+      whenPreviewTabClosed(threadRef, tab.tabId, () => {
+        loginShown.delete(form.tabId);
+        loginShownStops.delete(form.tabId);
+      }),
+    );
+  };
+  const siteOfOrigin = (origin: string) => {
+    const url = URL.parse(origin);
+    return url ? siteOf(url.hostname) : "";
+  };
   /**
    * `followUp`: the form back after a submit's result, filled for the person to submit, never by
    * itself; `expected`, Scient's own earlier password in the box, replaced only while still there.
@@ -205,15 +222,11 @@ export function watchAccountAutofill(
           .pageSecrets?.(form.tabId, offer, form.documentId)
           .catch(() => null);
         if (!shown) return undefined;
-        const kept = await runAtomCommand(
-          registry,
-          accountsState.pageKeep,
-          {
-            environmentId,
-            input: { offer, documentId: form.documentId, sealed: shown.sealed },
-          },
-          { reportFailure: false },
-        );
+        const kept = await runQuietly(registry, accountsState.pageKeep, environmentId, {
+          offer,
+          documentId: form.documentId,
+          sealed: shown.sealed,
+        });
         return kept._tag === "Success" && kept.value.found ? kept.value : undefined;
       };
       const kept =
@@ -232,6 +245,35 @@ export function watchAccountAutofill(
         .catch(() => false);
       if (typed && kept.pendingId)
         await refreshSetupCode(form, kept.pendingId, kept.code, kept.period ?? 30);
+      return;
+    }
+    // A code step is never filled here: the server's code handler answers it in the tab, and its
+    // digits never reach this app. Only a site with a saved login, never an agent's tab.
+    if (form.code) {
+      const accounts = await snapshot();
+      if (
+        agentTab ||
+        form.profileId === INCOGNITO_BROWSER_PROFILE_ID ||
+        !form.url.startsWith("https://") ||
+        (accounts?.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_4 ||
+        fillableAccounts(accounts?.accounts ?? [], form.url, form.profileId).length === 0
+      )
+        return;
+      // Without either, the server answers only a page that itself says it's a sign-in's code.
+      const shown = loginShown.get(form.tabId);
+      const evidence = form.oneTimeCode
+        ? ("one-time-code" as const)
+        : shown !== undefined &&
+            Date.now() - shown.at <= SIGN_IN_EVIDENCE_MS &&
+            shown.site === siteOfOrigin(form.url)
+          ? ("sign-in" as const)
+          : undefined;
+      await runQuietly(registry, accountsState.tabCode, environmentId, {
+        threadId: ThreadId.make(tab.threadId),
+        tabId: tab.tabId,
+        origin: form.url,
+        ...(evidence ? { evidence } : {}),
+      });
       return;
     }
     // The page reports a form once per set of login boxes, and when the user clicks into one.
@@ -271,20 +313,12 @@ export function watchAccountAutofill(
       (account.details.profileId ?? form.profileId) === form.profileId &&
       !automaticSignInOnHold(account, Date.now(), true) &&
       isLoginPlace(new URL(pageUrl));
-    const values = await runAtomCommand(
-      registry,
-      accountsState.fillValues,
-      {
-        environmentId,
-        input: {
-          accountId: account.accountId,
-          origin: form.url,
-          tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
-          ...(mayTry ? { autoSubmit: true as const } : {}),
-        },
-      },
-      { reportFailure: false },
-    );
+    const values = await runQuietly(registry, accountsState.fillValues, environmentId, {
+      accountId: account.accountId,
+      origin: form.url,
+      tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+      ...(mayTry ? { autoSubmit: true as const } : {}),
+    });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
       return;
     const { attempt, password } = values.value;
@@ -346,15 +380,11 @@ export function watchAccountAutofill(
   const sent = new Map<string, { entry: Sent; settled: Promise<void> }>();
   const register = (entry: Sent) => sent.set(entry.form.tabId, { entry, settled: answer(entry) });
   const seen = (entry: Sent, outcome: "signed-in" | "password-rejected" | "limited") =>
-    runAtomCommand(
-      registry,
-      accountsState.signInSeen,
-      {
-        environmentId,
-        input: { accountId: entry.accountId, outcome, attempt: entry.attempt },
-      },
-      { reportFailure: false },
-    );
+    runQuietly(registry, accountsState.signInSeen, environmentId, {
+      accountId: entry.accountId,
+      outcome,
+      attempt: entry.attempt,
+    });
   /** What the site's cookies say since the submit; "unknown" when a read of them failed. */
   const newSession = async (entry: Sent) => {
     const [then, now] = await Promise.all([entry.before, cookies(entry.form.profileId)]);
@@ -423,8 +453,10 @@ export function watchAccountAutofill(
   // again) waits too; then it gets the password the result leaves the login holding, for the
   // person to submit: over the refused one only where Scient's typing is still there, untouched.
   const onForm = async (form: DesktopLoginForm) => {
+    if (!form.code && (form.hasPassword || form.boxes.length > 0)) noteLoginShown(form);
     const waiting = sent.get(form.tabId);
-    if (!waiting) return fill(form);
+    // A code step is the submit's own next step: it is answered now, not after its result.
+    if (!waiting || form.code) return fill(form);
     await waiting.settled;
     const typed = typedIn.get(form.tabId);
     await fill(form, typed?.documentId === form.documentId ? { expected: typed.password } : {});
@@ -433,5 +465,6 @@ export function watchAccountAutofill(
   return () => {
     stopForms();
     stopCaptures();
+    for (const stop of loginShownStops.values()) stop();
   };
 }

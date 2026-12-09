@@ -2,9 +2,9 @@ import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useState } from "react";
 import { Input } from "~/components/ui/input";
-import { MenuRadioGroup, MenuSeparator, MenuCheckboxItem } from "~/components/ui/menu";
-import { DockMenu, DockCommandItem, DockCommandRadioItem } from "../writing/dockChrome";
-import { LatexFooterSubmenu } from "./LatexFooterSubmenu";
+import { MenuSeparator, MenuCheckboxItem } from "~/components/ui/menu";
+import { DockMenu, DockCommandItem } from "../writing/dockChrome";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
 import { parseLatexListOptions } from "./latexListOptions";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
@@ -74,8 +74,9 @@ export function LatexListControls({ editor }: { editor: Editor }) {
         commandScope="latex"
         disabled={!parsed || !editor.isEditable}
       >
-        <MenuRadioGroup value={parsed?.label ?? ""}>
-          {[
+        <LatexRadioChoices
+          value={parsed?.label ?? ""}
+          options={[
             { value: "", label: gt`Document default` },
             { value: "\\arabic*.", label: "1. 2. 3." },
             { value: "\\alph*)", label: "a) b) c)" },
@@ -85,19 +86,12 @@ export function LatexListControls({ editor }: { editor: Editor }) {
             // oxlint-disable-next-line t3code/no-untranslated-copy -- a numbering sample
             { value: "\\Roman*.", label: "I. II. III." },
             { value: "(\\arabic*)", label: "(1) (2) (3)" },
-          ].map(({ value, label }) => (
-            <DockCommandRadioItem
-              key={value}
-              value={value}
-              size="compact"
-              onClick={() => update({ label: value })}
-            >
-              {label}
-            </DockCommandRadioItem>
-          ))}
-        </MenuRadioGroup>
+          ]}
+          size="compact"
+          onChoose={(label) => update({ label })}
+        />
         <MenuSeparator />
-        <LatexFooterSubmenu label={gt`Start at`}>
+        <LatexFooterSubmenu label={gt`Start at`} contentSized>
           <ListStartNumber
             key={`${list.position}:${list.node.attrs.start}`}
             value={Number(list.node.attrs.start ?? 1)}

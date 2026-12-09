@@ -94,6 +94,14 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("authentication.invalidated"),
     driver: ProviderDriverKind,
     message: Schema.String,
+    // SCIENT-FORK: one model account of a provider that holds several; absent for the provider's own.
+    account: Schema.optional(Schema.String),
+  }),
+  // SCIENT-FORK: a turn on this model account succeeded; its earlier sign-in failure is over.
+  Schema.Struct({
+    type: Schema.Literal("authentication.verified"),
+    driver: ProviderDriverKind,
+    account: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -700,6 +708,8 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
+  /** The message that started the run `providerTurnId` belongs to. */
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -781,6 +791,14 @@ export interface ProviderAdapterV2McpSignIn {
     readonly callbackUrl: string | undefined;
     // SCIENT-FORK:END
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
+  /**
+   * Connects a server again in the live session, after T3 signed it in for the gateway. A
+   * provider without it reopens the session instead.
+   */
+  readonly reconnect?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: string;
+  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
 }
 
 export type ProviderAdapterV2SubagentOutcome = {
@@ -837,6 +855,8 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
   readonly providerSession: OrchestrationV2ProviderSession;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
+  /** How long an idle session stays open, when the provider does useful work while idle. */
+  readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
@@ -931,12 +951,15 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
   /**
    * Marks or unmarks background tasks the agent will resume from, using the ids the agent saw.
-   * Ids not running on this provider thread come back unmatched and change nothing.
+   * Ids not running on this provider thread come back unmatched and change nothing. Each mark
+   * replaces the last, so `needsUserAction` is set only while `awaited` is, and a plain mark clears it.
    */
   readonly awaitBackgroundTasks?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
+    /** Only a person can end this work, so the thread asks for input instead of showing Working. */
+    readonly needsUserAction?: boolean;
   }) => Effect.Effect<
     {
       readonly matched: ReadonlyArray<string>;
@@ -949,6 +972,11 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
     },
     ProviderAdapterV2Error
   >;
+  /**
+   * Set when an awaited task holds the provider turn open, so the run stays active and the
+   * thread cannot leave Working. Marks with `needsUserAction` are then refused.
+   */
+  readonly holdsTurnForBackgroundWait?: true;
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
@@ -998,10 +1026,6 @@ export class ProviderAdapterV2 extends Context.Service<
   {
     /** This configured adapter can inject a host-issued MCP session. Independent of native tools. */
     readonly mcpSessionInjection?: boolean;
-    // SCIENT-FORK:START — background-wait recovery: offer the wait tool only where it works.
-    /** Whether a session opened now implements `awaitBackgroundTasks`. */
-    readonly backgroundWait?: Effect.Effect<boolean>;
-    // SCIENT-FORK:END
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
     /**
@@ -1021,6 +1045,14 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;
+    /**
+     * True when `steerTurn` on the provider thread's running turn would decline this text, so
+     * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     */
+    readonly needsOwnTurn?: (input: {
+      readonly text: string;
+      readonly providerThreadId: ProviderThreadId;
+    }) => Effect.Effect<boolean>;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

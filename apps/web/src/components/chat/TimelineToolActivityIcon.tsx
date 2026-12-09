@@ -87,7 +87,6 @@ export function ToolActivityIconView(props: {
   className: string;
   muted: boolean;
 }) {
-  const { resolvedTheme } = use(TimelineRowCtx);
   // SCIENT-FORK:START — muted trace icons sit one step darker in light theme.
   const fallbackClassName = cn(props.className, props.muted && "opacity-70 light:brightness-50");
   // SCIENT-FORK:END
@@ -95,6 +94,7 @@ export function ToolActivityIconView(props: {
     return <WorkEntryIcon name={props.fallbackName} className={fallbackClassName} />;
   }
   if (props.icon._tag === "website") {
+    const { resolvedTheme } = use(TimelineRowCtx);
     // SCIENT-FORK:START — only local icon bytes (`data:`, the app's own assets); a web
     // favicon would tell the site when this conversation was opened.
     const faviconSrc = toolActivityFaviconUrl(props.icon, resolvedTheme, 32);
@@ -114,6 +114,7 @@ export function ToolActivityIconView(props: {
     );
   }
   if (props.icon._tag === "themed-logo") {
+    const { resolvedTheme } = use(TimelineRowCtx);
     const src =
       resolvedTheme === "dark"
         ? (props.icon.logoUrlDark ?? props.icon.logoUrl)

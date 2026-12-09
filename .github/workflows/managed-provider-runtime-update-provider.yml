@@ -331,6 +331,7 @@ jobs:
             packages/tailscale \
             packages/provider-fx \
             apps/server/src/provider/AntigravityInstallation.ts \
+            apps/server/src/provider/localBinaryProbe.ts \
             apps/server/src/provider/runtimeFilesystem.ts \
             apps/server/src/provider/antigravityRelease.ts \
             apps/server/src/provider/antigravityCliRelease.ts \
@@ -341,6 +342,8 @@ jobs:
             apps/server/src/provider/antigravityAuthSupport.ts \
             apps/server/src/provider/acp \
             apps/server/src/mcp/McpToolExposure.ts \
+            apps/server/src/mcp/ScientOperationTool.ts \
+            apps/server/src/mcp/ScientToolFacts.ts \
             apps/server/src/provider/scient/ScientAgentToolLoading.ts \
             apps/server/src/scient/skills/antigravityPluginSkillProjection.ts \
             apps/server/src/scient/skills/antigravityUserSkillLinks.ts \
@@ -355,6 +358,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -362,6 +366,7 @@ jobs:
             apps/server/src/scient/accounts/clientLeases.ts \
             apps/server/src/scient/accounts/removedAgentKeys.ts \
             apps/server/src/auth \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \
             apps/server/src/sourceControl/sourceControlHostSecrets.ts \
@@ -418,6 +423,7 @@ jobs:
             apps/server/vite.config.ts \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
+            scripts/lib/cli-assets.ts \
             scripts/lib/cli-test-files.ts \
             scripts/lib/cli-bundle-aliases.ts \
             scripts/lib/cli-external-packages.ts \
@@ -433,6 +439,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -453,6 +460,7 @@ jobs:
             apps/server/src/scient/observability/ResourceRecord.ts \
             apps/server/src/scient/providerLifecycle \
             apps/server/src/scient/sourceControl \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/scient/workspace/CheckoutBarrier.ts \
             apps/server/src/scient/workspace/NativeFilePublication.ts \
@@ -516,6 +524,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -523,8 +532,11 @@ jobs:
             apps/server/src/scient/accounts/clientLeases.ts \
             apps/server/src/scient/accounts/removedAgentKeys.ts \
             apps/server/src/auth \
+            apps/server/src/mcp/ScientOperationTool.ts \
+            apps/server/src/mcp/ScientToolFacts.ts \
             apps/server/src/provider \
             apps/server/src/scient/providerLifecycle \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \
             apps/server/src/sourceControl/sourceControlHostSecrets.ts \
@@ -574,6 +586,7 @@ jobs:
             apps/server/src/testUtils \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
+            scripts/lib/cli-assets.ts \
             scripts/lib/cli-test-files.ts \
             scripts/lib/cli-bundle-aliases.ts \
             scripts/lib/cli-external-packages.ts \
@@ -618,6 +631,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/serverSettings.ts \
             apps/server/src/mcpServerSecrets.ts \
@@ -635,12 +649,15 @@ jobs:
             apps/server/src/statFingerprint.ts \
             apps/server/src/auth/ServerSecretStore.ts \
             apps/server/src/provider/omp \
+            apps/server/src/mcp/ScientOperationTool.ts \
+            apps/server/src/mcp/ScientToolFacts.ts \
             apps/server/src/provider/scient/ScientAgentToolLoading.ts \
             apps/server/src/scient/providerLifecycle/ManagedProviderRuntimeActions.ts \
             apps/server/src/scient/providerLifecycle/OmpManagedRuntimeActions.ts \
             apps/server/src/scient/providerLifecycle/ProviderConnectionActions.ts \
             apps/server/src/scient/providerLifecycle/QualifiedRpcManagedRuntime.ts \
             apps/server/src/scient/providerLifecycle/codexSubscriptionSharingPolicy.ts \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections/settingsGate.ts \
             apps/server/src/scient/threadSections/settingsPrecondition.ts \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \

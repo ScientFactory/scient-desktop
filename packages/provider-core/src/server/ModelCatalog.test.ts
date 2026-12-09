@@ -30,6 +30,7 @@ const prefixFamily: ModelCatalog.CatalogMatching = {
 describe("classifyCatalogModels", () => {
   it("flags only known legacy models, clears stale flags, and skips custom models", () => {
     const catalog: ModelCatalog.ProviderCatalog = {
+      // SCIENT-FORK: Scient keeps a native legacy flag the catalog does not know, so current-b is listed.
       models: [catalogModel("old-model", "legacy"), catalogModel("current-b", "current")],
       defaultChatModel: undefined,
     };
@@ -50,61 +51,6 @@ describe("classifyCatalogModels", () => {
         ["old-model", true],
         ["my-own-model", true],
       ],
-    );
-  });
-
-  it("matches qualified slugs through the driver's family without changing their ids", () => {
-    const catalog: ModelCatalog.ProviderCatalog = {
-      models: [catalogModel("model-old", "legacy"), catalogModel("model-test", "current")],
-      defaultChatModel: undefined,
-    };
-    assert.deepStrictEqual(
-      ModelCatalog.classifyCatalogModels(
-        [model({ slug: "vendor.model-test", isLegacy: true }), model({ slug: "vendor.model-old" })],
-        catalog,
-        prefixFamily,
-      ).map((entry) => [entry.slug, entry.isLegacy ?? false]),
-      [
-        ["vendor.model-test", false],
-        ["vendor.model-old", true],
-      ],
-    );
-  });
-
-  it("preserves native legacy classifications when no catalog knows the model", () => {
-    const native = model({ slug: "native-legacy", isLegacy: true });
-    const custom = model({ slug: "custom-legacy", isCustom: true, isLegacy: true });
-    assert.deepStrictEqual(ModelCatalog.classifyCatalogModels([native, custom], undefined), [
-      native,
-      custom,
-    ]);
-    assert.deepStrictEqual(
-      ModelCatalog.classifyCatalogModels([native, custom], {
-        models: [],
-        defaultChatModel: undefined,
-      }),
-      [native, custom],
-    );
-  });
-
-  it("honors legacy current-model families without overriding explicit catalog entries", () => {
-    const models = [
-      model({ slug: "vendor.current", isLegacy: true }),
-      model({ slug: "vendor.old", isLegacy: true }),
-      model({ slug: "unknown", isLegacy: true }),
-      model({ slug: "current", isCustom: true, isLegacy: true }),
-    ] as const;
-    assert.deepStrictEqual(
-      ModelCatalog.classifyCatalogModels(
-        models,
-        {
-          models: [catalogModel("old", "legacy")],
-          currentModels: ["current", "old"],
-          defaultChatModel: undefined,
-        },
-        prefixFamily,
-      ),
-      [model({ slug: "vendor.current" }), models[1], models[2], models[3]],
     );
   });
 });

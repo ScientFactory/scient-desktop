@@ -49,7 +49,7 @@ EAS cloud builds read the app config there, not from GitHub.
 | Name                                  | Value                                                           |
 | ------------------------------------- | --------------------------------------------------------------- |
 | `T3CODE_EAS_OWNER`                    | Expo account name                                               |
-| `T3CODE_EAS_PROJECT_ID`               | Expo project ID (OTA updates stay off without it)               |
+| `T3CODE_EAS_PROJECT_ID`               | Expo project ID (no OTA updates or crash reports without it)    |
 | `T3CODE_CLERK_PUBLISHABLE_KEY`        | from `.env.example`                                             |
 | `T3CODE_CLERK_JWT_TEMPLATE`           | `scient-relay`                                                  |
 | `T3CODE_RELAY_URL`                    | `https://relay.scientfactory.com`                               |

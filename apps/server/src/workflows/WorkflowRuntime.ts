@@ -45,7 +45,8 @@ const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
 const RELOAD_SETTLE = "300 millis";
-// How often a change held back by unfinished runs is tried again, so it goes in once they end.
+// How often a change held back by unfinished runs, or an engine that did not start, is tried
+// again, so it goes in once the runs end or the failure clears.
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
@@ -108,6 +109,41 @@ const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
 // Counts loads across runtimes: one started again would otherwise get back the modules of the last.
 let loads = 0;
 const required = NodeModule.createRequire(import.meta.url);
+
+// A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
+// Packages keep theirs: they do not change while the server runs.
+let reloadingImports: NodeModule.ModuleHooks | undefined;
+/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
+const importsOf = new Map<string, Set<string>>();
+const reloadImports = () => {
+  reloadingImports ??= NodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const load = context.parentURL?.startsWith("file:")
+        ? /\?\d+$/.exec(context.parentURL)?.[0]
+        : undefined;
+      let resolved: ReturnType<typeof next>;
+      try {
+        resolved = next(specifier, context);
+      } catch (error) {
+        // A local file not created yet: kept with the rest, so creating it reaches the rescan.
+        if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
+          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
+        }
+        throw error;
+      }
+      if (
+        load === undefined ||
+        !resolved.url.startsWith("file:") ||
+        resolved.url.includes("?") ||
+        resolved.url.includes("/node_modules/")
+      ) {
+        return resolved;
+      }
+      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
+      return { ...resolved, url: resolved.url + load };
+    },
+  });
+};
 
 /** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
 const forget = (file: string) => {
@@ -185,11 +221,13 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
 /**
  * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
- * same address would give back the file as it was the first time.
+ * same address would give back the file as it was the first time. `imports` collects the local
+ * files it imported, including ones it could not find.
  */
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
   load = 0,
+  imports = new Set<string>(),
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
@@ -199,8 +237,11 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
     try: () => {
       const evaluation: Evaluation = { registered: [], open: true };
       forget(file);
+      reloadImports();
+      importsOf.set(`?${load}`, imports);
       return within(evaluate(url, evaluation), deadlineMs).finally(() => {
         evaluation.open = false;
+        importsOf.delete(`?${load}`);
         forget(file);
       });
     },
@@ -230,9 +271,10 @@ const loadProblem = (
   const cause = error.cause;
   const stack = cause instanceof Error ? (cause.stack ?? "") : "";
   const name = loadedFrom.split(/[\\/]/).at(-1) ?? loadedFrom;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
-  const at = stack.split(name).find((rest) => /^(\?\d+)?:\d+/.test(rest));
-  const line = at === undefined ? undefined : Number(/^(?:\?\d+)?:(\d+)/.exec(at)?.[1]);
+  const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
+  const line = match === null ? undefined : Number(match[1]);
   return { message: text(cause), file, ...(line === undefined ? {} : { line }) };
 };
 
@@ -310,12 +352,29 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
+  // SCIENT-FORK:START — each engine's calls hold its own permits, and closing it waits to take
+  // them all, so its database stays open until they finish and a straggler never holds up the
+  // next engine. Capped: a cancel can wait out turns for minutes while new calls queue behind the
+  // reload; a call still running then meets the closed engine.
+  const ENGINE_CALLS = 1 << 20;
+  const ENGINE_DRAIN = "10 seconds";
+  const engineCalls = new WeakMap<Workflows.Workflows["Service"], Semaphore.Semaphore>();
+  // SCIENT-FORK:END
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
   let engineScope: Scope.Closeable | undefined;
   let running: ReadonlyArray<WorkflowDefinition> = [];
   let imported = false;
-  /** Each file as it was last looked at, so one that did not change is not loaded again. */
+  /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
   const seen = new Map<string, string>();
+  /** The local files each file imported when it last loaded. */
+  const helpers = new Map<string, ReadonlyArray<string>>();
+  const snapshot = (source: string, files: ReadonlyArray<string>) =>
+    Effect.map(
+      Effect.forEach(files, (file) =>
+        fileSystem.readFileString(file).pipe(Effect.option, Effect.map(Option.getOrNull)),
+      ),
+      (contents) => JSON.stringify([source, ...files.map((file, at) => [file, contents[at]])]),
+    );
   /** The last version of each file that loaded, which runs while a newer one does not. */
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
@@ -371,7 +430,21 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Layer.buildWithScope(layerEngine(definitions), scope),
     ).pipe(Effect.provideContext(services), Effect.exit);
     if (Exit.isFailure(built)) yield* Scope.close(scope, Exit.void);
-    else engineScope = scope;
+    else {
+      // SCIENT-FORK:START — added last, so it runs first: a reload and turning workflows off both
+      // close this scope, and either way calls on this engine finish before its database closes.
+      const calls = yield* Semaphore.make(ENGINE_CALLS);
+      engineCalls.set(Context.get(built.value, Workflows.Workflows), calls);
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.interruptible(calls.withPermits(ENGINE_CALLS)(Effect.void)).pipe(
+          Effect.timeoutOption(ENGINE_DRAIN),
+          Effect.asVoid,
+        ),
+      );
+      // SCIENT-FORK:END
+      engineScope = scope;
+    }
     return built;
   });
 
@@ -414,20 +487,36 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Effect.uninterruptible,
   );
 
+  // With no engine up no run can move, so the runs last seen still need their versions.
+  let lastUnfinished: Effect.Success<Workflows.Workflows["Service"]["unfinished"]> = [];
   const unfinished = Effect.suspend(() =>
     running.length === 0
-      ? Effect.succeed([])
-      : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished),
+      ? Effect.succeed(lastUnfinished)
+      : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished).pipe(
+          Effect.tap((runs) =>
+            Effect.sync(() => {
+              lastUnfinished = runs;
+            }),
+          ),
+        ),
   );
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
-    const definitions = yield* loadDefinitions(from, ++loads).pipe(
+    const load = ++loads;
+    const imports = new Set<string>();
+    const definitions = yield* loadDefinitions(from, load, imports).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
-    return definitions._tag === "Failure"
-      ? ({ problem: loadProblem(definitions.failure, from, name) } as const)
-      : ({ definitions: definitions.success } as const);
+    const helpers = [...imports].toSorted();
+    if (definitions._tag === "Failure") {
+      return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
+    }
+    // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
+    const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
+    return twice === undefined
+      ? ({ definitions: definitions.success, helpers } as const)
+      : ({ problem: { ...twice.problem, file: name }, helpers } as const);
   });
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
@@ -468,10 +557,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     for (const name of present) {
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
-      if (Option.isNone(source) || seen.get(name) === source.value) continue;
-      seen.set(name, source.value);
+      if (Option.isNone(source)) continue;
+      if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
       changed = true;
       const loaded = yield* load(file, name);
+      helpers.set(name, loaded.helpers);
+      seen.set(name, yield* snapshot(source.value, loaded.helpers));
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
@@ -483,6 +574,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }
     for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
       seen.delete(name);
+      helpers.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
@@ -536,11 +628,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       yield* report;
       return true;
     }
-    good.clear();
-    for (const [name, definitions] of next) good.set(name, definitions);
-    for (const name of taking) pending.delete(name);
     const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
     unstarted = failed !== null;
+    // Kept pending until an engine runs them, so a retry still checks them against the runs of
+    // the definitions that came back.
+    if (failed === null) {
+      good.clear();
+      for (const [name, definitions] of next) good.set(name, definitions);
+      for (const name of taking) pending.delete(name);
+    }
     between = failed === null ? standing : [...standing, { message: failed }];
     yield* report;
     return true;
@@ -567,6 +663,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
+  // Its subfolders too, where shared helpers live, so a helper edit alone reaches the rescan.
   // A watch that fails ends; `watchDirectoryPath` opens it again, and its first event rescans
   // for edits made while nothing was watching.
   const watchFolder = Stream.unwrap(
@@ -574,7 +671,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const watching = yield* Deferred.make<void>();
       const onReady = () => Deferred.doneUnsafe(watching, Exit.void);
       return Stream.merge(
-        fileSystem.watch(directory, { onReady }).pipe(Stream.as(undefined)),
+        fileSystem.watch(directory, { onReady, recursive: !single }).pipe(Stream.as(undefined)),
         Stream.fromEffect(Deferred.await(watching)),
         { haltStrategy: "left" },
       );
@@ -607,7 +704,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* Effect.sleep(HELD_RETRY).pipe(
     Effect.andThen(
-      Effect.suspend(() => (held.size > 0 ? lock.withPermits(1)(reload()) : Effect.void)),
+      Effect.suspend(() =>
+        held.size > 0 || unstarted ? lock.withPermits(1)(reload()) : Effect.void,
+      ),
     ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
@@ -617,6 +716,24 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   );
 
   const current = Effect.suspend(() => Deferred.await(ready));
+  // SCIENT-FORK:START — runs `use` on the current engine while holding it open. A call that got
+  // an engine a reload has since replaced moves to the next one instead of using a closed database.
+  const onEngine = Effect.fn("WorkflowRuntime.onEngine")(function* <A, E, R>(
+    use: (live: Workflows.Workflows["Service"]) => Effect.Effect<A, E, R>,
+  ) {
+    while (true) {
+      const at = ready;
+      const live = yield* Deferred.await(at);
+      const run = Effect.suspend(() =>
+        at === ready ? Effect.asSome(use(live)) : Effect.succeed(Option.none<A>()),
+      );
+      // An engine that is off has no database, so it has nothing to wait for.
+      const calls = engineCalls.get(live);
+      const done = yield* calls === undefined ? run : calls.withPermits(1)(run);
+      if (Option.isSome(done)) return done.value;
+    }
+  });
+  // SCIENT-FORK:END
   // A watcher outlives the engine it began on: each reload hands it the next one's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(state).pipe(
@@ -624,33 +741,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         Stream.unwrap(Effect.map(current, pick)).pipe(Stream.map((value) => [value, at] as const)),
       ),
     );
+  // SCIENT-FORK:START — every short call runs through onEngine; waitFor and the streams keep
+  // following reloads as upstream does.
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
-      return yield* (yield* current).start(...input);
+      return yield* onEngine((live) => live.start(...input));
     }),
     signal: Effect.fn("Workflows.signal")(function* (...input) {
-      return yield* (yield* current).signal(...input);
+      return yield* onEngine((live) => live.signal(...input));
     }),
     answer: Effect.fn("Workflows.answer")(function* (...input) {
-      return yield* (yield* current).answer(...input);
+      return yield* onEngine((live) => live.answer(...input));
     }),
     resume: Effect.fn("Workflows.resume")(function* (...input) {
-      return yield* (yield* current).resume(...input);
+      return yield* onEngine((live) => live.resume(...input));
     }),
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
-      return yield* (yield* current).cancel(...input);
+      return yield* onEngine((live) => live.cancel(...input));
     }),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
-      return yield* (yield* current).withdraw(...input);
+      return yield* onEngine((live) => live.withdraw(...input));
     }),
     get: Effect.fn("Workflows.get")(function* (...input) {
-      return yield* (yield* current).get(...input);
+      return yield* onEngine((live) => live.get(...input));
     }),
     list: Effect.fn("Workflows.list")(function* (...input) {
-      return yield* (yield* current).list(...input);
+      return yield* onEngine((live) => live.list(...input));
     }),
     about: Effect.fn("Workflows.about")(function* (...input) {
-      return yield* (yield* current).about(...input);
+      return yield* onEngine((live) => live.about(...input));
     }),
     waitFor: Effect.fn("Workflows.waitFor")(function* (...input) {
       // A reload replaces the engine, and a wait on the old one would never hear of the run again.
@@ -668,28 +787,29 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         if (Option.isSome(waited)) return waited.value;
       }
     }),
-    questions: Effect.flatMap(current, (live) => live.questions),
-    unfinished: Effect.flatMap(current, (live) => live.unfinished),
-    hooks: Effect.flatMap(current, (live) => live.hooks),
+    questions: onEngine((live) => live.questions),
+    unfinished: onEngine((live) => live.unfinished),
+    hooks: onEngine((live) => live.hooks),
     deliver: Effect.fn("Workflows.deliver")(function* (...input) {
-      return yield* (yield* current).deliver(...input);
+      return yield* onEngine((live) => live.deliver(...input));
     }),
     stored: Effect.fn("Workflows.stored")(function* (...input) {
-      return yield* (yield* current).stored(...input);
+      return yield* onEngine((live) => live.stored(...input));
     }),
     storeSet: Effect.fn("Workflows.storeSet")(function* (...input) {
-      return yield* (yield* current).storeSet(...input);
+      return yield* onEngine((live) => live.storeSet(...input));
     }),
     storeDelete: Effect.fn("Workflows.storeDelete")(function* (...input) {
-      return yield* (yield* current).storeDelete(...input);
+      return yield* onEngine((live) => live.storeDelete(...input));
     }),
     // Every reload starts a watcher over on a whole list, which is where the definition rides.
     watch: followed((live) => live.watch).pipe(
       Stream.map(([update, at]) => ("_tag" in update ? update : { ...update, definition: at })),
     ),
     counts: followed((live) => live.counts).pipe(Stream.map(([counts]) => counts)),
-    sweep: Effect.flatMap(current, (live) => live.sweep),
+    sweep: onEngine((live) => live.sweep),
   });
+  // SCIENT-FORK:END
 
   const alone = { message: `This server reads its workflows from ${target} alone.` };
   /** Why `name` cannot be a file here, if it cannot. */
@@ -780,7 +900,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
                   return {
                     name,
                     source,
-                    workflows: (good.get(name) ?? []).map(engineTag),
+                    // A change waiting on an engine that did not start is what the file defines.
+                    workflows: (
+                      (held.has(name) ? undefined : pending.get(name)) ??
+                      good.get(name) ??
+                      []
+                    ).map(engineTag),
                     problems: [
                       ...(problem === undefined ? [] : [problem]),
                       ...(held.get(name) ?? []),

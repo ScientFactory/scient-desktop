@@ -236,7 +236,10 @@ export function FileBreadcrumbNavigator({
               (currentFileControl ?? (
                 <Tooltip>
                   <TooltipTrigger
-                    render={<span className="max-w-40 truncate font-medium text-foreground" />}
+                    // A name wider than the crumb strip (`@container` in FilePreviewPanel) ends in an ellipsis.
+                    render={
+                      <span className="max-w-[min(10rem,calc(100cqw-3rem))] truncate font-medium text-foreground" />
+                    }
                   >
                     {crumb.label}
                   </TooltipTrigger>

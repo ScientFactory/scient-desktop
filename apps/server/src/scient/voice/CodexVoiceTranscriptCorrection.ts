@@ -62,11 +62,11 @@ export function buildCodexVoiceTranscriptCorrectionArgs(input: {
   ];
 }
 
-const makeCodexVoiceTranscriptCorrectionEffect = Effect.fn(
+export const makeCodexVoiceTranscriptCorrection = Effect.fn(
   "CodexVoiceTranscriptCorrection.makeCodexVoiceTranscriptCorrection",
 )(function* (
   settings: CodexSettings,
-  environment: NodeJS.ProcessEnv,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Effect.fn.Return<
   ProviderVoiceTranscriptCorrection,
   never,
@@ -166,14 +166,3 @@ const makeCodexVoiceTranscriptCorrectionEffect = Effect.fn(
 
   return { correct };
 });
-
-export function makeCodexVoiceTranscriptCorrection(
-  settings: CodexSettings,
-  environment: NodeJS.ProcessEnv = process.env,
-): Effect.Effect<
-  ProviderVoiceTranscriptCorrection,
-  never,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return makeCodexVoiceTranscriptCorrectionEffect(settings, environment);
-}

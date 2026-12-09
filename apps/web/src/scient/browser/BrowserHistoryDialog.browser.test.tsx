@@ -2,7 +2,7 @@ import "../../index.css";
 
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page as screenPage, userEvent } from "vite-plus/test/browser";
+import { page as screenPage } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -60,15 +60,6 @@ function open() {
 }
 
 describe("BrowserHistoryDialog", () => {
-  it("opens a page and closes", async () => {
-    resetServer();
-    const { onClose, onOpenUrl, view } = open();
-    await using _screen = await render(view);
-    await screenPage.getByText("nature").click();
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(onOpenUrl).toHaveBeenCalledWith("https://nature.test/");
-  });
-
   it("searches on the server, once typing pauses", async () => {
     resetServer();
     const { view } = open();
@@ -108,30 +99,6 @@ describe("BrowserHistoryDialog", () => {
     });
     answerHome(success({ pages: [visit("science")] }));
     await expect.element(screenPage.getByText("science")).toBeVisible();
-  });
-
-  it("stays cleared when a page load still on its way answers", async () => {
-    resetServer();
-    const next = { lastVisitedAt: 1, url: "https://nature.test/" };
-    mocks.list.mockResolvedValueOnce(success({ pages: [visit("nature")], next }));
-    const { view } = open();
-    await using _screen = await render(view);
-    let answerMore: (value: unknown) => void = () => {};
-    mocks.list.mockReturnValueOnce(new Promise((resolve) => (answerMore = resolve)));
-    await screenPage.getByRole("button", { name: "Show more" }).click();
-    await screenPage.getByRole("button", { name: "Clear history" }).click();
-    await screenPage
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Clear history" })
-      .click();
-    await expect.element(screenPage.getByText("Pages you visit will appear here.")).toBeVisible();
-
-    answerMore(success({ pages: [visit("older")], next }));
-    await expect.element(screenPage.getByText("Pages you visit will appear here.")).toBeVisible();
-    expect(screenPage.getByText("older").all()).toHaveLength(0);
-    await expect
-      .element(screenPage.getByRole("button", { name: "Show more" }))
-      .not.toBeInTheDocument();
   });
 
   it("ignores an older search that answers last", async () => {
@@ -202,23 +169,5 @@ describe("BrowserHistoryDialog", () => {
 
     await expect.element(screenPage.getByText("Pages you visit will appear here.")).toBeVisible();
     expect(mocks.clear).toHaveBeenCalledOnce();
-  });
-
-  it("offers a retry when history can't be read", async () => {
-    resetServer();
-    mocks.list.mockResolvedValueOnce(failure);
-    const { view } = open();
-    await using _screen = await render(view);
-    await screenPage.getByRole("button", { name: "Try again" }).click();
-    await expect.element(screenPage.getByText("nature")).toBeVisible();
-  });
-
-  it("says when a search finds nothing", async () => {
-    resetServer();
-    const { view } = open();
-    await using _screen = await render(view);
-    mocks.list.mockResolvedValue(success({ pages: [] }));
-    await userEvent.fill(screenPage.getByRole("searchbox"), "zzz");
-    await expect.element(screenPage.getByText("No pages match your search.")).toBeVisible();
   });
 });

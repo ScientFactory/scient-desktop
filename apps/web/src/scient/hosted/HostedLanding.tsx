@@ -67,10 +67,7 @@ export function HostedLanding() {
       return <HostedLandingPreview initial={preview} />;
     }
   }
-  if (isLocalEnvironmentDisabled()) {
-    return <HostedLandingView model={{ kind: "local-off" }} actions={NO_ACTIONS} />;
-  }
-  if (!hasCloudPublicConfig()) {
+  if (isLocalEnvironmentDisabled() || !hasCloudPublicConfig()) {
     return <HostedLandingView model={{ kind: "local-off" }} actions={NO_ACTIONS} />;
   }
   return <AccountHostedLanding />;

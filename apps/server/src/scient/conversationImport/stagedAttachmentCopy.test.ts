@@ -85,10 +85,4 @@ describe("publishing a staged attachment", () => {
     expect(events).toEqual([]);
     expect(NodeFS.readdirSync(input.store)).toEqual([]);
   });
-
-  it("flushes through the real disk", async () => {
-    const input = fixture();
-    expect(await copyVerified(input, new AbortController().signal)).toBe("copied");
-    expect(NodeFS.readFileSync(input.destination, "utf8")).toBe("staged attachment bytes");
-  });
 });

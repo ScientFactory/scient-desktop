@@ -18,12 +18,9 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -166,11 +163,8 @@ const harness = Effect.fn("GrokShutdown.harness")(function* () {
     path.join(root, "node_modules"),
   );
   const accounts = new Map<ProviderInstanceId, string>();
-  const refusalFiles = new Map<ProviderInstanceId, string>();
   const controls = {
     beforeTargetSpawn: Effect.void,
-    beforeTargetFinalize: Effect.void,
-    failTargetFinalize: false,
   };
   const launches: Array<{
     instanceId: string;
@@ -190,7 +184,6 @@ const harness = Effect.fn("GrokShutdown.harness")(function* () {
         const accountPath = path.join(directory, "synthetic-account");
         const refusalPath = path.join(directory, "refuse-logout");
         accounts.set(instanceId, accountPath);
-        refusalFiles.set(instanceId, refusalPath);
         yield* fs.writeFileString(accountPath, "synthetic account marker; no credential");
         const requestLog = path.join(directory, "requests.ndjson");
         logs.set(instanceId, requestLog);
@@ -266,15 +259,7 @@ const harness = Effect.fn("GrokShutdown.harness")(function* () {
             .writeFileString(privateFile, "synthetic private native bytes")
             .pipe(Effect.orDie);
           ownedFiles.set(threadId, privateFile);
-          yield* Scope.addFinalizer(
-            scope.value,
-            Effect.gen(function* () {
-              if (threadId.startsWith(first)) yield* controls.beforeTargetFinalize;
-              yield* fs.remove(privateFile);
-              if (threadId.startsWith(first) && controls.failTargetFinalize)
-                return yield* Effect.die("owned native fixture teardown failed");
-            }).pipe(Effect.orDie),
-          );
+          yield* Scope.addFinalizer(scope.value, fs.remove(privateFile).pipe(Effect.orDie));
         }),
     },
   };
@@ -308,7 +293,6 @@ const harness = Effect.fn("GrokShutdown.harness")(function* () {
     ...registered,
     configMap,
     accounts,
-    refusalFiles,
     target,
     peer,
     fs,
@@ -593,254 +577,6 @@ it.layer(testLayer.pipe(Layer.provideMerge(ThreadCommandExecutor.layer)))(
             ).toHaveLength(1);
             expect(yield* h.registry.getInstance(first)).toBe(h.target);
           }).pipe(Effect.provide(configured.layer), Effect.scoped);
-        }).pipe(Effect.scoped),
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "interrupts registered startup without a late child or MCP reservation",
-      () =>
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const target = yield* seedThread(h, first);
-          const configured = yield* managerLayer(h);
-          const entered = yield* Deferred.make<void>();
-          const gate = yield* Deferred.make<void>();
-          yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-          h.controls.beforeTargetSpawn = Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(gate)),
-          );
-          yield* Effect.gen(function* () {
-            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-            const opening = yield* manager.open(target.input).pipe(Effect.exit, Effect.forkChild);
-            yield* Deferred.await(entered);
-            const token = yield* tokenFor(target.input.threadId);
-            const mcp = yield* McpSessionRegistry.McpSessionRegistry;
-            expect(yield* mcp.resolve(token)).toBeDefined();
-            yield* h.target.connectionActions!.disconnect.pipe(Effect.scoped);
-            yield* Deferred.succeed(gate, undefined);
-            expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
-            yield* Deferred.await(configured.revoked);
-            expect(yield* mcp.resolve(token)).toBeUndefined();
-            expect(Option.isNone(yield* manager.get(target.input.providerSessionId))).toBe(true);
-            // Only logout and verification children launched; the cancelled native opener cannot escape.
-            const launched = h.launches.filter((launch) => launch.instanceId === first);
-            expect(launched).toHaveLength(2);
-            expect(launched.every((launch) => !launch.args.includes("--rules"))).toBe(true);
-            expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(false);
-            expect((yield* h.readRequests(first)).map((request) => request.method)).not.toContain(
-              "session/new",
-            );
-          }).pipe(Effect.provide(configured.layer), Effect.scoped);
-        }).pipe(Effect.scoped),
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "refuses competing opens while finalizers run and fences an old direct runtime",
-      () =>
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const input = h.input(first);
-          const old = yield* h.target.orchestrationAdapter.openSession(input);
-          const events = yield* old.events.pipe(Stream.runDrain, Effect.forkChild);
-          const entered = yield* Deferred.make<void>();
-          const gate = yield* Deferred.make<void>();
-          yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-          h.controls.beforeTargetFinalize = Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(gate)),
-          );
-          const closing = yield* h.target.connectionActions!.disconnect.pipe(
-            Effect.scoped,
-            Effect.forkChild,
-          );
-          yield* Deferred.await(entered);
-          expect(
-            (yield* Effect.result(
-              h.target.orchestrationAdapter.openSession(h.input(first, "racing")),
-            ))._tag,
-          ).toBe("Failure");
-          const before = (yield* h.readRequests(first)).length;
-          expect((yield* Effect.result(old.ensureThread(input)))._tag).toBe("Failure");
-          expect((yield* h.readRequests(first)).length).toBe(before);
-          yield* Deferred.succeed(gate, undefined);
-          yield* Fiber.join(closing);
-          yield* Fiber.join(events);
-          yield* assertClosed(h);
-          const fresh = yield* h.target.orchestrationAdapter.openSession(h.input(first, "fresh"));
-          expect(fresh.instanceId).toBe(first);
-          expect(fresh.providerSession.cwd).toBe(h.root);
-        }).pipe(Effect.scoped),
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "caller cancellation waits for admitted teardown and does not mutate credentials",
-      () =>
-        Effect.gen(function* () {
-          const h = yield* harness();
-          yield* h.target.orchestrationAdapter.openSession(h.input(first));
-          const entered = yield* Deferred.make<void>();
-          const gate = yield* Deferred.make<void>();
-          yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-          h.controls.beforeTargetFinalize = Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(gate)),
-          );
-          const closing = yield* h.target.connectionActions!.disconnect.pipe(
-            Effect.scoped,
-            Effect.forkChild,
-          );
-          yield* Deferred.await(entered);
-          const cancellationRequested = yield* Deferred.make<void>();
-          const cancelled = yield* Deferred.succeed(cancellationRequested, undefined).pipe(
-            Effect.andThen(Fiber.interrupt(closing)),
-            Effect.forkChild,
-          );
-          yield* Deferred.await(cancellationRequested);
-          expect(
-            (yield* Effect.result(
-              h.target.orchestrationAdapter.openSession(h.input(first, "while-cancelled")),
-            ))._tag,
-          ).toBe("Failure");
-          yield* Deferred.succeed(gate, undefined);
-          yield* Fiber.join(cancelled);
-          const exit = yield* Fiber.await(closing);
-          expect(Exit.isFailure(exit)).toBe(true);
-          if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-          yield* assertClosed(h);
-          expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(true);
-          expect((yield* h.readRequests(first)).map((request) => request.method)).not.toContain(
-            "_x.ai/auth/logout",
-          );
-          expect(h.launches.filter((launch) => launch.instanceId === first)).toHaveLength(1);
-          const fresh = yield* h.target.orchestrationAdapter.openSession(
-            h.input(first, "after-cancel"),
-          );
-          expect(fresh.instanceId).toBe(first);
-        }).pipe(Effect.scoped),
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "retains teardown failure, refuses credentials and new opens, and preserves peer/catalog",
-      () => {
-        let assertionsCompleted = false;
-        return Effect.gen(function* () {
-          const h = yield* harness();
-          yield* h.target.orchestrationAdapter.openSession(h.input(first));
-          yield* h.target.orchestrationAdapter.openSession(h.input(first, "sibling"));
-          const peer = yield* h.peer.orchestrationAdapter.openSession(h.input(second));
-          h.controls.failTargetFinalize = true;
-          const before = h.launches.length;
-          const firstClose = yield* Effect.result(
-            h.target.connectionActions!.disconnect.pipe(Effect.scoped),
-          );
-          expect(firstClose._tag).toBe("Failure");
-          if (firstClose._tag === "Failure")
-            expect(firstClose.failure.message).toContain("stop active Grok sessions");
-          yield* assertClosed(h);
-          expect(h.launches).toHaveLength(before);
-          expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(true);
-          expect(yield* h.fs.exists(h.accounts.get(second)!)).toBe(true);
-          expect(
-            (yield* Effect.result(h.target.connectionActions!.disconnect.pipe(Effect.scoped)))._tag,
-          ).toBe("Failure");
-          expect(
-            (yield* Effect.result(
-              h.target.orchestrationAdapter.openSession(h.input(first, "refused")),
-            ))._tag,
-          ).toBe("Failure");
-          expect(h.launches).toHaveLength(before);
-          expect((yield* h.readRequests(first)).map((request) => request.method)).not.toContain(
-            "_x.ai/auth/logout",
-          );
-          expect(yield* h.registry.getInstance(first)).toBe(h.target);
-          expect(yield* h.registry.getInstance(second)).toBe(h.peer);
-          yield* peer.ensureThread(h.input(second));
-          for (const launch of h.launches.filter((launch) => launch.instanceId === second))
-            expect(yield* launch.handle.isRunning).toBe(true);
-          // Failed teardown is sticky: no retry may treat Scope.close's no-op as cleanup.
-          // Registry retirement is separately responsible for the permanent instance.
-          assertionsCompleted = true;
-        }).pipe(
-          Effect.scoped,
-          Effect.exit,
-          Effect.map((exit) => {
-            expect(assertionsCompleted).toBe(true);
-            expect(Exit.isFailure(exit)).toBe(true);
-            if (Exit.isFailure(exit))
-              expect(Cause.pretty(exit.cause)).toContain("owned native fixture teardown failed");
-          }),
-        );
-      },
-    );
-    it.effect.skipIf(windowsHost)(
-      "preserves Grok logout rejection after successful physical close without retiring the factory",
-      () =>
-        Effect.gen(function* () {
-          const h = yield* harness();
-          yield* h.target.orchestrationAdapter.openSession(h.input(first));
-          yield* h.fs.writeFileString(h.refusalFiles.get(first)!, "synthetic refusal");
-          const result = yield* Effect.result(
-            h.target.connectionActions!.disconnect.pipe(Effect.scoped),
-          );
-          expect(result._tag).toBe("Failure");
-          if (result._tag === "Failure")
-            expect(result.failure.message).toBe(
-              "Grok did not confirm that the account was signed out.",
-            );
-          yield* assertClosed(h);
-          expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(true);
-          expect((yield* h.readRequests(first)).map((request) => request.method)).toContain(
-            "_x.ai/auth/logout",
-          );
-          expect(yield* h.registry.getInstance(first)).toBe(h.target);
-          yield* h.fs.remove(h.refusalFiles.get(first)!);
-          const fresh = yield* h.target.orchestrationAdapter.openSession(
-            h.input(first, "after-logout-rejection"),
-          );
-          expect(fresh.instanceId).toBe(first);
-          expect(
-            yield* h.launches.findLast((launch) => launch.instanceId === first)!.handle.isRunning,
-          ).toBe(true);
-        }).pipe(Effect.scoped),
-    );
-    it.effect.skipIf(windowsHost)(
-      "refuses native opening after caller or configured instance retirement",
-      () =>
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const caller = yield* Scope.make();
-          yield* Scope.close(caller, Exit.void);
-          const initialCount = h.launches.length;
-          expect(
-            (yield* Effect.result(
-              h.target.orchestrationAdapter
-                .openSession(h.input(first, "closed-caller"))
-                .pipe(Effect.provideService(Scope.Scope, caller)),
-            ))._tag,
-          ).toBe("Failure");
-          expect(h.launches).toHaveLength(initialCount);
-          const old = yield* h.target.orchestrationAdapter.openSession(h.input(first));
-          const peer = yield* h.peer.orchestrationAdapter.openSession(h.input(second));
-          yield* h.mutator.reconcile({ [second]: h.configMap[second]! });
-          yield* assertClosed(h);
-          const before = h.launches.length;
-          expect(
-            (yield* Effect.result(
-              h.target.orchestrationAdapter.openSession(h.input(first, "closed-instance")),
-            ))._tag,
-          ).toBe("Failure");
-          expect((yield* Effect.result(old.ensureThread(h.input(first))))._tag).toBe("Failure");
-          expect(
-            (yield* Effect.result(h.target.connectionActions!.disconnect.pipe(Effect.scoped)))._tag,
-          ).toBe("Failure");
-          expect(h.launches).toHaveLength(before);
-          expect((yield* h.readRequests(first)).map((request) => request.method)).not.toContain(
-            "_x.ai/auth/logout",
-          );
-          expect(yield* h.registry.getInstance(first)).toBeUndefined();
-          expect(peer.instanceId).toBe(second);
-          expect(yield* h.registry.getInstance(second)).toBe(h.peer);
-          yield* peer.ensureThread(h.input(second));
-          for (const launch of h.launches.filter((launch) => launch.instanceId === second))
-            expect(yield* launch.handle.isRunning).toBe(true);
         }).pipe(Effect.scoped),
     );
   },

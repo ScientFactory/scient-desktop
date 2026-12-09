@@ -1,5 +1,4 @@
-import { sha256 } from "@noble/hashes/sha2";
-
+import { sha256Hex } from "../sha256Hex";
 import type { PdfOcrCache } from "./pdfOcrCache";
 import type { PdfOcrEngine } from "./pdfOcrEngine";
 import { pdfPageImageCoverage, PDF_SCAN_IMAGE_COVERAGE, type PdfImageOps } from "./pdfOcrPageImage";
@@ -112,7 +111,7 @@ interface SearchPass {
  * Pages a search looks at, or waits to have read, at once. Each holds its page (and, while
  * queued, a job) until done, so a book is never queued whole.
  */
-export const PDF_OCR_SEARCH_AHEAD = 4;
+const PDF_OCR_SEARCH_AHEAD = 4;
 
 /** Words with this much confidence count towards how readable a reading is. */
 const READABLE_CONFIDENCE = 60;
@@ -134,23 +133,6 @@ function readable(lines: ReadonlyArray<PdfOcrLine>): { characters: number; words
     }
   }
   return { characters, words };
-}
-
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const buffer =
-      bytes.buffer instanceof ArrayBuffer &&
-      bytes.byteOffset === 0 &&
-      bytes.byteLength === bytes.buffer.byteLength
-        ? bytes.buffer
-        : bytes.slice().buffer;
-    return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)));
-  }
-  return hex(sha256(bytes));
 }
 
 /** Collects a text content stream as PDF.js's `getTextContent` does. */

@@ -241,13 +241,7 @@ describe("retiring the project's recovery copy", () => {
     );
   }
   /** A surface whose open file is fixed text, for tests that only vary its includes. */
-  function FixedSurface(props: {
-    source: string;
-    onEdit?: () => boolean;
-    resolutionError?: string;
-    retry?: () => void;
-    resolving?: boolean;
-  }) {
+  function FixedSurface(props: { source: string; onEdit?: () => boolean }) {
     const [sourceSnapshot, setSourceSnapshot] = useState(() =>
       createLatexEditorSourceSnapshot(props.source),
     );
@@ -258,10 +252,7 @@ describe("retiring the project's recovery copy", () => {
         environmentId={environmentId}
         cwd={cwd}
         relativePath={path}
-        rootRelativePath={props.resolutionError ? null : path}
-        rootResolutionMessage={props.resolutionError}
-        onRetryRootResolution={props.retry}
-        rootResolutionPending={props.resolving}
+        rootRelativePath={path}
         source={props.source}
         sourceSnapshot={sourceSnapshot}
         fileRevision="r1"
@@ -351,43 +342,6 @@ describe("retiring the project's recovery copy", () => {
     return async (next: React.ReactElement) => await act(async () => await root.rerender(next));
   }
   const settle = async (ms: number) => await act(() => vi.advanceTimersByTimeAsync(ms));
-
-  it.each(["selected", "included"] as const)(
-    "observes confirmed Visual saves of the %s source owner",
-    async (owner) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      disk.set(path, { source: tex("Root text.\n\n\\input{chapter}"), revision: "r1" });
-      disk.set("chapter.tex", { source: "Chapter text.\n", revision: "c1" });
-      const selected = acquire(path);
-      const edited = owner === "selected" ? selected : acquire("chapter.tex");
-      await mount(_fixture, <Surface lease={selected} />);
-      await settle(20);
-      expect(analyticsBegin).not.toHaveBeenCalled();
-      await act(async () => {
-        expect(
-          replaceVisualText(
-            visual.props!.source,
-            owner === "selected" ? "Root text." : "Chapter text.",
-            "Edited text.",
-          ).accepted,
-        ).toBe(true);
-      });
-      expect(analyticsBegin).toHaveBeenCalledExactlyOnceWith(environmentId, "latex-visual-edit");
-      expect(analyticsFinish).not.toHaveBeenCalled();
-      let flushed!: Promise<boolean>;
-      await act(() => {
-        flushed = edited.flushNow();
-      });
-      await act(async () => {
-        await acknowledge();
-        expect(await flushed).toBe(true);
-      });
-      expect(analyticsFinish).toHaveBeenCalledExactlyOnceWith("completed");
-    },
-  );
 
   it("keeps a prepared owned edit and its exact undo across a same-owner filename rename", async () => {
     await using _fixture = _createFixture();
@@ -853,33 +807,6 @@ describe("retiring the project's recovery copy", () => {
       expect(visual.props!.source).toContain("Chapter text.");
     }
 
-    it("reference confirmation waits for an included file's publication", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const before = visual.props!.source;
-      await act(() =>
-        expect(replaceVisualText(before, "Chapter text.", "Updated chapter.").accepted).toBe(true),
-      );
-      let completed = false;
-      let confirmation!: Promise<boolean>;
-      await act(() => {
-        confirmation = visual.props!.flushReferenceEdits().then((saved) => {
-          completed = true;
-          return saved;
-        });
-      });
-      expect(writes).toBe(1);
-      expect(completed).toBe(false);
-      await act(async () => {
-        await acknowledge();
-        expect(await confirmation).toBe(true);
-      });
-      expect(disk.get("chapter.tex")?.source).toBe("Updated chapter.\n");
-    });
-
     it("refuses a root declaration plus chapter edit before changing either file", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -926,31 +853,6 @@ describe("retiring the project's recovery copy", () => {
       expect(writes).toBe(0);
     });
 
-    it("changes that file's session and nothing else", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const chapter = acquire("chapter.tex");
-      let accepted = false;
-      await act(async () => {
-        accepted = replaceVisualText(
-          visual.props!.source,
-          "Chapter text.",
-          "Chapter text, edited.",
-        ).accepted;
-      });
-      expect(accepted).toBe(true);
-      expect(chapter.getSnapshot()).toMatchObject({
-        draftSource: "Chapter text, edited.\n",
-        pending: true,
-      });
-      expect(rootEdits).not.toHaveBeenCalled();
-      // The assembled document follows the session's working source.
-      expect(visual.props!.source).toContain("Chapter text, edited.");
-    });
-
     it("keeps the project's recovery copy until that file's save lands", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -981,27 +883,6 @@ describe("retiring the project's recovery copy", () => {
       expect(localStorage.getItem(SLOT)).toBeNull();
     });
 
-    it("is not left pending by an edit undone before anything rendered", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const original = visual.props!.source;
-      await act(async () => {
-        const first = replaceVisualText(original, "Chapter text.", "Chapter text, edited.");
-        expect(first.accepted).toBe(true);
-        if (!first.accepted) throw new Error("Owned fixture edit refused");
-        expect(
-          visual.props!.onEdit({ snapshot: first.snapshot, edit: first.inverseEdit }).accepted,
-        ).toBe(true);
-      });
-      await settle(20);
-      expect(writes).toBe(0);
-      expect(projectState.current.pending).toBe(false);
-      expect(await saveProject.current!()).toBe(true);
-    });
-
     it("refuses an edit made on text another view has since changed", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -1018,31 +899,6 @@ describe("retiring the project's recovery copy", () => {
       });
       expect(accepted).toBe(false);
       expect(chapter.getSnapshot().draftSource).toBe("Chapter text, from its own tab.\n");
-    });
-
-    it("rejects old included-file authority after bytes change away and back before a render", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const chapter = acquire("chapter.tex");
-      const stale = visual.props!.sourceSnapshot;
-      await act(async () => {
-        chapter.change("Temporary chapter.\n", chapter.getSnapshot().editVersion);
-        chapter.change("Chapter text.\n", chapter.getSnapshot().editVersion);
-        expect(replaceVisualText(stale.source, "Chapter text.", "Stale.", stale).accepted).toBe(
-          false,
-        );
-      });
-      expect(chapter.getSnapshot().draftSource).toBe("Chapter text.\n");
-      await act(async () => {
-        expect(replaceVisualText(visual.props!.source, "Chapter text.", "Current.").accepted).toBe(
-          true,
-        );
-      });
-      expect(chapter.getSnapshot().draftSource).toBe("Current.\n");
-      expect(rootEdits).not.toHaveBeenCalled();
     });
   });
 
@@ -1181,38 +1037,6 @@ describe("retiring the project's recovery copy", () => {
     expect(selected.getSnapshot().draftSource).toBe(root);
     expect(disk.get("chapter.tex")!.source).toBe("Read-only chapter.\n");
     expect(writes).toBe(0);
-  });
-  it("shows failed root discovery and retries without claiming files are still loading", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const retry = vi.fn();
-    const render = await mount(
-      _fixture,
-      <FixedSurface
-        source="body"
-        resolutionError="Workspace publication needs recovery."
-        retry={retry}
-      />,
-    );
-    const container = _fixture.containers.at(-1)!;
-    expect(container.textContent).toContain("Workspace publication needs recovery.");
-    expect(container.textContent).not.toContain("Loading the document");
-    const button = container.querySelector<HTMLButtonElement>("button")!;
-    expect(button.textContent).toBe("Retry opening document");
-    await act(async () => button.click());
-    expect(retry).toHaveBeenCalledOnce();
-    await render(
-      <FixedSurface
-        source="body"
-        resolutionError="Workspace publication needs recovery."
-        retry={retry}
-        resolving
-      />,
-    );
-    expect(container.textContent).toContain("Preparing document…");
-    expect(container.querySelector("button")).toBeNull();
   });
 });
 

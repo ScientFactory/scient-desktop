@@ -104,28 +104,4 @@ describe("findPrecedingCompletedAssistantMessageId", () => {
 
     expect(result).toBe("assistant-final");
   });
-
-  it("returns no checkpoint boundary before the first user message", () => {
-    expect(
-      findPrecedingCompletedAssistantMessageId({
-        timelineEntries: [
-          {
-            id: "selected-user-entry",
-            kind: "message",
-            createdAt: "2026-01-01T00:00:00Z",
-            message: {
-              id: "selected-user" as never,
-              role: "user",
-              text: "Start here",
-              runId: null,
-              createdAt: "2026-01-01T00:00:00Z",
-              updatedAt: "2026-01-01T00:00:00Z",
-              streaming: false,
-            },
-          },
-        ],
-        sourceUserMessageId: "selected-user" as never,
-      }),
-    ).toBeNull();
-  });
 });

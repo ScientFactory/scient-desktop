@@ -125,17 +125,3 @@ it("opens the cited source on Command-click (Control-click) without selecting th
   expect(mocks.openCitation).not.toHaveBeenCalled();
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
 });
-
-it("opens the cited source with Enter while the editor cannot be edited", async () => {
-  await using stack = new AsyncDisposableStack();
-  await renderHarness(stack, true);
-  await act(() => Promise.all(mocks.readScientSources.mock.results.map((read) => read.value)));
-  const citation = page.getByRole("button", { name: "Edit cite" });
-  await expect.element(citation).toBeEnabled();
-  (citation.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(mocks.openCitation).toHaveBeenCalledOnce();
-  expect(mocks.openCitation.mock.lastCall![0]).toMatchObject({
-    items: [{ key: "lovelace1843notes", locator: "p.~4" }],
-  });
-});

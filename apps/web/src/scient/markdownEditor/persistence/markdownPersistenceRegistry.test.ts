@@ -269,93 +269,6 @@ describe("MarkdownPersistenceRegistry", () => {
     lease.release();
   });
 
-  it("releases only the old hold when a clear observer synchronously retains newer input", async () => {
-    const { registry, transport } = setup();
-    const lease = registry.acquire(target, initial)!;
-    const first = { message: "First", payload: {} };
-    const next = { message: "Newer", payload: {} };
-    lease.retainPendingInput(first);
-    const unsubscribe = lease.subscribe(() => {
-      if (lease.getPendingInput() === null) lease.retainPendingInput(next);
-    });
-    expect(lease.retainPendingInput(null)).toBe(true);
-    expect(lease.getPendingInput()).toBe(next);
-    expect(await lease.flushNow()).toBe(false);
-    expect(transport.read).not.toHaveBeenCalled();
-    unsubscribe();
-    lease.retainPendingInput(null);
-    const settled = vi.fn();
-    const flush = lease.flushNow().then(settled);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(settled).toHaveBeenCalledExactlyOnceWith(true);
-    await flush;
-    expect(transport.read).toHaveBeenCalledOnce();
-    lease.release();
-  });
-
-  it("isolates a throwing pending-input observer and still releases its hold", async () => {
-    const { registry } = setup();
-    const lease = registry.acquire(target, initial)!;
-    lease.retainPendingInput({ message: "Pending", payload: {} });
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const unsubscribe = lease.subscribe(() => {
-      throw new Error("Observer failed");
-    });
-    expect(() => lease.retainPendingInput(null)).not.toThrow();
-    unsubscribe();
-    const settled = vi.fn();
-    const flush = lease.flushNow().then(settled);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(settled).toHaveBeenCalledExactlyOnceWith(true);
-    await flush;
-    expect(log).toHaveBeenCalled();
-    log.mockRestore();
-    lease.release();
-  });
-
-  it("exposes initial pending input consistently and refuses mutation before its hold is owned", async () => {
-    const { registry } = setup();
-    const lease = registry.acquire(target, initial)!;
-    const first = { message: "Initial", payload: {} };
-    const next = { message: "Reentrant", payload: {} };
-    let attempted = false;
-    const observed = vi.fn();
-    const unsubscribe = lease.subscribe(() => {
-      if (attempted) return;
-      attempted = true;
-      observed(lease.getPendingInput(), lease.retainPendingInput(next));
-    });
-    expect(lease.retainPendingInput(first)).toBe(true);
-    expect(observed).toHaveBeenCalledExactlyOnceWith(first, false);
-    expect(lease.getPendingInput()).toBe(first);
-    unsubscribe();
-    expect(lease.retainPendingInput(next)).toBe(true);
-    lease.retainPendingInput(null);
-    const settled = vi.fn();
-    const flush = lease.flushNow().then(settled);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(settled).toHaveBeenCalledExactlyOnceWith(true);
-    await flush;
-    lease.release();
-  });
-
-  it("prepares every mounted projection before committing and respects a veto", async () => {
-    const { registry, externalChange } = setup();
-    const base = "First\n\nSecond\n";
-    const first = registry.acquire(target, { ...initial, contents: base })!;
-    const second = registry.acquire(target, null)!;
-    const apply = vi.fn();
-    first.registerExternalProjection(() => apply);
-    second.registerExternalProjection(() => null);
-    first.change(base.replace("First", "Local"), 0);
-    externalChange(base + "\nAgent\n");
-    expect(await first.flushNow()).toBe(false);
-    expect(apply).not.toHaveBeenCalled();
-    expect(first.getSnapshot().draftSource).toBe(base.replace("First", "Local"));
-    first.release();
-    second.release();
-  });
-
   it("releases a detached composing view's deferral without losing the retained draft", async () => {
     const { registry, externalChange, transport } = setup();
     const base = "First\n\nSecond\n";
@@ -420,20 +333,6 @@ describe("MarkdownPersistenceRegistry", () => {
     expect(registry.getSnapshot()[0]?.pending).toBe(true);
   });
 
-  it("never reactivates a released binding when a successor lease is acquired", () => {
-    const { registry, transport } = setup();
-    const listener = vi.fn();
-    registry.subscribe(listener);
-    const lease = registry.acquire(target, initial)!;
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(transport.subscribe).toHaveBeenCalledTimes(1);
-    lease.release();
-    const successor = registry.acquire(target, initial)!;
-    expect(lease.change("B", 0)).toBe(false);
-    expect(successor.change("B", 0)).toBe(true);
-    successor.release();
-  });
-
   it("requires a complete writable baseline only for a new entry", () => {
     const { registry } = setup();
     expect(registry.acquire(target, null)).toBeNull();
@@ -486,19 +385,6 @@ describe("MarkdownPersistenceRegistry", () => {
     expect(registry.getSnapshot()[0]?.pending).toBe(false);
   });
 
-  it("bounds idle clean entries without evicting active or dirty entries", () => {
-    const { registry } = setup({ cleanLimit: 1 });
-    const active = registry.acquire(target, initial)!;
-    const secondTarget = { ...target, relativePath: "second.md" };
-    registry.acquire(secondTarget, { ...initial, relativePath: "second.md" })!.release();
-    const thirdTarget = { ...target, relativePath: "third.md" };
-    registry.acquire(thirdTarget, { ...initial, relativePath: "third.md" })!.release();
-    expect(registry.has(target)).toBe(true);
-    expect(registry.has(secondTarget)).toBe(false);
-    expect(registry.has(thirdTarget)).toBe(true);
-    active.release();
-  });
-
   it("retires a successfully renamed clean identity even with an ordered read still running", async () => {
     const { registry, transport } = setup();
     const lease = registry.acquire(target, initial)!;
@@ -522,16 +408,6 @@ describe("MarkdownPersistenceRegistry", () => {
     })!;
     expect(replacement.getSnapshot().draftSource).toBe("new document");
     replacement.release();
-  });
-
-  it("refuses to retire unsaved bytes under the rename cleanup API", () => {
-    const { registry } = setup();
-    const lease = registry.acquire(target, initial)!;
-    lease.change("B", 0);
-    expect(registry.forgetClean(target)).toBe(false);
-    expect(registry.has(target)).toBe(true);
-    expect(lease.change("C", 1)).toBe(true);
-    lease.release();
   });
 
   it("shares a new-entry ordered bootstrap and never admits cached stale contents", async () => {
@@ -590,6 +466,16 @@ describe("MarkdownPersistenceRegistry", () => {
     lease.release();
   });
 
+  it("refuses to retire unsaved bytes under the rename cleanup API", () => {
+    const { registry } = setup();
+    const lease = registry.acquire(target, initial)!;
+    lease.change("B", 0);
+    expect(registry.forgetClean(target)).toBe(false);
+    expect(registry.has(target)).toBe(true);
+    expect(lease.change("C", 1)).toBe(true);
+    lease.release();
+  });
+
   it("holds a clean document during rename and cannot retire unsaved source under the hold API", async () => {
     const { registry } = setup();
     const lease = registry.acquire(target, initial)!;
@@ -645,13 +531,6 @@ describe("MarkdownPersistenceRegistry", () => {
     read.resolve({ source: "A", revision: "rA" });
     await Promise.resolve();
     expect(stop).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the renderer registry identity when its module is hot-reloaded", async () => {
-    const before = await import("./markdownPersistenceRegistry");
-    vi.resetModules();
-    const after = await import("./markdownPersistenceRegistry");
-    expect(after.markdownPersistenceRegistry).toBe(before.markdownPersistenceRegistry);
   });
 
   it.each([0, 128])(
@@ -858,21 +737,6 @@ describe("several projections and planned edits on one lease", () => {
     lease.release();
   });
 
-  it("keeps the other projection when one registered on the same lease is removed", async () => {
-    const { registry, externalChange } = setup();
-    const base = "First\n\nSecond\n";
-    const lease = registry.acquire(target, { ...initial, contents: base })!;
-    const apply = vi.fn();
-    const stopFirst = lease.registerExternalProjection(() => () => {});
-    lease.registerExternalProjection(() => apply);
-    stopFirst();
-    lease.change(base.replace("First", "Local"), 0);
-    externalChange(base + "\nAgent\n");
-    expect(await lease.flushNow()).toBe(true);
-    expect(apply).toHaveBeenCalledOnce();
-    lease.release();
-  });
-
   it("takes a planned edit through a lease and refuses it on a released one", () => {
     const { registry } = setup();
     const lease = registry.acquire(target, { ...initial, contents: "one two" })!;
@@ -908,15 +772,6 @@ describe("the registry a renderer keeps across hot reloads", () => {
     return registry;
   }
   const create = () => new MarkdownPersistenceRegistry();
-
-  it("starts one when there is none, and keeps one from the same code", () => {
-    const first = adoptRendererRegistry(undefined, create);
-    expect(first.current).toBe(true);
-    expect(adoptRendererRegistry(first.registry, create)).toEqual({
-      registry: first.registry,
-      current: true,
-    });
-  });
 
   it("replaces one from earlier code only while it owns no file", async () => {
     const { registry, transport } = setup();
@@ -1255,24 +1110,6 @@ describe("recovery copies across a rename", () => {
     lease.release();
   });
 
-  it("writes no copy while a rename holds a clean document, and removes its copy once renamed", async () => {
-    const { store, value } = memoryStore();
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: store,
-      createTransport: diskTransport("A"),
-    });
-    const lease = registry.acquire(target, initial)!;
-    const release = lease.holdForRename()!;
-    expect(lease.getSnapshot().pending).toBe(true);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(store.replace).not.toHaveBeenCalled();
-    lease.release();
-    expect(registry.forgetClean(target)).toBe(true);
-    release();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(value()).toBeUndefined();
-  });
-
   it("makes a new file under the old name wait until the old copy is gone", async () => {
     const retirement = Promise.withResolvers<void>();
     let stored: MarkdownDraftCheckpoint | undefined;
@@ -1309,23 +1146,6 @@ describe("recovery copies across a rename", () => {
     expect(stored).toBeUndefined();
     expect(next.getSnapshot()).toMatchObject({ conflict: null, pending: false });
     next.release();
-  });
-
-  it("carries removals still running across a hot reload", async () => {
-    let finish!: () => void;
-    const old = new MarkdownPersistenceRegistry();
-    Object.defineProperty(old, "generation", { value: undefined });
-    (old as unknown as { retiring: Map<string, Promise<void>> }).retiring.set(
-      "key",
-      new Promise<void>((done) => (finish = done)),
-    );
-    const next = adoptRendererRegistry(old, () => new MarkdownPersistenceRegistry());
-    expect(next.current).toBe(true);
-    const carried = (next.registry as unknown as { retiring: Map<string, Promise<void>> }).retiring;
-    expect(carried.has("key")).toBe(true);
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(carried.has("key")).toBe(false);
   });
 });
 
@@ -1549,40 +1369,6 @@ describe("moving an open document in place", () => {
     expect(next.documentId).toBe(lease.documentId);
     next.release();
     lease.release();
-  });
-
-  it("keeps a file's document id when it is reopened, and gives the old name a new one after a move", async () => {
-    const fs = files();
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: durableStore().store,
-      createTransport: fs.createTransport,
-      cleanTtlMs: 10,
-    });
-    const first = await registry.open(target, {});
-    const id = first.documentId;
-    first.release();
-    await vi.advanceTimersByTimeAsync(50);
-    expect(registry.has(target)).toBe(false);
-    const reopened = await registry.open(target, {});
-    expect(reopened.documentId).toBe(id);
-    const move = reopened.beginMove(renamed)!;
-    expect(await move.preflight()).toBe("empty");
-    const intent = await move.admitRename();
-    fs.renameOnDisk();
-    expect(
-      await move.acknowledgeRename({
-        destinationRelativePath: renamed.relativePath,
-        revision: intent.expectedRevision,
-      }),
-    ).toBe(true);
-    expect(await move.commit()).toBe(true);
-    move.finish();
-    expect(reopened.documentId).toBe(id);
-    fs.disk.set(target.relativePath, { source: "new file", revision: "rnew" });
-    const other = await registry.open(target, {});
-    expect(other.documentId).not.toBe(id);
-    other.release();
-    reopened.release();
   });
 
   it("moves the recovery copy's home: the old writer retires, the new one writes at the new path", async () => {

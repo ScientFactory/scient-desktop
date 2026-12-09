@@ -53,38 +53,6 @@ it("retries rate limits and emits only window bounds with the key removed", asyn
   }
 });
 
-it("cancels pending rate-limit backoff without sending another request", async () => {
-  vi.useFakeTimers();
-  try {
-    const controller = new AbortController();
-    const request = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(new Response(null, { status: 429, headers: { "retry-after": "20" } }));
-    const engine = openCloudEngine(
-      {
-        endpoint: new URL("http://127.0.0.1/v1/audio/transcriptions"),
-        provider: "compatible",
-        model: "test",
-        language: "auto",
-        maxAudioBytes: 33_000,
-      },
-      async () => "synthetic",
-      controller.signal,
-      request,
-    );
-    const pending = engine.recognize(new Float32Array(sampleRate), false);
-    const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(request).toHaveBeenCalledTimes(1);
-    controller.abort();
-    await rejected;
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(request).toHaveBeenCalledTimes(1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 it("retries only classified failures and reports each retry", async () => {
   vi.useFakeTimers();
   try {

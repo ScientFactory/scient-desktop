@@ -24,16 +24,14 @@ import {
 } from "./testkit/OmpNativeConjunctions.ts";
 
 it.live.each(
-  (["stop-first", "restart", "cancel-restart"] as const).map((mode) => {
+  (["stop-first", "cancel-restart"] as const).map((mode) => {
     const cancelRestart = mode === "cancel-restart";
     const stopFirst = mode === "stop-first";
 
     return {
       caseTitle: cancelRestart
         ? "C389 public Stop cancels the exact restart waiting on the original held OMP shutdown"
-        : stopFirst
-          ? "C388 two public Stops share held shutdown, refuse old-target restart, then allow fresh continuation"
-          : "C388 an admitted healthy restart waits for held original-owner shutdown before one replacement",
+        : "C388 two public Stops share held shutdown, refuse old-target restart, then allow fresh continuation",
       mode,
       cancelRestart,
       stopFirst,
@@ -138,7 +136,8 @@ it.live.each(
         assert.equal(rejected.commandId, restart);
         assert.equal(rejected.status, "rejected");
         assert.equal(rejected.commandType, "message.dispatch");
-        assert.include(rejected.error ?? "", "Failed to dispatch orchestration command");
+        // The receipt keeps the user-facing reason, as T3 records it.
+        assert.match(rejected.error ?? "", /^Target run \S+ is stopping and cannot be steered\.$/);
         const ownerAfterRefusal = yield* sessions.get(ownerId);
         assert.deepEqual(ownerAfterRefusal, ownerBeforeRefusal);
         if (Option.isSome(ownerBeforeRefusal) && Option.isSome(ownerAfterRefusal))

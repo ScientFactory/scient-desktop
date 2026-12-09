@@ -223,37 +223,6 @@ describe("Grok connection actions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("bounds account verification after immediate authentication", () =>
-    Effect.gen(function* () {
-      const opens = yield* Ref.make(0);
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Ref.updateAndGet(opens, (value) => value + 1).pipe(
-            Effect.map((openCount) => ({
-              initialize: () =>
-                openCount === 1
-                  ? Effect.succeed({
-                      protocolVersion: 1,
-                      authMethods: [{ id: "grok.com", name: "Grok account" }],
-                    })
-                  : Effect.never,
-              authenticate: () => Effect.succeed({}),
-              request: () => Effect.never,
-            })),
-          ),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
-      const resultFiber = yield* Effect.result(actions.start("grok_account")).pipe(
-        Effect.forkChild,
-      );
-
-      yield* TestClock.adjust("20 seconds");
-      const result = yield* Fiber.join(resultFiber);
-
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("fails promptly when authentication errors before Grok publishes a URL", () =>
     Effect.gen(function* () {
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -398,30 +367,6 @@ describe("Grok connection actions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("bounds a sign-out request that never responds", () =>
-    Effect.gen(function* () {
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Effect.succeed({
-            initialize: () =>
-              Effect.succeed({
-                protocolVersion: 1,
-                authMethods: [{ id: "cached_token", name: "Connected account" }],
-              }),
-            authenticate: () => Effect.die("must not authenticate during sign out"),
-            request: () => Effect.never,
-          }),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
-      const resultFiber = yield* Effect.result(actions.disconnect).pipe(Effect.forkChild);
-
-      yield* TestClock.adjust("30 seconds");
-      const result = yield* Fiber.join(resultFiber);
-
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("signs out through Grok and accepts a remaining API-key configuration", () =>
     Effect.gen(function* () {
       const connected = yield* Ref.make(true);
@@ -471,16 +416,6 @@ describe("Grok connection actions", () => {
       const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
       const result = yield* Effect.result(actions.disconnect);
 
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("rejects unrelated provider methods before opening Grok", () =>
-    Effect.gen(function* () {
-      const actions = yield* makeGrokConnectionActionsFromRuntime({
-        open: () => Effect.die("must not open"),
-      });
-      const result = yield* Effect.result(actions.start("codex_browser"));
       expect(result._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );

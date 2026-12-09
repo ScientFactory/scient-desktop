@@ -3,6 +3,7 @@ import type { Config, Data, Frame, Layout, PlotlyHTMLElement } from "plotly.js";
 
 import { m } from "~/i18n/messages";
 
+import { isRecord } from "./chartJson";
 import { SCIENT_CHART_SERIES_COLORS } from "./chartPalette";
 import type { ParsedPlotlySource, PlotlyFigureDocument } from "./plotlySpec";
 import { ensurePlotlyMathRuntime } from "./plotlyMathRuntime";
@@ -65,10 +66,6 @@ export function normalizedPlotlyError(cause: unknown): Error {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const MAPBOX_TRACE_RENAMES: Readonly<Record<string, string>> = {

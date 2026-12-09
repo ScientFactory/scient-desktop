@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import {
   AccountsError,
   clampedPositiveInt,
@@ -21,7 +20,6 @@ const shared = {
   // SCIENT-FORK:END
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     PreviewManager.PreviewManager,

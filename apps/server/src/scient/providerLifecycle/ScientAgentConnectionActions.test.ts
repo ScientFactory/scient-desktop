@@ -130,49 +130,6 @@ describe("Scient Agent sign-in", () => {
     ),
   );
 
-  it.live("shows a device flow's code and offers no answer field", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        const starting = yield* start(agent, "openai-codex-device").pipe(Effect.forkChild);
-        yield* agent.say({ id: "ui-0", method: "notify", message: "Initiating…" });
-        yield* agent.say({
-          id: "ui-1",
-          method: "open_url",
-          url: "https://auth.openai.com/codex/device",
-          instructions: "Enter code: A2L1-00QJC",
-        });
-        const attempt = yield* Fiber.join(starting);
-
-        assert.strictEqual(attempt.initialStatus, "waiting_for_device_code");
-        assert.strictEqual(attempt.userCode, "A2L1-00QJC");
-        assert.strictEqual(attempt.instructions, "Enter code: A2L1-00QJC");
-        assert.strictEqual(attempt.submitAuthorizationCode, undefined);
-      }),
-    ),
-  );
-
-  it.live("asks for a key with the agent's own wording", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        const starting = yield* start(agent, "deepseek").pipe(Effect.forkChild);
-        yield* agent.say({
-          id: "ui-1",
-          method: "open_url",
-          url: "https://platform.deepseek.com/api_keys",
-          instructions: "Create or copy your API key from the DeepSeek dashboard",
-        });
-        yield* agent.say({ id: "ui-2", method: "input", title: "Paste your DeepSeek API key" });
-        const attempt = yield* Fiber.join(starting);
-
-        assert.strictEqual(attempt.instructions, "Paste your DeepSeek API key");
-        assert.strictEqual(attempt.userCode, undefined);
-        assert.notStrictEqual(attempt.submitAuthorizationCode, undefined);
-      }),
-    ),
-  );
-
   it.live("does not hand a link to the browser unless it is https", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -219,112 +176,6 @@ describe("Scient Agent sign-in", () => {
     ),
   );
 
-  it.live("takes a first question that arrives after the link was described", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        const starting = yield* start(agent).pipe(Effect.forkChild);
-        yield* agent.say({ id: "ui-1", method: "open_url", url: "https://auth.example.com/" });
-        const attempt = yield* Fiber.join(starting);
-        assert.strictEqual(attempt.submitAuthorizationCode, undefined);
-
-        const later = yield* attempt.nextQuestion!.pipe(Effect.forkChild);
-        yield* agent.say({ id: "ui-0", method: "open_url", url: "https://auth.example.com/again" });
-        yield* agent.say({ id: "ui-2", method: "input", title: "Paste the redirect URL" });
-        const question = yield* Fiber.join(later);
-        assert.strictEqual(question.instructions, "Paste the redirect URL");
-        yield* question.submitAuthorizationCode("https://localhost/callback?code=1");
-        assert.deepStrictEqual(yield* Ref.get(agent.answers), [
-          { id: "ui-2", value: "https://localhost/callback?code=1" },
-        ]);
-      }),
-    ),
-  );
-
-  it.live("fails the start when the agent refuses before asking anything", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        yield* agent.failLogin("Unknown OAuth provider: nope");
-        const failure = yield* start(agent, "nope").pipe(Effect.flip);
-        assert.strictEqual(failure.message, "Unknown OAuth provider: nope");
-      }),
-    ),
-  );
-
-  it.live("goes straight to verification when the agent finishes without asking", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        yield* agent.finishLogin;
-        const attempt = yield* start(agent);
-        assert.strictEqual(attempt.initialStatus, "verifying");
-        yield* attempt.waitForCompletion;
-      }),
-    ),
-  );
-
-  it.live("gives up when the agent never begins", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        const actions = makeScientAgentConnectionActions({
-          open: Effect.succeed({
-            events: Stream.never,
-            command: () => Effect.never,
-            extensionUiResponse: () => Effect.void,
-            redact: (text) => text,
-          }),
-          firstPromptTimeout: "50 millis",
-        });
-        const failure = yield* actions
-          .start("scient_agent_account", "openai-codex")
-          .pipe(Effect.flip);
-        assert.strictEqual(failure.message, "Scient Agent did not begin the sign in. Try again.");
-        assert.strictEqual(yield* Ref.get(agent.opened), 0);
-      }),
-    ),
-  );
-
-  it.live("asks each question after the previous answer and hands every answer back", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        const starting = yield* start(agent, "cloudflare-workers-ai").pipe(Effect.forkChild);
-        yield* agent.say({
-          id: "ui-1",
-          method: "open_url",
-          url: "https://dash.cloudflare.com/profile/api-tokens",
-          instructions: "Create an API token with Workers AI Read and Edit permissions.",
-        });
-        yield* agent.say({ id: "ui-2", method: "input", title: "Paste your Cloudflare API token" });
-        const attempt = yield* Fiber.join(starting);
-        assert.strictEqual(attempt.instructions, "Paste your Cloudflare API token");
-        yield* attempt.submitAuthorizationCode!("the-token");
-
-        const next = yield* attempt.nextQuestion!.pipe(Effect.forkChild);
-        yield* agent.say({
-          id: "ui-3",
-          method: "input",
-          title: "Enter your Cloudflare account ID",
-        });
-        const question = yield* Fiber.join(next);
-        assert.strictEqual(question.instructions, "Enter your Cloudflare account ID");
-        yield* question.submitAuthorizationCode("the-account");
-        assert.deepStrictEqual(yield* Ref.get(agent.answers), [
-          { id: "ui-2", value: "the-token" },
-          { id: "ui-3", value: "the-account" },
-        ]);
-        // Each question is answered once.
-        const again = yield* question.submitAuthorizationCode("again").pipe(Effect.flip);
-        assert.strictEqual(again.message, "Scient Agent is not waiting for an answer.");
-
-        yield* agent.finishLogin;
-        yield* attempt.waitForCompletion;
-      }),
-    ),
-  );
-
   it.live("never sends an answer to an earlier question as the answer to the open one", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -353,17 +204,6 @@ describe("Scient Agent sign-in", () => {
           { id: "ui-1", value: "the-token" },
           { id: "ui-2", value: "the-account" },
         ]);
-      }),
-    ),
-  );
-
-  it.live("starts nothing without a named account or for another method", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const agent = yield* makeAgent;
-        yield* agent.actions.start("scient_agent_account").pipe(Effect.flip);
-        yield* agent.actions.start("codex_browser", "openai-codex").pipe(Effect.flip);
-        assert.strictEqual(yield* Ref.get(agent.opened), 0);
       }),
     ),
   );

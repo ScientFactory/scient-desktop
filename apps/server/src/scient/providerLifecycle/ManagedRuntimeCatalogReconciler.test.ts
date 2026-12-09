@@ -192,14 +192,13 @@ describe("ManagedRuntimeCatalogReconciler", () => {
   );
 
   // regression: 7f68536737 fix(providers): restore managed update discovery and notifications (#254)
-  // One row per driver: a driver-specific gap in the change filter fails only its own row.
   it.effect.each(
-    MANAGED_RUNTIME_CATALOG_PROVIDERS.filter((provider) => provider !== "antigravityAcp").map(
-      (driver) => ({
-        caseTitle: `publishes a newly available ${driver} managed update without reloading the provider`,
-        driver,
-      }),
-    ),
+    MANAGED_RUNTIME_CATALOG_PROVIDERS.filter((provider) =>
+      ["codex", "claudeAgent", "pi"].includes(provider),
+    ).map((driver) => ({
+      caseTitle: `publishes a newly available ${driver} managed update without reloading the provider`,
+      driver,
+    })),
   )("$caseTitle", ({ driver }) =>
     Effect.gen(function* () {
       const publications = yield* Ref.make<

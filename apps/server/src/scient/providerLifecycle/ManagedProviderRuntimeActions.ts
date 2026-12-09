@@ -13,6 +13,8 @@ import {
   type ManagedRuntimeArtifact,
   type ManagedRuntimeArtifactPolicy,
   type ManagedRuntimeCatalogProvider,
+  managedRuntimeTargetKey,
+  type ManagedRuntimeTarget,
 } from "@scientfactory/provider-runtime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
@@ -21,6 +23,7 @@ import type {
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,19 +41,13 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   isProviderConnectionActionError,
-  ProviderConnectionActionError,
+  providerConnectionActionError as runtimeError,
 } from "./ProviderConnectionActions.ts";
 import {
   ManagedRuntimeCatalog,
   resolveManagedRuntimeCatalogCandidate,
   resolveManagedRuntimeRepairArtifact,
 } from "./ManagedRuntimeCatalog.ts";
-
-const runtimeError = (message: string, cause?: unknown) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
 
 export function detectTargetSafely(input: {
   readonly platform: NodeJS.Platform;
@@ -79,11 +76,53 @@ export function managedRuntimeInstallationFailureMessage(
 }
 
 /** Progress text while a download waits to try again after a temporary failure. */
-export function managedRuntimeRetryMessage(
+function managedRuntimeRetryMessage(
   providerName: string,
   retry: NonNullable<ManagedProviderRuntimeProgress["retry"]>,
 ): string {
   return `Couldn't download ${providerName} (${retry.reason}). Trying again, ${retry.retry} of ${retry.retries}.`;
+}
+
+function managedRuntimeStageMessage(
+  providerName: string,
+  stage: ManagedProviderRuntimeProgress["stage"],
+  releaseSource: string,
+): string {
+  switch (stage) {
+    case "preparing":
+      return `Preparing the private ${providerName} runtime.`;
+    case "downloading":
+      return `Downloading ${providerName} from the qualified ${releaseSource} release.`;
+    case "verifying":
+      return `Verifying the ${providerName} download.`;
+    case "installing":
+      return `Installing the private ${providerName} runtime.`;
+    case "testing":
+      return `Testing the installed ${providerName} runtime.`;
+    case "activating":
+      return `Activating the verified ${providerName} runtime.`;
+  }
+}
+
+/** The progress report shown for one step of a managed install. */
+export function managedRuntimeProgressReport(
+  providerName: string,
+  progress: ManagedProviderRuntimeProgress,
+  releaseSource = "official",
+): ProviderManagedRuntimeProgress {
+  const retry = progress.retry;
+  return {
+    status: progress.stage,
+    message: retry
+      ? managedRuntimeRetryMessage(providerName, retry)
+      : managedRuntimeStageMessage(providerName, progress.stage, releaseSource),
+    ...(retry ? { retrying: true } : {}),
+    ...(progress.downloadedBytes === undefined
+      ? {}
+      : { downloadedBytes: progress.downloadedBytes }),
+    ...(progress.totalBytes === undefined ? {} : { totalBytes: progress.totalBytes }),
+    ...(progress.download ? { download: progress.download } : {}),
+  };
 }
 
 /**
@@ -253,7 +292,6 @@ export function resolveManagedRuntimePolicy(input: {
   readonly installedVersion: string | null;
   readonly installedArtifact?: ManagedRuntimeArtifactReceipt | null | undefined;
   readonly managedInstallationAllowed: boolean;
-  readonly systemToManagedSwitchAllowed: boolean;
 }): {
   readonly supportTier: ProviderRuntimeSummary["supportTier"];
   readonly actions: ReadonlyArray<ProviderManagedRuntimeAction>;
@@ -268,9 +306,7 @@ export function resolveManagedRuntimePolicy(input: {
       : input.source === "system"
         ? // Using the managed copy instead is the user's choice, whatever the
           // two releases are; the plan shows both before anything starts.
-          input.systemToManagedSwitchAllowed
-          ? ["install"]
-          : []
+          ["install"]
         : input.source === "scient_managed"
           ? input.installed &&
             input.artifact &&
@@ -347,7 +383,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
   /** A provider whose processes need more than a plain `--version` run supplies its own. */
   readonly probeConfiguredRuntime?: ConfiguredRuntimeProbe | undefined;
   readonly managedInstallationAllowed: boolean;
-  readonly systemToManagedSwitchAllowed: boolean;
   readonly sourceLabel: string;
   readonly managedInstallationLimitation: string;
   readonly diagnosticsHomePath: string | null;
@@ -453,7 +488,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     installedVersion: Option.isSome(managedStatus) ? managedStatus.value.activeVersion : null,
     installedArtifact: Option.isSome(managedStatus) ? managedStatus.value.activeArtifact : null,
     managedInstallationAllowed,
-    systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
   });
   const effectiveBinaryPath = initialPolicy.useManagedPath
     ? managedInstalled && Option.isSome(managedStatus)
@@ -484,7 +518,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
       installedVersion: latest?.activeVersion ?? null,
       installedArtifact: latest?.activeArtifact,
       managedInstallationAllowed,
-      systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
     });
     const latestManagedVersion =
       latest?.activeVersion ?? (latestManagedInstalled ? (currentArtifact?.version ?? null) : null);
@@ -589,7 +622,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
             installedVersion: managed.activeVersion,
             installedArtifact: managed.activeArtifact,
             managedInstallationAllowed,
-            systemToManagedSwitchAllowed: input.systemToManagedSwitchAllowed,
           }).actions
         : [];
     if (!summary.actions.includes(action) && !unselectedCopyActions.includes(action)) {
@@ -639,23 +671,6 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
   const plan: ProviderManagedRuntimeActions["plan"] = (action) =>
     prepareAction(action).pipe(Effect.map((prepared) => prepared.plan));
 
-  const progressMessage = (progress: ManagedProviderRuntimeProgress): string => {
-    switch (progress.stage) {
-      case "preparing":
-        return `Preparing the private ${providerName} runtime.`;
-      case "downloading":
-        return `Downloading ${providerName} from the qualified official release.`;
-      case "verifying":
-        return `Verifying the ${providerName} download.`;
-      case "installing":
-        return `Installing the private ${providerName} runtime.`;
-      case "testing":
-        return `Testing the installed ${providerName} runtime.`;
-      case "activating":
-        return `Activating the verified ${providerName} runtime.`;
-    }
-  };
-
   const runEffect = Effect.fn("ManagedProviderRuntimeActions.run")(function* (
     action: Parameters<ProviderManagedRuntimeActions["run"]>[0],
     catalogRevision: Parameters<ProviderManagedRuntimeActions["run"]>[1],
@@ -699,22 +714,9 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
           beforeActivate: (activationSignal) =>
             runPromise(awaitActivationWindow, { signal: activationSignal }),
           onProgress: (progress) => {
-            if (!worthReporting(progress)) return;
-            const retry = progress.retry;
-            runFork(
-              report({
-                status: progress.stage,
-                message: retry
-                  ? managedRuntimeRetryMessage(providerName, retry)
-                  : progressMessage(progress),
-                ...(retry ? { retrying: true } : {}),
-                ...(progress.downloadedBytes === undefined
-                  ? {}
-                  : { downloadedBytes: progress.downloadedBytes }),
-                ...(progress.totalBytes === undefined ? {} : { totalBytes: progress.totalBytes }),
-                ...(progress.download ? { download: progress.download } : {}),
-              } satisfies ProviderManagedRuntimeProgress),
-            );
+            if (worthReporting(progress)) {
+              runFork(report(managedRuntimeProgressReport(providerName, progress)));
+            }
           },
         }),
       catch: (cause) =>
@@ -751,3 +753,53 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     actions: { getSummary, plan, run },
   };
 });
+
+/** A native runtime Scient installs from a reviewed release; providers differ only in these. */
+export interface NativeManagedRuntimeProvider<Settings> {
+  readonly defaultBinary: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly makeRuntime: (baseDir: string) => ManagedProviderRuntime;
+  readonly resolveArtifact: (target: ManagedRuntimeTarget) => ManagedRuntimeArtifact | undefined;
+  readonly contractRevision: number;
+  readonly sourceLabel: string;
+  readonly homePath: (settings: Settings, environment: NodeJS.ProcessEnv) => string | null;
+}
+
+export const makeNativeManagedRuntimeResolution = <
+  Settings extends { readonly binaryPath: string },
+>(
+  spanName: string,
+  provider: NativeManagedRuntimeProvider<Settings>,
+) =>
+  Effect.fn(spanName)(function* (input: {
+    readonly settings: Settings;
+    readonly baseDir: string;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly managedInstallationAllowed: boolean;
+  }): Effect.fn.Return<ManagedProviderRuntimeResolution, never> {
+    const platform = yield* HostProcess.Platform;
+    const arch = yield* HostProcess.Architecture;
+    const target = detectTargetSafely({ platform, arch });
+    const artifact = target ? provider.resolveArtifact(target) : undefined;
+    const targetLabel = target ? managedRuntimeTargetKey(target) : `${platform}-${arch}`;
+
+    return yield* makeManagedProviderRuntimeResolution({
+      configuredBinaryPath: input.settings.binaryPath,
+      defaultBinary: provider.defaultBinary,
+      providerName: provider.name,
+      providerSlug: provider.slug,
+      runtime: provider.makeRuntime(input.baseDir),
+      bundledArtifact: artifact,
+      contractRevision: provider.contractRevision,
+      targetLabel,
+      environment: input.environment,
+      spawner: input.spawner,
+      managedInstallationAllowed: input.managedInstallationAllowed,
+      sourceLabel: provider.sourceLabel,
+      managedInstallationLimitation: `Scient can use a healthy ${provider.name} runtime here, but managed installation is only enabled in the local desktop app.`,
+      diagnosticsHomePath: provider.homePath(input.settings, input.environment),
+      diagnosticsBackend: nativeProviderRuntimeBackendLabel(platform),
+    });
+  });

@@ -1,15 +1,13 @@
 import {
+  canonicalRelativePath,
   ensureScientMarkdownDocumentPath,
   isScientMarkdownDocumentPath,
 } from "../markdownDocumentPaths";
 
 export function normalizeMarkdownCreatePath(input: string): string | null {
-  const path = input.trim().replaceAll("\\", "/").replace(/^\.\//u, "");
-  if (path.length === 0 || path.startsWith("/")) return null;
-  const segments = path.split("/");
-  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+  const path = canonicalRelativePath(input.trim());
+  if (path === null || (/\.[^./]+$/u.test(path) && !isScientMarkdownDocumentPath(path))) {
     return null;
   }
-  if (/\.[^./]+$/u.test(path) && !isScientMarkdownDocumentPath(path)) return null;
   return ensureScientMarkdownDocumentPath(path);
 }

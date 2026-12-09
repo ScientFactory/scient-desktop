@@ -24,6 +24,8 @@ export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 export type AssetUrlState = RuntimeAssetUrlState & {
   readonly refresh: () => void;
   readonly waiting?: boolean;
+  /** On a failure, the error the server returned, so a viewer can say why. */
+  readonly error?: unknown;
 };
 // SCIENT-FORK:END
 
@@ -65,6 +67,7 @@ export function useAssetUrlState(
     ),
     refresh,
     ...(result.waiting ? { waiting: true } : {}),
+    ...(result._tag === "Failure" ? { error: squashAtomCommandFailure(result) } : {}),
   };
   // SCIENT-FORK:END
 }

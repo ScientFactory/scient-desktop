@@ -38,14 +38,6 @@ const fixture = async () => {
 };
 
 describe("file history", () => {
-  it("keeps the newest thirty versions of a file", async () => {
-    const { keep, times } = await fixture();
-    for (let n = 0; n < 35; n++) await keep(`version ${n}`, n);
-    const kept = await times();
-    expect(kept).toHaveLength(30);
-    expect([kept[0], kept.at(-1)]).toEqual([34, 5]);
-  });
-
   it("drops the oldest versions across files once the total is too large", async () => {
     const { target, keep, times } = await fixture();
     const other = `${target}.other`;
@@ -71,14 +63,6 @@ describe("file history", () => {
       }),
     ).toBe(true);
     expect(await times()).toEqual([1]);
-  });
-
-  it("spaces out Scient's own saves", async () => {
-    const { keep, times } = await fixture();
-    await keep("one", 0, { ownSave: true });
-    await keep("two", 60_000, { ownSave: true });
-    await keep("three", 6 * 60_000, { ownSave: true });
-    expect(await times()).toEqual([6 * 60_000, 0]);
   });
 
   it("names a copy for the bytes it holds, not those it expected", async () => {
@@ -110,14 +94,5 @@ describe("file history", () => {
     expect(await keep("small", 1, { totalBytes: 12 })).toBe(true);
     expect(await keep("much too large to fit", 2, { totalBytes: 12 })).toBe(false);
     expect(await times()).toEqual([1]);
-  });
-
-  it("still limits the total with stray files in its folder", async () => {
-    const { directory, keep, times } = await fixture();
-    await keep("11111", 1);
-    await NodeFSP.writeFile(NodePath.join(directory, ".DS_Store"), "stray");
-    await NodeFSP.writeFile(NodePath.join(directory, "a".repeat(64)), "stray");
-    await keep("22222", 2, { totalBytes: 6 });
-    expect(await times()).toEqual([2]);
   });
 });

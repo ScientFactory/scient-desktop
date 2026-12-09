@@ -8,7 +8,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 // SCIENT-FORK:START — the project chip above the composer; the sentence no longer embeds it.
 import { T, useGT } from "gt-react";
-import { ChevronDownIcon, FolderIcon, FolderPlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, FolderPlusIcon, ListTreeIcon, XIcon } from "lucide-react";
 // SCIENT-FORK:END
 import { useRef, useState } from "react";
 
@@ -18,10 +18,13 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -74,12 +77,20 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
+  const groupName = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
+  );
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const sendsToGroup =
+    environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
+      ?.serverConfig?.settings.threadGroupsEnabled === true;
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
@@ -122,9 +133,6 @@ export function DraftHeroHeadline({
           ),
         ) ?? null);
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
-  // The selected checkout's title leads; the group name covers a resolved
-  // project whose title has not arrived yet.
-  const activeProjectDisplayName = activeProjectTitle ?? activeProjectGroup?.displayName ?? null;
   const hasResolvedProject =
     activeProjectRef?.projectId != null &&
     (activeProjectGroup !== null || activeProjectTitle !== null);
@@ -143,6 +151,12 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
+  // The selected checkout's title leads; the group name covers a resolved
+  // project whose title has not arrived yet.
+  const activeProjectDisplayName = resolvedProjectTitle ?? activeProjectGroup?.displayName ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
@@ -197,7 +211,9 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      const projectRef = scopeProjectRef(project.environmentId, project.id);
+      const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -212,7 +228,7 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
 
@@ -240,7 +256,12 @@ export function DraftHeroHeadline({
         if (item.value === ADD_PROJECT_VALUE || item.value === NO_PROJECT_VALUE) {
           if (details.reason !== "item-press") return;
           if (item.value === ADD_PROJECT_VALUE) openAddProject();
-          else void startScratch();
+          else
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            });
           return;
         }
         // SCIENT-FORK:END
@@ -248,7 +269,7 @@ export function DraftHeroHeadline({
         if (!entry || item.value === activeProjectKey) {
           return;
         }
-        selectProject(entry.targetProject);
+        void selectProject(entry.targetProject);
       }}
     >
       <Tooltip>
@@ -365,7 +386,7 @@ export function DraftHeroHeadline({
       className="pointer-events-auto min-w-0 max-w-full"
     >
       <FolderPlusIcon className="shrink-0" />
-      <DraftProjectName value={activeProjectTitle ?? gt`Add a project`} singleLine />
+      <DraftProjectName value={activeProjectDisplayName ?? gt`Add a project`} singleLine />
     </Button>
   );
   // SCIENT-FORK:END
@@ -393,6 +414,12 @@ export function DraftHeroHeadline({
         )}
       </h1>
       <div className="mt-6 flex w-full min-w-0 items-center">{projectSelector}</div>
+      {groupName === null || !sendsToGroup ? null : (
+        <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
+          <ListTreeIcon aria-hidden className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+        </p>
+      )}
     </div>
   );
   // SCIENT-FORK:END

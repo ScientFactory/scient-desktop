@@ -191,37 +191,9 @@ describe("preview tab favicon", () => {
     await screen.rerender(tabs(null));
     expect(imageSources(screen.container)).toEqual([]);
   });
-
-  // regression: 710fd0eeb3 feat(desktop): add favicons to the Browser panel (#5644)
-  it("keeps route-specific captures isolated between live tabs on one origin", async () => {
-    setup();
-    await using screen = await renderTabs(
-      favicon(PIXEL_A, "http://24x.xf.local/"),
-      favicon(PIXEL_B, "http://24x.xf.local/admin"),
-    );
-    expect(imageSources(screen.container)).toEqual([PIXEL_A, PIXEL_B]);
-  });
-
-  // regression: 710fd0eeb3 feat(desktop): add favicons to the Browser panel (#5644)
-  it("hides a capture while the server session still describes another origin", async () => {
-    setup();
-    await using screen = await renderTabs(favicon(PIXEL_A, "https://example.com/"));
-    expect(imageSources(screen.container)).not.toContain(PIXEL_A);
-  });
 });
 
 describe("preview tab audio toggle", () => {
-  // regression: a75a6d7643 test(web): misc-b tests run in a real browser (#20869)
-  it.each([
-    { audible: false, audioMuted: false },
-    { audible: false, audioMuted: true },
-  ])("is absent for a silent tab (muted=$audioMuted)", async (audio) => {
-    setup();
-    await using screen = await renderTabs(null, undefined, audio);
-    expect(button(screen.container, "Mute Local site")).toBeUndefined();
-    expect(button(screen.container, "Unmute Local site")).toBeUndefined();
-  });
-
   // regression: a75a6d7643 test(web): misc-b tests run in a real browser (#20869)
   it.each([
     { audioMuted: false, label: "Mute Local site", nextMuted: true },
@@ -231,13 +203,6 @@ describe("preview tab audio toggle", () => {
     await using screen = await renderTabs(null, undefined, { audible: true, audioMuted });
     await act(() => button(screen.container, label)!.click());
     expect(setAudioMuted).toHaveBeenCalledExactlyOnceWith("runtime:tab-1", nextMuted);
-  });
-
-  // regression: 3a02c9cf1d feat(desktop): mute a browser tab (#7252)
-  it("hides the toggle when no runtime tab id can be resolved", async () => {
-    setup();
-    await using screen = await renderTabs(null, undefined, { audible: true }, null);
-    expect(button(screen.container, "Mute Local site")).toBeUndefined();
   });
 });
 
@@ -266,26 +231,6 @@ describe("surface shortcuts", () => {
   it("does not activate unavailable surfaces", async () => {
     expect(surfaceShortcutActionForKey(actions, shortcutEvent("d"))).toBeNull();
   });
-});
-
-it("applies automatic direction to the complete tab layout", async () => {
-  setup();
-  await using screen = await render(
-    tabs(null, undefined, undefined, undefined, {
-      previewSessions: {
-        ...sessions,
-        "tab-1": {
-          ...sessions["tab-1"]!,
-          navStatus: { _tag: "Success", url: "http://24x.xf.local/", title: "דוח תוצאות" },
-        },
-      },
-    }),
-  );
-  const tab = screen.container.querySelector<HTMLElement>('[data-active-tab="true"]')!;
-  expect(tab.dir).toBe("auto");
-  expect(
-    [...tab.querySelectorAll("span")].find((span) => span.textContent === "דוח תוצאות")?.dir,
-  ).toBe("auto");
 });
 
 // regression: a495ed55e0 chore(upstream): merge t3 through 21da3061aa

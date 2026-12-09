@@ -98,7 +98,7 @@ export interface ReaderSearch {
  * no frame. Click and type. Once there is a query, the count and two small
  * arrows appear at its end.
  */
-export function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
+function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
   const gt = useGT();
   const input = useRef<HTMLInputElement>(null);
   const { focusRequest } = props;
@@ -226,6 +226,8 @@ export function DocumentReaderControls(props: {
   sidebarOpen: boolean;
   searchOpen: boolean;
   onPage: (page: number) => void;
+  /** Moves focus into the document before a step disables its page button. */
+  focusDocument: () => void;
   onZoom: (scale: number) => void;
   onActualSize: () => void;
   onFitWidth: () => void;
@@ -239,6 +241,11 @@ export function DocumentReaderControls(props: {
   search?: ReaderSearch | undefined;
 }) {
   const gt = useGT();
+  const stepPage = (page: number) => {
+    // A step that disables its button at the first or last page would otherwise drop focus to the body.
+    if (page <= 1 || page >= props.pageCount) props.focusDocument();
+    props.onPage(page);
+  };
   const [pageInput, setPageInput] = useState(String(props.page));
   const [pageInputEdited, setPageInputEdited] = useState(false);
   const pendingSearch = useRef<(() => void) | null>(null);
@@ -289,7 +296,7 @@ export function DocumentReaderControls(props: {
             className="scient-pdf-action-page-step"
             label={gt`Previous page`}
             disabled={!props.ready || props.page <= 1}
-            onClick={() => props.onPage(props.page - 1)}
+            onClick={() => stepPage(props.page - 1)}
           >
             <ChevronLeft />
           </ReaderButton>
@@ -322,7 +329,7 @@ export function DocumentReaderControls(props: {
             className="scient-pdf-action-page-step"
             label={gt`Next page`}
             disabled={!props.ready || props.page >= props.pageCount}
-            onClick={() => props.onPage(props.page + 1)}
+            onClick={() => stepPage(props.page + 1)}
           >
             <ChevronRight />
           </ReaderButton>

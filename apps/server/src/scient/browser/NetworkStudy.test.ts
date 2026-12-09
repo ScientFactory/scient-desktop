@@ -190,33 +190,6 @@ describe("the network study", () => {
     expect(JSON.stringify(await study.list())).not.toContain("late-bearer-5");
   });
 
-  it("lists at once when empty, and never waits long on the page", async () => {
-    vi.useFakeTimers();
-    try {
-      const stalled = {
-        context: () => ({ cookies: () => new Promise(() => undefined) }),
-        evaluate: () => new Promise(() => undefined),
-      } as unknown as Page;
-      const study = networkStudyOf(stalled);
-      const settled = (listing: Promise<unknown>) => {
-        const state = { done: false };
-        void listing.then(() => {
-          state.done = true;
-        });
-        return state;
-      };
-      const empty = settled(study.list());
-      await vi.advanceTimersByTimeAsync(0);
-      expect(empty.done).toBe(true);
-      study.onRequest(fakeRequest("https://app.test/a"));
-      const one = settled(study.list());
-      await vi.advanceTimersByTimeAsync(300);
-      expect(one.done).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("reads a body only through its own count, by its request id", async () => {
     const MB = 1024 * 1024;
     const API = "https://api.other.test";

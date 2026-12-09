@@ -54,6 +54,13 @@ export interface McpPluginKeyPolicy {
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+/** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
+export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
+/** @public SCIENT-FORK: upstream's Codex adapter imports it; Scient's uses its own tool names. */
+export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_T3_TOOLS,
+);
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
@@ -98,6 +105,8 @@ export interface McpProviderSessionConfig {
   // SCIENT-FORK:START Scient Extensions connectors
   /** Connectors delivered with this credential, in a stable order. Empty when none. */
   readonly connectors: ReadonlyArray<McpProviderSessionConnector>;
+  /** Connectors equivalent to an HTTP settings server: ACP agents that accept HTTP MCP withhold them. */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
   /** Private envelope contents never enter provider config. */
   readonly pluginKeyStdioServers?: ReadonlyArray<{
     readonly serverName: string;
@@ -112,6 +121,12 @@ export interface McpProviderSessionConfig {
    * The issuing server binds the reporter to its own receipt store before connector registration.
    */
   readonly beginConnectorRegistration?: Effect.Effect<McpConnectorRegistrationReporter>;
+  /**
+   * Scient Agent: the Codex plugins from OpenAI's online catalogs that Codex reports installed and
+   * turned on, as `<name>@<marketplace>` ids. Codex keeps them out of the `config.toml` the agent
+   * reads, so the adapter hands them to the agent process it starts.
+   */
+  readonly codexRemotePlugins?: ReadonlyArray<string>;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the
@@ -123,6 +138,30 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /**
+   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
+   */
+  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+}
+
+// SCIENT-FORK: resolve managed connectors only for the lifetime of their session credential.
+export function connectorMcpServers(
+  session: McpProviderSessionConfig,
+  /** How the provider writes a plugin's own server name, which may hold dots or colons. */
+  pluginServerKey: (name: string) => string = (name) => name,
+): ResolvedMcpServer[] {
+  return session.connectors.map((connector) => {
+    const pluginServer = session.pluginKeyServerNames?.[connector.serverName];
+    return {
+      name: pluginServer === undefined ? connector.serverName : pluginServerKey(pluginServer),
+      transport: {
+        type: "http",
+        url: connector.url,
+        headers: [{ name: "Authorization", value: session.authorizationHeader, sensitive: true }],
+      },
+    };
+  });
 }
 
 export function withAgentDeviceEnvironment(

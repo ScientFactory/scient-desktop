@@ -1,8 +1,8 @@
 import {
-  ANTIGRAVITY_ACP_REGISTRY_VERSION,
   ANTIGRAVITY_ACP_TARGETS,
   compareManagedRuntimeVersions,
   MANAGED_RUNTIME_POLICY,
+  resolveAntigravityAcpCatalogAsset,
   resolveReviewedAntigravityArtifact,
 } from "@scientfactory/provider-runtime";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../../provider/antigravityCliRelease.ts";
 import { type AntigravityReleaseAsset } from "../../provider/antigravityRelease.ts";
 import {
+  BUNDLED_MANAGED_RUNTIME_CATALOG,
   resolveManagedRuntimeCatalogArtifact,
   type ManagedRuntimeCatalogData,
 } from "./ManagedRuntimeCatalog.ts";
@@ -20,10 +21,8 @@ export {
   resolveAntigravityAcpCatalogAsset,
 } from "@scientfactory/provider-runtime";
 
-// T3 dropped its pinned ACP release when it moved to the native CLI; Scient keeps it as
-// the offline floor of its qualified catalog. Hashes and sizes match the official ACP registry
-// release. Like 1.4.2 through 1.4.4, it writes a run-workflow skill into the workspace unless the
-// tool is disabled (antigravitySessionMeta).
+// T3's last pinned ACP release. Its installs predate registry receipts, so their identity is
+// read from this table; the offline floor comes from the bundled catalog instead.
 export const ANTIGRAVITY_RELEASE_VERSION = "1.4.5";
 
 const releaseAssets = new Map<string, AntigravityReleaseAsset>([
@@ -102,21 +101,16 @@ export function resolveAntigravityReleaseAsset(
   return releaseAssets.get(`${platform}-${arch}`) ?? null;
 }
 
-/** Retain T3's bundled verified release as the offline floor for Scient's catalog. */
+/** The bundled catalog's ACP release: the offline floor where no qualified CLI is listed. */
 export function bundledAntigravityAcpAsset(
   platform: NodeJS.Platform,
   arch: string,
 ): AntigravityReleaseAsset | null {
-  if (
-    !ANTIGRAVITY_ACP_TARGETS.some((target) => target.platform === platform && target.arch === arch)
-  )
-    return null;
-  const asset = resolveAntigravityReleaseAsset(platform, arch);
-  return asset ? { ...asset, registryVersion: ANTIGRAVITY_ACP_REGISTRY_VERSION } : null;
+  return resolveAntigravityAcpCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch) ?? null;
 }
 
 // The first agy CLI qualified with Scient's ACP launch (profile flags, sign-in, plugins).
-// Earlier catalog CLIs, including the bundled 1.1.x floor, cannot serve ACP.
+// Earlier catalog CLIs cannot serve ACP.
 const ANTIGRAVITY_CLI_ACP_MINIMUM_VERSION = "1.5.12";
 
 export interface AntigravityCliCatalogAsset extends AntigravityCliReleaseAsset {

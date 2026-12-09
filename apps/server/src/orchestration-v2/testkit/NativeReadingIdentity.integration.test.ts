@@ -1,4 +1,3 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { NonNullableUsage, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -6,7 +5,6 @@ import { assert, it } from "@effect/vitest";
 import {
   ClaudeSettings,
   CommandId,
-  DroidSettings,
   EventId,
   MessageId,
   ProjectId,
@@ -14,13 +12,8 @@ import {
   ThreadId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { makeDroidAcpRuntime } from "../../provider/acp/DroidAcpSupport.ts";
-import { scriptedDroid } from "../../provider/testUtils/scriptedDroid.ts";
-import { makeDroidAdapterV2 } from "../Adapters/DroidAdapterV2.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,7 +24,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as ScientTestProviderHost from "./ScientTestProviderHost.ts";
 import { ServerConfig } from "../../config.ts";
 import { layerFromPath as makeSqlitePersistenceLive } from "../../persistence/Sqlite.ts";
 import {
@@ -51,7 +43,6 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
-const decodeDroidSettings = Schema.decodeEffect(DroidSettings);
 
 const threadId = ThreadId.make("thread:native-reading-identity");
 const instanceId = ProviderInstanceId.make("claude-native-reading");
@@ -149,9 +140,7 @@ const resultFrame = (message: SDKUserMessage): SDKMessage => ({
   errors: ["Error: Request was aborted."],
 });
 
-const makeFixture = Effect.fn("nativeReading.makeFixture")(function* (
-  driver: "claude" | "droid" = "claude",
-) {
+const makeFixture = Effect.fn("nativeReading.makeFixture")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const allocator = yield* IdAllocatorV2;
@@ -170,7 +159,6 @@ const makeFixture = Effect.fn("nativeReading.makeFixture")(function* (
   const releaseAcknowledgement = yield* Deferred.make<void>();
   const processed = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
   const events: ProviderAdapterV2Event[] = [];
-  const nativeContentDeltas: string[] = [];
   const opened: ClaudeAgentSdkQueryOpenInput[] = [];
   const offered: SDKUserMessage[] = [];
   let interruptions = 0;
@@ -252,53 +240,10 @@ const makeFixture = Effect.fn("nativeReading.makeFixture")(function* (
       assertComplete: Effect.void,
     },
   });
-  const droid =
-    driver === "droid"
-      ? yield* scriptedDroid(`
-function onPrompt(message) {
-  const ordinal = Number(message.params.prompt[0].text.match(/Read turn (\\d+)/)[1]);
-  for (let index = 1; index <= 40; index++)
-    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Turn " + ordinal + ", paragraph " + index + ": exact scientific reading text α.\\n\\n" } });
-  reply(message, { stopReason: "end_turn" });
-}`)
-      : undefined;
-  const chosen =
-    droid === undefined
-      ? nativeAdapter
-      : yield* makeDroidAdapterV2({
-          instanceId,
-          settings: yield* decodeDroidSettings({
-            enabled: true,
-            binaryPath: droid.binaryPath,
-          }),
-          environment: { PATH: (yield* HostProcess.Environment).PATH },
-          sensitiveEnvironmentValues: [],
-          makeRuntime: (input) =>
-            makeDroidAcpRuntime(input).pipe(
-              Effect.map((runtime) => ({
-                ...runtime,
-                getEvents: () =>
-                  runtime.getEvents().pipe(
-                    Stream.tap((event) =>
-                      Effect.sync(() => {
-                        if (event._tag === "ContentDelta") nativeContentDeltas.push(event.text);
-                      }),
-                    ),
-                  ),
-              })),
-            ),
-          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-          selfInvocation: yield* resolveSelfInvocation(),
-          onAuthenticationRejected: () => Effect.die("No authentication in reading peer"),
-        }).pipe(
-          Effect.provide(
-            ScientTestProviderHost.layer.pipe(Layer.provide(Layer.succeed(ServerConfig, config))),
-          ),
-        );
   const adapter = {
-    ...chosen,
-    openSession: (input: Parameters<typeof chosen.openSession>[0]) =>
-      chosen.openSession(input).pipe(
+    ...nativeAdapter,
+    openSession: (input: Parameters<typeof nativeAdapter.openSession>[0]) =>
+      nativeAdapter.openSession(input).pipe(
         Effect.map((runtime) => ({
           ...runtime,
           events: runtime.events.pipe(
@@ -357,7 +302,7 @@ function onPrompt(message) {
       threadId,
       projectId: ProjectId.make("reading-project"),
       title: "Native reading",
-      modelSelection: driver === "droid" ? { instanceId, model: "droid-native" } : modelSelection,
+      modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -378,8 +323,6 @@ function onPrompt(message) {
     cwd,
     create,
     reopen,
-    nativeLog: droid?.readLog(),
-    nativeContentDeltas,
     offers,
     offerAndWait,
     events,
@@ -465,130 +408,4 @@ it.live("partial native Claude reply survives acknowledged Stop, own close and S
       assert.isFalse(reopened.projection.turnItems.some((item) => item.type === "error"));
     }).pipe(Effect.provide(outer)),
   ),
-);
-
-it.live(
-  "twelve burst-streamed native turns retain exact reading identities through SQLite reopen",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* makeFixture("droid");
-        const saved = yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* h.create;
-            const triples = [];
-            for (let ordinal = 1; ordinal <= 12; ordinal++) {
-              yield* send(ordinal);
-              const chunks = Array.from(
-                { length: 40 },
-                (_, index) =>
-                  `Turn ${ordinal}, paragraph ${index + 1}: exact scientific reading text α.\n\n`,
-              );
-              const text = chunks.join("");
-              const settled = yield* waitFor(
-                (p) =>
-                  p.runs[ordinal - 1]?.status === "completed" &&
-                  p.runs[ordinal - 1]?.checkpointId !== null,
-              );
-              const run = settled.runs[ordinal - 1]!;
-              assert.ok(run.checkpointId);
-              const checkpoint = settled.checkpoints.find(
-                (checkpoint) => checkpoint.id === run.checkpointId,
-              )!;
-              assert.equal(checkpoint.status, "ready");
-              assert.equal(checkpoint.runId, run.id);
-              assert.equal(checkpoint.appRunOrdinal, ordinal);
-              assert.ok(checkpoint.ref);
-              assert.equal(
-                Number(
-                  yield* (yield* ChildProcessSpawner.ChildProcessSpawner).exitCode(
-                    ChildProcess.make(
-                      "git",
-                      ["rev-parse", "--verify", `${checkpoint.ref}^{commit}`],
-                      { cwd: h.cwd },
-                    ),
-                  ),
-                ),
-                0,
-              );
-              const reply = settled.messages.find(
-                (message) => message.role === "assistant" && message.runId === run.id,
-              )!;
-              assert.ok(reply);
-              assert.equal(reply.text, text);
-              assert.isFalse(reply.streaming);
-              // ACP coalesces snapshots, not native content or reading identities.
-              assert.deepEqual(h.nativeContentDeltas.slice((ordinal - 1) * 40), chunks);
-              const updates = h.events.flatMap((event) =>
-                event.type === "message.updated" &&
-                event.message.role === "assistant" &&
-                event.message.runId === run.id
-                  ? [event.message]
-                  : [],
-              );
-              assert.isNotEmpty(updates);
-              assert.equal(updates[0]!.text, chunks[0]);
-              assert.isTrue(updates[0]!.streaming);
-              let previousText = "";
-              for (const update of updates) {
-                assert.equal(update.id, reply.id);
-                assert.equal(update.threadId, threadId);
-                assert.isTrue(text.startsWith(update.text));
-                assert.isTrue(update.text.startsWith(previousText));
-                previousText = update.text;
-              }
-              assert.equal(updates.at(-1)!.text, text);
-              assert.isFalse(updates.at(-1)!.streaming);
-              triples.push({ id: reply.id, runId: reply.runId, text: reply.text });
-              const fresh = yield* (yield* ProjectionStoreV2).getThreadSnapshot(threadId);
-              for (const saved of triples) {
-                const message = fresh.projection.messages.find(
-                  (message) => message.id === saved.id,
-                )!;
-                assert.deepEqual(
-                  { id: message.id, runId: message.runId, text: message.text },
-                  saved,
-                );
-              }
-            }
-            assert.equal(new Set(triples.map((message) => message.id)).size, 12);
-            assert.equal(new Set(triples.map((message) => message.runId)).size, 12);
-            const prompts = (yield* h.nativeLog!).filter((row) => row.method === "session/prompt");
-            assert.lengthOf(prompts, 12);
-            for (const [index, prompt] of prompts.entries()) {
-              const blocks = prompt.params?.prompt as ReadonlyArray<{ text?: string }>;
-              assert.equal(
-                blocks[0]?.text?.match(/Read turn \d+/gu)?.join(""),
-                `Read turn ${index + 1}`,
-              );
-            }
-            assert.lengthOf(h.nativeContentDeltas, 12 * 40);
-            assert.equal(h.counts().interruptions, 0);
-            assert.lengthOf(
-              h.events.filter((event) => event.type === "turn.terminal"),
-              12,
-            );
-            return triples;
-          }).pipe(Effect.provide(h.layer)),
-        );
-        const reopened = yield* h.reopen;
-        assert.lengthOf(reopened.projection.runs, 12);
-        assert.isTrue(
-          reopened.projection.runs.every(
-            (run) => run.status === "completed" && run.checkpointId !== null,
-          ),
-        );
-        assert.lengthOf(
-          reopened.projection.messages.filter((message) => message.role === "assistant"),
-          12,
-        );
-        for (const savedReply of saved) {
-          const reply = reopened.projection.messages.find(
-            (message) => message.id === savedReply.id,
-          )!;
-          assert.deepEqual({ id: reply.id, runId: reply.runId, text: reply.text }, savedReply);
-          assert.isFalse(reply.streaming);
-        }
-      }).pipe(Effect.provide(outer)),
-    ),
 );

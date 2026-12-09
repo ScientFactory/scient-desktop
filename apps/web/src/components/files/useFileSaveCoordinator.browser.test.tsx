@@ -410,50 +410,45 @@ it("flushes on unmount and ignores the released editor callback", async () => {
   expect(writes.mock.calls[0]?.[0].input.contents).toBe("B");
 });
 
-it.each([{ inFlight: true }, { inFlight: false }])(
-  "writes a pending draft once when the file switches surfaces under StrictMode, write in flight=$inFlight",
-  async ({ inFlight }) => {
-    await using fixture = await setup();
-    const write = Promise.withResolvers<void>();
-    const completed = Promise.withResolvers<void>();
-    const writes = vi.fn(async (_request: Request) => {
-      await write.promise;
-      return AsyncResult.success({ revision: "rdraft" });
-    });
-    runtime.write = writes;
-    const options: FileSaveOptions = {
-      ...props,
-      onPendingChange: (_path, pending) => {
-        runtime.pending = pending;
-        if (!pending) completed.resolve();
-      },
-    };
-    await fixture.mount(options);
-    await act(async () => {
-      runtime.projectedSource = "draft";
-      fixture.actions().change("draft");
-      if (inFlight) {
-        void fixture.actions().flush();
-        await vi.waitFor(() => expect(writes).toHaveBeenCalledOnce());
-      }
-    });
+it("writes a pending draft once when the file switches surfaces under StrictMode while the write is in flight", async () => {
+  await using fixture = await setup();
+  const write = Promise.withResolvers<void>();
+  const completed = Promise.withResolvers<void>();
+  const writes = vi.fn(async (_request: Request) => {
+    await write.promise;
+    return AsyncResult.success({ revision: "rdraft" });
+  });
+  runtime.write = writes;
+  const options: FileSaveOptions = {
+    ...props,
+    onPendingChange: (_path, pending) => {
+      runtime.pending = pending;
+      if (!pending) completed.resolve();
+    },
+  };
+  await fixture.mount(options);
+  await act(async () => {
+    runtime.projectedSource = "draft";
+    fixture.actions().change("draft");
+    void fixture.actions().flush();
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledOnce());
+  });
 
-    await fixture.rerender(options, "markdown");
-    write.resolve();
-    let saved = false;
-    await act(async () => {
-      await vi.runAllTimersAsync();
-      saved = await fixture.actions().flush();
-    });
-    await completed.promise;
+  await fixture.rerender(options, "markdown");
+  write.resolve();
+  let saved = false;
+  await act(async () => {
+    await vi.runAllTimersAsync();
+    saved = await fixture.actions().flush();
+  });
+  await completed.promise;
 
-    expect(writes.mock.calls.map(([request]) => request.input)).toEqual([
-      expect.objectContaining({ contents: "draft", expectedRevision: "rA" }),
-    ]);
-    expect(saved).toBe(true);
-    expect(runtime.pending).toBe(false);
-  },
-);
+  expect(writes.mock.calls.map(([request]) => request.input)).toEqual([
+    expect.objectContaining({ contents: "draft", expectedRevision: "rA" }),
+  ]);
+  expect(saved).toBe(true);
+  expect(runtime.pending).toBe(false);
+});
 
 // SCIENT-FORK:START — the server's editor flush reaches a mounted editor by its file.
 describe("folder flush of a mounted editor", () => {

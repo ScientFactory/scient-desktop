@@ -1,3 +1,8 @@
+import {
+  SETTINGS_SERVER_EXTENSION_HELPERS,
+  type ExtensionSettingsServer,
+} from "@t3tools/shared/settingsServerDelivery";
+
 import { ompExtensionBootstrapPrelude } from "./OmpExtensionBootstrap.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
 import {
@@ -25,6 +30,8 @@ export interface OmpScientExtensionBootstrap {
   readonly awareness: string;
   /** The session's connectors; absent when it has none. */
   readonly connectors?: ReadonlyArray<OmpScientExtensionConnector>;
+  /** The environment's settings servers this session gets; absent when it has none. */
+  readonly settingsServers?: ReadonlyArray<ExtensionSettingsServer>;
 }
 
 /** How long startup waits for Scient's and the connectors' tool catalogs. */
@@ -40,6 +47,7 @@ const OMP_SCIENT_TOOL_CALL_TIMEOUT_MS = 65 * 60 * 1_000;
  * one failed connector must not remove others' tools.
  */
 const ompScientExtensionBody = (target: OmpTarget, workspacePath: string | undefined): string => `
+import { spawn as scientSpawn } from "node:child_process";
 import { createHash as scientCreateHash } from "node:crypto";
 
 const SCIENT_WORKSPACE_PATH = ${JSON.stringify(workspacePath ?? null)};
@@ -57,11 +65,12 @@ const scientWorkspace = () => {
 const scientRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value : undefined;
 
-const scientConnect = async (endpoint, authorization, label, connectSignal) => {
-  if (!endpoint || !authorization) return { tools: [], request: undefined };
+// Scient's endpoint and connectors take the session's bearer; a settings server its own headers.
+const scientConnect = async (endpoint, headers, label, connectSignal) => {
+  if (!endpoint || !headers) return { tools: [], request: undefined };
   let nextId = 0;
   let sessionId;
-  let protocolVersion = "2025-06-18";
+  const version = { current: "2025-06-18" };
   const request = async (method, params, signal, notification = false) => {
     const id = ++nextId;
     const timeout = AbortSignal.timeout(
@@ -74,10 +83,10 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
       // the only deadline. Node's fetch ignores this option.
       timeout: false,
       headers: {
+        ...headers,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        authorization,
-        "mcp-protocol-version": protocolVersion,
+        "mcp-protocol-version": version.current,
         ...(sessionId ? { "mcp-session-id": sessionId } : {}),
       },
       body: JSON.stringify({ jsonrpc: "2.0", ...(notification ? {} : { id }), method, params }),
@@ -165,18 +174,22 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
     }
   };
 
+  return scientHandshake(request, label, connectSignal, version);
+};
+
+const scientHandshake = async (request, label, connectSignal, version) => {
   const initialized = scientRecord(
     await request(
       "initialize",
       {
-        protocolVersion,
+        protocolVersion: version.current,
         capabilities: {},
         clientInfo: { name: "scient-omp", version: "1" },
       },
       connectSignal,
     ),
   );
-  if (typeof initialized?.protocolVersion === "string") protocolVersion = initialized.protocolVersion;
+  if (typeof initialized?.protocolVersion === "string") version.current = initialized.protocolVersion;
   // The server's first instruction line describes it in Scient Agent's catalog, as Codex shows it.
   const description =
     typeof initialized?.instructions === "string"
@@ -194,10 +207,14 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
       const parameters = scientRecord(tool?.inputSchema);
       if (typeof tool?.name !== "string" || !parameters || tools.some((known) => known.name === tool.name))
         throw new Error(label + " returned an invalid or duplicate tool.");
+      const annotations = scientRecord(tool.annotations);
+      const readOnlyHint =
+        typeof annotations?.readOnlyHint === "boolean" ? annotations.readOnlyHint : undefined;
       tools.push({
         name: tool.name,
         description: typeof tool.description === "string" ? tool.description : tool.name,
         parameters,
+        ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
       });
     }
     cursor = typeof listed.nextCursor === "string" ? listed.nextCursor : undefined;
@@ -206,6 +223,114 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
     seen.add(cursor);
   }
   return { tools, request, description };
+};
+
+${SETTINGS_SERVER_EXTENSION_HELPERS}
+// A settings server run as a command: newline-delimited JSON-RPC on its stdin and stdout, with
+// its saved variables added to this process's environment without Scient's own, as Claude and
+// Codex start one. It ends with this OMP process.
+const scientConnectStdio = async (server, label, connectSignal) => {
+  const slot = settingsServerChildSlot();
+  const child = scientSpawn(server.command, server.args, {
+    env: settingsServerChildEnvironment(process.env, server.env),
+    shell: server.shell,
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
+  });
+  const pending = new Map();
+  let nextId = 0;
+  let failure;
+  let buffer = "";
+  const fail = (error) => {
+    failure ??= error;
+    for (const entry of pending.values()) entry.reject(failure);
+    pending.clear();
+  };
+  slot.set(child);
+  const stop = slot.stop;
+  process.once("exit", stop);
+  child.once("error", (error) => {
+    slot.release(child);
+    fail(new Error(label + " could not start: " + error.message));
+  });
+  child.once("exit", () => {
+    slot.release(child);
+    fail(new Error(label + " stopped."));
+  });
+  child.stdin.on("error", () => undefined);
+  const write = (message) => {
+    if (failure === undefined) child.stdin.write(JSON.stringify(message) + "\\n");
+  };
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    for (let end = buffer.indexOf("\\n"); end !== -1; end = buffer.indexOf("\\n")) {
+      const line = buffer.slice(0, end).trim();
+      buffer = buffer.slice(end + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = scientRecord(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (typeof message?.method === "string") {
+        // The server's own requests: answer a ping, decline the rest so it never waits.
+        if ("id" in message)
+          write(
+            message.method === "ping"
+              ? { jsonrpc: "2.0", id: message.id, result: {} }
+              : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Not supported." } },
+          );
+        continue;
+      }
+      const entry = pending.get(message?.id);
+      if (!entry) continue;
+      pending.delete(message.id);
+      if (message.error) {
+        const reason = scientRecord(message.error)?.message;
+        entry.reject(
+          new Error(label + " rejected the tool request." + (typeof reason === "string" ? " " + reason : "")),
+        );
+      } else entry.resolve(message.result);
+    }
+    if (buffer.length > 16 * 1024 * 1024) {
+      fail(new Error(label + " tool response exceeded its size limit."));
+      stop();
+    }
+  });
+  const request = (method, params, signal, notification = false) =>
+    new Promise((resolve, reject) => {
+      if (failure !== undefined) return reject(failure);
+      if (notification) {
+        write({ jsonrpc: "2.0", method, params });
+        return resolve(undefined);
+      }
+      const id = ++nextId;
+      const timeout = AbortSignal.timeout(
+        method === "tools/call" ? ${OMP_SCIENT_TOOL_CALL_TIMEOUT_MS} : 180_000,
+      );
+      const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      const settle = (finish) => (value) => {
+        deadline.removeEventListener("abort", onAbort);
+        finish(value);
+      };
+      const onAbort = () => {
+        pending.delete(id);
+        write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } });
+        reject(deadline.reason ?? new Error("Aborted"));
+      };
+      if (deadline.aborted) return onAbort();
+      deadline.addEventListener("abort", onAbort, { once: true });
+      pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      write({ jsonrpc: "2.0", id, method, params });
+    });
+  try {
+    return await scientHandshake(request, label, connectSignal, { current: "2025-06-18" });
+  } catch (error) {
+    stop();
+    throw error;
+  }
 };
 
 /** The prefix every plain tool name of the server starts with. */
@@ -225,8 +350,26 @@ const scientConnectorToolName = (serverName, toolName, taken, serverNames = []) 
   });
   if (name.length <= 64 && !foreign && !taken.has(name)) return name;
   const digest = scientCreateHash("sha256").update(serverName + "\\u0000" + toolName).digest("hex");
-  const alias = name.slice(0, 55) + "_" + digest.slice(0, 8);
-  return taken.has(alias) ? undefined : alias;
+  for (const hashLength of [8, 16, 32]) {
+    const alias = name.slice(0, 64 - 1 - hashLength) + "_" + digest.slice(0, hashLength);
+    if (!taken.has(alias)) return alias;
+  }
+  return undefined;
+};
+
+// The calls of one model message start together. A read waits for earlier calls that may change
+// what it reads; a write waits for every earlier call (Scient Agent's effectWaitsFor).
+const scientEarlierCalls = (effect, signal, ctx) => {
+  const earlier = ctx?.toolContext?.toolCall?.earlierSettled?.(
+    (call) => effect === "write" || call?.effect !== "read",
+  );
+  if (!earlier || !signal) return earlier;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    earlier.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 };
 
 const scientConnectors = (value) =>
@@ -241,6 +384,55 @@ const scientConnectors = (value) =>
         return [{ serverName: connector.serverName, displayName, url: connector.url }];
       })
     : [];
+
+const scientStrings = (value) =>
+  Object.fromEntries(
+    Object.entries(scientRecord(value) ?? {}).filter(([, text]) => typeof text === "string"),
+  );
+
+const scientSettingsServers = (value) =>
+  Array.isArray(value)
+    ? value.flatMap((entry) => {
+        const server = scientRecord(entry);
+        if (typeof server?.serverName !== "string") return [];
+        const secrets = Array.isArray(server.secrets)
+          ? server.secrets.filter((secret) => typeof secret === "string")
+          : [];
+        if (server.type === "http" && typeof server.url === "string")
+          return [{ type: "http", serverName: server.serverName, url: server.url, headers: scientStrings(server.headers), secrets }];
+        if (server.type === "stdio" && typeof server.command === "string")
+          return [{
+            type: "stdio",
+            serverName: server.serverName,
+            command: server.command,
+            args: Array.isArray(server.args) ? server.args.filter((arg) => typeof arg === "string") : [],
+            // Scient resolved the command for this host: on Windows a shim runs as one cmd.exe line.
+            shell: server.shell === true,
+            env: scientStrings(server.env),
+            secrets,
+          }];
+        return [];
+      })
+    : [];
+
+// A settings server's keys stay with it: its catalog, results and errors reach the agent masked,
+// after the protocol has read them.
+const scientMaskedConnection = async (secrets, connect) => {
+  const mask = settingsServerMasker(secrets);
+  const guard = async (run) => {
+    try {
+      return await run();
+    } catch (error) {
+      throw mask.error(error);
+    }
+  };
+  const { tools, request, description } = await guard(connect);
+  return {
+    tools: mask.tools(tools),
+    request: (...args) => guard(async () => mask.result(await request(...args))),
+    description: typeof description === "string" ? mask.text(description) : undefined,
+  };
+};
 
 const scientToolResult = (output, label) => {
   if (!output || !Array.isArray(output.content)) throw new Error(label + " returned an invalid tool result.");
@@ -262,6 +454,32 @@ const scientToolResult = (output, label) => {
 
 export default async function scientOmpExtension(pi) {
   const shared = scientOnce((bootstrap) => {
+    const bearer =
+      typeof bootstrap.authorization === "string" && bootstrap.authorization
+        ? { authorization: bootstrap.authorization }
+        : undefined;
+    // Connectors go through Scient's proxy with the session's bearer. A settings server is reached
+    // directly with its own headers or command, never the bearer.
+    const servers = [
+      ...scientConnectors(bootstrap.connectors).map((connector) => ({
+        ...connector,
+        label: "Connector " + JSON.stringify(connector.displayName),
+        fallbackDescription: connector.displayName + ", a Scient connector",
+        connect: (label, signal) => scientConnect(connector.url, bearer, label, signal),
+      })),
+      ...scientSettingsServers(bootstrap.settingsServers).map((server) => ({
+        serverName: server.serverName,
+        displayName: server.serverName,
+        label: "MCP server " + JSON.stringify(server.serverName),
+        fallbackDescription: server.serverName + ", an MCP server from Scient's settings",
+        connect: (label, signal) =>
+          scientMaskedConnection(server.secrets, () =>
+            server.type === "stdio"
+              ? scientConnectStdio(server, label, signal)
+              : scientConnect(server.url, server.headers, label, signal),
+          ),
+      })),
+    ];
     const mode = process.env[${JSON.stringify(SCIENT_CONNECTOR_LOAD_MODE_ENV)}];
     const discoveryHint = mode === "commands"
       ? "\\nFind optional Scient and connector tools in the session's command catalog. If a service has a link, read it for the exact commands. In bash, run <command> --help for usage, then <command> <args> or <command> -j '<json>'. Call top-level tools directly."
@@ -271,21 +489,20 @@ export default async function scientOmpExtension(pi) {
     return {
       awareness: (typeof bootstrap.awareness === "string" ? bootstrap.awareness : "") + discoveryHint,
       connectorLoadMode: mode === "commands" || mode === "discoverable" ? "discoverable" : "essential",
-      connection: scientConnect(bootstrap.endpoint, bootstrap.authorization, "Scient"),
-      connectorNames: scientConnectors(bootstrap.connectors).map((connector) => connector.displayName),
-      serverNames: scientConnectors(bootstrap.connectors).map((connector) => connector.serverName),
+      connection: scientConnect(bootstrap.endpoint, bearer, "Scient"),
+      connectorNames: servers.map((server) => server.displayName),
+      serverNames: servers.map((server) => server.serverName),
       // Every run of this process gives a catalog's tools the same names, decided on arrival.
       taken: new Set(),
       named: new Map(),
       skipped: new Map(),
       started: false,
-      connectors: scientConnectors(bootstrap.connectors).map((connector) => {
-        const label = "Connector " + JSON.stringify(connector.displayName);
-        return scientConnect(connector.url, bootstrap.authorization, label, AbortSignal.timeout(30_000)).then(
-          ({ tools, request, description }) => ({ ...connector, label, connected: true, tools, request, description }),
-          () => ({ ...connector, label, connected: false, tools: [], request: undefined }),
-        );
-      }),
+      connectors: servers.map(({ connect, ...server }) =>
+        connect(server.label, AbortSignal.timeout(30_000)).then(
+          ({ tools, request, description }) => ({ ...server, connected: true, tools, request, description }),
+          () => ({ ...server, connected: false, tools: [], request: undefined }),
+        ),
+      ),
     };
   });
   const coreTools = new Set(${JSON.stringify(SCIENT_ALWAYS_LOADED_TOOLS)});
@@ -300,6 +517,8 @@ export default async function scientOmpExtension(pi) {
       return [{
         ...tool, remoteName: tool.name, label: "Scient", request, serverName: "Scient", serverDescription: description ?? "Scient workspace tools",
         loadMode: coreTools.has(tool.name) ? "essential" : shared.connectorLoadMode,
+        // Scient derives its read-only hint from each tool's declared effect.
+        effect: tool.readOnlyHint === true ? "read" : "write",
       }];
     });
   const nameConnector = (connector) =>
@@ -310,16 +529,19 @@ export default async function scientOmpExtension(pi) {
         return [];
       }
       shared.taken.add(name);
-      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.displayName + ", a Scient connector", request: connector.request, loadMode: shared.connectorLoadMode }];
+      // A connector's read-only hint is its own unchecked claim, so its calls keep their order.
+      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.fallbackDescription, request: connector.request, loadMode: shared.connectorLoadMode, effect: "write" }];
     });
   const register = (index, value) => {
     if (!shared.named.has(index)) shared.named.set(index, index === 0 ? nameScient(value) : nameConnector(value));
     for (const tool of shared.named.get(index)) {
-      const { name, remoteName, label, request: call } = tool;
+      const { name, remoteName, label, request: call, effect, readOnlyHint } = tool;
       pi.registerTool({
         name,
         label: name,
         loadMode: tool.loadMode,
+        effect,
+        ...(readOnlyHint === undefined ? {} : { mcpReadOnlyHint: readOnlyHint }),
         mcpServerName: tool.serverName,
         // Scient Agent lists a described service as one catalog row.
         mcpServerDescription: tool.serverDescription,
@@ -329,7 +551,8 @@ export default async function scientOmpExtension(pi) {
         // A strict grammar makes models fill optional fields, and a filled field changes
         // what a Scient tool does: an invented session, or a page target instead of a URL.
         strict: false,
-        async execute(_id, args, signal) {
+        async execute(_id, args, signal, _onUpdate, ctx) {
+          await scientEarlierCalls(effect, signal, ctx);
           return scientToolResult(
             scientRecord(await call("tools/call", { name: remoteName, arguments: args }, signal)),
             label,

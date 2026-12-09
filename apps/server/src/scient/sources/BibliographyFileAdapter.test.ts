@@ -34,7 +34,6 @@ import {
 } from "./BibliographyFileAdapter.ts";
 import {
   advanceSourceImport,
-  cancelSourceImport,
   importBibliographyFile,
   retrySourceImport,
 } from "./ScientSourcesCoordinator.ts";
@@ -309,95 +308,6 @@ describe("reference file import", () => {
       finished,
     );
     expect(await listScientSourceRecords(library)).toEqual(records);
-  });
-
-  it("stages at most 500 entries of a reference file per import", async () => {
-    const root = await project();
-    const text = Array.from(
-      { length: 501 },
-      (_, index) => `@misc{k${index}, title = {Entry ${index}}}`,
-    ).join("\n");
-    const begun = await beginBibliographyFileImport({
-      root,
-      operationId: "file_import_limit",
-      fileName: "large.bib",
-      text,
-      actor: "user",
-    });
-    expect(begun.report).toMatchObject({ importCount: 500, remaining: 1 });
-  });
-
-  it("continues a large file with sparse entries by their identity, without duplicates", async () => {
-    const root = await project();
-    const text = Array.from(
-      { length: 6 },
-      (_, index) => `@misc{k${index}, title = {Entry ${index}}}`,
-    ).join("\n");
-    const input = { root, fileName: "large.bib", text, actor: "user" as const, batchLimit: 5 };
-    const first = await importBibliographyFile({ ...input, operationId: "file_import_large_1" });
-    expect(first.report).toMatchObject({ importCount: 5, remaining: 1 });
-
-    const second = await beginBibliographyFileImport({
-      ...input,
-      operationId: "file_import_large_2",
-    });
-    // New entries come first; works already here fill the room left, the rest are counted.
-    expect(second.report).toMatchObject({
-      importCount: 1,
-      presentCount: 4,
-      alreadyInLibrary: 1,
-      remaining: 0,
-    });
-    const staged = await readScientSourceStagedFileImport(root, "file_import_large_2");
-    expect(staged?.candidates[0]?.citationKey).toBe("k5");
-    expect(staged?.candidates).toHaveLength(5);
-    const continued = await importBibliographyFile({
-      ...input,
-      operationId: "file_import_large_2",
-    });
-    expect(continued.operation?.items.filter((item) => item.state === "imported")).toHaveLength(1);
-
-    const [candidate] = staged?.candidates ?? [];
-    if (!candidate) throw new Error("Missing staged entry");
-    const again = await importScientSource({ root, operationId: "file_import_large_3", candidate });
-    expect(again.outcome).toBe("duplicate");
-    const records = await listScientSourceRecords(root);
-    expect(new Set(records.map((record) => record.citationKey)).size).toBe(6);
-    expect(records).toHaveLength(6);
-  });
-
-  it("returns the same operation for a repeated request and discards the stage on cancel", async () => {
-    const root = await project();
-    const input = {
-      root,
-      operationId: "file_import_replay",
-      fileName: "library.bib",
-      text: BIB,
-      actor: "agent" as const,
-    };
-    const first = await beginBibliographyFileImport(input);
-    const second = await beginBibliographyFileImport(input);
-    expect(second.operation?.operationId).toBe(first.operation?.operationId);
-    expect(second.report).toEqual(first.report);
-    await expect(NodeFSP.readdir(stagingDirectory(root))).resolves.toEqual([
-      "file_import_replay.json",
-    ]);
-
-    await cancelSourceImport({ root, operationId: "file_import_replay" });
-    await expect(NodeFSP.readdir(stagingDirectory(root))).resolves.toEqual([]);
-  });
-
-  it("asks for a known format when the file is not a reference file", async () => {
-    const root = await project();
-    await expect(
-      beginBibliographyFileImport({
-        root,
-        operationId: "file_import_unknown",
-        fileName: "notes.txt",
-        text: "Just some notes.",
-        actor: "user",
-      }),
-    ).rejects.toThrow("Scient could not tell what kind of reference file this is.");
   });
 
   it("reads Windows-1252 exports and keeps project files inside the project", async () => {

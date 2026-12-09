@@ -253,16 +253,55 @@ caller may type without asking and whose password differs (`AccountsService.take
 fallback per login a day, kept in Accounts state, shared with university and staying). A refusal
 is kept on the password itself (`secrets.password.refusedAt`), bound to the value typed
 (`passwordVersion`): one for a value saved anew meanwhile is dropped, a hand sign-in leaves it,
-and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A person's hand-off on a sign-in that typed no saved password offers Use saved,
+and only a sign-in where Scient types the value clears it. It holds automatic sign-in. A refusal is
+judged across every row holding the same value under the same `attemptKeys` key, because the engine
+holds a login by its newest sign-in across copies: one the page didn't state (`lastPage.refused`
+false) of a value proven within 30 days on any of them is doubted, not refused (`refusalCounts`).
+`recordUse` sets `doubtedAt` on all of them, writes the row `failed` (the ordinary 30-minute hold)
+and leaves its password history alone; the next refusal on any of them is the refusal. A sign-in
+that works with the value proves it on all of them: `verifiedAt` set, `doubtedAt` and `refusedAt`
+cleared, the held version's history entry proven and unrefused; their own sessions (`signIn`) stay
+as they were. A new value clears `doubtedAt` on each copy it reaches. Activity records `refusal: "doubted" | "counted"`. A person's hand-off on a sign-in that typed no saved password offers Use saved,
 which types it through the same attempt (`accounts.handoffs.useSaved`). In the person's own tab,
 `accounts.fillValues` grants a submit by itself (`autoSubmit`), counted once in the same write
-(`autoSubmits`): never with a failed, limited or unsettled sign-in on the site's registrable
+(`autoSubmits`), only when the one rule for automatic sign-ins allows it (`automaticSignInBlocks`,
+caller `tab`): never on a login marked one session or with "Renew sign-ins automatically" off
+(the page is still filled, for the person to submit), and never with a failed, limited or
+unsettled sign-in on the site's registrable
 domain in the past hour, as observed (`signInFailures`); a late result counts on the site its
 fill was typed on, even after the login was edited or removed. A refusal never brings another
 submit by itself: the returning form (a new document, or the same one drawn again, which waits
 for the result; a redraw with fresh boxes is reported again) is filled for the person to submit,
 no submit even requested; in the same document, over a filled box only where Scient's own refused
 typing is left untouched (`passwordExpected`), a fresh empty box as usual.
+
+**One rule for automatic sign-ins** (`automaticSignInBlocks` in
+`@t3tools/shared/scientAccountSignIn`). Tab autofill's submit (`tab`), agents in an open chat
+(`attended`) and everything nobody watches (`unattended`: renewal, scheduled runs, papers,
+connectors, unattended agents, agent pages) ask it; the person's own Sign in and Check never do.
+It returns every closed reason (`AutomaticSignInBlock`) in order: what the site said last
+(`signInHeld` on the newest sign-in among the login's copies; `needs-you` holds only `unattended`),
+the person's choices (`one-session`, not for `attended`; `signed-out` on purpose; `renewal-off`),
+then the hour (not for `attended`). For the tab it is the site's, as above: any failed, limited
+or unsettled sign-in on the origin's registrable domain. For the engine it is the login's
+(`AccountsService.signInBudget`, `loginHours` in `signInHours.ts`, built once per state): a failed
+sign-in of the same login since its newest success, or a `limited` one any login met on a
+registrable domain of its sites (`site-failed`), for the hour; and its own tab submit by itself not
+settled (`site-busy`), for `ATTEMPT_FOR_MS`; with both, the row names the later end.
+`signInFailures` entries carry the row's `accountId`, its `attemptKeys` key then and the outcome; an
+entry is its row's login while the row exists (copies regroup and keys move), else its key's. A
+login's non-stale success strips its own entries down to site and time, so a later look that finds
+it signed out doesn't revive them while the tab keeps the site's hour; entries older builds wrote
+(site and time only) hold the tab alone. A domain of
+`sharedSignInHost` (`microsoftonline.com`, `google.com`, `openathens.net`…) carries no other
+login's hold, a limit included, and a store that can't be read holds nothing. A tab's submit also
+waits while `guardedSignIn` holds the login's attempt lock. `guardedSignIn` checks the reasons in
+that order, the person's own sign-out of the site (`signedOutHere`) and the row's access
+(`mayType`) before the hour, keeps its own messages and Needs you per reason, and names the reason
+on each attempt it stops (`SignInAttempt.block`). Its fallback and a resumed step skip the site's
+answer and the hour, never the person's choices. The Accounts row of a signed-out or stopped login
+with a saved password names the first reason beside its Sign in (`automaticSignInReason`, as
+`unattended`), the hour with when it ends (`AccountsSnapshot.signInHours`).
 
 `accounts.matchSignIn` requires settings-write permission. It resolves candidate passwords and
 compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `new`,
@@ -563,7 +602,10 @@ access. Bare domains and exact HTTPS origins use the existing Accounts site matc
 A typed connector key is saved as an ordinary API-key row (Allowed) and bound. A connector can
 move to another key in place (`ConnectorUpdateInput.credentialRef`), checked against the
 connector first; its summary names the bound account. A connector the person must repair raises
-one Needs you (`connector:<id>`, "Needs sign-in" or "Key missing"), cleared once it connects.
+one Needs you (`connector:<id>`, "Needs sign-in" or "Key missing", `connectorId`), cleared once it
+connects; the band offers the same repair as the chat's connector row. It is raised from the status
+change, whichever thread or task met it, and names no thread: an entry's `threadId` marks that
+thread waiting for the person on the phone (`accountRequestsByThread`), and nothing waits here.
 
 Adding a binding approves Ask access for that connector without an agent approval
 card; subsequent connector calls never prompt. The binding delegates use under the
@@ -649,7 +691,11 @@ consumer's project. Activity names the plugin, variable and agent.
 - **Refusals** (`keyRefusals`, per use and per stored value): a provider's 401 marks the use; the
   key's own Key refused needs two uses refusing the same value; a success clears it; a new value
   starts clean. Connectors, Voice's test, text generators and agents' brokered
-  requests report through `reportKeyUse`.
+  requests report through `reportKeyUse`. The write that marks the key refused also raises one
+  Needs you (`key:<accountId>`, no thread, as for connectors), whose **Replace key** opens the
+  key's editor; `withNeedsYouSettled` drops it once the row's sign-in is no longer `failed` (a use
+  worked, or a new value cleared it). Both entries leave `action` unset: a new literal there would
+  fail the whole snapshot's decoding on older desktops and phones.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.
@@ -960,16 +1006,182 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
+A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
+a page whose only login box is a code box (`DesktopLoginForm.code`), unless the box's autocomplete
+names other data by a real autofill name (`postal-code`, `cc-*`, `street-address`, `address-*`,
+`country*`, `tel*`, `email`, `bday*`, `transaction-*`) or its words do (zip, postal, card,
+cvv/cvc/csc, promo, coupon, voucher, gift, discount, referral, redeem): a checkout's boxes are no
+sign-in's. Values sites set only to stop autofill (`off`, `nope`, `chrome-off`) hide nothing; a box
+marked `new-password` is no code box to the field kit at all. Autofill never fills it and sends it to
+`accounts.tabCode` (protocol 4) at once, even while its own submit awaits a result, with its
+`evidence`: `one-time-code` when the box is marked so (`oneTimeCode`), `sign-in` when a username or
+password box showed in the same tab on the same registrable site in the last five minutes. With
+neither, the server reads the page first and goes on only if it says the code was texted or mailed
+(`via: "text"`, `otpSent`) or names an authenticator (`otpApp`); `otpContext` is no evidence, since
+"ZIP code" and "Promo code" say "code". The server takes it only for a tab no attempt holds, not an
+agent's or a private window's, on the reported https origin, whose profile has logins of exactly
+one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
+submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
+the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
+the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
+code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
+goes back only once nothing in it shows the code; when that can't be shown it stays private
+(`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
+(`codeTaken`, or signed in) a box gone from the document counts as cleared (`gone`); a box still
+there that won't clear fails. The proof then reads the whole tab through the browser (Chromium's
+own snapshots over CDP, not page script), every frame included, and covers what an agent's page
+reading or accessibility tree could show: text, every attribute, fields' values, titles and
+addresses, open and closed shadow roots, template contents, frames, CSS-generated content and a
+dialog's text. A part it can't read is no proof. Any decimal digit matches as ASCII, with
+separators between digits dropped (kept in script and style text), so `482 913` and `４８２９１３`
+are the code; a coincidental match only holds the tab. Out of scope, since no proof is possible
+once the page runs its own script: the site's JavaScript memory, storage and network. Also out of
+scope, as a deliberate limit: a code the site draws as pixels (a canvas, an image, a video), though
+a screenshot would show it. Both runtimes prove absence.
+The person's own tab is never closed by Scient: its hold ends when a proof shows the code absent
+(a new page is read the same way, so leaving the page usually ends it) or the browser shows the tab
+gone; tries back off from 2 s to 30 s, and a dismissed hand-off isn't shown again while the tab
+stays private. Agent sign-ins clear without `absent`, and their holds close the tab when the wait
+ends, as before. Every code Scient types in the person's tab, the saved key's code on Insert
+included, goes in `typedCodes` and is noted before it is typed: a typing that fails or times out
+may still have landed, so it is held to the same proof.
+Back and forward are covered too. The page a code went in on stays in the tab's history, and
+Chromium may bring it back whole (the back-forward cache, off in the server browser) or load it
+again and refill the box. The page's own script may `pushState` as it shows, putting the tab on a
+new entry with the code on screen, so the mark is on the document as well as the history entry.
+The engine notes the tab's entry and document before and after each code it types, and
+`holdTypedCodes` has the browser mark them (`accountHistory` with `mark`). The browser alone keeps
+the marks and takes them off (`PrivatePlaces`); `SignInAttempts.privateHistory` keeps only the
+codes, the account and whom to hand the tab to, until the browser shows no mark left. History
+names no document, so pairing a document with an entry by address is a guess: it may add a mark,
+never take one off. Only a proof on that document releases it, so a document that is really gone
+keeps its tab noted until the tab closes; the tab is private only while it is in a noted place.
+Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
+asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
+request names only), not taken from navigation events, so a page the person goes back to gets its
+hand-off when an agent next asks. The hold runs the same clear and proof on the page now. In a new
+page load, `absent` looks for the box by its selector, so a box the browser refilled is emptied.
+The hold never closes the tab. Once the proof shows the code absent there, the browser unmarks
+that entry and document if the tab is still on them. The browser enforces the marks as well, and
+both runtimes go through it, since desktop tabs are driven over the relay.
+`ServerBrowser` runs every agent operation on a tab through one boundary (`offPrivateHistory` →
+`outsidePrivateHistory`): page operations, an existing tab's open, dialog answers, close and a
+recording's stop. It refuses the operation while the tab is in a noted place, and refuses it after
+if the tab went to one meanwhile, answered or failed: an error such as an evaluation's exception
+can carry the page's text, so it is replaced by the same refusal (the place is read again after
+the operation, and arrivals in a noted place are counted from navigation events; a tab closed
+meanwhile shows nothing more). So a navigation between the account check and an operation on the
+page shows nothing. The browser's status gets the same check around its read
+(`statusOffPrivateHistory`): a tab that was in a noted place at any point of the read shows no
+address, title, load error or dialog text (the dialog's kind stays, so an agent knows why it
+waits), in the status and in its tab list. Its row stays, so Scient's own checks still see the tab
+open. The preview manager's tab list (`scient_preview_list`) is read outside the browser from what
+the tab last reported, which no check ties to a document, so a tab with noted history is listed
+with its address and title withheld (`Idle`); its status gives them, checked. Scient's own account
+work on the tab is exempt, and so are the person's own runs (`user-run:` sessions, such as the
+hand-off that brings the tab to them).
+When the history or the document can't be read as a code goes in, the browser can't take the
+marks, or it answers with no marks for a tab Accounts still holds (it lost them, as in a
+reconnect), every document in the tab is private until a proof shows it clear (`everywhere`).
+Entries gone from the history are forgotten, and the closed tab with them (`settleKeptOnClose`).
+A code Scient found goes in by itself there
+only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
+since Scient first read the page), and only while the one rule for automatic sign-ins, caller
+`tab`, names none of the person's choices (`one-session`, `signed-out`, `renewal-off`; asked when
+the code is found, `heldUnderOneRule`); the site's answer and the hour don't hold it, as for a
+resumed step, since the person's submit began it. Otherwise it is offered for Insert, and their
+click types it. The tab is a `person`
+attempt while it waits (ten minutes), so no agent reads it; one watch per tab
+(`AccountAgentService.watchTabCode`). An attempt kept at a
+code in another tab is a rival even on the same login. A sender is learned there when the tab ends
+`signed-in`, or on `codeTaken` when the last code typed was a found one (`sourcedCodeTaken`): a
+wrong code brings the box back, and a follow-up such as "Stay signed in?" or a sign-out hidden in a
+menu never reads as signed in. Past the step on a backup or key code, the found code before it
+teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
+closes (`whenPreviewTabClosed`).
+
+Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
+Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
+reader from the Extensions layers (`mailboxCodeSource.ts`), WhatsApp's from the Accounts layers
+(`whatsappCodeSource.ts`), each only when the server has the service. Consent is per source and
+separate from agent access: `codeSources.mailboxes` (source ids, `mailbox:<connectorId>`) and
+`codeSources.whatsapp`, off unless turned on; a `setCodeSources` without them keeps them, so an
+older client's Messages switch never clears them. `codeSourcesOn` is true while any switch is on,
+whether or not its source can be read this moment, so a code already shown stays usable while
+WhatsApp syncs or a connector's status flips: Insert checks it, and the engine's entry checks the
+chosen code's own switch (`sourceOn`). Only sources on and `ready` are read, through
+`readConnectedCodes`, in a background fiber per sign-in (`agent/signInCodes.ts`), tied to the code
+step that asked (`sinceMs`): at most every 10 s, at once for a new code step, again after any
+switch change (`codeSourcesVersion`), each listing and read cut off after 5 s (the connector's
+request is aborted). A new step drops the earlier step's codes and replaces its read, whose late
+answer is discarded, and only codes after the step's `sinceMs` are offered. A source that fails or
+doesn't answer keeps the codes it gave earlier in the same step. The look never waits on a read;
+it uses the latest read's codes, so a hung connector holds up neither the person's Insert nor the
+deadline. Each candidate carries its `sourceId` (`mailbox:<connectorId>`, `whatsapp`, none for this
+Mac): the look drops a source's codes as soon as it is off, and the engine's claim asks `sourceOn`
+for the chosen code, so turning one source off stops a code from it already on a card while other
+sources stay on. A connected candidate's `key` is `connectedCodeKey`: an HMAC of source and message
+id under a per-process random key, stable within a run for claims and used codes, so no message id,
+subject or text leaves the reader. A mailbox is read by
+`ConnectorRuntime.callForCodes`: Scient's own tool call, which skips the agent delivery rules (on,
+project, agent) but not plugin eligibility, calls only a tool the connector lists (else
+`missing-tool`, after which the mailbox shows `unsupported` until the connector changes or ten
+minutes pass, then is asked again), and keeps the answer whole (64 000
+characters) so it parses; the answer goes only to the reader. An Outlook connector
+(`outlook_search_mail`, as in outlook-mcp) is asked one KQL search (the site's registrable domains,
+the login's address when it is one, the sign-in's day) across all folders: the tool's `folder`
+picks one folder and can't leave Junk Email out, and searching only the Inbox would miss mail that
+rules move. `connectorMailCodes` reads outlook-mcp's summary (`from_email`, `received` as Python's
+`str(datetime)`) and Graph's own shape, and applies Mail's rules again (`mailCandidate`, shared with
+Mail on a Mac): sender domain, naming, recipient, time. outlook-mcp's `$select` returns no
+recipients, so its codes have `toAccount` unknown and are offered, never typed alone. Codes match
+the login's own registrable sites only, so a university login's code from a shared provider's domain
+(`microsoft.com`) isn't offered. Other mail connectors are listed as `unsupported`, and services
+that only send an app's mail (SendGrid, Resend and the like) aren't listed; an Outlook-named
+connector or a mailbox provider (IMAP, Gmail) that also sends is still a mailbox; Gmail apps that belong to a
+provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp reads at
+most five one-to-one chats with a message since the wait began and keeps only codes whose message
+names the service (the chat's name as the person saved it, else the sender's, or the text), never
+one that names nothing; wacli exposes no business
+flag, so that is the business test. A chat names no recipient, so a WhatsApp code is never typed by
+itself, and its card names the chat (`from`). Its hand-off code is `source: "messages"` with
+`app: "whatsapp"`, which clients before it still decode.
+
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
-for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
-inserts one with no click only when it is certain: the one distinct unused code, in a message that
+for a phone's clock, for offering only); mail only from the site's registrable domain. A message's
+code (`codeInText`) is its one 4–8 digit number that is no date, price, phone number or unnamed year; among
+several, the one a code word names ("code is 200653. Ref 4471"), marked `ambiguous`, which is only
+offered: its hand-off code carries `ambiguous: true` (never its digits), and the web card and Needs
+you say beside its Insert that the message has more than one number (the browser toolbar, as its
+tooltip). With none or several named, the message gives no code. `chooseCode` inserts one with no
+click only when it is certain: the one distinct unused code, not `ambiguous`, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
-before (`SignInAttempts.codeSenders`, learned when a sign-in works after a found code; in memory, so
-the first code after a restart is a click), addressed to this login (mail to an email username; a
-text names no recipient, so texts are always a click; mail to another known address is never
-offered, nor any copy of its digits), and no other attempt on the registrable site
-running or kept at a code (`codeWaits`, registered for the whole attempt, and `pending`). Every
+before (`AccountsService.codeSenders`, learned when a sign-in works after a found code and kept in
+the saved state by registrable site, `codeSenderUses`: the newest 8 senders for each of the last
+400 sites, each forgotten 180 days after a site last accepted its code; all of a site's senders
+are dropped once no login is left on it), naming this service alone (not `named: "shared"` or
+`false`), addressed to this login (mail to an email username; a text names no recipient, so with
+no rival on the site it is this one's; mail to another known address is never offered, nor any
+copy of its digits), and no other attempt on the registrable site running or kept at a code
+(`codeWaits`, registered for the whole attempt, and `pending`). A text whose last line binds it to
+an origin (`@login.example.com #123456`, the WebOTP form; `originBoundCode`, `CodeCandidate.bound`)
+needs no known sender: bound to one of the login's registrable sites it counts as named and is
+offered; it is certain under the same timing and rival rules only when bound to the code page's
+own host (`URL.host` of the code's origin), so a text bound to `mail.example.edu` is a click on a
+`scholar.example.edu` sign-in. Both hosts are compared as `URL.host` gives them, without a trailing
+dot (`normalHost`), so a Unicode host matches its punycode; a binding that is no host is dropped.
+Bound to another site it is never offered. The embedded form (`@top.example #123456
+@frame.example`, a card's 3-D Secure box inside a shop's checkout) binds the code to the frame's
+host and marks it `embedded`; no sign-in asks for such a code, so `chooseCode` never offers it.
+`codeWaits`, `codeSenders` and the rival check are keyed by the login's registrable sites
+(`codeSenderSites`: every registrable site in the login's `sites`), not by the attempt key, which
+for a saved login is `login|<accountId>`. The code path has no list of shared hosts: two logins
+whose sites include the same host, such as a sign-in host many universities use (Google,
+Microsoft, OpenAthens, OCLC), share that site's rival check and saved senders. That is safe: two
+of them waiting at once block each other's automatic insert, and a code still goes only into the
+challenge it was found for, after that sign-in's own submit, as the one unused code; a sender the
+site accepted is one condition of several, never enough alone. Every
 code goes only into the challenge it was found or chosen for (origin and code field), and Scient
 types at most one found code per challenge (attempt ID, origin and field); the spend rides in the
 attempt's submissions, so a resume and a cleared field keep it. The switch is read at every look
@@ -988,7 +1200,7 @@ an agent's code) is the sign-in's one fallback and asks `SignInOptions.fallback`
 attempt budget (`AccountsService.takeFallback` with the login's attempt key); Scient's own fills in the person's sign-in count too. Every password and code is
 typed as `secret`: the tab's recorded traffic (`NetworkStudy`) masks it, every code Scient typed is
 cleared before the tab goes back to anyone unless the sign-in worked (one that won't clear goes to `keepPrivateUntil`: its own attempt keeps the tab private, a hand-off
-asks the person, Scient retries every 2 s and tries to close the tab when their wait ends; a refused
+asks the person, Scient retries every 2 s and tries to close the tab when their wait ends, except the person's own tab, above; a refused
 close changes nothing), nothing secret is typed while
 Playwright's protocol or API debug logging is on, and no code goes into an unmasked field of a tab
 being recorded. A limit is decided before any refusal. A 429 (to the page or its own requests), limit or "account locked" wording stops a
@@ -1005,8 +1217,37 @@ run inside an agent's call), then stop with the tab kept as the pending attempt.
 a code carries `codeSince`; the agent tool turns it into `code: { from, sentAfter }`. The agent's
 result never contains a code Scient found.
 
+A text the person's Android phone read is the person's own code, like a backup code: from Accounts
+protocol 5 (`ACCOUNTS_PROTOCOL_5`), `accounts.handoffs.insertCode` takes `code` (4–8 digits,
+redacted) instead of `codeId`, for any `code` hand-off until its `expiresAt`, under the same one
+claim, whatever the codes switches say or whether any Mac reads codes. The engine types it on
+its next look as the person's code (`textedCode`). The phone (`apps/mobile`, module
+`scient-sms-codes`) uses Android's SMS User Consent (`SmsRetriever.startSmsUserConsent`, Play
+services): no SMS permission, one prompt per text, five minutes per listen, and only texts that
+arrive after the listen starts. One listen runs per app (`makeTextedCodeReader`); it starts unasked
+only when exactly one `code` hand-off waits across every server the phone knows and its `via` is
+`text` (`soleTextedCodeStep`), otherwise on the person's tap for one hand-off: a text names no
+server, so with two waiting it could go to the wrong site. `TextedCodeSteps`, mounted once in the
+app root, reports each known server's code steps whatever Home's filter or the screen; a server not
+connected or not loaded yet reports them as unknown, and while any is unknown nothing is listened
+for unasked. A prompt for a text that came while the app
+was in the background is shown when the app is back (Android 10+ blocks background activity
+starts). Each listen starts its prompt with its own request code and closes it when the listen
+ends, so a prompt left on screen never answers a later listen. An end of the listen reaches every
+card, a text one; a text read after every card left gets "Code not inserted". The phone picks the
+code with the server's own rules (`@t3tools/shared/scientSignInCode` `codeForPage`, against the
+hand-off's `site`, its page's `URL.host`): a text bound to a site (`@site #code`) gives its bound
+code only when that site is the page's registrable site, the rule `chooseCode` offers by; one bound
+to another site or to a frame (`@top #code @frame`, a card's 3-D Secure box) is refused with "Code
+not inserted" and the person can still type it on the computer; an unbound text gives its one code
+(`codeInText`), and an `ambiguous` one only after the person taps Insert on "Insert 200653?". The
+phone sends only the digits; the consent prompt is started only when it resolves to Play services
+and grants no URI permission.
+
 The snapshot carries `codeSourcesHost` (the Mac's name and whether Messages or Mail is readable)
-only when the server is a Mac, so the codes row follows the server, not the viewer. The server's own
+only when the server is a Mac, so the codes row follows the server, not the viewer, and
+`connectedCodeSources` (each mailbox and WhatsApp, on or off, and ready, needs sign-in, not linked
+or unsupported) wherever the server runs. The server's own
 desktop opens Full Disk Access (`accounts.openFullDiskAccess`: one read of Messages so macOS lists
 the app, the Privacy_AllFiles pane, the app bundle shown in Finder); any other device names that
 Mac and the step.
@@ -1087,6 +1328,15 @@ tabs; only the desktop reports, so server tabs are not watched.
   `BACKUP_CODE_ID` makes the engine take the next code (`takeBackupCode`, off the list before it
   is typed) and type it. Nothing uses one otherwise, and `scient_account_credentials` leaves
   them out.
+- **The saved key in the person's own tab**: a tab-code watch (`tabCodes.ts`) on a row with a
+  `totp` passes the engine `offerKey`, which reads the key only on the person's tap. A code box
+  that passes the veto (no `otpSent`, `otpDelivery`, `otpNoForm`, `otpNoSubmit` or
+  `otpUnusable`) and the one-challenge rule (`otpOnly`, or `otpApp`) sets the hand-off's
+  `savedKey`; **Insert authenticator code** sends `SAVED_KEY_CODE_ID`, which
+  `insertHandoffCode` accepts only on such a card and whatever the codes switch says. The engine
+  checks the box again, binds the key to the box on screen (`chosenBox`) and types it through the
+  key's own fill path (mode `explicit`). It is never typed there without the tap, and never into a
+  box that says its code was texted or mailed.
 
 ## Keeping sessions
 
@@ -1101,9 +1351,13 @@ The server's own browser does the same for its persistent profiles (`keepServerS
 a few seconds after a page's answers), so a sign-in made on a remote computer survives a restart.
 
 Renewal runs on the server (`renewal.ts`), not in a window, so it works with no desktop open. Every
-ten minutes it takes the one row most overdue (`dueRenewals`): a row whose stop has lifted at once,
-unless renewal tried it since; a held row never; any other a day after its last look or renewal, or,
-never seen, once used; used rows first. Each finished turn is recorded (`renewedAt`, persisted), and
+ten minutes it takes the one row most overdue (`dueRenewals`): a row whose login is held never
+(`loginHeld`: `signInHeld` on the newest sign-in among the login's copies, the engine's own hold,
+so a stop on one copy holds every copy and a newer success on any copy lifts an older stop); a row
+whose own stop has lifted at once, unless renewal tried it since; any other a day after its own last
+look or renewal (each copy's session is its profile's, so another copy's sign-in doesn't count),
+or, never seen, once used; used rows first. A deferred row and a row a task waits on obey the same
+hold. Each finished turn is recorded (`renewedAt`, persisted), and
 an unreachable browser is retried next turn, three times at most. It skips every Google site and
 rows signed out on purpose. It runs Check's look in the row's profile, else Main (`renewAccount`,
 OpenAthens asked for its own answer) and, if signed out, one sign-in as caller `renewal`: automatic,
@@ -1396,6 +1650,14 @@ that may send a code once nobody is at a window. Agents read the switch in `scie
 changes it.
 A password the site refused holds renewal until it changes (`signInHeld`: `refusedAt`,
 `password-rejected`).
+A failed attempt's Activity entry keeps where it ended: `detail` is the origin of the last page the
+engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`refused`: the form said
+it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
+and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
+the words are cut to 200 after redaction). A password form back
+with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+`scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
+never `lastPage`.
 
 Accounts' Sign out is recorded per profile and site (`signedOut`, persisted, `signOuts.ts`): on the
 desktop for any profile, on a remote computer for its own, and on a remote computer for a delete the
@@ -1447,9 +1709,41 @@ a page that never loads or a sign-in that failed otherwise is `unreachable`. The
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
 
+Once a pin was read, a check that fails, a defect included, never lets the run through: it
+returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
+`awaitsPerson`: the keychain refused, the store couldn't be decrypted), the gate can't tell a
+pinned task from any other and lets the run go unchecked. `authorize`, `authorizeUse` and
+`forSession`, which every website row, browser profile and tab the run would use goes through
+(`authorizePreviewProfile`, `authorizePreviewTab`), sit behind the same store: while it stays
+unreadable they fail, and once it reads again `pinnedRefusal` refuses every row and profile but the
+pin's. So no other row is exposed, but a pinned task whose gate failed only for a moment may use its
+own sign-in without the pre-run check (signed out, another computer, a look at the site); Off and
+the project scope still apply at use. Stopping instead would stop every task, the person's own Run
+now included, and lose a one-time task whose wait can't be written. Local connectors fail closed
+the same way: `ConnectorSessions.prepare` reads the row through the snapshot and `authorizeUse`, so
+a launch gets no session, and a running copy, whose `bindingRevision` reads as unknown, is checked
+again and restarted.
+
 **A blocked run** goes through `rescheduleMissedRun` with its reason, or skips its webhook
-delivery. Nothing retries it in a loop. A signed-out run marks the pin `waiting` and sets the one
-`sign-in:<accountId>` entry.
+delivery; the scheduler never retries it on its own. A run that owes a replay marks the pin `waiting` (when the
+first such run was) and `waitingFor`: `sign-in` (signed out, which also sets the one
+`sign-in:<accountId>` entry), `computer` (unreachable from here) or `check` (`CHECK_FAILED`, best
+effort, keeping a wait already kept). A refused run settles any wait: it owes no replay. Earlier
+builds read such a pin and drop `waitingFor`; a wait with none is a sign-in's. Each waiting task
+has one Needs you: a `sign-in` wait the row's `sign-in:` entry, shared by every task waiting on it;
+a `computer` or `check` wait its own `scheduled-task:<taskId>` entry (`taskNeedId`), named after
+the task, with the chat and the row's **Sign in** as its repair. It is set when such a wait
+starts, or its reason changes, and not on later blocked runs of the same wait, so a Dismiss holds
+until the task waits anew; the same holds for the `sign-in:` entry. A sign-in wait whose replay
+finds the row signed out again starts a new wait, and asks once more: the sign-in that answered it
+settled its entry. A blocked run that changes nothing on the pin writes nothing, so it publishes
+no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
+of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
+(`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
+(`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
+the least recently looked at first, and a turn after one spent on such a row a row due its renewal
+goes first, so waits never starve renewals.
 
 **During the run**, the scope carries the task (`deriveAccountSessionScope`). `authorize` and
 `authorizeUse` refuse any other website row or browser profile, and the pinned row once its
@@ -1465,12 +1759,33 @@ skipped delivery can't be replayed. The scheduler refuses an edit that makes a p
 webhook-run (`ScheduledRunGate.pinned`); pinning and a trigger edit of one task run one at a time
 (`withTaskEdit`), so neither reads the other's state mid-write, and its gate reads the task's pin once Accounts has
 loaded (`taskPinOf`). Another project's pin is refused inside the same locked
-write. A waiting pin records when the wait began. A sign-in seen after that, whoever made it, makes
-`taskResumeLayer` run the task once (`runNow`). It clears only the wait that replay answered; a run
-the scheduler can't start yet keeps it, and is tried again when the scheduler's list changes, such
-as when the running occurrence ends. The gate writes its verdict only onto the pin it decided on. A run that goes through settles the wait itself, and the
-renewal look returns the settled state, so a sign-in it made counts. A pin whose task is gone is
-dropped. The phone's Needs you card has
+write. A waiting pin records when the wait began and why. A sign-in seen working after that,
+whoever made it (for a `computer` wait, a look that reached the site; a look that didn't never
+records one), makes `taskResumeLayer` run the task once (`ScheduledTaskService.replay`). Before the run it marks that
+sign-in used on the pin (`replayedFor`, written only if the pin is still as read), and a pin
+replays only on a sign-in newer than both its wait and `replayedFor`: a replay that waits again, a
+restart, or the resume's own and unrelated Accounts changes never replay it on the same sign-in.
+Earlier builds drop `replayedFor` when they rewrite that pin. The replay passes the gate like any run, and only the
+gate settles the wait, `replayedFor` with it: a run that goes through settles it, one that waits
+again keeps it (and its start), so the resume never clears a wait itself. A paused task, or one its
+pin no longer binds, isn't run and keeps the wait with its sign-in unused; every scheduler change
+wakes the resume too, so turning it back on replays it. Unlike Run now, neither `replay` nor a
+scheduled run starts a paused task: each reads the task again once it holds the run slot, before
+the gate, and starts the run with `enabled = 1` in the same write (`markRunning`), so a Pause
+during the gate's look holds too. Then, still holding the slot, the gate puts back the wait it had
+settled for that run (`notStarted`, compare-and-set on the pin it wrote), and for a replay the
+resume undoes its claim the same way, so the sign-in stays unused. The gate's settle had already
+cleared a `computer` or `check` wait's task entry; it isn't set again. A
+run the scheduler refuses as already running (which may be a run still in its gate, deciding on
+what it read before the sign-in) gets its claim undone, compare-and-set, so the sign-in stays
+unused through a restart or a pause; it is retried only when the scheduler's list changes, such as
+when that run ends, never on Accounts changes. The gate counts a run as the replay only when the
+pin it read already carried the claim, so that earlier run never takes the sign-in for an answer.
+Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
+the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
+pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
+can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
+the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 
@@ -1478,7 +1793,7 @@ thread id, so its hand-off (push number, codes, the computer's tab) shows on the
 other session, the person's own browser included. While any copy of the login carries the mark,
 `guardedSignIn` refuses every sign-in Scient would make by itself (`byItself`: renewal, papers,
 connectors, unattended agents) with `needs-user`, and sets the one `sign-in:` entry when nobody is
-there to ask. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
+there to ask. Tab autofill fills such a login's page in any profile and never submits it. The person's own Sign in and an attended agent's hand-off still sign in. Agents set
 it with `scient_account_manage edit {oneSession}`, the person with the row's **Sign in only when
 I ask** switch. Renewal only looks at such a login, with or without someone there, and never keeps it waiting,
 so upkeep asks nothing; a task that needs it asks once. Write-back (connectors'
@@ -1651,6 +1966,67 @@ from a Keys row with its declared environment name and allowed origins, then
 Extensions binds the saved account id. There is no copy into plugin config or a
 provider environment. The existing proxy redacts reflected values in responses.
 
+### Provider reconnect
+
+A turn that proves an agent's sign-in no longer works publishes `authentication.invalidated`.
+`ProviderSessionManager` hands it to `ProviderRegistry.setProviderAuthenticationFailure`, whose
+transient overlay (`ScientProviderTransientState.ts`) marks the instance unauthenticated, so the
+composer's onboarding picker shows **Reconnect <provider>** and keeps the draft. Each failure
+records `failedAt`. The overlay survives passive refreshes and clears only in
+`refreshInstanceAfterAccountChange` (a sign-in or sign-out Scient ran, or a verified outside
+sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
+
+- **Codex.** `CodexAdapterV2` invalidates when a failed root turn has code or error info
+  `unauthorized`, HTTP 401, or Codex's refresh-token refusal text; 403, 429 and 5xx don't. It
+  can't tell a ChatGPT sign-in from an API key or custom `model_provider`, so a 401 from those
+  also offers Reconnect. `CodexDriver`'s `auth.json` watcher publishes `credentialChanges` with the
+  file's modification time. The registry acts only on a change newer than `failedAt`, re-reads the
+  instance with `onlyIfAuthenticated` and the change's `changedAt`, and clears only when that
+  re-read reports `authenticated` and the failure it reads is still older than the change; a
+  removed `auth.json` publishes nothing. No new token coordinator.
+- **Scient Agent.** `OmpAdapterV2` maps `oauth-expiry`, and `auth-failed` with HTTP 401 or no
+  status, to an `account-signed-out` native update carrying the model's account. `auth-failed`
+  with 403, or with no status and a message naming 403 or "forbidden", and `account-policy` (plan, model or organization refusals, `cyber_policy`) are not
+  sign-in failures. The event's optional `account` makes the overlay per account: entries of
+  `connection.accounts` that share that account's sign-in (`sameAccountAs`, either direction) turn
+  `connected: false`, while the provider stays ready for its other accounts. It needs no
+  provider-wide `methods`, which Scient Agent doesn't list; an account the agent doesn't list is
+  ignored. A sign-in or sign-out that names an account clears only that account's sign-in. A
+  completed turn emits `authentication.verified` for its model's account, which clears that
+  account and republishes the source's own snapshot. A terminal `scient-agent login` clears
+  nothing by itself: Reconnect in Scient or a turn already running on that account that succeeds
+  does, since the composer offers no send while the selected model's account is signed out.
+- **New chat.** `composerNamesProviderToReconnect` names the provider only when the draft, sticky
+  or project choice requested it, or the thread is locked to it; a provider Scient picked on its
+  own keeps **Choose your AI**.
+- **Accounts.** Signed-out agents open `ProviderConnectionDialog` in place. Signed-out ChatGPT
+  dictation exposes `signInNeeded` from `resolveChatGptConnection`. External GitHub identities
+  include gh logins GitHub refused with `signedOut: true`, shown as **Sign in again**: gh's `state`
+  is kept on each account, and only `state: "error"` with an auth refusal (401, "Bad credentials",
+  an invalid token) counts. Offline, DNS, refused connections, EOF, 5xx and timeouts don't.
+- **Report.** `providerSignInFailure` derives a closed reason (`sign-in-failed`,
+  `sign-in-failed-after-sign-in`, `sign-in-expired`, `account-signed-out`) and attaches
+  `<driver>/<reason>` as the feedback error code under the existing `turn-error` source, so the
+  deployed feedback worker accepts it. A dedicated source can follow once `infra/scient-feedback`
+  is redeployed with it. `sign-in-expired` reads only `auth.rejected`, which the server sets where
+  the provider refused this sign-in with a closed authentication error, whether or not it was
+  accepted before (a first-use invalid Cursor key counts): the transient overlay (every
+  `authentication.invalidated`: Codex, Claude), Droid's account rejection, Antigravity's
+  `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Antigravity's
+  refusal, like its verified account, survives a restart's inconclusive probe until a verified
+  session replaces it (`carrySavedAntigravityAccount`). Snapshot `status` can't say it: Claude,
+  Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
+  Cursor reports its 401 as `error`, like a missing key. Without `rejected` an unauthenticated
+  provider is `signed-out` and shows no Report.
+- **Where Report shows.** The banner (failed sign-in operations), the generic connection dialog,
+  Scient Agent's failed account sign-in and signed-out model account, and every assisted setup's
+  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor, Grok,
+  Droid). That step shows a refused sign-in's message with Report on both surfaces, since the
+  banner hides for a provider awaiting sign-in; a failed operation gets Report there only in the
+  dialog (`reportsSignInFailure`), as the composer's banner already has one. Muse's own sign-in
+  flow (`providerAuthState`, `phase: "failed"`) reports as `muse/sign-in-failed` on both surfaces.
+  Pi and Oh My Pi have no Scient sign-in. Grok, Pi and Muse report no refused sign-in.
+
 ### Assisted adding
 
 - **Search** covers the bundled catalogue, sites the user's Scient browser profiles are signed in to
@@ -1717,13 +2093,31 @@ provider environment. The existing proxy redacts reflected values in responses.
   redirector even when the row also has a directory entry; anything else is a rewriting proxy.
   Every university sign-in counts only once a fresh `checkAccountNow` of that route and profile
   agrees; a library link's typing on the way also counts. A person's university attempt that
-  doesn't sign in closes its tab unless it waits on the university's own page.
+  doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
+  its last page said nothing the detector read (`SignInDetection.notice`, read only from alert and
+  error boxes in the sign-in form's container, so a page-wide banner alone says nothing): then the
+  tab stays for the person to read, until their next press on that row closes it while it still
+  shows the origin the failure ended on (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
+  words, redacted, to the person's own press only (`SignInAttempt.siteSaid` →
+  `AccountSignInEnd.siteSaid`, host and 200 characters), never to an agent's result; a press an
+  agent asked for keeps its tab and shows no words. A tab the web client opened for a press
+  remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
+  while shown, by the server or the person, the panel shows that tab again. A tab the server closed
+  before the press's answer arrived is shown until the next tab list, which then returns there.
 - **University groups** (`@t3tools/shared/scientUniversityGroups`): a view, never stored. Rows join
   by directory entity, domain (an institution's, a redirector's, or a library host under one) or
   library host; Google, Microsoft, `*.openathens.net` and OCLC hosts never join. A group's
   memberships split by username, rows naming no one joining the only named one. The Library menu
   and Settings show one entry per group; paper routes go through groups; Remove removes the
-  group's rows. The quiet check's cache is per membership, route and profile (`glanceKey`).
+  group's rows. A group with no session says "Ready" rather than "Sign in needed" while the row its
+  Sign in goes through (`signInRow`) `signsInAlone`, judged as the engine judges it: saved
+  password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
+  saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
+  `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
+  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
+  "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
+  again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
+  "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
   (`snapshot.signInEnds`: signed in, needs you, cancelled, failed, timed out), so the Library's
   "Signing in…" always ends, on every window. A server sending `signInEnds` also takes

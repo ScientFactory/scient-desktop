@@ -1,58 +1,21 @@
 import {
   MANAGED_RUNTIME_POLICY,
   ManagedClaudeRuntime,
-  managedRuntimeTargetKey,
   resolveReviewedClaudeArtifact,
 } from "@scientfactory/provider-runtime";
 import type { ClaudeSettings } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Effect from "effect/Effect";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  detectTargetSafely,
-  makeManagedProviderRuntimeResolution,
-  nativeProviderRuntimeBackendLabel,
-  type ManagedProviderRuntimeResolution,
-} from "./ManagedProviderRuntimeActions.ts";
+import { makeNativeManagedRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 
-const DEFAULT_CLAUDE_BINARY = "claude";
-
-export interface ClaudeManagedRuntimeResolution extends ManagedProviderRuntimeResolution {}
-
-export const makeClaudeManagedRuntimeResolution = Effect.fn("ClaudeManagedRuntime.makeResolution")(
-  function* (input: {
-    readonly settings: ClaudeSettings;
-    readonly baseDir: string;
-    readonly environment: NodeJS.ProcessEnv;
-    readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
-    readonly managedInstallationAllowed: boolean;
-  }): Effect.fn.Return<ClaudeManagedRuntimeResolution, never> {
-    const platform = yield* HostProcess.Platform;
-    const arch = yield* HostProcess.Architecture;
-    const target = detectTargetSafely({ platform, arch });
-    const artifact = target ? resolveReviewedClaudeArtifact(target) : undefined;
-    const targetLabel = target ? managedRuntimeTargetKey(target) : `${platform}-${arch}`;
-
-    return yield* makeManagedProviderRuntimeResolution({
-      configuredBinaryPath: input.settings.binaryPath,
-      defaultBinary: DEFAULT_CLAUDE_BINARY,
-      providerName: "Claude",
-      providerSlug: "claude",
-      runtime: new ManagedClaudeRuntime(input.baseDir),
-      bundledArtifact: artifact,
-      contractRevision: MANAGED_RUNTIME_POLICY.claudeAgent.revision,
-      targetLabel,
-      environment: input.environment,
-      spawner: input.spawner,
-      managedInstallationAllowed: input.managedInstallationAllowed,
-      systemToManagedSwitchAllowed: true,
-      sourceLabel: "Official Anthropic Claude Code release",
-      managedInstallationLimitation:
-        "Scient can use a healthy Claude runtime here, but managed installation is only enabled in the local desktop app.",
-      diagnosticsHomePath:
-        input.settings.homePath.trim() || input.environment.CLAUDE_CONFIG_DIR?.trim() || null,
-      diagnosticsBackend: nativeProviderRuntimeBackendLabel(platform),
-    });
-  },
-);
+export const makeClaudeManagedRuntimeResolution =
+  makeNativeManagedRuntimeResolution<ClaudeSettings>("ClaudeManagedRuntime.makeResolution", {
+    defaultBinary: "claude",
+    name: "Claude",
+    slug: "claude",
+    makeRuntime: (baseDir) => new ManagedClaudeRuntime(baseDir),
+    resolveArtifact: resolveReviewedClaudeArtifact,
+    contractRevision: MANAGED_RUNTIME_POLICY.claudeAgent.revision,
+    sourceLabel: "Official Anthropic Claude Code release",
+    homePath: (settings, environment) =>
+      settings.homePath.trim() || environment.CLAUDE_CONFIG_DIR?.trim() || null,
+  });

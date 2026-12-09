@@ -356,6 +356,7 @@ export const make = Effect.gen(function* () {
         "This PDF has no proven compiled source revision. Rebuild the document.",
       );
     }
+    // Callers query right after this check and load again afterwards.
     const current = yield* validateSources(input.workspaceRoot, receipt);
     if (current !== null) return current;
     return {
@@ -437,6 +438,23 @@ export const make = Effect.gen(function* () {
       })
       .pipe(Effect.option);
 
+  /** A query's combined output, or why the helper gave none. */
+  const queryNavigation = (input: Parameters<typeof runNavigation>[0]) =>
+    runNavigation(input).pipe(
+      Effect.map((result) =>
+        Option.isNone(result)
+          ? unavailable(
+              "navigator-failed",
+              "Scient's source-navigation helper could not be started.",
+            )
+          : result.value.timedOut
+            ? unavailable("query-timed-out", "Source navigation took too long. Try again.")
+            : result.value.code !== 0
+              ? unavailable("navigator-failed", "Source navigation could not be completed.")
+              : { _tag: "output" as const, text: `${result.value.stdout}\n${result.value.stderr}` },
+      ),
+    );
+
   const resolveNavigator = runtime.resolve.pipe(
     Effect.map((resolved) => ({ _tag: "available" as const, command: resolved.command })),
     Effect.catch((error) =>
@@ -465,28 +483,25 @@ export const make = Effect.gen(function* () {
       );
     const resolvedRuntime = yield* resolveNavigator;
     if (resolvedRuntime._tag === "unavailable") return resolvedRuntime;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
-    const position =
-      input.pageHint === undefined
-        ? `${input.line}:${input.column ?? 0}:${source.absolutePath}`
-        : `${input.line}:${input.column ?? 0}:${input.pageHint}:${source.absolutePath}`;
-    const result = yield* runNavigation({
-      ...navigation,
-      command: resolvedRuntime.command,
-      args: ["view", "-i", position, "-o", navigation.outputPath, "-d", navigation.directory],
-    });
-    if (Option.isNone(result)) {
-      return unavailable(
-        "navigator-failed",
-        "Scient's source-navigation helper could not be started.",
-      );
-    }
-    if (result.value.timedOut)
-      return unavailable("query-timed-out", "Source navigation took too long. Try again.");
-    if (result.value.code !== 0)
-      return unavailable("navigator-failed", "Source navigation could not be completed.");
-    let location = parseSyncTexForwardLocation(`${result.value.stdout}\n${result.value.stderr}`);
+    const view = (file: string) =>
+      queryNavigation({
+        ...navigation,
+        command: resolvedRuntime.command,
+        args: [
+          "view",
+          "-i",
+          input.pageHint === undefined
+            ? `${input.line}:${input.column ?? 0}:${file}`
+            : `${input.line}:${input.column ?? 0}:${input.pageHint}:${file}`,
+          "-o",
+          navigation.outputPath,
+          "-d",
+          navigation.directory,
+        ],
+      });
+    const result = yield* view(source.absolutePath);
+    if (result._tag === "unavailable") return result;
+    let location = parseSyncTexForwardLocation(result.text);
     // Engines can record canonical paths (notably /private/var on macOS)
     // while the workspace is opened through a symlink. Keep the logical
     // workspace identity, but retry that same source's physical spelling.
@@ -504,25 +519,9 @@ export const make = Effect.gen(function* () {
         !relative.startsWith(`..${path.sep}`) &&
         !path.isAbsolute(relative)
       ) {
-        const canonicalPosition =
-          input.pageHint === undefined
-            ? `${input.line}:${input.column ?? 0}:${canonicalSource}`
-            : `${input.line}:${input.column ?? 0}:${input.pageHint}:${canonicalSource}`;
-        const retry = yield* runNavigation({
-          ...navigation,
-          command: resolvedRuntime.command,
-          args: [
-            "view",
-            "-i",
-            canonicalPosition,
-            "-o",
-            navigation.outputPath,
-            "-d",
-            navigation.directory,
-          ],
-        });
-        if (Option.isSome(retry) && retry.value.code === 0 && !retry.value.timedOut)
-          location = parseSyncTexForwardLocation(`${retry.value.stdout}\n${retry.value.stderr}`);
+        // Unlike the first query, a failed retry is not reported: the line stays unmapped.
+        const retry = yield* view(canonicalSource);
+        if (retry._tag === "output") location = parseSyncTexForwardLocation(retry.text);
       }
     }
     const current = yield* loadNavigation(input);
@@ -544,9 +543,7 @@ export const make = Effect.gen(function* () {
     if (navigation._tag === "unavailable") return navigation;
     const resolvedRuntime = yield* resolveNavigator;
     if (resolvedRuntime._tag === "unavailable") return resolvedRuntime;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
-    const result = yield* runNavigation({
+    const result = yield* queryNavigation({
       ...navigation,
       command: resolvedRuntime.command,
       args: [
@@ -557,19 +554,8 @@ export const make = Effect.gen(function* () {
         navigation.directory,
       ],
     });
-    if (Option.isNone(result)) {
-      return unavailable(
-        "navigator-failed",
-        "Scient's source-navigation helper could not be started.",
-      );
-    }
-    if (result.value.timedOut)
-      return unavailable("query-timed-out", "Source navigation took too long. Try again.");
-    if (result.value.code !== 0)
-      return unavailable("navigator-failed", "Source navigation could not be completed.");
-    const locations = parseSyncTexInverseLocations(
-      `${result.value.stdout}\n${result.value.stderr}`,
-    );
+    if (result._tag === "unavailable") return result;
+    const locations = parseSyncTexInverseLocations(result.text);
     if (locations.length === 0) {
       return unavailable("position-unmapped", "No source line is mapped to this PDF position.");
     }
@@ -608,10 +594,8 @@ export const make = Effect.gen(function* () {
         column: location.column,
       } satisfies ScientLatexInverseSyncResult;
     }
-    if (locations.length > 0) {
-      return unavailable("invalid-source", "The matching source is outside the workspace.");
-    }
-    return unavailable("position-unmapped", "No source line is mapped to this PDF position.");
+    // Every location lay outside the workspace (the list is not empty: see above).
+    return unavailable("invalid-source", "The matching source is outside the workspace.");
   });
 
   /** One sheet record (`{n` at the start of a line) per page of the compiled output. */
@@ -684,7 +668,7 @@ export const make = Effect.gen(function* () {
       pages,
       (page) =>
         Effect.gen(function* () {
-          const result = yield* runNavigation({
+          const result = yield* queryNavigation({
             ...navigation,
             command: resolvedRuntime.command,
             args: [
@@ -695,11 +679,8 @@ export const make = Effect.gen(function* () {
               navigation.directory,
             ],
           });
-          if (Option.isNone(result) || result.value.timedOut || result.value.code !== 0)
-            return "failed" as const;
-          for (const location of parseSyncTexInverseLocations(
-            `${result.value.stdout}\n${result.value.stderr}`,
-          )) {
+          if (result._tag === "unavailable") return "failed" as const;
+          for (const location of parseSyncTexInverseLocations(result.text)) {
             const absoluteInput = path.isAbsolute(location.input)
               ? path.resolve(location.input)
               : path.resolve(navigation.metadata.compileDirectory, location.input);
@@ -736,8 +717,6 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<ScientLatexPageAnchorsResult> {
     const navigation = yield* loadNavigation(input);
     if (navigation._tag === "unavailable") return navigation;
-    const beforeQuery = yield* validateSources(input.workspaceRoot, navigation.receipt);
-    if (beforeQuery !== null) return beforeQuery;
     const key = [input.workspaceRoot, input.artifactId, input.revisionId].join("\u0000");
     const cached = anchorCache.get(key);
     if (cached) return cached;

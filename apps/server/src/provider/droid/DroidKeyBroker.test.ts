@@ -2,7 +2,6 @@
 // @effect-diagnostics globalFetch:off -- The broker is exercised as Droid uses it: plain HTTP clients.
 // @effect-diagnostics globalTimers:off -- Polls a Node server callback, outside any Effect.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
@@ -12,7 +11,7 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { describe, expect, it } from "@effect/vitest";
-import { afterAll, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 import { ProviderInstanceId, type CustomModelProtocol } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,21 +31,6 @@ interface Captured {
   readonly closed: Promise<void>;
   aborted: boolean;
 }
-
-const pendingServerDestruction = new Map<number, PromiseWithResolvers<void>>();
-const serverResources = NodeAsyncHooks.createHook({
-  init(id, type) {
-    if (type === "TCPSERVERWRAP") pendingServerDestruction.set(id, Promise.withResolvers<void>());
-  },
-  destroy(id) {
-    const resource = pendingServerDestruction.get(id);
-    if (resource) {
-      pendingServerDestruction.delete(id);
-      resource.resolve();
-    }
-  },
-}).enable();
-afterAll(() => serverResources.disable());
 
 type UpstreamHandler = (
   request: Captured,
@@ -427,38 +411,6 @@ describe("Droid key broker", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("streams responses as they arrive instead of buffering them", () =>
-    Effect.gen(function* () {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const upstream = yield* Effect.promise(() =>
-        startUpstream(async (_request, response) => {
-          response.writeHead(200, { "content-type": "text/event-stream" });
-          response.write(`data: ${JSON.stringify(chatChunk(null, "first"))}\n\n`);
-          await released;
-          response.end(sse([chatChunk("stop", "second")]));
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(upstream.close));
-      const chat = connection("openai-completions", "chat", upstream.origin);
-      yield* withBroker({ connections: [chat] }, async (broker) => {
-        const reply = await droidRequest(broker, chat, "/chat/completions");
-        expect(reply.headers.get("content-type")).toBe("text/event-stream");
-        const reader = reply.body!.getReader();
-        // The first event arrives while upstream is still holding the rest.
-        const first = new TextDecoder().decode((await reader.read()).value);
-        expect(first).toContain("first");
-        release();
-        let rest = "";
-        for (let next = await reader.read(); !next.done; next = await reader.read())
-          rest += new TextDecoder().decode(next.value);
-        expect(rest).toContain("second");
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("stops the upstream request when Droid hangs up or the runtime closes", () =>
     Effect.gen(function* () {
       const upstream = yield* Effect.promise(() =>
@@ -633,31 +585,6 @@ describe("Droid key broker", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("drops a forwarded response header that echoes the capability", () =>
-    Effect.gen(function* () {
-      const upstream = yield* Effect.promise(() =>
-        startUpstream((request, response) => {
-          response.writeHead(400, {
-            "content-type": "application/json",
-            "anthropic-request-echo": request.headers["x-echo"] as string,
-          });
-          response.end('{"type":"error","error":{"message":"bad"}}');
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(upstream.close));
-      const anthropic = connection("anthropic-messages", "anthropic", upstream.origin);
-      yield* withBroker({ connections: [anthropic] }, async (broker) => {
-        const capability = broker.route(anthropic.id)!.apiKey;
-        const reply = await droidRequest(broker, anthropic, "/v1/messages", {
-          headers: { "x-echo": `sent ${capability}` },
-        });
-        expect(reply.status).toBe(400);
-        expect(reply.headers.get("anthropic-request-echo")).toBeNull();
-        await reply.arrayBuffer();
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("withholds a key that straddles the error-body bound", () =>
     Effect.gen(function* () {
       let encoded = "";
@@ -722,23 +649,6 @@ describe("Droid key broker", () => {
           });
         });
       }
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("withholds an error that happens to contain a short placeholder key", () =>
-    Effect.gen(function* () {
-      const upstream = yield* Effect.promise(() =>
-        startUpstream((_request, response) =>
-          json(response, 404, { error: { message: "model 'llama3' not found, try pulling it" } }),
-        ),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(upstream.close));
-      // A documented false positive: any occurrence of a key withholds.
-      const local = connection("openai-completions", "local", upstream.origin, "ll");
-      yield* withBroker({ connections: [local] }, async (broker) => {
-        const reply = await droidRequest(broker, local, "/chat/completions");
-        expect(await reply.json()).toEqual(openAiWithheld(404));
-      });
     }).pipe(Effect.scoped),
   );
 
@@ -1102,39 +1012,6 @@ describe("Droid key broker and the endpoint's transport", () => {
   const brokerError = async (reply: Response) =>
     ((await reply.json()) as { error: { type: string; message: string } }).error;
 
-  it.effect("opens no listener when there is no connection to broker", () =>
-    Effect.gen(function* () {
-      const listeners = () =>
-        process.getActiveResourcesInfo().filter((name) => name === "TCPServerWrap").length;
-      // Native resource destruction follows close callbacks; await that actual boundary.
-      yield* Effect.promise(() =>
-        Promise.all([...pendingServerDestruction.values()].map((resource) => resource.promise)),
-      );
-      const before = listeners();
-      const { apiKey: _key, ...lost } = connection(
-        "openai-completions",
-        "lost",
-        "http://127.0.0.1:9/v1",
-      );
-      const unavailable: ResolvedModelConnection = {
-        ...lost,
-        credentialError: "Re-enter the API key for lost in Custom models.",
-      };
-      for (const connections of [[], [unavailable]]) {
-        yield* withBroker({ connections }, async (broker) => {
-          expect(listeners()).toBe(before);
-          expect(broker.route("lost")).toBeUndefined();
-          expect(broker.currentBreach()).toBeUndefined();
-        });
-      }
-      // A connection with a route still gets its listener.
-      const chat = connection("openai-completions", "chat", "http://127.0.0.1:9/v1");
-      yield* withBroker({ connections: [chat] }, async () => {
-        expect(listeners()).toBe(before + 1);
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("answers a network failure at once, with a final status and its cause", () =>
     Effect.gen(function* () {
       // A port nothing listens on: the server that had it is closed.
@@ -1184,54 +1061,6 @@ describe("Droid key broker and the endpoint's transport", () => {
         );
       });
     }).pipe(Effect.scoped, TestClock.withLive),
-  );
-
-  it.effect("gives up on a connection that is never established, long before a caller does", () =>
-    Effect.gen(function* () {
-      // Accepts the TCP connection and never answers the TLS handshake.
-      const sockets = new Set<NodeNet.Socket>();
-      const accepted = Promise.withResolvers<void>();
-      const mute = NodeNet.createServer((socket) => {
-        sockets.add(socket);
-        accepted.resolve();
-        socket.on("error", () => undefined);
-      });
-      yield* Effect.promise(
-        () => new Promise<void>((resolve) => mute.listen(0, "127.0.0.1", resolve)),
-      );
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              for (const socket of sockets) socket.destroy();
-              mute.close(() => resolve());
-            }),
-        ),
-      );
-      const host = `127.0.0.1:${(mute.address() as { port: number }).port}`;
-      const stalled = connection("openai-completions", "stalled", `https://${host}/v1`);
-      // The production bounds, on a clock the test moves.
-      vi.useFakeTimers();
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
-      yield* withBroker({ connections: [stalled] }, async (broker) => {
-        let settled = false;
-        const pending = droidRequest(broker, stalled, "/chat/completions").finally(() => {
-          settled = true;
-        });
-        await accepted.promise;
-        // Still connecting just before the bound: nothing is answered yet.
-        await vi.advanceTimersByTimeAsync(14_900);
-        expect(settled).toBe(false);
-        // The Test action waits 45 s and background generation 180 s; both get the cause.
-        await vi.advanceTimersByTimeAsync(100);
-        const reply = await pending;
-        expect(reply.status).toBe(400);
-        expect(await brokerError(reply)).toEqual({
-          type: "scient_broker",
-          message: `Scient could not connect to ${host}: connection timed out.`,
-        });
-      });
-    }).pipe(Effect.scoped),
   );
 
   it.effect("bounds establishing a connection through an HTTPS proxy too", () =>

@@ -105,6 +105,37 @@ function RecordingProgress({ state }: { state: RecordingStatus["state"] }) {
   );
 }
 
+function RecordingRowEnd({
+  duration,
+  date,
+  actions,
+}: {
+  duration: number | undefined;
+  date: string | undefined;
+  actions: readonly RecordingAction[];
+}) {
+  const gt = useGT();
+  return (
+    <>
+      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        {[duration ? recordingTime(duration) : undefined, date].filter(Boolean).join(" · ")}
+      </span>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button size="icon-sm" variant="ghost-muted-row" aria-label={gt`Recording actions`} />
+          }
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup>
+          <RecordingMenuItems actions={actions} />
+        </MenuPopup>
+      </Menu>
+    </>
+  );
+}
+
 /** A click on a row's own control (checkbox, button, menu, name field) is not a click to open it. */
 const fromControl = (event: React.MouseEvent) =>
   event.target instanceof Element &&
@@ -137,6 +168,11 @@ export function RecordingsPage({
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search.trim().slice(0, 256));
   const [statusFilter, setStatusFilter] = useState("");
+  const clearFilters = () => {
+    setSearch("");
+    setProjectFilter("");
+    setStatusFilter("");
+  };
   const [sort, setSort] = useState("newest");
   const [dragging, setDragging] = useState(false);
   const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
@@ -995,15 +1031,7 @@ export function RecordingsPage({
                 ]}
               />
               {(query || projectFilter || statusFilter) && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setSearch("");
-                    setProjectFilter("");
-                    setStatusFilter("");
-                  }}
-                >
+                <Button size="xs" variant="ghost" onClick={clearFilters}>
                   {gt`Clear filters`}
                 </Button>
               )}
@@ -1167,14 +1195,7 @@ export function RecordingsPage({
                     </Button>
                   </div>
                 ) : (
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setSearch("");
-                      setProjectFilter("");
-                      setStatusFilter("");
-                    }}
-                  >
+                  <Button variant="outline" onClick={clearFilters}>
                     {gt`Clear filters`}
                   </Button>
                 )}
@@ -1330,7 +1351,7 @@ export function RecordingsPage({
                         onClick={() => void openRecording({ project, source, revisions: [] })}
                       >
                         <span className="block text-sm font-medium">
-                          <MiddleTruncate value={title} />
+                          <MiddleTruncate value={title} valueDirection="auto" />
                         </span>
                         {manyProjects && (
                           <span className="block text-xs text-muted-foreground">
@@ -1354,27 +1375,7 @@ export function RecordingsPage({
                         </Button>
                       </span>
                     )}
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {[duration ? recordingTime(duration) : undefined, visibleDate]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            size="icon-sm"
-                            variant="ghost-muted-row"
-                            aria-label={gt`Recording actions`}
-                          />
-                        }
-                      >
-                        <EllipsisIcon />
-                      </MenuTrigger>
-                      <MenuPopup>
-                        <RecordingMenuItems actions={actions} />
-                      </MenuPopup>
-                    </Menu>
+                    <RecordingRowEnd duration={duration} date={visibleDate} actions={actions} />
                   </div>
                 );
               }
@@ -1438,7 +1439,7 @@ export function RecordingsPage({
                           {...(renameSession ? { onRename: renameSession } : {})}
                         />
                       ) : (
-                        <MiddleTruncate value={title} />
+                        <MiddleTruncate value={title} valueDirection="auto" />
                       )}
                     </span>
                     {(manyProjects || job.settings.language !== "auto") && (
@@ -1555,27 +1556,7 @@ export function RecordingsPage({
                       {gt`Review`}
                     </Button>
                   ) : null}
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {[duration ? recordingTime(duration) : undefined, visibleDate]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <Button
-                          size="icon-sm"
-                          variant="ghost-muted-row"
-                          aria-label={gt`Recording actions`}
-                        />
-                      }
-                    >
-                      <EllipsisIcon />
-                    </MenuTrigger>
-                    <MenuPopup>
-                      <RecordingMenuItems actions={actions} />
-                    </MenuPopup>
-                  </Menu>
+                  <RecordingRowEnd duration={duration} date={visibleDate} actions={actions} />
                 </div>
               );
             }}

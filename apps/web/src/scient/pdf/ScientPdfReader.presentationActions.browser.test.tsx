@@ -207,23 +207,6 @@ it("saves the painted PDF while a newer source stages, is held, or fails", async
   expect(saveCopy).toHaveBeenCalledTimes(5);
 });
 
-it("keeps a stale notice for generated PDFs outside the LaTeX header", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  if (sourceA._tag !== "generated-pdf") throw new Error("Expected a generated fixture");
-  await render(
-    _fixture,
-    { ...sourceA, bindingStatus: "stale" },
-    assetA,
-    presentation("revision-a", assetA.url),
-  );
-  expect(_fixture.mount.textContent).toContain(
-    "PDF is out of date. Showing the previous revision.",
-  );
-});
-
 function _createFixture() {
   let painted: ReturnType<typeof presentation> | null = null;
   const stack = new AsyncDisposableStack();

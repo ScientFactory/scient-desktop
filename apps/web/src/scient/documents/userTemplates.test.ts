@@ -10,7 +10,6 @@ import {
   isFolderTemplate,
   isUntouchedNewLatexDocument,
   templateCompanions,
-  templateContents,
   templateName,
   withEmptyTitle,
 } from "./documentTemplates";
@@ -108,11 +107,6 @@ describe("the person's own templates", () => {
     await userTemplates.rename(saved.id, "Lab notes");
     expect(userTemplates.get(saved.id)).toMatchObject({ name: "Lab notes", source: "newer" });
     await userTemplates.remove(saved.id);
-  });
-
-  it("copy a built-in template's source and files", () => {
-    expect(templateContents("article").files).toEqual({});
-    expect(Object.keys(templateContents("thesis").files)).toContain("chapters/introduction.tex");
   });
 
   it("read the files a source includes, inside its folder only", () => {

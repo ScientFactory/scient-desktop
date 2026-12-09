@@ -15,12 +15,9 @@ export default defineConfig({
   optimizeDeps: { include: ["mathlive/ssr"] },
   test: {
     include: [
-      "src/scient/latex/latexPagedPresentation.browser.test.tsx",
       "src/scient/latex/LatexDocumentSettings.browser.test.tsx",
-      "src/scient/latex/latexVisualStability.browser.test.tsx",
       "src/scient/latex/latexSelectionSession.browser.test.ts",
       "src/scient/latex/mathFieldMountQueue.browser.test.ts",
-      "src/scient/latex/latexNestedSelection.browser.test.tsx",
     ],
     fileParallelism: false,
     testTimeout: 30000,

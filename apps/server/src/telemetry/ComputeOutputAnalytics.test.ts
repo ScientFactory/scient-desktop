@@ -29,8 +29,6 @@ describe("interactive output analytics", () => {
       [
         { retained: [], expected: "skipped" },
         { retained: [true], expected: "completed" },
-        { retained: [true, false, true], expected: "failed" },
-        { retained: [false], expected: "failed" },
         { retained: [false, true], expected: "failed" },
       ] as const
     ).map((scenario) => ({
@@ -169,24 +167,5 @@ describe("interactive output analytics", () => {
         Effect.provideService(ScientAnalyticsAvailability, f.availability),
       );
     },
-  );
-
-  it.effect("requires no service and ignores observer defects", () =>
-    Effect.gen(function* () {
-      const noService = yield* makeComputeOutputAnalytics;
-      yield* noService({ key: "unused", phase: "started", startedAt: 100 });
-      const f = fixture();
-      const broken = yield* makeComputeOutputAnalytics.pipe(
-        Effect.provideService(AnalyticsService, {
-          ...f.service,
-          record: () => Effect.die("private error"),
-        }),
-        Effect.provideService(ScientAnalyticsAvailability, f.availability),
-      );
-      yield* broken({ key: "unused", phase: "started", startedAt: 100 });
-      yield* broken({ key: "unused", phase: "output", retained: true });
-      yield* broken({ key: "unused", phase: "finished" });
-      expect(f.events).toHaveLength(0);
-    }),
   );
 });

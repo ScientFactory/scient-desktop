@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { requiredValue } from "./lib/scient-cli-args.ts";
+
 export interface NextScientStableVersion {
   readonly currentVersion: string;
   readonly version: string;
@@ -7,13 +9,6 @@ export interface NextScientStableVersion {
 }
 
 const STABLE_TAG_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
-
-function requiredValue(args: ReadonlyArray<string>, flag: string): string {
-  const index = args.indexOf(flag);
-  const value = index >= 0 ? args[index + 1]?.trim() : undefined;
-  if (!value) throw new Error(`${flag} is required.`);
-  return value;
-}
 
 export function resolveNextScientStableVersion(latestTag: string): NextScientStableVersion {
   const match = STABLE_TAG_PATTERN.exec(latestTag.trim());

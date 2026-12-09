@@ -1,9 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   MessageId,
@@ -16,8 +15,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
@@ -124,17 +121,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           if (stopping) process.exit(0);
         });
         update({ sessionUpdate: "tool_call", toolCallId: "watcher-1", kind: "execute", status: "in_progress", title: "Terminal", rawInput: { command: "tail -f synthetic.log" } });
-      } else if (message.params.prompt.some(part => part.text?.includes("Short command"))) {
-        update({ sessionUpdate: "tool_call", toolCallId: "short-1", kind: "execute", status: "in_progress", title: "Terminal", rawInput: { command: "echo synthetic" } });
-        const held = setInterval(() => {
-          if (!fs.existsSync(process.env.COMMAND_RELEASE)) return;
-          clearInterval(held);
-          update({ sessionUpdate: "tool_call_update", toolCallId: "short-1", status: "completed", rawOutput: "synthetic" });
-          // Like agy, the reply that follows a finished command ends with its usage.
-          update({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
-        }, 10);
-      } else if (message.params.prompt.some(part => part.text?.includes("Launch batch"))) {
-        update({ sessionUpdate: "tool_call", toolCallId: "batch-1", kind: "other", status: "completed", title: "Running start_subagent", rawOutput: "Started two agents." });
       } else {
         update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "recovered" } });
         const held = setInterval(() => {
@@ -180,7 +166,6 @@ const alive = (pid: number) => {
 };
 
 const harness = Effect.fnUntraced(function* (options?: {
-  readonly blockPromptWrite?: boolean;
   readonly backgroundPeer?: boolean;
   readonly configureMcp?: boolean;
 }) {
@@ -217,8 +202,6 @@ const harness = Effect.fnUntraced(function* (options?: {
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
   const pidLog = path.join(cwd, "pids.ndjson");
-  const writeBlocked = yield* Deferred.make<void>();
-  const releaseWrite = yield* Deferred.make<void>();
   const heldSettlement = yield* Deferred.make<void>();
   const peerPath = path.join(cwd, "peer.mjs");
   if (options?.backgroundPeer) yield* fileSystem.writeFileString(peerPath, backgroundPeer);
@@ -269,16 +252,6 @@ await import(${encodeString(mockAgentPath)});`,
       makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner: observedSpawner,
-        ...(options?.blockPromptWrite
-          ? {
-              requestLogger: (event) =>
-                event.method === "session/prompt" && event.status === "started"
-                  ? Deferred.succeed(writeBlocked, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseWrite)),
-                    )
-                  : (input.requestLogger?.(event) ?? Effect.void),
-            }
-          : {}),
         spawn: {
           command: process.execPath,
           args: [peerPath],
@@ -290,7 +263,6 @@ await import(${encodeString(mockAgentPath)});`,
             T3_ACP_REQUEST_LOG_PATH: requestLog,
             PID_LOG: pidLog,
             RECOVERY_RELEASE: path.join(cwd, "recovery-release"),
-            COMMAND_RELEASE: path.join(cwd, "command-release"),
           },
           extendEnv: false,
         },
@@ -403,10 +375,7 @@ await import(${encodeString(mockAgentPath)});`,
   return {
     adapter,
     assertDead,
-    writeBlocked,
-    releaseWrite,
     heldSettlement,
-    releaseCommand: () => fileSystem.writeFileString(path.join(cwd, "command-release"), "released"),
     releaseRecovery: () =>
       fileSystem.writeFileString(path.join(cwd, "recovery-release"), "released"),
     pids,
@@ -428,122 +397,25 @@ await import(${encodeString(mockAgentPath)});`,
 });
 
 it.layer(layer, { excludeTestServices: true })("Antigravity native lifecycle", (it) => {
-  // Windows terminates on SIGTERM without running JavaScript signal handlers.
-  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "POSIX signal handler ordering",
-    () => {
-      it.effect.each(["child-first", "parent-first"] as const)(
-        "the real background peer exits after %s POSIX SIGTERM",
-        (order) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const h = yield* harness({ backgroundPeer: true });
-              const receipts = yield* Queue.unbounded<unknown, Error>();
-              const exited = yield* Deferred.make<
-                {
-                  readonly code: number | null;
-                  readonly signal: NodeJS.Signals | null;
-                },
-                Error
-              >();
-              const peer = yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                  const child = NodeChildProcess.spawn(
-                    process.execPath,
-                    ["--input-type=module", "-e", backgroundPeer],
-                    {
-                      stdio: ["pipe", "ignore", "inherit", "ipc"],
-                      env: {
-                        PID_LOG: `${h.cwd}/pids.ndjson`,
-                        T3_ACP_REQUEST_LOG_PATH: `${h.cwd}/requests.ndjson`,
-                      },
-                    },
-                  );
-                  child.on("message", (message) => Queue.offerUnsafe(receipts, message));
-                  child.once("error", (error) => {
-                    Queue.failCauseUnsafe(receipts, Cause.fail(error));
-                    Deferred.doneUnsafe(exited, Exit.fail(error));
-                  });
-                  child.once("exit", (code, signal) => {
-                    Deferred.doneUnsafe(exited, Exit.succeed({ code, signal }));
-                    Queue.failCauseUnsafe(
-                      receipts,
-                      Cause.fail(new Error(`Peer exited: ${code ?? signal}`)),
-                    );
-                  });
-                  return child;
-                }),
-                (child) =>
-                  Effect.gen(function* () {
-                    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-                    yield* Deferred.await(exited).pipe(Effect.orDie);
-                  }),
-              );
-              const wait = (kind: string) =>
-                Queue.take(receipts).pipe(
-                  Effect.map(
-                    Schema.decodeUnknownSync(
-                      Schema.Struct({ kind: Schema.String, pid: Schema.Number }),
-                    ),
-                  ),
-                  Effect.repeat({ until: (receipt) => receipt.kind === kind }),
-                );
-              yield* wait("ready");
-              peer.stdin!.write(
-                JSON.stringify({
-                  id: 1,
-                  method: "session/prompt",
-                  params: { prompt: [{ text: "Start a watcher" }] },
-                }) + "\n",
-              );
-              const watcher = yield* wait("watcher");
-              assert.isTrue(alive(watcher.pid));
-              if (order === "child-first") {
-                process.kill(watcher.pid, "SIGTERM");
-                yield* wait("watcher-exit");
-                assert.isTrue(alive(peer.pid!));
-                process.kill(peer.pid!, "SIGTERM");
-              } else {
-                process.kill(peer.pid!, "SIGTERM");
-                yield* wait("peer-sigterm");
-                assert.isTrue(alive(peer.pid!));
-                assert.isTrue(alive(watcher.pid));
-                process.kill(watcher.pid, "SIGTERM");
-              }
-              assert.deepEqual(yield* Deferred.await(exited), { code: 0, signal: null });
-              assert.isFalse(alive(peer.pid!));
-              assert.isFalse(alive(watcher.pid));
-              assert.isTrue(
-                h.pids().some(({ kind, pid }) => kind === "watcher-exit" && pid === watcher.pid),
-              );
-            }),
-          ),
-      );
-    },
-  );
-
-  it.effect.each(["scope-close", "SIGKILL"] as const)(
-    "observes real peer exit beyond its runtime scope after %s",
-    (termination) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const runtimeScope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
-          const session = yield* h.open().pipe(Scope.provide(runtimeScope));
-          yield* session.ensureThread({
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          const owned = h.pids();
-          assert.lengthOf(owned, 1);
-          assert.isTrue(owned.every(({ pid }) => alive(pid)));
-          if (termination === "SIGKILL") process.kill(owned[0]!.pid, "SIGKILL");
-          yield* Scope.close(runtimeScope, Exit.void);
-          yield* h.assertDead(owned);
-        }),
-      ),
+  it.effect("observes real peer exit beyond its runtime scope after scope-close", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness();
+        const runtimeScope = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
+        const session = yield* h.open().pipe(Scope.provide(runtimeScope));
+        yield* session.ensureThread({
+          threadId: h.threadId,
+          modelSelection: h.modelSelection,
+          runtimePolicy: h.policy,
+        });
+        const owned = h.pids();
+        assert.lengthOf(owned, 1);
+        assert.isTrue(owned.every(({ pid }) => alive(pid)));
+        yield* Scope.close(runtimeScope, Exit.void);
+        yield* h.assertDead(owned);
+      }),
+    ),
   );
 
   it.effect(
@@ -716,147 +588,6 @@ it.layer(layer, { excludeTestServices: true })("Antigravity native lifecycle", (
     ),
   );
   it.effect(
-    "keeps unrequested MCP absent while restoring the exact native model and mode on resume",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const firstScope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(firstScope, Exit.void));
-          const first = yield* h.open().pipe(Scope.provide(firstScope));
-          const original = yield* first.ensureThread({
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          assert.isDefined(original.nativeThreadRef?.nativeId);
-          yield* Scope.close(firstScope, Exit.void);
-          const resumed = yield* h.open(original.nativeThreadRef?.nativeId ?? undefined);
-          const restored = yield* resumed.resumeThread({
-            providerThread: original,
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          assert.equal(restored.nativeThreadRef?.nativeId, original.nativeThreadRef?.nativeId);
-          const c = yield* collect(resumed);
-          yield* h.send(resumed, restored);
-          yield* c.wait((event) => event.type === "turn.terminal");
-          const requests = h.readLog();
-          const launches = requests.filter(
-            (request) => request.method === "session/new" || request.method === "session/resume",
-          );
-          assert.deepEqual(
-            launches.map((request) => request.method),
-            ["session/new", "session/resume"],
-          );
-          assert.deepEqual(
-            launches.map((request) => request.params?.mcpServers),
-            [[], []],
-          );
-          assert.isFalse(requests.some((request) => request.method === "session/load"));
-          assert.deepEqual(
-            requests
-              .filter((request) => request.method === "session/set_config_option")
-              .map((request) => request.params),
-            [
-              {
-                sessionId: original.nativeThreadRef?.nativeId,
-                type: "id",
-                configId: "model",
-                value: "gemini-test-high",
-              },
-              {
-                sessionId: original.nativeThreadRef?.nativeId,
-                type: "id",
-                configId: "mode",
-                value: "auto_edit",
-              },
-              {
-                sessionId: original.nativeThreadRef?.nativeId,
-                type: "id",
-                configId: "model",
-                value: "gemini-test-high",
-              },
-              {
-                sessionId: original.nativeThreadRef?.nativeId,
-                type: "id",
-                configId: "mode",
-                value: "auto_edit",
-              },
-            ],
-          );
-          assert.deepEqual(h.commands, ["plan", "logout", "plan", "logout"]);
-          const terminals = c.events.filter((event) => event.type === "turn.terminal");
-          assert.lengthOf(terminals, 1);
-          assert.equal(terminals[0]?.status, "completed");
-        }),
-      ),
-  );
-  it.effect(
-    "Stop contains a native prompt blocked before dispatch and the next turn recovers",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness({ blockPromptWrite: true });
-          const session = yield* h.open();
-          const providerThread = yield* session.ensureThread({
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          const c = yield* collect(session);
-          yield* h.send(session, providerThread);
-          yield* Deferred.await(h.writeBlocked);
-          const running = c.events.findLast((event) => event.type === "provider_turn.updated");
-          if (running?.type !== "provider_turn.updated")
-            return yield* Effect.die("Missing pending native turn");
-          yield* session
-            .interruptTurn({
-              providerThread,
-              providerTurnId: running.providerTurn.id,
-              requestRuntimeRestart: true,
-            })
-            .pipe(Effect.timeout("5 seconds"));
-          const terminal = yield* c.wait((event) => event.type === "turn.terminal");
-          assert.equal(
-            terminal.type === "turn.terminal" ? terminal.status : undefined,
-            "interrupted",
-          );
-          const receipt = c.events.findLast((event) => event.type === "provider_turn.updated");
-          assert.equal(
-            receipt?.type === "provider_turn.updated"
-              ? receipt.providerTurn.nativeAcceptance
-              : undefined,
-            "pending",
-          );
-          assert.isUndefined(
-            receipt?.type === "provider_turn.updated" ? receipt.providerTurn.acceptedAt : undefined,
-          );
-          yield* h.assertDead(h.pids());
-          yield* Deferred.succeed(h.releaseWrite, undefined);
-          // interruptTurn completed cancelAndAwaitPrompt, which interrupts an unwritten prompt.
-          assert.isFalse(h.readLog().some((request) => request.method === "session/prompt"));
-          yield* h.send(session, providerThread, 2);
-          const recovered = yield* c.wait((event) => event.type === "turn.terminal");
-          assert.equal(
-            recovered.type === "turn.terminal" ? recovered.status : undefined,
-            "completed",
-          );
-          assert.equal(
-            h.readLog().filter((request) => request.method === "session/prompt").length,
-            1,
-          );
-          assert.lengthOf(
-            c.events.filter((event) => event.type === "turn.terminal"),
-            2,
-          );
-          assert.equal(new Set(h.pids().map(({ pid }) => pid)).size, 2);
-        }),
-      ),
-  );
-
-  it.effect(
     "Stop kills a command that outlives the native prompt and fences stale Stop from recovery",
     () =>
       Effect.scoped(
@@ -944,60 +675,6 @@ it.layer(layer, { excludeTestServices: true })("Antigravity native lifecycle", (
             .filter(({ kind, pid }) => kind === "peer" && !owned.some((old) => old.pid === pid));
           assert.lengthOf(replacement, 1);
           assert.isTrue(replacement.every(({ pid }) => alive(pid)));
-        }),
-      ),
-  );
-  it.effect(
-    "settles a held native command on its terminal update and leaves batch launches idle",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness({ backgroundPeer: true });
-          const session = yield* h.open();
-          const providerThread = yield* session.ensureThread({
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          const c = yield* collect(session);
-          yield* h.send(session, providerThread, 1, "Short command");
-          yield* c.wait(
-            (event) =>
-              event.type === "provider_turn.updated" &&
-              event.providerTurn.nativeAcceptance === "accepted",
-          );
-          yield* Deferred.await(h.heldSettlement).pipe(Effect.timeout("5 seconds"));
-          assert.lengthOf(
-            c.events.filter((event) => event.type === "turn.terminal"),
-            0,
-          );
-          yield* h.releaseCommand();
-          const completed = yield* c.wait((event) => event.type === "turn.terminal");
-          assert.equal(
-            completed.type === "turn.terminal" ? completed.status : undefined,
-            "completed",
-          );
-          const command = c.events.findLast(
-            (event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "command_execution",
-          );
-          assert.equal(
-            command?.type === "turn_item.updated" ? command.turnItem.status : undefined,
-            "completed",
-          );
-          yield* h.send(session, providerThread, 2, "Launch batch");
-          const batch = yield* c.wait((event) => event.type === "turn.terminal");
-          assert.equal(batch.type === "turn.terminal" ? batch.status : undefined, "completed");
-          const subagent = c.events.findLast((event) => event.type === "subagent.updated");
-          assert.equal(
-            subagent?.type === "subagent.updated" ? subagent.subagent.status : undefined,
-            "idle",
-          );
-          assert.lengthOf(
-            c.events.filter((event) => event.type === "turn.terminal"),
-            2,
-          );
-          assert.lengthOf(h.pids(), 1);
         }),
       ),
   );

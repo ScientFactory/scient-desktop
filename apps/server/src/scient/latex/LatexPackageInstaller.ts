@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 import { latexEngineEnvironment } from "./latexCommand.ts";
+import { PACKAGE_NAME_PATTERN } from "./latexPreamble.ts";
 import { makeLatexProcessRetirementMarkers } from "./latexProcessRetirement.ts";
 
 export interface LatexPackageInstallInput {
@@ -96,8 +97,13 @@ const UNKNOWN_PACKAGE_PATTERNS: ReadonlyArray<RegExp> = [
   /cannot find package\s+(\S+)/giu,
 ];
 
+/**
+ * A managed tlmgr older than the repository's infrastructure refuses every install with this
+ * warning unless given `--force`. Updating tlmgr itself on Windows needs the tlmgr.bat shim.
+ */
+const OUTDATED_TLMGR_PATTERN = /tlmgr itself needs to be updated/u;
+
 const SEARCH_PACKAGE_HEADING_PATTERN = /^(\S[^\s:]*):\s*$/u;
-const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 /** A file name a probe may be handed: a bare name, never a path or an option. */
 const PROBE_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
@@ -478,6 +484,26 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const runInstall = Effect.fn("LatexPackageInstaller.runInstall")(function* (input: {
+    readonly packages: ReadonlyArray<string>;
+    readonly binDirectory: string;
+    readonly timeout: Duration.Input;
+  }) {
+    const attempt = yield* runTlmgr({
+      binDirectory: input.binDirectory,
+      args: ["install", ...input.packages],
+      timeout: input.timeout,
+    });
+    if (attempt === null || attempt.ok || !OUTDATED_TLMGR_PATTERN.test(attempt.output)) {
+      return attempt;
+    }
+    return yield* runTlmgr({
+      binDirectory: input.binDirectory,
+      args: ["install", "--force", ...input.packages],
+      timeout: input.timeout,
+    });
+  });
+
   /** The fetch itself, over names already deduplicated and checked. */
   const installNamed = Effect.fn("LatexPackageInstaller.installNamed")(function* (input: {
     readonly packages: ReadonlyArray<string>;
@@ -488,9 +514,9 @@ export const make = Effect.gen(function* () {
     if (input.binDirectory.length === 0) return { installed: [], failed: requested };
 
     const timeout = input.timeout;
-    const attempt = yield* runTlmgr({
+    const attempt = yield* runInstall({
+      packages: requested,
       binDirectory: input.binDirectory,
-      args: ["install", ...requested],
       timeout,
     });
     if (attempt === null) return { installed: [], failed: requested };
@@ -528,9 +554,9 @@ export const make = Effect.gen(function* () {
     }
     if (owners.length === 0) return { installed, failed };
 
-    const mapped = yield* runTlmgr({
+    const mapped = yield* runInstall({
+      packages: owners,
       binDirectory: input.binDirectory,
-      args: ["install", ...owners],
       timeout,
     });
     if (mapped?.ok === true) return { installed: [...installed, ...owners], failed };

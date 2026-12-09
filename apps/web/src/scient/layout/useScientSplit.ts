@@ -126,24 +126,12 @@ export function useScientSplit(options: UseScientSplitOptions) {
     const drag = dragRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) return;
     event.preventDefault();
-    drag.pendingFraction =
+    drag.pendingFraction = scientSplitFractionFromPointer(
       axis === "y"
-        ? scientSplitFractionFromPointer(
-            {
-              pointerY: event.clientY,
-              top: drag.top,
-              height: drag.height,
-            },
-            bounds,
-          )
-        : scientSplitFractionFromPointer(
-            {
-              pointerX: event.clientX,
-              left: drag.left,
-              width: drag.width,
-            },
-            bounds,
-          );
+        ? { pointerY: event.clientY, top: drag.top, height: drag.height }
+        : { pointerX: event.clientX, left: drag.left, width: drag.width },
+      bounds,
+    );
     if (drag.frame !== null) return;
     drag.frame = requestAnimationFrame(() => {
       const active = dragRef.current;

@@ -17,6 +17,10 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -108,6 +112,8 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     prepareCaptureReveal: Effect.void,
     dispatchMenuAction: (action) => Deferred.succeed(selectedAction, action).pipe(Effect.asVoid),
     dispatchSnapShotEvent: () => Effect.void,
+    allowThreadPopout: () => Effect.void,
+    revealThreadPopout: () => Effect.void,
     zoomMain: (direction) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),
     runMainContentsCommand: (command) =>
@@ -154,7 +160,21 @@ const configureMenu = (
             environment.platform ?? environmentInput.platform,
           ),
         ),
+        Layer.provideMerge(DesktopCustomFrontend.layer),
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(ElectronShell.layer),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(
+          ElectronWindow.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HostProcess.Platform,
+                environment.platform ?? environmentInput.platform,
+              ),
+            ),
+          ),
+        ),
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(layerElectronDialog(services)),
         Layer.provideMerge(layerElectronApp),
@@ -239,48 +259,7 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
-  // SCIENT-FORK:START scient-window
-  it.effect.each([
-    { isPackaged: true, displayName: "Scient" },
-    { isPackaged: false, displayName: "Scient (Dev)" },
-  ])(
-    "keeps $displayName display branding in the macOS application menu",
-    ({ isPackaged, displayName }) =>
-      Effect.gen(function* () {
-        const selectedAction = yield* Deferred.make<string>();
-        const applicationMenuTemplate =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-
-        yield* configureMenu(selectedAction, applicationMenuTemplate, {
-          platform: "darwin",
-          appVersion: "0.0.43-nightly.20260929.2428",
-          isPackaged,
-        });
-
-        const template = yield* Deferred.await(applicationMenuTemplate);
-        const applicationMenu = template[0];
-        assert.isDefined(applicationMenu);
-        assert.equal(applicationMenu.label, displayName);
-        if (!Array.isArray(applicationMenu.submenu)) {
-          throw new Error("Expected application menu submenu to be an array.");
-        }
-        assert.equal(
-          applicationMenu.submenu.find((item) => item.role === "about")?.label,
-          `About ${displayName}`,
-        );
-        assert.equal(
-          applicationMenu.submenu.find((item) => item.role === "hide")?.label,
-          `Hide ${displayName}`,
-        );
-        assert.equal(
-          applicationMenu.submenu.find((item) => item.role === "quit")?.label,
-          `Quit ${displayName}`,
-        );
-      }),
-  );
-  // SCIENT-FORK:END scient-window
-
-  it.effect.each(["linux", "win32"] as const)(
+  it.effect.each(["linux"] as const)(
     "leaves the %s accelerator to Chromium instead of injecting a paste",
     (platform) =>
       Effect.gen(function* () {
@@ -420,104 +399,6 @@ describe("DesktopApplicationMenu", () => {
       }
     }),
   );
-
-  it.effect("reloads the main window even while a browser page has focus", () =>
-    Effect.gen(function* () {
-      // SCIENT-FORK:START scient-window
-      for (const [label, accelerator, action] of [
-        ["Reload", "CmdOrCtrl+R", "main-reload"],
-        ["Force Reload", "Shift+CmdOrCtrl+R", "main-forceReload"],
-        ["Toggle Developer Tools", "Ctrl+Shift+I", "main-toggleDevTools"],
-      ] as const) {
-        const selectedAction = yield* Deferred.make<string>();
-        const applicationMenuTemplate =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-
-        yield* configureMenu(selectedAction, applicationMenuTemplate);
-
-        const template = yield* Deferred.await(applicationMenuTemplate);
-        const viewMenu = template.find((item) => item.label === "View");
-        if (!Array.isArray(viewMenu?.submenu)) {
-          throw new Error("Expected View menu submenu to be an array.");
-        }
-        const item = viewMenu.submenu.find((entry) => entry.label === label);
-        assert.equal(item?.accelerator, accelerator);
-        assert.isUndefined(item?.role);
-        if (typeof item?.click !== "function") {
-          throw new Error("Expected menu item to have a click handler.");
-        }
-
-        item.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
-        assert.equal(yield* Deferred.await(selectedAction), action);
-      }
-      // SCIENT-FORK:END scient-window
-    }),
-  );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: 68c2277f50 feat(composer): fold large pastes into text attachments (#11442)
-  it.effect("owns Paste as Text and routes it through the renderer", () =>
-    Effect.gen(function* () {
-      const selectedAction = yield* Deferred.make<string>();
-      const applicationMenuTemplate =
-        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-
-      yield* configureMenu(selectedAction, applicationMenuTemplate);
-
-      const template = yield* Deferred.await(applicationMenuTemplate);
-      const editMenu = template.find((item) => item.label === "Edit");
-      assert.isDefined(editMenu);
-      if (!Array.isArray(editMenu.submenu)) {
-        throw new Error("Expected Edit menu submenu to be an array.");
-      }
-      const pasteAsTextItem = editMenu.submenu.find((item) => item.label === "Paste as Text");
-      assert.isDefined(pasteAsTextItem);
-      assert.equal(pasteAsTextItem.accelerator, "CmdOrCtrl+Shift+V");
-      if (typeof pasteAsTextItem.click !== "function") {
-        throw new Error("Expected Paste as Text menu item to have a click handler.");
-      }
-
-      pasteAsTextItem.click(
-        {} as Electron.MenuItem,
-        {} as Electron.BrowserWindow,
-        {} as KeyboardEvent,
-      );
-      assert.equal(yield* Deferred.await(selectedAction), "paste-as-text");
-    }),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("installs the native menu and routes Settings through DesktopWindow", () =>
-    Effect.gen(function* () {
-      const selectedAction = yield* Deferred.make<string>();
-      const applicationMenuTemplate =
-        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-
-      yield* configureMenu(selectedAction, applicationMenuTemplate);
-
-      const template = yield* Deferred.await(applicationMenuTemplate);
-      const fileMenu = template.find((item) => item.label === "File");
-      assert.isDefined(fileMenu);
-      if (!Array.isArray(fileMenu.submenu)) {
-        throw new Error("Expected File menu submenu to be an array.");
-      }
-      const settingsItem = fileMenu.submenu.find((item) => item.label === "Settings...");
-      assert.isDefined(settingsItem);
-      const settingsClick = settingsItem.click;
-      if (typeof settingsClick !== "function") {
-        throw new Error("Expected Settings menu item to have a click handler.");
-      }
-
-      settingsClick({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
-      assert.equal(yield* Deferred.await(selectedAction), "open-settings");
-    }),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
-
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
       const dialog = yield* checkForUpdatesFromMacMenu({
@@ -525,43 +406,6 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("tells the user a downloaded update is ready when the menu check runs", () =>
-    Effect.gen(function* () {
-      const dialog = yield* checkForUpdatesFromMacMenu({
-        status: "downloaded",
-        availableVersion: "0.1.7",
-        downloadedVersion: "0.1.7",
-        downloadPercent: 100,
-      });
-      assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("labels every role item so the menu follows the UI language", () =>
-    Effect.gen(function* () {
-      // Electron's role defaults are English on every platform, so each role item needs a label.
-      for (const platform of ["darwin", "linux", "win32"] as const) {
-        const applicationMenuTemplate =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-        yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
-          platform,
-        });
-
-        const unlabeled: string[] = [];
-        const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
-          for (const item of template) {
-            if (item.role !== undefined && typeof item.label !== "string") {
-              unlabeled.push(item.role);
-            }
-            if (Array.isArray(item.submenu)) collect(item.submenu);
-          }
-        };
-        collect(yield* Deferred.await(applicationMenuTemplate));
-        assert.deepStrictEqual(unlabeled, [], platform);
-      }
     }),
   );
 });

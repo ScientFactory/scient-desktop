@@ -8,9 +8,7 @@ import type {
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Client for Scient conversation import: admit an upload, preview the staged
@@ -30,12 +28,8 @@ export const createEnvironmentConversationImportUpload = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly upload: ScientConversationImportCreateUploadRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.createUpload(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -50,12 +44,8 @@ export const previewEnvironmentConversationImport = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly importId: ConversationImportId;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.preview(),
     timeoutMs: PREVIEW_TIMEOUT_MS,
@@ -71,12 +61,8 @@ export const confirmEnvironmentConversationImport = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientConversationImportConfirmRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.import(),
     timeoutMs: IMPORT_TIMEOUT_MS,
@@ -91,12 +77,8 @@ export const cancelEnvironmentConversationImport = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly importId: ConversationImportId;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.cancel(),
     timeoutMs: REQUEST_TIMEOUT_MS,

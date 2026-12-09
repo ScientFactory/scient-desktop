@@ -62,6 +62,9 @@ const resolveAllowedRelease = Effect.fn("ScientSkillsToolkit.resolveAllowedRelea
   }
   const matches = skillScope.skills.filter((skill) => skill.name === requestedName);
   if (matches.length === 0) {
+    if (skillScope.disabledSkillNames?.has(requestedName.trim().toLowerCase())) {
+      return yield* toolError("not-found", `${requestedName} is turned off for this project.`);
+    }
     const nearest = nearestSkillNames(
       skillScope.skills.map((skill) => skill.name),
       requestedName,
@@ -279,58 +282,57 @@ const readMissHint = Effect.fn("ScientSkillsToolkit.readMissHint")(function* (na
 });
 
 /** Save the user's own skill; it reaches agents from the next message, like any skill change. */
-export const savePersonalSkillForInvocation = Effect.fn("ScientSkillsToolkit.savePersonal")(
-  function* (
-    personal: PersonalSkills.PersonalSkillsShape,
-    input: {
-      readonly name: string;
-      readonly files: ReadonlyArray<{ readonly path: string; readonly content: string }>;
-    },
-  ) {
-    const paths = new Set<string>();
-    for (const file of input.files) {
-      if (paths.has(file.path))
-        return yield* toolError("invalid-skill", `${file.path} is listed twice.`);
-      paths.add(file.path);
-    }
-    const saved = yield* personal
-      .save({
-        name: input.name,
-        files: Object.fromEntries(input.files.map((file) => [file.path, file.content])),
-      })
-      .pipe(Effect.mapError(personalError));
-    const status = saved.created ? ("created" as const) : ("updated" as const);
-    return {
+const savePersonalSkillForInvocation = Effect.fn("ScientSkillsToolkit.savePersonal")(function* (
+  personal: PersonalSkills.PersonalSkillsShape,
+  input: {
+    readonly name: string;
+    readonly files: ReadonlyArray<{ readonly path: string; readonly content: string }>;
+  },
+) {
+  const paths = new Set<string>();
+  for (const file of input.files) {
+    if (paths.has(file.path))
+      return yield* toolError("invalid-skill", `${file.path} is listed twice.`);
+    paths.add(file.path);
+  }
+  const saved = yield* personal
+    .save({
       name: input.name,
-      status,
-      active: saved.active,
-      message: saved.withheld
-        ? `Saved ${input.name}, but it is withheld: ${saved.withheld}`
-        : saved.created
-          ? `Saved ${input.name}. It is on for every agent from the user's next message. They can turn it off or undo this from its row in Settings → Extensions → Skills.`
-          : `Updated ${input.name}; the earlier version is kept. ${saved.active ? "It stays on." : "It stays off, as the user set it."} The user can undo this from its row in Settings → Extensions → Skills.`,
-    };
-  },
-);
+      files: Object.fromEntries(input.files.map((file) => [file.path, file.content])),
+    })
+    .pipe(Effect.mapError(personalError));
+  const status = saved.created ? ("created" as const) : ("updated" as const);
+  return {
+    name: input.name,
+    status,
+    active: saved.active,
+    message: saved.withheld
+      ? `Saved ${input.name}, but it is withheld: ${saved.withheld}`
+      : saved.created
+        ? `Saved ${input.name}. It is on for every agent from the user's next message. They can turn it off or undo this from its row in Settings → Extensions → Skills.`
+        : `Updated ${input.name}; the earlier version is kept. ${saved.active ? "It stays on." : "It stays off, as the user set it."} The user can undo this from its row in Settings → Extensions → Skills.`,
+  };
+});
 
-export const readPersonalSkillForInvocation = Effect.fn("ScientSkillsToolkit.readPersonal")(
-  function* (personal: PersonalSkills.PersonalSkillsShape, input: { readonly name: string }) {
-    const files = yield* personal
-      .read(input.name)
-      .pipe(
-        Effect.catch((error) =>
-          error.reason === "not-found"
-            ? readMissHint(input.name).pipe(
-                Effect.flatMap((hint) =>
-                  Effect.fail(toolError("not-found", `${error.message}${hint}`)),
-                ),
-              )
-            : Effect.fail(personalError(error)),
-        ),
-      );
-    return { name: input.name, files: [...files] };
-  },
-);
+const readPersonalSkillForInvocation = Effect.fn("ScientSkillsToolkit.readPersonal")(function* (
+  personal: PersonalSkills.PersonalSkillsShape,
+  input: { readonly name: string },
+) {
+  const files = yield* personal
+    .read(input.name)
+    .pipe(
+      Effect.catch((error) =>
+        error.reason === "not-found"
+          ? readMissHint(input.name).pipe(
+              Effect.flatMap((hint) =>
+                Effect.fail(toolError("not-found", `${error.message}${hint}`)),
+              ),
+            )
+          : Effect.fail(personalError(error)),
+      ),
+    );
+  return { name: input.name, files: [...files] };
+});
 
 /**
  * Which skill an agent loaded: the name of one built into Scient, otherwise only where it came

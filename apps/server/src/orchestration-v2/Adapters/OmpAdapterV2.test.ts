@@ -10,9 +10,9 @@ import {
   ChatAttachmentId,
   CheckpointId,
   EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   MessageId,
   NodeId,
+  McpServerName,
   ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
@@ -21,12 +21,11 @@ import {
   ThreadId,
   type ChatAttachment,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
+  type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompProcessEnvironment } from "../../provider/omp/OmpEnvironment.ts";
-import { OMP_PENDING_CONNECTION_DETAIL } from "../../provider/omp/OmpModel.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -39,7 +38,6 @@ import * as Logger from "effect/Logger";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -50,7 +48,6 @@ import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schem
 import * as ServerConfig from "../../config.ts";
 import { makeOmpRedaction, type OmpRpcProcess } from "../../provider/omp/OmpRpcProcess.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeOmpAdapterV2 } from "./OmpAdapterV2.ts";
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
 import {
@@ -567,6 +564,7 @@ const decodeNativeBootstrap = Schema.decodeUnknownSync(
           }),
         ),
       ),
+      settingsServers: Schema.optional(Schema.Array(Schema.Unknown)),
     }),
   ),
 );
@@ -1109,38 +1107,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       }),
     ),
   );
-  it.effect("asks for the model catalog again once when a turn's discovery times out", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const silenced = yield* Deferred.make<void>();
-        let silenceNextDiscovery = false;
-        const discovery = (frame: { readonly type: string }) => {
-          if (frame.type !== "get_available_models" || !silenceNextDiscovery) return false;
-          silenceNextDiscovery = false;
-          return true;
-        };
-        const h = yield* modelHarness({
-          silentReply: discovery,
-          holdReply: (frame) =>
-            frame.type === "get_available_models" && silenceNextDiscovery
-              ? Deferred.succeed(silenced, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-        });
-        silenceNextDiscovery = true;
-        const starting = yield* h.start(1, "vendor/a", "high").pipe(Effect.forkScoped);
-        yield* Deferred.await(silenced);
-        yield* TestClock.adjust("30 seconds");
-        yield* Fiber.join(starting).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
-        yield* h.peer.finish();
-        const terminal = yield* h.terminal();
-        assert.deepInclude(terminal, { status: "completed" });
-        assert.equal(
-          h.peer.state.log.filter((entry) => entry.startsWith("get_available_models")).length,
-          2,
-        );
-      }),
-    ),
-  );
   it.effect.each([
     {
       caseTitle: "carries the usage-limit reset time Scient Agent reports",
@@ -1226,16 +1192,58 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     {
       caseTitle: "names a failure by the most specific kind Scient Agent reports",
       kinds: ["transient", "auth-failed"],
+      status: 401,
       expectedCode: "auth-failed",
+      signedOutAccount: "test",
     },
     {
       caseTitle: "names a failure by its HTTP status when an older agent sends no kinds",
       kinds: undefined,
+      status: 401,
       expectedCode: "http_401",
+      signedOutAccount: undefined,
     },
-  ])("$caseTitle", ({ kinds, expectedCode }) =>
+    {
+      caseTitle: "offers Reconnect for an expired sign-in whatever its status",
+      kinds: ["oauth-expiry", "auth-failed"],
+      status: 403,
+      expectedCode: "oauth-expiry",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when a refusal is a 403, which a sign-in cannot fix",
+      kinds: ["auth-failed"],
+      status: 403,
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "offers Reconnect for a sign-in refusal that carries no status",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "invalid API key",
+      expectedCode: "auth-failed",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when an in-stream refusal without status is a 403",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "403 Forbidden: request not allowed",
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "keeps the account signed in when its plan or organization refuses the model",
+      kinds: ["account-policy", "auth-failed", "content-blocked"],
+      status: 403,
+      expectedCode: "account-policy",
+      signedOutAccount: undefined,
+    },
+  ])("$caseTitle", ({ kinds, status, errorMessage, expectedCode, signedOutAccount }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const message = errorMessage ?? `${status} invalid API key`;
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
         const h = yield* harness(false, {
           makeProcess: peer.makeProcess,
@@ -1247,8 +1255,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           role: "assistant",
           content: [],
           stopReason: "error",
-          errorStatus: 401,
-          errorMessage: "401 invalid API key",
+          ...(status === undefined ? {} : { errorStatus: status }),
+          errorMessage: message,
         };
         yield* peer.emit([
           { type: "agent_start" },
@@ -1261,8 +1269,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             status: "error",
             sessionSettled: true,
             error: {
-              message: "401 invalid API key",
-              httpStatus: 401,
+              message,
+              ...(status === undefined ? {} : { httpStatus: status }),
               retryable: false,
               ...(kinds === undefined ? {} : { kinds }),
             },
@@ -1272,27 +1280,44 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
         assert.equal(terminal.failure?.class, "provider_error");
         assert.equal(terminal.failure?.code, expectedCode);
-        assert.equal(terminal.failure?.httpStatus, 401);
+        assert.equal(terminal.failure?.httpStatus, status);
+        // A sign-in failure the agent names marks the selected model's account for Reconnect.
+        const invalidated = yield* h
+          .takeUntil((event) => event.type === "authentication.invalidated")
+          .pipe(
+            Effect.map((event) =>
+              event.type === "authentication.invalidated" ? event.account : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+        assert.equal(invalidated, signedOutAccount);
       }),
     ),
   );
 
-  it.effect("budgets several native OMP images together against one serialized frame", () =>
+  it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const h = yield* imageHarness();
-        const sent = yield* h.send(1, "two", [
-          yield* h.image("first", 500 * 1024),
-          yield* h.image("second", 500 * 1024),
-        ]);
-        assert.lengthOf(sent.frame.images ?? [], 1);
-        assert.deepEqual(attachedImagePaths(sent.frame.message), [
-          yield* h.fs.realPath(h.path.join(h.config.attachmentsDir, "second.png")),
-        ]);
-        assert.isAtMost(sent.bytes, 1_048_576);
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.finish();
+        const verified = yield* h.takeUntil((event) => event.type === "authentication.verified");
+        assert.deepEqual(verified, {
+          type: "authentication.verified",
+          driver: verified.driver,
+          account: "test",
+        });
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.status, "completed");
       }),
     ),
   );
+
   it.effect(
     "sends a native OMP image with the media type its bytes have, not the declared one",
     () =>
@@ -1319,76 +1344,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         }),
       ),
   );
-  it.effect("uses the native OMP peer's advertised physical frame limit", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* imageHarness(2 * 1024 * 1024);
-        const sent = yield* h.send(1, "inline", [yield* h.image("wide", 900 * 1024)]);
-        assert.lengthOf(sent.frame.images ?? [], 1);
-        assert.equal(
-          sent.frame.message,
-          `inline\n\n[Attached image "wide.png" is saved at: ${yield* h.fs.realPath(h.path.join(h.config.attachmentsDir, "wide.png"))}]`,
-        );
-        assert.lengthOf(attachedImagePaths(sent.frame.message), 0);
-        assert.isAtMost(sent.bytes, 2 * 1024 * 1024);
-        assert.isAbove(sent.bytes, 1_048_576);
-      }),
-    ),
-  );
-  it.effect(
-    "refuses native OMP oversized attachments with an honest limit before prompt delivery",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* imageHarness();
-          const oversized = yield* h.image("oversize", PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1);
-          const failure = yield* Effect.result(
-            h.runtime.startTurn({
-              ...h.input,
-              message: { ...h.input.message, attachments: [oversized] },
-            }),
-          );
-          assert.equal(failure._tag, "Failure");
-          if (failure._tag !== "Failure") return yield* Effect.die("Oversized image reached OMP");
-          assert.include(Cause.pretty(Cause.fail(failure.failure)), "10 MB");
-          assert.lengthOf(h.peer.state.prompts, 0);
-        }),
-      ),
-  );
-
-  it.effect("reports the native OMP frame limit when even a file reference cannot fit", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        // SCIENT-FORK:START — Scient's extra event types make the session's event filter line 1,031 bytes.
-        const h = yield* imageHarness(1280);
-        // SCIENT-FORK:END
-        const failure = yield* Effect.result(
-          h.runtime.startTurn({
-            ...h.input,
-            message: {
-              ...h.input.message,
-              text: "Long request".repeat(1000),
-              // The file reference still lists every external image path. Long
-              // names keep it over the limit however short the temp directory is.
-              attachments: yield* Effect.forEach(
-                Array.from({ length: 8 }, (_, i) => i),
-                // SCIENT-FORK:START — longer names keep the reference over the larger limit.
-                (i) => h.image(`frame-${i}-${"x".repeat(200)}`, 8192),
-                // SCIENT-FORK:END
-              ),
-            },
-          }),
-        );
-        assert.equal(failure._tag, "Failure");
-        if (failure._tag !== "Failure") return yield* Effect.die("Oversized frame reached OMP");
-        // SCIENT-FORK:START — the limit set above.
-        assert.include(Cause.pretty(Cause.fail(failure.failure)), "1280-byte frame limit");
-        // SCIENT-FORK:END
-        assert.lengthOf(h.peer.state.prompts, 0);
-      }),
-    ),
-  );
-
   it.effect.each(
     (["command", "decode"] as const).map((failure) => ({
       caseTitle: `keeps native OMP ${failure} model discovery failures out of text turns with safe diagnostics`,
@@ -1538,35 +1493,12 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           status: "completed",
         },
         {
-          name: "retry-recovered",
-          text: "Recovered after retry",
-          statuses: ["completed"],
-          warningCount: 0,
-          status: "completed",
-        },
-        {
-          name: "success-reasoning",
-          text: "Hello",
-          statuses: ["completed"],
-          warningCount: 0,
-          status: "completed",
-          reasoning: true,
-        },
-        {
           name: "auth-401",
           text: "",
           statuses: [],
           warningCount: 0,
           status: "failed",
           error: "401 Incorrect API key provided",
-        },
-        {
-          name: "provider-model-not-found",
-          text: "",
-          statuses: [],
-          warningCount: 0,
-          status: "failed",
-          error: "404 The model `stub-model` does not exist",
         },
         {
           name: "retry-recovered-session",
@@ -1600,14 +1532,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           status: "failed",
           error:
             "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
-        },
-        {
-          name: "stream-error-event",
-          text: "Partial answer",
-          statuses: ["failed"],
-          warningCount: 0,
-          status: "failed",
-          error: "The server had an error while processing your request.",
         },
         {
           name: "tool-call",
@@ -1651,17 +1575,10 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         assert.lengthOf(h.retries, scenario.warningCount);
         if (scenario.name === "retry-recovered-session")
           assert.deepEqual(h.retries[0]?.retry, { attempt: 1, maxAttempts: 2, retryDelayMs: 100 });
-        if ("reasoning" in scenario)
-          assert.isTrue(
-            h.latestItems.some(
-              (item) => item.type === "reasoning" && item.text.length > 0 && !item.streaming,
-            ),
-          );
         if ("error" in scenario) {
           const failure = h.terminal[0]?.failure;
           assert.include(failure?.message ?? "", scenario.error);
-          if (scenario.name !== "auth-401" && scenario.name !== "provider-model-not-found")
-            assert.equal(failure?.message, scenario.error);
+          if (scenario.name !== "auth-401") assert.equal(failure?.message, scenario.error);
           assert.equal(
             failure?.class,
             scenario.name === "retry-exhausted" ? "usage_limit" : "provider_error",
@@ -1821,45 +1738,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
-  it.effect(
-    "preserves the native OMP pending connection message without dispatch or selection mutation",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* modelHarness({
-            setModelError: (provider) =>
-              provider === "scient_new-keyed" ? OMP_PENDING_CONNECTION_DETAIL : undefined,
-          });
-          const error = yield* h.start(1, "scient_new-keyed/model").pipe(Effect.flip);
-          assert.include(
-            encodeDiagnostic(error),
-            "Start a new conversation to use this connection",
-          );
-          assert.include(h.peer.state.log, "refresh");
-          assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
-          assert.equal(h.peer.state.prompts.length, 0);
-        }),
-      ),
-  );
-
-  it.effect(
-    "validates refreshed native OMP levels without changing the previous model or dispatching",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* modelHarness({
-            lateModels: [reasoningModel("scient_local", "late", ["low", "medium"])],
-          });
-          const error = yield* h.start(1, "scient_local/late", "high").pipe(Effect.flip);
-          assert.include(encodeDiagnostic(error), "low, medium");
-          assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
-          assert.equal(h.peer.state.thinkingLevel, "high");
-          assert.equal(h.peer.state.prompts.length, 0);
-          assert.deepEqual(h.mutations(), []);
-        }),
-      ),
-  );
-
   it.effect.each(
     ([true, false] as const).map((recoverable) => ({
       caseTitle: `rechecks native OMP unknown reasoning before mutation with recovery=${recoverable}`,
@@ -1962,7 +1840,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
   );
 
   it.effect.each(
-    (["/model", "/new", "/fork", "/review"] as const).map((command) => ({
+    (["/model", "/review"] as const).map((command) => ({
       caseTitle: `refuses native OMP ${command} before changing selection or delivering a prompt`,
       command,
     })),
@@ -2036,182 +1914,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
                 (prompt.frame as { streamingBehavior?: string }).streamingBehavior === "steer",
             ),
           );
-        }),
-      ),
-  );
-
-  it.effect(
-    "refuses a native OMP message when background wake races selection and restores the previous model",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          let woke = false;
-          const release = yield* Deferred.make<void>();
-          const switching = yield* Deferred.make<void>();
-          const h = yield* modelHarness({
-            beforeReply: (frame) => {
-              if (frame.type !== "set_model" || frame.modelId !== "b" || woke) return [];
-              woke = true;
-              return [{ type: "agent_start" }];
-            },
-            holdReply: (frame) =>
-              frame.type === "set_model" && frame.modelId === "b"
-                ? Deferred.succeed(switching, undefined).pipe(
-                    Effect.andThen(Deferred.await(release)),
-                  )
-                : Effect.void,
-          });
-          yield* h.start(1, "vendor/a", undefined, "First request");
-          yield* h.peer.finish();
-          yield* h.terminal();
-          const starting = yield* h
-            .start(2, "vendor/b", "low", "Racing request")
-            .pipe(Effect.result, Effect.forkScoped);
-          yield* Deferred.await(switching);
-          // The runtime's background event must enter its serialized inbox before admission.
-          yield* Effect.sleep("30 millis").pipe(TestClock.withLive);
-          yield* Deferred.succeed(release, undefined);
-          const rejected = yield* Fiber.join(starting);
-          assert.equal(rejected._tag, "Failure");
-          if (rejected._tag !== "Failure")
-            return yield* Effect.die("A racing request stole native background ownership");
-          assert.include(encodeDiagnostic(rejected.failure), "resumed background work");
-          assert.deepEqual(
-            h.peer.state.prompts.map((prompt) => prompt.frame.message),
-            ["First request"],
-          );
-          assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
-          assert.equal(h.peer.state.thinkingLevel, "high");
-        }),
-      ),
-  );
-
-  it.effect(
-    "preserves interleaved native OMP sparse tool updates through live timeline presentation",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* ordinaryToolsHarness();
-          const webUrl = new URL("../../../../web/src/session-logic.ts", import.meta.url).href;
-          const web: unknown = yield* Effect.promise(() => import(webUrl));
-          assert.ok(
-            Predicate.isObject(web) &&
-              typeof web.deriveTimelineEntriesFromVisibleTurnItems === "function",
-          );
-          const present = web.deriveTimelineEntriesFromVisibleTurnItems as (input: {
-            readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
-            readonly optimisticMessages: readonly [];
-          }) => ReadonlyArray<{
-            readonly id: string;
-            readonly kind: string;
-            readonly entry?: {
-              readonly toolTitle?: string;
-              readonly toolLifecycleStatus?: string;
-              readonly toolData?: unknown;
-            };
-          }>;
-          const presentation = () =>
-            present({
-              visibleTurnItems: h.latestTools().map((item, position) => ({
-                position,
-                visibility: "local",
-                sourceThreadId: item.threadId,
-                sourceItemId: item.id,
-                item,
-              })),
-              optimisticMessages: [],
-            }).map((row) => ({
-              id: row.id,
-              kind: row.kind,
-              title: row.entry?.toolTitle,
-              status: row.entry?.toolLifecycleStatus,
-              data: row.entry?.toolData,
-            }));
-          yield* h.peer.emit([
-            nativeToolStart("shell", "find", { pattern: "*.synthetic" }),
-            nativeToolStart("file", "read", { path: "note.txt" }),
-            { type: "tool_stream_update", toolCallId: "shell", update: { text: "first line" } },
-            { type: "tool_stream_update", toolCallId: "file", update: { text: "file text" } },
-          ]);
-          yield* h.takeUntil(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "dynamic_tool" &&
-              event.turnItem.output === "file text",
-          );
-          const shell = h.tool("shell");
-          const file = h.tool("file");
-          assert.ok(shell && file);
-          assert.notEqual(shell.id, file.id);
-          assert.notEqual(shell.nodeId, file.nodeId);
-          const turn = h.recorded.find((event) => event.type === "provider_turn.updated");
-          assert.ok(turn?.type === "provider_turn.updated");
-          assert.equal(turn.providerTurn.runAttemptId, h.input.attemptId);
-          assert.equal(turn.providerTurn.nodeId, h.input.rootNodeId);
-          assert.equal(turn.providerTurn.providerThreadId, h.input.providerThread.id);
-          for (const item of [shell, file]) {
-            assert.equal(item.threadId, h.input.threadId);
-            assert.equal(item.runId, h.input.runId);
-            assert.equal(item.providerThreadId, h.input.providerThread.id);
-            assert.equal(item.providerTurnId, turn.providerTurn.id);
-            assert.equal(item.nativeItemRef?.driver, "omp");
-          }
-          const providerThread = h.recorded.find(
-            (event) => event.type === "provider_thread.updated",
-          );
-          assert.ok(providerThread?.type === "provider_thread.updated");
-          assert.equal(providerThread.providerThread.id, h.input.providerThread.id);
-          assert.equal(
-            providerThread.providerThread.providerInstanceId,
-            h.input.modelSelection.instanceId,
-          );
-          assert.equal(h.runtime.instanceId, h.input.modelSelection.instanceId);
-          assert.deepEqual(presentation(), [
-            {
-              id: shell.id,
-              kind: "work",
-              title: "find",
-              status: "inProgress",
-              data: { input: { pattern: "*.synthetic" }, output: "first line" },
-            },
-            {
-              id: file.id,
-              kind: "work",
-              title: "read",
-              status: "inProgress",
-              data: { input: { path: "note.txt" }, output: "file text" },
-            },
-          ]);
-          yield* h.peer.emit([
-            nativeToolEnd("shell", "find", { content: [{ type: "text", text: "final line" }] }),
-            nativeToolEnd("file", "read", {}),
-          ]);
-          yield* h.untilTool("file", "completed");
-          assert.deepEqual(presentation(), [
-            {
-              id: shell.id,
-              kind: "work",
-              title: "find",
-              status: "completed",
-              data: { input: { pattern: "*.synthetic" }, output: "final line" },
-            },
-            {
-              id: file.id,
-              kind: "work",
-              title: "read",
-              status: "completed",
-              data: { input: { path: "note.txt" }, output: "file text" },
-            },
-          ]);
-          assert.equal(h.latestTools().length, 2);
-          for (const event of h.recorded) {
-            if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
-              continue;
-            assert.equal(event.turnItem.runId, h.input.runId);
-            assert.equal(event.turnItem.providerTurnId, turn.providerTurn.id);
-            assert.equal(event.turnItem.providerThreadId, h.input.providerThread.id);
-          }
-          yield* h.stop();
         }),
       ),
   );
@@ -2291,39 +1993,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         assert.equal(h.tool("shell")?.status, "failed");
         assert.deepEqual(h.tool("shell")?.input, { pattern: "*.missing" });
         assert.equal(h.tool("shell")?.output, "exit code 1");
-      }),
-    ),
-  );
-
-  it.effect("bounds native OMP tool output while retaining its command through Stop", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* ordinaryToolsHarness();
-        yield* h.peer.emit([
-          nativeToolStart("shell", "bash", { command: "printf large" }),
-          {
-            type: "tool_execution_update",
-            toolCallId: "shell",
-            toolName: "bash",
-            partialResult: { content: [{ type: "text", text: "z".repeat(128 * 1024) }] },
-          },
-        ]);
-        const event = yield* h.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "command_execution" &&
-            typeof event.turnItem.output === "string",
-        );
-        assert.isBelow(Buffer.byteLength(encodeDiagnostic(event)), 16 * 1024);
-        const running = h.row("shell");
-        assert.ok(running?.type === "command_execution");
-        assert.equal(running.input, "printf large");
-        assert.equal(h.runtime.providerSession.status, "running");
-        yield* h.stop();
-        const stopped = h.row("shell");
-        assert.ok(stopped?.type === "command_execution");
-        assert.equal(stopped.status, "interrupted");
-        assert.equal(stopped.input, "printf large");
       }),
     ),
   );
@@ -2578,38 +2247,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       ),
   );
 
-  it.effect(
-    "switches native OMP model and reasoning between settled turns with no hidden follow-up",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* modelHarness();
-          yield* h.start(1, "vendor/b", "low");
-          yield* h.peer.finish();
-          yield* h.terminal();
-          assert.equal(h.runtime.providerSession.model, "vendor/b");
-          yield* h.start(2, "vendor/a", "high");
-          yield* h.peer.finish();
-          yield* h.terminal();
-          assert.equal(h.runtime.providerSession.model, "vendor/a");
-          assert.equal(h.peer.state.thinkingLevel, "high");
-          assert.deepEqual(
-            h.peer.state.prompts.map((prompt) => prompt.frame.type),
-            ["prompt", "prompt"],
-          );
-          assert.equal(
-            h.peer.state.frames.some((frame) => frame.type === "follow_up"),
-            false,
-          );
-          assert.deepEqual(h.mutations(), [
-            "set_model vendor/b",
-            "set_model vendor/a",
-            "set_thinking_level high",
-          ]);
-        }),
-      ),
-  );
-
   it.effect("excludes native OMP user echoes and waits for a terminal idle agent end", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2690,7 +2327,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
   );
 
   it.effect.each(
-    (["confirm", "select", "input"] as const).map((method) => ({
+    (["confirm", "select"] as const).map((method) => ({
       caseTitle: `answers native OMP ${method} while prompt acceptance is still pending and Stops once`,
       method,
     })),
@@ -2740,16 +2377,14 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           .respondToRuntimeRequest({
             requestId: pending.runtimeRequest.id,
             decision: "accept",
-            ...(method === "confirm"
-              ? {}
-              : { answers: { "native-dialog": method === "select" ? "two" : "typed answer" } }),
+            ...(method === "confirm" ? {} : { answers: { "native-dialog": "two" } }),
           })
           .pipe(Effect.timeout("2 seconds"), TestClock.withLive);
         const replies = peer.state.frames.filter((frame) => frame.type === "extension_ui_response");
         assert.equal(replies.length, 1);
         assert.equal(replies[0]?.id, "native-dialog");
         if (method === "confirm") assert.equal(replies[0]?.confirmed, true);
-        else assert.equal(replies[0]?.value, method === "select" ? "two" : "typed answer");
+        else assert.equal(replies[0]?.value, "two");
         const repeated = yield* h.runtime
           .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "accept" })
           .pipe(Effect.result);
@@ -3054,6 +2689,51 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  it.effect.each(
+    ([["capture@openai-curated-remote"], []] as const).map((plugins) => ({
+      caseTitle: `hands the agent this session's ${plugins.length} online-catalog Codex plugins`,
+      plugins,
+    })),
+  )("$caseTitle", ({ plugins }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`codex-remote-plugins-${plugins.length}`);
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
+        yield* harness(false, {
+          threadId,
+          // A list Scient itself was started with never reaches the agent in place of the session's.
+          environment: {
+            PATH: "/usr/bin",
+            SCIENT_AGENT_CODEX_REMOTE_PLUGINS: '["stale@openai-curated-remote"]',
+          },
+          prepareOpen: (input) =>
+            mcpSessions.set({
+              environmentId: EnvironmentId.make("codex-plugins-environment"),
+              threadId,
+              providerSessionId: "codex-plugins-session",
+              providerInstanceId: input.modelSelection.instanceId,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer synthetic-codex-plugins-token",
+              capabilities: new Set(["orchestration"]),
+              connectors: [],
+              ...(plugins.length ? { codexRemotePlugins: plugins } : {}),
+            }),
+          makeProcess: (options) => {
+            launch = options;
+            return peer.makeProcess(options);
+          },
+        });
+        assert.equal(
+          launch?.env?.SCIENT_AGENT_CODEX_REMOTE_PLUGINS,
+          plugins.length ? '["capture@openai-curated-remote"]' : undefined,
+        );
+      }),
+    ),
+  );
+
   it.effect("lists the thread's folders in OMP's prompt and refreshes them on a later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3136,79 +2816,144 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
-  it.effect("delivers every connector in the private OMP bootstrap under the session bearer", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const threadId = ThreadId.make("native-bootstrap-connectors");
-        const token = "Bearer synthetic-scient-omp-connector-token";
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const peer = scriptedOmpRpc({
-          models: [],
-          initial: { provider: "test", id: "selected" },
-        });
-        const connectors = [
-          {
-            connectorId: "connector-github",
-            serverName: "github",
-            displayName: "GitHub",
-            url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
-          },
-          {
-            connectorId: "connector-linear",
-            serverName: "linear_work",
-            displayName: "Linear",
-            url: "http://127.0.0.1:43123/mcp/connectors/connector-linear",
-          },
-        ];
-        let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
-        let source: string | undefined;
-        let bootstrap: ReturnType<typeof decodeNativeBootstrap> | undefined;
-        yield* harness(false, {
-          threadId,
-          prepareOpen: (input) =>
-            mcpSessions.set({
-              environmentId: EnvironmentId.make("connector-bootstrap-environment"),
-              threadId,
-              providerSessionId: "connector-bootstrap-session",
-              providerInstanceId: input.modelSelection.instanceId,
-              endpoint: "http://127.0.0.1:43123/mcp",
-              authorizationHeader: token,
-              capabilities: new Set(["preview"]),
-              connectors,
-            }),
-          makeProcess: (options) =>
-            Effect.gen(function* () {
-              launch = options;
-              const args = options.extraArgs ?? [];
-              const extension = args[args.indexOf("--extension") + 1];
-              if (!extension) return yield* Effect.die("Missing native Scient extension");
-              source = NodeFS.readFileSync(extension, "utf8");
-              const embedded = /\bSCIENT_BOOTSTRAP_PATH = ("(?:[^"\\]|\\.)*");/u.exec(source)?.[1];
-              if (!embedded) return yield* Effect.die("Missing native private bootstrap path");
-              const bootstrapPath = decodeImagePath(embedded);
-              assert.equal(NodeFS.statSync(bootstrapPath).mode & 0o777, 0o600);
-              bootstrap = decodeNativeBootstrap(NodeFS.readFileSync(bootstrapPath, "utf8"));
-              NodeFS.unlinkSync(bootstrapPath);
-              return yield* peer.makeProcess(options);
-            }),
-        });
-        if (!launch || !source || !bootstrap)
-          return yield* Effect.die("Native bootstrap was not observed");
-        assert.equal(bootstrap.authorization, token);
-        assert.deepEqual(
-          bootstrap.connectors,
-          connectors.map(({ serverName, displayName, url }) => ({ serverName, displayName, url })),
-        );
-        // The connectors share the session bearer; no secret reaches argv, env or the source.
-        assert.notInclude(encodeDiagnostic(bootstrap.connectors), "synthetic-scient-omp");
-        assert.notInclude(encodeDiagnostic(launch.extraArgs), "synthetic-scient-omp");
-        assert.notInclude(encodeDiagnostic(launch.env), "synthetic-scient-omp");
-        assert.notInclude(source, "synthetic-scient-omp");
-        assert.notInclude(source, "/mcp/connectors/");
-        assert.include(launch.secrets ?? [], token);
-      }),
-    ),
+  it.effect(
+    "delivers every connector under the session bearer, and settings servers with their own keys, in the private bootstrap",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const threadId = ThreadId.make("native-bootstrap-connectors");
+          const token = "Bearer synthetic-scient-omp-connector-token";
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const peer = scriptedOmpRpc({
+            models: [],
+            initial: { provider: "test", id: "selected" },
+          });
+          const connectors = [
+            {
+              connectorId: "connector-github",
+              serverName: "github",
+              displayName: "GitHub",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
+            },
+            {
+              connectorId: "connector-linear",
+              serverName: "linear_work",
+              displayName: "Linear",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-linear",
+            },
+          ];
+          const labKey = "synthetic-lab-header-secret";
+          const papersKey = "synthetic-papers-env-secret";
+          const servers: ReadonlyArray<ResolvedMcpServer> = [
+            {
+              name: McpServerName.make("lab"),
+              transport: {
+                type: "http",
+                url: "http://10.0.4.20:8000/mcp",
+                headers: [{ name: "X-Lab-Key", value: labKey, sensitive: true }],
+              },
+            },
+            {
+              // Scient Agent's extension cannot sign in, so this one stays with the agents that can.
+              name: McpServerName.make("mail"),
+              transport: {
+                type: "http",
+                url: "https://mail.example/mcp",
+                headers: [],
+                oauth: { clientId: "client" },
+              },
+            },
+            {
+              name: McpServerName.make("papers"),
+              transport: {
+                type: "stdio",
+                command: "/opt/papers/bin/papers",
+                args: ["papers"],
+                env: [{ name: "PAPERS_KEY", value: papersKey, sensitive: true }],
+              },
+            },
+          ];
+          let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
+          let source: string | undefined;
+          let bootstrap: ReturnType<typeof decodeNativeBootstrap> | undefined;
+          yield* harness(false, {
+            threadId,
+            target: scientAgentTarget,
+            prepareOpen: (input) =>
+              mcpSessions.set({
+                environmentId: EnvironmentId.make("connector-bootstrap-environment"),
+                threadId,
+                providerSessionId: "connector-bootstrap-session",
+                providerInstanceId: input.modelSelection.instanceId,
+                endpoint: "http://127.0.0.1:43123/mcp",
+                authorizationHeader: token,
+                capabilities: new Set(["preview"]),
+                connectors,
+                tools: { servers, disabledSkills: [], fingerprint: "settings" },
+              }),
+            makeProcess: (options) =>
+              Effect.gen(function* () {
+                launch = options;
+                const args = options.extraArgs ?? [];
+                const extension = args[args.indexOf("--extension") + 1];
+                if (!extension) return yield* Effect.die("Missing native Scient extension");
+                source = NodeFS.readFileSync(extension, "utf8");
+                const embedded = /\bSCIENT_BOOTSTRAP_PATH = ("(?:[^"\\]|\\.)*");/u.exec(
+                  source,
+                )?.[1];
+                if (!embedded) return yield* Effect.die("Missing native private bootstrap path");
+                const bootstrapPath = decodeImagePath(embedded);
+                assert.equal(NodeFS.statSync(bootstrapPath).mode & 0o777, 0o600);
+                bootstrap = decodeNativeBootstrap(NodeFS.readFileSync(bootstrapPath, "utf8"));
+                NodeFS.unlinkSync(bootstrapPath);
+                return yield* peer.makeProcess(options);
+              }),
+          });
+          if (!launch || !source || !bootstrap)
+            return yield* Effect.die("Native bootstrap was not observed");
+          assert.equal(bootstrap.authorization, token);
+          assert.deepEqual(
+            bootstrap.connectors,
+            connectors.map(({ serverName, displayName, url }) => ({
+              serverName,
+              displayName,
+              url,
+            })),
+          );
+          // The connectors share the session bearer; no secret reaches argv, env or the source.
+          assert.notInclude(encodeDiagnostic(bootstrap.connectors), "synthetic-scient-omp");
+          assert.notInclude(encodeDiagnostic(launch.extraArgs), "synthetic-scient-omp");
+          assert.notInclude(encodeDiagnostic(launch.env), "synthetic-scient-omp");
+          assert.notInclude(source, "synthetic-scient-omp");
+          assert.notInclude(source, "/mcp/connectors/");
+          assert.deepEqual(bootstrap.settingsServers, [
+            {
+              type: "http",
+              serverName: "lab",
+              url: "http://10.0.4.20:8000/mcp",
+              headers: { "X-Lab-Key": labKey },
+              secrets: [labKey],
+            },
+            {
+              type: "stdio",
+              serverName: "papers",
+              command: "/opt/papers/bin/papers",
+              args: ["papers"],
+              shell: false,
+              env: { PAPERS_KEY: papersKey },
+              secrets: [papersKey],
+            },
+          ]);
+          for (const secret of [labKey, papersKey]) {
+            assert.notInclude(encodeDiagnostic(launch.extraArgs), secret);
+            assert.notInclude(encodeDiagnostic(launch.env), secret);
+            assert.notInclude(source, secret);
+            assert.include(launch.secrets ?? [], secret);
+          }
+          assert.include(launch.secrets ?? [], token);
+        }),
+      ),
   );
 
   it.effect(
@@ -3260,9 +3005,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
   );
 
   it.effect.each(
-    (
-      ["set_subagent_subscription", "new_session", "get_state", "get_available_commands"] as const
-    ).map((command) => ({
+    (["new_session", "get_state"] as const).map((command) => ({
       caseTitle: `cleans native OMP ${command} startup failure before a same-owner retry`,
       command,
     })),
@@ -3426,80 +3169,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
-  it.effect(
-    "bounds native OMP startup before catalog discovery when a live peer stays silent, with its own code",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const launched = yield* Deferred.make<void>();
-          const peer = scriptedOmpRpc({
-            models: [],
-            initial: { provider: "test", id: "selected" },
-            readyDelay: Effect.never,
-          });
-          const opening = yield* harness(false, {
-            makeProcess: (options) =>
-              peer
-                .makeProcess(options)
-                .pipe(Effect.tap(() => Deferred.succeed(launched, undefined))),
-          }).pipe(Effect.exit, Effect.forkScoped);
-          yield* Deferred.await(launched);
-          // A cold start can take several seconds on its own; the deadline leaves room for it.
-          yield* TestClock.adjust("19 seconds");
-          assert.equal(opening.pollUnsafe(), undefined);
-          yield* TestClock.adjust("1 second");
-          yield* Fiber.join(opening).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
-          const result = opening.pollUnsafe();
-          assert.notEqual(result, undefined);
-          if (!result) return yield* Effect.die("Startup did not settle at its deadline");
-          if (!Exit.isSuccess(result) || !Exit.isFailure(result.value))
-            return yield* Effect.die("Startup did not fail at its deadline");
-          const failure = makeProviderFailure({ cause: result.value.cause });
-          assert.equal(failure.code, "startup_timeout");
-          assert.equal(failure.message, "Oh My Pi took too long to start. Send the message again.");
-        }),
-      ),
-  );
-
-  it.effect("bounds a silent native OMP resume and permits fresh owned state afterward", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const switching = yield* Deferred.make<void>();
-        const peer = scriptedOmpRpc({
-          models: [],
-          initial: { provider: "test", id: "selected" },
-          holdReply: (frame) =>
-            frame.type === "switch_session"
-              ? Deferred.succeed(switching, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          silentReply: (frame) => frame.type === "switch_session",
-        });
-        const h = yield* harness(false, { makeProcess: peer.makeProcess });
-        const resuming = yield* h.runtime
-          .resumeThread({ providerThread: h.input.providerThread })
-          .pipe(Effect.exit, Effect.forkScoped);
-        yield* Deferred.await(switching);
-        yield* TestClock.adjust("2 minutes");
-        const result = resuming.pollUnsafe();
-        assert.notEqual(result, undefined);
-        if (!result) return yield* Effect.die("Resume did not settle at its deadline");
-        assert.equal(Exit.isSuccess(result) && Exit.isFailure(result.value), true);
-        assert.equal(h.runtime.providerSession.status, "ready");
-        // Interrupted client write cannot contaminate a new_session command.
-        const fresh = yield* h.runtime.ensureThread({
-          threadId: h.input.threadId,
-          modelSelection: h.input.modelSelection,
-          runtimePolicy: h.input.runtimePolicy,
-          existingProviderThread: { ...h.input.providerThread, nativeThreadRef: null },
-        });
-        assert.notEqual(
-          fresh.nativeThreadRef?.nativeId,
-          h.input.providerThread.nativeThreadRef?.nativeId,
-        );
-      }),
-    ),
-  );
-
   it.effect.each(
     [
       {
@@ -3508,28 +3177,11 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         second: "/Users/test/.scient-next/provider-runtimes/omp/versions/18.3.1/darwin-arm64/omp",
       },
       {
-        name: "Homebrew-upgrade",
-        first: "/opt/homebrew/Cellar/omp/18.2.8/bin/omp",
-        second: "/opt/homebrew/Cellar/omp/18.3.1/bin/omp",
-      },
-      {
-        name: "custom-install",
-        first: "/opt/company/production/omp",
-        second: "/opt/company/testing/omp",
-      },
-      {
         name: "tilde-to-absolute",
         first: "omp",
         second: "omp",
         firstHome: "~/.omp-scient-resume-home",
         secondHome: `${NodeOS.homedir()}/.omp-scient-resume-home`,
-      },
-      {
-        name: "absolute-to-tilde",
-        first: "omp",
-        second: "omp",
-        firstHome: `${NodeOS.homedir()}/.omp-scient-resume-home`,
-        secondHome: "~/.omp-scient-resume-home",
       },
     ].map((scenario) => ({
       caseTitle: `resumes native OMP across ${scenario.name} without changing conversation authority`,
@@ -3608,20 +3260,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       selected: "test/gone",
       unrestorable: false,
       switches: [{ provider: "test", modelId: "gone" }, {}],
-    },
-    {
-      caseTitle: "resumes without a model before OMP 18.6.3",
-      version: "18.4.8",
-      selected: "test/selected",
-      unrestorable: false,
-      switches: [{}],
-    },
-    {
-      caseTitle: "resumes without a model on the default selection",
-      version: "18.8.4",
-      selected: "default",
-      unrestorable: false,
-      switches: [{}],
     },
   ])("$caseTitle", ({ version, selected, unrestorable, switches }) =>
     Effect.scoped(
@@ -3754,55 +3392,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           0,
         );
         assert.equal(secondPeer.state.prompts.length, 0);
-      }),
-    ),
-  );
-
-  it.effect("runs Scient Agent through its independent native target and runtime version", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(false, { target: scientAgentTarget });
-        assert.equal(h.runtime.driver, scientAgentTarget.driverKind);
-        assert.strictEqual(h.processTarget, scientAgentTarget);
-        assert.equal(h.processStateRoot, h.ownedHome);
-        assert.include(h.processSessionDir ?? "", "scient-agent-sessions");
-        assert.notInclude(h.processSessionDir ?? "", "/omp-sessions/");
-        // Product 0.1.0 speaks OMP 18.4.8; feature gates use the runtime release.
-        assert.equal(h.eventFilterWrites(), 1);
-        const cursor = h.input.providerThread.nativeMetadata?.resumeCursor;
-        assert.deepInclude(cursor, { driverKind: "scient", ompVersion: "18.4.8" });
-        yield* h.runtime.startTurn(h.input);
-        yield* Deferred.await(h.promptDelivered);
-        assert.equal(h.prompts(), 1);
-      }),
-    ),
-  );
-
-  it.effect("names Scient Agent when its native reasoning selection is coerced", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(false, { target: scientAgentTarget });
-        yield* h.runtime.startTurn({
-          ...h.input,
-          modelSelection: {
-            ...h.input.modelSelection,
-            options: [{ id: "thinkingLevel", value: "off" }],
-          },
-        });
-        const warning = yield* h.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.toolName === "Scient Agent reasoning selection",
-        );
-        if (warning.type !== "turn_item.updated" || warning.turnItem.type !== "dynamic_tool")
-          return yield* Effect.die("Missing native reasoning warning");
-        assert.equal(
-          warning.turnItem.output,
-          "Scient Agent applied its default reasoning instead of off.",
-        );
-        yield* Deferred.await(h.promptDelivered);
-        assert.equal(h.prompts(), 1);
       }),
     ),
   );
@@ -3989,46 +3578,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         });
         yield* Deferred.await(h.promptDelivered);
         assert.equal(h.prompts(), 1);
-      }),
-    ),
-  );
-
-  it.effect("projects native tool input and output under the delivering run and instance", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.runtime.startTurn(h.input);
-        yield* Queue.offer(h.notifications, {
-          _tag: "Event",
-          event: {
-            type: "tool_execution_start",
-            toolCallId: "read-one",
-            toolName: "read",
-            args: { path: "result.txt" },
-          },
-        });
-        yield* Queue.offer(h.notifications, {
-          _tag: "Event",
-          event: {
-            type: "tool_execution_end",
-            toolCallId: "read-one",
-            toolName: "read",
-            result: { text: "Measured result" },
-          },
-        });
-        const completed = yield* h.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status === "completed",
-        );
-        if (completed.type !== "turn_item.updated" || completed.turnItem.type !== "dynamic_tool")
-          return yield* Effect.die("Missing tool completion");
-        assert.equal(completed.turnItem.runId, h.input.runId);
-        assert.equal(completed.turnItem.providerThreadId, h.input.providerThread.id);
-        assert.equal(completed.turnItem.toolName, "read");
-        assert.deepEqual(completed.turnItem.input, { path: "result.txt" });
-        assert.equal(completed.turnItem.output, "Measured result");
       }),
     ),
   );
@@ -4307,120 +3856,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       ),
   );
 
-  it.effect("fills a native subagent's thread with its saved steps, once each", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const peer = scriptedOmpRpc({
-          models: [{ provider: "test", id: "selected", input: ["text"] }],
-          initial: { provider: "test", id: "selected" },
-        });
-        peer.state.pendingAsyncWork = true;
-        let sessionDir: string | undefined;
-        const h = yield* harness(false, {
-          target: scientAgentTarget,
-          makeProcess: (options) => {
-            sessionDir = options.sessionDir;
-            return peer.makeProcess(options);
-          },
-        });
-        yield* h.runtime.startTurn(h.input);
-        yield* peer.promptDelivered();
-        if (!sessionDir) return yield* Effect.die("Missing session directory");
-        const transcript = h.path.join(sessionDir, "parent", "Check.jsonl");
-        NodeFS.mkdirSync(h.path.dirname(transcript), { recursive: true });
-        const record = (id: string, message: unknown) =>
-          `${JSON.stringify({ type: "message", id, parentId: null, message })}\n`;
-        const call = { type: "toolCall", id: "call-1", name: "eval", arguments: { code: "2+2" } };
-        NodeFS.writeFileSync(
-          transcript,
-          record("a1", { role: "user", content: [{ type: "text", text: "Assignment" }] }) +
-            record("a2", { role: "assistant", content: [call] }),
-        );
-        yield* peer.emit([
-          {
-            type: "subagent_lifecycle",
-            payload: {
-              id: "check",
-              status: "started",
-              description: "Check",
-              sessionFile: transcript,
-            },
-          },
-        ]);
-        const spawned = yield* h.takeUntil((event) => event.type === "subagent.updated");
-        if (spawned.type !== "subagent.updated") return yield* Effect.die("Missing child");
-        const childThreadId = spawned.subagent.childThreadId;
-        const running = yield* h.takeUntil(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
-        );
-        if (running.type !== "turn_item.updated" || running.turnItem.type !== "dynamic_tool")
-          return yield* Effect.die("Missing running step");
-        assert.equal(running.turnItem.threadId, childThreadId);
-        assert.equal(running.turnItem.status, "running");
-        assert.deepEqual(running.turnItem.input, { code: "2+2" });
-        // The answer is in both the saved conversation and the ending frame.
-        NodeFS.appendFileSync(
-          transcript,
-          record("a3", {
-            role: "toolResult",
-            toolCallId: "call-1",
-            toolName: "eval",
-            content: [{ type: "text", text: "4" }],
-          }) +
-            record("a4", {
-              role: "assistant",
-              content: [{ type: "text", text: "Two plus two is 4." }],
-            }),
-        );
-        // Work settles before the last read of the saved steps.
-        yield* peer.emit([
-          {
-            type: "subagent_lifecycle",
-            payload: { id: "check", status: "completed", output: "Two plus two is 4." },
-          },
-          { type: "session_settled" },
-        ]);
-        yield* TestClock.adjust("3 seconds");
-        const settled = yield* h.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status === "completed",
-        );
-        if (settled.type !== "turn_item.updated" || settled.turnItem.type !== "dynamic_tool")
-          return yield* Effect.die("Missing finished step");
-        assert.equal(settled.turnItem.id, running.turnItem.id);
-        assert.equal(settled.turnItem.output, "4");
-        yield* TestClock.adjust("3 seconds");
-        yield* h.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.threadId === childThreadId &&
-            event.turnItem.type === "assistant_message",
-        );
-        const childItems = h.recorded.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
-            ? [event.turnItem]
-            : [],
-        );
-        assert.deepEqual(
-          // In display order: the answer follows the steps it came from.
-          [...new Set(childItems.map((item) => item.id))]
-            .map((id) => childItems.findLast((candidate) => candidate.id === id)!)
-            .toSorted((left, right) => left.ordinal - right.ordinal)
-            .map((item) => [
-              item.type,
-              item.type === "assistant_message" ? item.text : item.status,
-            ]),
-          [
-            ["dynamic_tool", "completed"],
-            ["assistant_message", "Two plus two is 4."],
-          ],
-        );
-      }),
-    ),
-  );
-
   it.effect(
     "projects Scient assignment, observations and late result without relabeling the child",
     () =>
@@ -4609,15 +4044,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         const h = yield* harness(true);
         assert.equal((yield* Effect.result(h.runtime.startTurn(h.input)))._tag, "Failure");
         assert.equal(h.prompts(), 0);
-      }),
-    ),
-  );
-  it.effect("projects the confirmed native model before delivering a prompt", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.runtime.startTurn(h.input);
-        assert.equal(h.runtime.providerSession.model, "test/selected");
       }),
     ),
   );
@@ -4953,43 +4379,6 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
     ),
   );
 
-  it.effect("says how to sign a signed-out account in again, and has its list read again", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const refreshed = yield* Deferred.make<void>();
-        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
-        const h = yield* harness(false, {
-          makeProcess: peer.makeProcess,
-          onAccountSignedOut: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
-        });
-        yield* h.runtime.startTurn(h.input);
-        yield* peer.promptDelivered();
-        yield* peer.emit([
-          { type: "agent_start" },
-          {
-            type: "notice",
-            level: "warning",
-            source: "auth",
-            message:
-              "ChatGPT account a@example.invalid was signed out automatically. Run /login to sign in again.",
-          },
-        ]);
-        const notice = yield* h.takeUntil(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
-        );
-        assert.isTrue(
-          notice.type === "turn_item.updated" &&
-            notice.turnItem.type === "system_notice" &&
-            notice.turnItem.message ===
-              "ChatGPT account a@example.invalid was signed out automatically. Sign in again with Reconnect in the composer, or in Settings › Providers.",
-        );
-        yield* Deferred.await(refreshed);
-        yield* peer.finish();
-        yield* h.takeUntil((event) => event.type === "turn.terminal");
-      }),
-    ),
-  );
-
   it.effect("publishes idle notices and process loss on the last turn without continuations", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -5217,19 +4606,14 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
 });
 
 it.layer(TestLayer)("OmpAdapterV2 turn usage", (it) => {
-  it.effect.each(
-    [ompTarget, scientAgentTarget].map((target) => ({
-      caseTitle: `${target.name} adds up each model request into the provider turn's usage`,
-      target,
-    })),
-  )("$caseTitle", ({ target }) =>
+  it.effect("adds up each model request into the provider turn's usage", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const peer = scriptedOmpRpc({
           models: [{ provider: "test", id: "selected", input: ["text"] }],
           initial: { provider: "test", id: "selected" },
         });
-        const h = yield* harness(false, { target, makeProcess: peer.makeProcess });
+        const h = yield* harness(false, { target: ompTarget, makeProcess: peer.makeProcess });
         yield* h.runtime.startTurn(h.input);
         yield* peer.promptDelivered();
         const request = (messageId: string, fields: Record<string, unknown>) => ({

@@ -1,5 +1,5 @@
 import type { ManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
-import type { ManagedRuntimeTarget } from "./target.ts";
+import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 const VERSION = "1.1.20";
 const RELEASE_BASE =
@@ -73,16 +73,10 @@ const ARTIFACTS = {
   },
 } as const satisfies Readonly<Record<string, ArtifactRecord>>;
 
-function artifactKey(target: ManagedRuntimeTarget): keyof typeof ARTIFACTS | undefined {
-  if (target.platform === "linux" && target.libc === "musl") return undefined;
-  const key = `${target.platform}-${target.arch}`;
-  return key in ARTIFACTS ? (key as keyof typeof ARTIFACTS) : undefined;
-}
-
 export function resolveReviewedAntigravityArtifact(
   target: ManagedRuntimeTarget,
 ): ManagedRuntimeArtifact | undefined {
-  const key = artifactKey(target);
+  const key = glibcArtifactKey(ARTIFACTS, target);
   if (!key) return undefined;
   const artifact = ARTIFACTS[key];
   return {

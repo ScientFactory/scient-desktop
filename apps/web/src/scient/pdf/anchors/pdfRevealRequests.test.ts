@@ -7,7 +7,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  abandonPdfReveal,
   claimPdfReveal,
   pendingPdfReveal,
   releasePdfReveal,
@@ -53,16 +52,6 @@ describe("pending quote reveals", () => {
     clearPdfReveals();
   });
   afterEach(() => vi.useRealTimers());
-
-  it("abandons a request no reader has claimed, but never a claimed one", () => {
-    const first = requestPdfReveal(key, target);
-    abandonPdfReveal(key, first.id);
-    expect(pendingPdfReveal(key)).toBeNull();
-    const second = requestPdfReveal(key, target);
-    claimPdfReveal(key, second.id, {});
-    abandonPdfReveal(key, second.id);
-    expect(pendingPdfReveal(key)).toBe(second);
-  });
 
   it("keeps a claimed request while its reader loads, and only for that reader", () => {
     const request = requestPdfReveal(key, target);

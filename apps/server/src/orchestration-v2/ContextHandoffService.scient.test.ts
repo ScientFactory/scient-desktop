@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import {
   MessageId,
+  ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -8,10 +10,15 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ContextHistoryCandidate } from "./scient-fork/ContextHistoryCandidates.ts";
+
+const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
 
 // Bounded fork reads take body-less references, so the `/clear` boundary reads the prompts itself.
 const threadId = ThreadId.make("thread:bounded-clear");
@@ -89,5 +96,188 @@ it.effect("a bounded portable fork keeps history past a scheduled fresh run", ()
       TurnItemId.make("item:before"),
       TurnItemId.make("item:fresh"),
     ]);
+  }),
+);
+
+function importedItem(
+  input:
+    | {
+        readonly role: "user";
+        readonly id: string;
+        readonly text: string;
+        readonly ordinal: number;
+      }
+    | {
+        readonly role: "assistant";
+        readonly id: string;
+        readonly text: string;
+        readonly ordinal: number;
+      },
+): OrchestrationV2TurnItem {
+  const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  const base = {
+    id: TurnItemId.make(`turn-item:${input.id}`),
+    threadId: ThreadId.make("thread:legacy-context"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: input.ordinal,
+    status: "completed" as const,
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    messageId: MessageId.make(`message:${input.id}`),
+    text: input.text,
+  };
+  return input.role === "user"
+    ? {
+        ...base,
+        createdBy: "user",
+        creationSource: "server",
+        type: "user_message",
+        inputIntent: "turn_start",
+        attachments: [],
+      }
+    : {
+        ...base,
+        type: "assistant_message",
+        streaming: false,
+      };
+}
+
+it.effect(
+  "stores immutable source references instead of a transcript on the default Scient path",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const text = "historical output ".repeat(60_000);
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:next"),
+        transferId: null,
+        purpose: "scient_fork",
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:next"),
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: Array.from({ length: 12 }, (_, ordinal) =>
+          importedItem({
+            role: ordinal === 0 ? "user" : "assistant",
+            id: `large:${ordinal}`,
+            text,
+            ordinal,
+          }),
+        ),
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+      assert.isBelow(JSON.stringify(handoff).length, 16_000);
+      assert.notInclude(handoff.summaryText, text);
+      assert.deepEqual(handoff.history?.messages ?? [], []);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("portable fork references keep frozen rows and drop removed conversation", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:frozen-parent");
+    const run = (id: string, ordinal: number, status: OrchestrationV2Run["status"]) =>
+      ({ id: RunId.make(id), ordinal, status }) as OrchestrationV2Run;
+    const candidate = (
+      id: string,
+      runId: string | null,
+      inputIntent: string,
+    ): ContextHistoryCandidate => ({
+      sourceOnly: true,
+      id: TurnItemId.make(id),
+      threadId,
+      runId: runId === null ? null : RunId.make(runId),
+      nodeId: null,
+      type: "user_message",
+      inputIntent,
+      partialSnapshot: false,
+    });
+    const source = {
+      thread: {
+        id: threadId,
+        historyOrigin: "scient_fork",
+        forkedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      } as unknown as OrchestrationV2AppThread,
+      runs: [
+        run("run:rolled-back", 1, "rolled_back"),
+        run("run:cancelled", 2, "cancelled"),
+        run("run:kept", 3, "completed"),
+        run("run:later", 4, "running"),
+      ],
+      attempts: [],
+    };
+    const requested: Array<ReadonlyArray<RunId | null> | undefined> = [];
+    const items = yield* ContextHandoffService.readPortableForkItems(
+      {
+        getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+        getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
+        getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
+        getContextHistoryCandidates: (_threadId, runIds) =>
+          Effect.sync(() => {
+            requested.push(runIds);
+            return [
+              candidate("item:frozen", null, "turn_start"),
+              candidate("item:rolled-back", "run:rolled-back", "turn_start"),
+              candidate("item:cancelled-queued", "run:cancelled", "queued_turn"),
+              candidate("item:kept", "run:kept", "turn_start"),
+            ];
+          }),
+      },
+      source,
+      source.runs[2]!,
+      true,
+      source.thread,
+    );
+
+    assert.deepEqual(requested, [
+      [RunId.make("run:rolled-back"), RunId.make("run:cancelled"), RunId.make("run:kept"), null],
+    ]);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      [TurnItemId.make("item:frozen"), TurnItemId.make("item:kept")],
+    );
+  }),
+);
+
+it.effect("a Scient fork's frozen rows are its inherited history, once each", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:frozen-digest-parent");
+    const frozen = importedItem({ role: "user", id: "frozen", text: "Frozen", ordinal: 0 });
+    const imported = importedItem({ role: "user", id: "imported", text: "Imported", ordinal: 1 });
+    const source = {
+      thread: {
+        id: threadId,
+        historyOrigin: "scient_fork",
+        forkedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      } as unknown as OrchestrationV2AppThread,
+      runs: [],
+      attempts: [],
+    };
+    const items = yield* ContextHandoffService.readForkHistoryItems(
+      {
+        getForkHistoryItems: () => Effect.succeed([frozen]),
+        // The thread's own runless rows include the copy its history already lists.
+        getThreadRecords: () => Effect.succeed({ turnItems: [frozen, imported] }) as never,
+        getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
+      },
+      source,
+      null,
+      source.thread,
+    );
+    assert.deepEqual(
+      items.map((item) => item.id),
+      [frozen.id, imported.id],
+    );
   }),
 );

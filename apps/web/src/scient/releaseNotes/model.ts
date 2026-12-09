@@ -89,7 +89,8 @@ export function formatScientReleaseVersion(version: string): string {
   return `${parsed.major}.${parsed.minor}`;
 }
 
-export function formatScientReleaseMonth(publishedAt: string): string {
+/** Formats a release month, in English unless the interface asks for another language. */
+export function formatScientReleaseMonth(publishedAt: string, locale = "en"): string {
   const [year, month] = publishedAt.split("-").map(Number);
   if (
     year === undefined ||
@@ -99,7 +100,7 @@ export function formatScientReleaseMonth(publishedAt: string): string {
   ) {
     return publishedAt;
   }
-  return new Intl.DateTimeFormat("en", {
+  return new Intl.DateTimeFormat(locale, {
     month: "long",
     timeZone: "UTC",
     year: "numeric",

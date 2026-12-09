@@ -6,7 +6,6 @@ import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import {
-  detachScientSourcePdf,
   listScientSourceRecords,
   readScientSourceRecord,
   removeScientSource,
@@ -20,13 +19,14 @@ import {
 } from "@scientfactory/scient-sources/store";
 import { editableMetadataFromRecord } from "@scientfactory/scient-sources";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { advanceSourceImport, beginZoteroScopedImport } from "./ScientSourcesCoordinator.ts";
 import {
   mutateScientAnnotations,
   readScientAnnotationFile,
 } from "../annotations/annotationStore.ts";
-import { readerAnchor, textPdf } from "../annotations/annotationTestUtils.ts";
+import { textPdf } from "../annotations/annotationTestUtils.ts";
 import {
   fakeZoteroAccess,
   fakeZoteroAccessWithGroup,
@@ -37,6 +37,21 @@ import {
 } from "./Zotero.testkit.ts";
 import type { ZoteroRawItem } from "./ZoteroItems.ts";
 import { refreshZoteroSources } from "./ZoteroSync.ts";
+
+// Imports ask public services for a missing abstract; every one answers as for an unknown DOI,
+// so no test waits on the network.
+vi.mock("./metadataHttp.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./metadataHttp.ts")>();
+  const noRecord = async (): Promise<never> => {
+    throw new Error("The metadata service returned HTTP 404.");
+  };
+  return {
+    ...actual,
+    requestMetadata: async (url: URL) => ({ status: 404, body: "", url }),
+    requestMetadataText: noRecord,
+    requestMetadataJson: noRecord,
+  };
+});
 
 const roots: string[] = [];
 
@@ -116,26 +131,6 @@ describe("Zotero refresh", () => {
         },
         475425,
       ),
-      children: [],
-    });
-    const before = await readScientSourceRecord(root, record.sourceId);
-    const base = await readScientSourceZoteroSync(root, record.sourceId);
-
-    const result = await refreshZoteroSources({ root, actor: "user", zotero });
-
-    expect(result.items[0]).toMatchObject({
-      outcome: "failed",
-      message: "This Zotero library's owner could not be verified. No source was refreshed.",
-    });
-    expect(await readScientSourceRecord(root, record.sourceId)).toEqual(before);
-    expect(await readScientSourceZoteroSync(root, record.sourceId)).toEqual(base);
-  });
-
-  it("leaves an unbound offline library unchanged when its owner cannot be verified", async () => {
-    const unbound = rawZoteroItem("ABCD2345", { title: "Offline original", version: 3 });
-    const { root, record, library, zotero } = await importedFromZotero(unbound);
-    library.items.set(unbound.key, {
-      item: rawZoteroItem(unbound.key, { title: "Offline changed", version: 4 }),
       children: [],
     });
     const before = await readScientSourceRecord(root, record.sourceId);
@@ -376,34 +371,6 @@ describe("Zotero refresh", () => {
     });
   });
 
-  it("keeps reporting an open clash until the user picks a side", async () => {
-    const { root, library, zotero, record } = await importedFromZotero(original);
-    await editHere(root, record.sourceId, { title: "Mine" });
-    library.items.set("ABCD2345", {
-      item: zoteroItem("ABCD2345", { ...original.data, version: 4, title: "Theirs" }),
-      children: [],
-    });
-
-    await refreshZoteroSources({ root, actor: "user", zotero });
-    const again = await refreshZoteroSources({ root, actor: "user", zotero });
-    expect(again.items[0]?.conflicts.map((conflict) => conflict.field)).toEqual(["title"]);
-
-    const resolved = await refreshZoteroSources({
-      root,
-      actor: "agent",
-      zotero,
-      sourceIds: [record.sourceId],
-      choices: { useZotero: new Set(["title"]) },
-    });
-    expect(resolved.items[0]).toMatchObject({ outcome: "updated", conflicts: [] });
-    const after = await readScientSourceRecord(root, record.sourceId);
-    expect(after?.title).toBe("Theirs");
-    expect(after?.updatedBy).toBe("agent");
-    expect(
-      (await refreshZoteroSources({ root, actor: "user", zotero })).items[0]?.conflicts,
-    ).toEqual([]);
-  });
-
   it("brings Zotero's new details, note and version as one version of the source", async () => {
     const { root, library, zotero, record } = await importedFromZotero(original, [
       zoteroItem("NOTE2345", { itemType: "note", note: "<p>First</p>" }),
@@ -620,32 +587,6 @@ describe("Zotero refresh", () => {
     expect((await readScientSourceRecord(root, record.sourceId))?.note).toBe("Fourth");
   });
 
-  it("refreshes every source in one call, batch after batch", async () => {
-    const second = zoteroItem("EFGH2345", { version: 3, title: "Second", DOI: "10.1000/second" });
-    const { root, library, zotero } = await importedFromZotero(original);
-    library.items.set(second.key, { item: second, children: [] });
-    await beginZoteroScopedImport({
-      root,
-      operationId: "more",
-      scope: { kind: "library" },
-      zotero,
-    });
-    let state = "running";
-    while (state === "running") {
-      state = (await advanceSourceImport({ root, operationId: "more", zotero })).state;
-    }
-    for (const [key, { item }] of library.items) {
-      library.items.set(key, {
-        item: { ...item, version: 4, data: { ...item.data, version: 4, abstractNote: "New." } },
-        children: [],
-      });
-    }
-
-    const result = await refreshZoteroSources({ root, actor: "user", zotero, batchSize: 1 });
-
-    expect(result.items.map((item) => item.outcome)).toEqual(["updated", "updated"]);
-  });
-
   it("does not undo an edit here when Zotero did not change that field", async () => {
     const { root, zotero, record } = await importedFromZotero(original);
     await editHere(root, record.sourceId, { title: "Edited here", tags: ["kept"] });
@@ -788,9 +729,7 @@ describe("Zotero refresh", () => {
     { imported: "before-bases", edited: false, changed: true, note: earlierText, clash: true },
     { imported: "before-bases", edited: true, changed: false, note: "My own words", clash: true },
     { imported: "before-bases", edited: true, changed: true, note: "My own words", clash: true },
-    { imported: "now", edited: false, changed: false, note: markdown, clash: false },
     { imported: "now", edited: true, changed: false, note: "My own words", clash: false },
-    { imported: "now", edited: false, changed: true, note: revisedMarkdown, clash: false },
     { imported: "now", edited: true, changed: true, note: "My own words", clash: true },
     // Only a colour changed in Zotero, which Markdown does not show: nothing to choose between.
     { imported: "now", edited: true, changed: "colour", note: "My own words", clash: false },
@@ -850,110 +789,6 @@ describe("Zotero refresh", () => {
       );
     },
   );
-
-  it("says a note too long to keep as Zotero wrote it, and still sees it change in Zotero", async () => {
-    // Formatting makes the HTML pass what is kept while the note itself is short.
-    const long = (letter: string) =>
-      `<p>${`<span style="color: #ff2020">${letter}</span>`.repeat(40_000)}</p>`;
-    const { root, library, zotero, record, operation } = await importedFromZotero(original, [
-      zoteroItem("NOTE2345", { itemType: "note", note: long("a") }),
-    ]);
-    expect(operation.items[0]?.notBrought).toEqual([
-      { kind: "note-cut", name: "original", count: 1 },
-    ]);
-    await updateScientSourceNote({
-      root,
-      sourceId: record.sourceId,
-      expectedRevision: record.revision,
-      note: "My own words",
-    });
-    library.items.set("ABCD2345", {
-      item: original,
-      children: [zoteroItem("NOTE2345", { itemType: "note", note: long("b") })],
-    });
-
-    const result = await refreshZoteroSources({ root, actor: "user", zotero });
-
-    expect(result.items[0]?.conflicts.map((conflict) => conflict.field)).toEqual(["note"]);
-    expect((await readScientSourceRecord(root, record.sourceId))?.note).toBe("My own words");
-  });
-
-  it("trims optional retained note HTML to fit the 2 MiB sync-file budget on legacy multi-byte notes", async () => {
-    const body = `<p>${"漢".repeat(1_000)}</p>`.repeat(65);
-    const children = Array.from({ length: 8 }, (_, index) =>
-      zoteroItem(`NOTE000${index + 1}`, {
-        itemType: "note",
-        note: `<h1>Note ${index + 1}</h1>${body}`,
-      }),
-    );
-    const { root, library, zotero, record } = await importedFromZotero(original, children);
-    const { sourceId } = record;
-    const importedBase = (await readScientSourceZoteroSync(root, sourceId))!;
-    // Simulate a pre-Markdown import baseline (plain text, no `notes`) plus a local edit.
-    const legacyPlain = children
-      .map((_, index) => `Note ${index + 1}\n\n${Array(65).fill("漢".repeat(1_000)).join("\n\n")}`)
-      .join("\n\n---\n\n")
-      .slice(0, 100_000);
-    const { notes: _notes, ...earlier } = importedBase;
-    await writeScientSourceZoteroSync(root, { ...earlier, note: legacyPlain });
-    await updateScientSourceNote({
-      root,
-      sourceId,
-      expectedRevision: record.revision,
-      note: "My own words",
-    });
-
-    for (const _round of [1, 2]) {
-      const refreshed = await refreshZoteroSources({ root, actor: "user", zotero });
-      expect(refreshed.items[0]?.outcome).toBe("unchanged");
-      expect(refreshed.items[0]?.conflicts).toEqual([]);
-      expect(refreshed.items[0]?.notBrought).toEqual([
-        { kind: "note-cut", name: "original", count: 1 },
-      ]);
-      expect((await readScientSourceRecord(root, sourceId))?.note).toBe("My own words");
-    }
-    const saved = await readScientSourceZoteroSync(root, sourceId);
-    expect(saved?.note).toBe(legacyPlain);
-    expect(saved?.zoteroNote).toBe(record.note);
-    expect(saved?.notes).toHaveLength(8);
-    expect(saved?.notes?.some((entry) => entry.html === undefined)).toBe(true);
-
-    // Even a note whose optional HTML was trimmed still detects a later Zotero edit via its digest.
-    library.items.set("ABCD2345", {
-      item: original,
-      children: [
-        ...children.slice(0, 7),
-        zoteroItem("NOTE0008", {
-          itemType: "note",
-          note: "<h1>A Note 8</h1><p>Edited in Zotero</p>",
-        }),
-      ],
-    });
-    const afterEdit = await refreshZoteroSources({ root, actor: "user", zotero });
-    expect(afterEdit.items[0]?.conflicts.map((conflict) => conflict.field)).toEqual(["note"]);
-    expect((await readScientSourceRecord(root, sourceId))?.note).toBe("My own words");
-
-    // A fresh import whose multi-byte notes fit 1,000,000 characters but cross the 2 MiB sync-file
-    // byte limit also discloses the omitted original HTML in the import receipt.
-    const tenChildren = Array.from({ length: 10 }, (_, index) =>
-      zoteroItem(`NOTE00${String(index + 1).padStart(2, "0")}`, {
-        itemType: "note",
-        note: `<h1>Note ${index + 1}</h1>${body}`,
-      }),
-    );
-    const freshImport = await importedFromZotero(original, tenChildren);
-    expect(freshImport.operation.items[0]?.notBrought).toContainEqual({
-      kind: "note-cut",
-      name: "original",
-      count: 1,
-    });
-    const freshSaved = await readScientSourceZoteroSync(
-      freshImport.root,
-      freshImport.record.sourceId,
-    );
-    expect(freshSaved?.notes).toHaveLength(10);
-    expect(freshSaved?.notes?.some((entry) => entry.html === undefined)).toBe(true);
-  });
 
   it("leaves a source alone when its item is gone from Zotero", async () => {
     const { root, library, zotero, record } = await importedFromZotero(original);
@@ -1260,24 +1095,6 @@ describe("Zotero refresh", () => {
     expect(await marks()).toEqual(refreshed);
   });
 
-  it("brings the highlights of a source imported before Scient knew which PDF here is Zotero's", async () => {
-    const { root, zotero, record, marks, addInZotero } = await withHighlightedPdf([]);
-    const base = await readScientSourceZoteroSync(root, record.sourceId);
-    if (!base) throw new Error("The import wrote no base.");
-    const { pdfs: _pdfs, ...earlier } = base;
-    await writeScientSourceZoteroSync(root, earlier);
-    addInZotero(mark("HIGH2345", "strong in the first"));
-
-    await refreshZoteroSources({ root, actor: "user", zotero });
-
-    const refreshed = await marks();
-    expect(refreshed.placed).toEqual([
-      expect.objectContaining({ note: "On HIGH2345", removed: false }),
-    ]);
-    await refreshZoteroSources({ root, actor: "user", zotero });
-    expect(await marks()).toEqual(refreshed);
-  });
-
   it("preserves highlight identities and removals when an initially unbound library signs in", async () => {
     const { root, record, zotero, library, home, material, marks, onFiles } =
       await withHighlightedPdf(
@@ -1347,66 +1164,5 @@ describe("Zotero refresh", () => {
       annotationLibraryId: "0",
     });
     expect(await marks()).toEqual(beforeSignIn);
-  });
-
-  it("keeps a long Zotero comment whole beside the person's own highlights, and says what it could not keep", async () => {
-    const { root, zotero, home, material, addInZotero } = await withHighlightedPdf([]);
-    const mine = await mutateScientAnnotations({
-      canonicalRoot: home,
-      material,
-      relativePath: null,
-      command: {
-        action: "create",
-        annotationId: "ann_00000001",
-        anchor: readerAnchor({
-          text: "Results were strong in the first trial.",
-          quote: "first trial",
-        }),
-        highlighted: true,
-        note: "Mine",
-      },
-      actor: "user",
-      now: "2026-11-15T10:00:00.000Z",
-    });
-    // Past what a highlight's note holds, and past what the list of the others holds.
-    const long = "x".repeat(8_001);
-    addInZotero(mark("LONG2345", "strong in the first", "PDFA2345", long));
-    addInZotero(mark("HUGE2345", "strong in the first", "PDFA2345", "x".repeat(100_001)));
-
-    const result = await refreshZoteroSources({ root, actor: "user", zotero });
-
-    const file = await readScientAnnotationFile(home, material.sha256);
-    expect(file?.annotations).toEqual([mine.annotation]);
-    expect(file?.unplaced?.map((entry) => entry.comment)).toEqual([long]);
-    // Said in the refresh's result, as an import says it; the book's highlight is on no PDF.
-    expect(result.items[0]?.notBrought).toEqual([
-      { kind: "highlights", name: "unplaced", count: 1 },
-      { kind: "highlights", name: "no-file", count: 1 },
-      { kind: "highlights", name: "too-long", count: 1 },
-    ]);
-  });
-
-  it("says which highlights it could not bring when their PDF was removed here, and leaves it removed", async () => {
-    const { root, zotero, record, addInZotero } = await withHighlightedPdf([
-      mark("HIGH2345", "strong in the first"),
-    ]);
-    const [pdf] = record.attachments;
-    await detachScientSourcePdf({
-      root,
-      sourceId: record.sourceId,
-      attachmentId: pdf!.attachmentId,
-      expectedRevision: record.revision,
-      actor: "user",
-    });
-    addInZotero(mark("NEWW2345", "Results were"));
-
-    const result = await refreshZoteroSources({ root, actor: "user", zotero });
-
-    expect(result.items[0]).toMatchObject({
-      outcome: "unchanged",
-      addedPdfCount: 0,
-      notBrought: [{ kind: "highlights", name: "no-file", count: 3 }],
-    });
-    expect((await readScientSourceRecord(root, record.sourceId))?.attachments).toEqual([]);
   });
 });

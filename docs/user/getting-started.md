@@ -21,9 +21,10 @@ speech model, and follow the download or permission step shown there. See
 [Voice dictation](voice-dictation.md).
 
 On a new, empty workspace, the Getting Started flow can connect a provider,
-save a few optional local preferences, and add your first project. You can skip
-it at any time. To reopen it later, use **Settings → General → Getting
-started**.
+save a few optional local preferences, and add your first project. It also
+offers the interface language, including **System default**; see
+[Appearance](appearance.md#language). You can skip it at any time. To reopen it
+later, use **Settings → General → Getting started**.
 
 You can also **Import projects and conversations** from the final setup step.
 This optional action finds existing Claude Code and Codex projects; it does not

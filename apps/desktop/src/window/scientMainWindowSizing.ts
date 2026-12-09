@@ -29,7 +29,7 @@ export function nearFullMainWindowSize(workArea: DisplayBounds): { width: number
   };
 }
 
-export function resolveOneTimeNearFullMainWindowBounds(
+function resolveOneTimeNearFullMainWindowBounds(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
   isMaximized: boolean,
   displays: readonly DisplayArea[],

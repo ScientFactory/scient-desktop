@@ -1,7 +1,6 @@
 import type {
   EnvironmentId,
   OrchestrationV2ServerCommand,
-  ProjectId,
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
@@ -12,9 +11,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 
-/** An agent's filing: its project fence, and the environment its section records once filed. */
+/** The environment that a section records once an agent files a thread in it. */
 export const SectionFiling = Context.Reference<
-  { readonly environmentId: EnvironmentId; readonly projectId: ProjectId | undefined } | undefined
+  { readonly environmentId: EnvironmentId } | undefined
 >("scient/threadSections/SectionFiling", { defaultValue: () => undefined });
 
 type CatalogPatch = Pick<
@@ -64,8 +63,8 @@ const recordFiling = Effect.fn("ThreadSections.recordFiling")(function* (
 /**
  * Holds the gate through a filing's commit, so its section cannot be deleted first. Run this
  * inside the thread's lock: waiting for that lock while holding the gate would stall every
- * section operation. Forks and unarchives need no gate: a deletion either sees the thread and
- * refuses, or the result matches a deletion that ran first.
+ * section operation. Forks and unarchives need no gate: a thread whose section is gone keeps its
+ * ID and shows under General.
  */
 export const withFilingCatalog = <A, E, R>(
   command: OrchestrationV2ServerCommand,

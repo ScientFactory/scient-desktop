@@ -12,7 +12,7 @@ import {
 import { msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { computeEnvironment } from "~/state/compute";
 import { useAtomCommand } from "~/state/use-atom-command";
 

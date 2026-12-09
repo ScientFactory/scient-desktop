@@ -69,63 +69,37 @@ NodeTest.test(
   },
 );
 
-NodeTest.test(
-  "pack-only server vite.config edits and unrelated root scripts skip Overleaf Windows",
-  () => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "overleaf-win-scoped-"));
-    const git = (...args) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-    const baseVite = `export default defineConfig({ pack: { entry: ["src/index.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts"] } });\n`;
-    const packVite = `export default defineConfig({ pack: { entry: ["src/index.ts", "src/extra.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts"] } });\n`;
-    const setupVite = `export default defineConfig({ pack: { entry: ["src/index.ts", "src/extra.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts", "./src/testUtils/b.ts"] } });\n`;
-    const basePkg = JSON.stringify({ name: "@t3tools/monorepo", scripts: { test: "vp test" } });
-    const unrelatedPkg = JSON.stringify({
-      name: "@t3tools/monorepo",
-      scripts: { test: "vp test", "i18n:translate": "node scripts/i18n-translate.ts" },
-    });
-    try {
-      git("init", "--quiet");
-      git("config", "user.name", "CI fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      NodeFS.mkdirSync(NodePath.join(dir, "apps/server"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), baseVite);
-      NodeFS.writeFileSync(NodePath.join(dir, "package.json"), basePkg);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "base");
-      const base = git("rev-parse", "HEAD");
+NodeTest.test("unrelated root scripts skip Overleaf Windows", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "overleaf-win-scoped-"));
+  const git = (...args) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const basePkg = JSON.stringify({ name: "@t3tools/monorepo", scripts: { test: "vp test" } });
+  const unrelatedPkg = JSON.stringify({
+    name: "@t3tools/monorepo",
+    scripts: { test: "vp test", "i18n:translate": "node scripts/i18n-translate.ts" },
+  });
+  try {
+    git("init", "--quiet");
+    git("config", "user.name", "CI fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    NodeFS.writeFileSync(NodePath.join(dir, "package.json"), basePkg);
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), packVite);
-      NodeFS.writeFileSync(NodePath.join(dir, "package.json"), unrelatedPkg);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "pack and script");
-      const packHead = git("rev-parse", "HEAD");
+    NodeFS.writeFileSync(NodePath.join(dir, "package.json"), unrelatedPkg);
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "unrelated script");
+    const scriptHead = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), setupVite);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "setup file");
-      const setupHead = git("rev-parse", "HEAD");
-
-      NodeAssert.equal(
-        needsWindowsOverleaf(["apps/server/vite.config.ts", "package.json"], {
-          base,
-          head: packHead,
-          cwd: dir,
-        }),
-        false,
-      );
-      NodeAssert.equal(
-        needsWindowsOverleaf(["apps/server/vite.config.ts"], {
-          base: packHead,
-          head: setupHead,
-          cwd: dir,
-        }),
-        true,
-      );
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
+    NodeAssert.equal(
+      needsWindowsOverleaf(["package.json"], { base, head: scriptHead, cwd: dir }),
+      false,
+    );
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 NodeTest.test("unreadable diffs fail closed and check CLI enforces gate invariants", () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "overleaf-win-gate-"));

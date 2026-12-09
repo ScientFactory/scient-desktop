@@ -15,6 +15,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useOptionalExtensionsEnvironment } from "./ExtensionsPage";
 import { extensionsBrandIcon, extensionsProviderStoreEntry } from "./extensionsState";
 import { WorksWithAgents } from "./WorksWith";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 /** How rows lay out: two columns of cards, or one table like claude.ai's Connectors page. */
 const RowLayout = createContext<"grid" | "table">("grid");
@@ -298,6 +299,26 @@ function ResolvedExtensionIcon(props: ExtensionIconProps) {
   );
 }
 
+/** A row's name; with a page, its link covers the whole row. */
+function RowName({
+  target,
+  name,
+}: {
+  readonly target: ExtensionTarget | null;
+  readonly name: string;
+}) {
+  return target ? (
+    <ExtensionLink
+      target={target}
+      className="truncate text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl"
+    >
+      {name}
+    </ExtensionLink>
+  ) : (
+    <span className="truncate text-sm font-medium text-foreground">{name}</span>
+  );
+}
+
 /**
  * One extension in a list: icon, name with a short status, one-line tagline,
  * and a trailing action. The whole row opens the detail page; the trailing
@@ -315,11 +336,15 @@ export function ExtensionRow({
   audience,
   type,
 }: {
-  /** Which agents use it: the table's Works with column; a card leaves it to the item's page. */
-  readonly audience?: ExtensionAudience;
+  /**
+   * Which agents use it: the table's Works with column, blank for null; a card leaves it to the
+   * item's page.
+   */
+  readonly audience?: ExtensionAudience | null;
   /** The table's Type column, when the target alone does not say it. */
   readonly type?: string | undefined;
-  readonly target: ExtensionTarget;
+  /** Null when it has no page of its own. */
+  readonly target: ExtensionTarget | null;
   readonly name: string;
   readonly iconUrl?: string | undefined;
   readonly glyph?: LucideIcon | undefined;
@@ -347,30 +372,32 @@ export function ExtensionRow({
               iconUrl={iconUrl}
               glyph={glyph}
               size="small"
-              providerPlugin={target.kind === "provider-plugin" ? target : undefined}
+              providerPlugin={target?.kind === "provider-plugin" ? target : undefined}
             />
             <div className="min-w-0">
               <div className="flex min-w-0 items-baseline gap-1.5">
-                <ExtensionLink
-                  target={target}
-                  className="truncate text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl"
-                >
-                  {name}
-                </ExtensionLink>
+                <RowName target={target} name={name} />
                 {status ? (
                   <span className="shrink-0 text-xs text-muted-foreground" data-extension-status="">
                     {status}
                   </span>
                 ) : null}
               </div>
-              {tagline ? <p className="truncate text-xs text-muted-foreground">{tagline}</p> : null}
+              {tagline ? (
+                <p
+                  {...ownDirectionProps(tagline)}
+                  className="truncate text-xs text-muted-foreground"
+                >
+                  {tagline}
+                </p>
+              ) : null}
             </div>
           </div>
           <span className="hidden truncate text-sm text-muted-foreground @min-[720px]/extensions:block">
-            {type ?? rowType(target, messages)}
+            {type ?? (target ? rowType(target, messages) : null)}
           </span>
           <div className="relative z-10 hidden min-w-0 overflow-hidden @min-[720px]/extensions:block">
-            <WorksWithAgents audience={audience} />
+            {audience === null ? null : <WorksWithAgents audience={audience} />}
           </div>
           <div className="relative z-10 flex shrink-0 justify-end">{trailing}</div>
         </div>
@@ -384,23 +411,22 @@ export function ExtensionRow({
           name={name}
           iconUrl={iconUrl}
           glyph={glyph}
-          providerPlugin={target.kind === "provider-plugin" ? target : undefined}
+          providerPlugin={target?.kind === "provider-plugin" ? target : undefined}
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-baseline gap-1.5">
-            <ExtensionLink
-              target={target}
-              className="truncate text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-xl"
-            >
-              {name}
-            </ExtensionLink>
+            <RowName target={target} name={name} />
             {status ? (
               <span className="shrink-0 text-xs text-muted-foreground" data-extension-status="">
                 {status}
               </span>
             ) : null}
           </div>
-          {tagline ? <p className="truncate text-xs text-muted-foreground">{tagline}</p> : null}
+          {tagline ? (
+            <p {...ownDirectionProps(tagline)} className="truncate text-xs text-muted-foreground">
+              {tagline}
+            </p>
+          ) : null}
         </div>
         {trailing ? <div className="relative z-10 shrink-0">{trailing}</div> : null}
       </div>

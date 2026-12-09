@@ -38,6 +38,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import type { ScientRightPanelSurface } from "../rightPanel/surfaces";
 import { ScientFileReloadButton } from "../fileSurfaces/ScientFileFreshnessControls";
+import { useScientViewerRefreshKey } from "../fileSurfaces/scientWorkspaceViewerRefresh";
 import {
   fileReadFailureCopy,
   MEDIA_FAILURE_COPY,
@@ -97,19 +98,15 @@ function useEnvironmentTextAsset(input: {
   const [state, setState] = useState<TextLoadState>({ _tag: "Loading" });
   // Bumped by a retry after a failed read, so the same URL is fetched again.
   const [readAttempt, setReadAttempt] = useState(0);
-  const previousRefreshTokenRef = useRef(input.refreshToken);
   const autoRetriedUrlRef = useRef<string | null>(null);
   const refreshAsset = asset.refresh;
   const assetUrl = asset._tag === "Success" ? asset.url : null;
   const assetFailed = asset._tag === "Failure";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the file asset over the environment connection when the refresh token changes
-  useEffect(() => {
-    if (previousRefreshTokenRef.current === input.refreshToken) return;
-    previousRefreshTokenRef.current = input.refreshToken;
+  useScientViewerRefreshKey(input.refreshToken, () => {
     autoRetriedUrlRef.current = null;
     refreshAsset();
-  }, [input.refreshToken, refreshAsset]);
+  });
 
   const readInputs = [
     assetFailed,
@@ -203,7 +200,6 @@ function EnvironmentImageSurface(props: {
     props.environmentId,
     environmentFileAssetResource({ path: props.file.canonicalPath }),
   );
-  const previousRefreshTokenRef = useRef(props.refreshToken);
   // One automatic reauthorization per load, even if each refresh yields a new URL.
   const autoRetriedRef = useRef(false);
   // The authorized URL whose image still failed after the automatic retry.
@@ -217,15 +213,7 @@ function EnvironmentImageSurface(props: {
     setRefreshFailed(false);
     refreshAsset();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the image asset over the environment connection when the refresh token changes
-  useEffect(() => {
-    if (previousRefreshTokenRef.current === props.refreshToken) return;
-    previousRefreshTokenRef.current = props.refreshToken;
-    autoRetriedRef.current = false;
-    setFailedUrl(null);
-    setRefreshFailed(false);
-    refreshAsset();
-  }, [props.refreshToken, refreshAsset]);
+  useScientViewerRefreshKey(props.refreshToken, retry);
 
   if (asset._tag === "Failure") {
     return (
@@ -298,20 +286,16 @@ function EnvironmentMediaSurface(props: {
     props.environmentId,
     environmentFileAssetResource({ path: props.file.canonicalPath }),
   );
-  const previousRefreshTokenRef = useRef(props.refreshToken);
   const autoRetryRef = useRef({ refreshToken: props.refreshToken, attempted: false });
   const [failure, setFailure] = useState<{
     readonly refreshToken: number;
     readonly url: string;
   } | null>(null);
   const refreshAsset = asset.refresh;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads the media asset over the environment connection when the refresh token changes
-  useEffect(() => {
-    if (previousRefreshTokenRef.current === props.refreshToken) return;
-    previousRefreshTokenRef.current = props.refreshToken;
+  useScientViewerRefreshKey(props.refreshToken, () => {
     autoRetryRef.current = { refreshToken: props.refreshToken, attempted: false };
     refreshAsset();
-  }, [props.refreshToken, refreshAsset]);
+  });
   if (asset._tag === "Failure") {
     return (
       <FileSurfaceFailure

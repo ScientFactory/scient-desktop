@@ -21,7 +21,7 @@ import {
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
+import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -190,7 +190,7 @@ export function ThreadAutomationsPanel(props: {
               <CalendarClockIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} />
               <span
                 className={cn(
-                  "absolute -right-1 -top-1 size-1.5 rounded-full",
+                  "absolute -end-1 -top-1 size-1.5 rounded-full",
                   STATUS_DOT_CLASS[task.lastRunStatus],
                 )}
                 aria-hidden
@@ -206,7 +206,7 @@ export function ThreadAutomationsPanel(props: {
                   </p>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               <span className="block truncate text-sm font-medium text-foreground/80">
                 {task.title}

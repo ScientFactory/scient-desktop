@@ -1,5 +1,6 @@
 import {
   McpCapabilityUnavailableError,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   WhatsAppChat,
   WhatsAppConnection,
@@ -11,18 +12,13 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const readDependencies = [McpInvocationContext.McpInvocationContext, WhatsAppService];
-// whatsapp_send checks the caller's live run and policy, as other writing host tools do.
-const sendDependencies = [
-  ...readDependencies,
-  ThreadManagementService.ThreadManagementService,
-  ProviderSessionManagerV2,
-];
+// whatsapp_send checks the calling thread, as other writing host tools do.
+const sendDependencies = [...readDependencies, ThreadManagementService.ThreadManagementService];
 
 const WhatsAppToolFailure = Schema.Union([
   WhatsAppToolError,
@@ -75,8 +71,7 @@ export type WhatsAppToolStatus = typeof WhatsAppToolStatus.Type;
 const StatusTool = Tool.make("whatsapp_status", {
   description:
     "Whether the user's WhatsApp is linked to Scient and connected. When it is not linked, ask the user to link it in Settings → Extensions → WhatsApp; never try to link it yourself.",
-  // An empty struct serializes as `anyOf [object, array]`, which some providers reject.
-  parameters: Schema.Record(Schema.String, Schema.Never),
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: WhatsAppToolStatus,
   failure: WhatsAppToolFailure,
   dependencies: readDependencies,
@@ -90,6 +85,7 @@ const StatusTool = Tool.make("whatsapp_status", {
 const ChatsTool = Tool.make("whatsapp_chats", {
   description: `List the user's WhatsApp chats, most recent first. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     query: Schema.optional(Text.annotate({ description: "Match chat names or numbers." })),
     unreadOnly: Schema.optional(Schema.Boolean),
     limit: Limit(LIMITS.chats.fallback, LIMITS.chats.maximum),
@@ -107,6 +103,7 @@ const ChatsTool = Tool.make("whatsapp_chats", {
 const MessagesTool = Tool.make("whatsapp_messages", {
   description: `Read messages in one WhatsApp chat, newest first. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     chat: Chat,
     limit: Limit(LIMITS.messages.fallback, LIMITS.messages.maximum),
     before: Schema.optional(
@@ -129,6 +126,7 @@ const MessagesTool = Tool.make("whatsapp_messages", {
 const SearchTool = Tool.make("whatsapp_search", {
   description: `Search the user's WhatsApp messages by text, best matches first. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     query: Text,
     chat: Schema.optional(Chat),
     limit: Limit(LIMITS.search.fallback, LIMITS.search.maximum),
@@ -146,6 +144,7 @@ const SearchTool = Tool.make("whatsapp_search", {
 const ContactsTool = Tool.make("whatsapp_contacts", {
   description: `Find WhatsApp contacts by name or number, for the JID whatsapp_send needs. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     query: Text,
     limit: Limit(LIMITS.contacts.fallback, LIMITS.contacts.maximum),
   }),
@@ -163,6 +162,7 @@ const SendTool = Tool.make("whatsapp_send", {
   description:
     "Send one WhatsApp text from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     // A JID or one phone number: names and lists of recipients do not match.
     to: Schema.String.check(
       Schema.isPattern(/^(?:[^\s@,;]+@[^\s@,;]+|\+?\d[\d ()-]{4,}\d)$/),

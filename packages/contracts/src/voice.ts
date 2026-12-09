@@ -234,26 +234,6 @@ export const VoiceMicrophoneAccessStatus = Schema.Literals([
 ]);
 export type VoiceMicrophoneAccessStatus = typeof VoiceMicrophoneAccessStatus.Type;
 
-/**
- * Provider-neutral failure taxonomy. Kept complete (including remote-shaped
- * kinds) so any current or future engine maps cleanly into a single wire type.
- */
-export const VoiceTranscriptionErrorKind = Schema.Literals([
-  "cancelled",
-  "invalid-audio",
-  "authentication",
-  "entitlement",
-  "rate-limit",
-  "network",
-  "timeout",
-  "provider-error",
-  "malformed-response",
-  "backend-unavailable",
-  "model-missing",
-  "insufficient-storage",
-]);
-export type VoiceTranscriptionErrorKind = typeof VoiceTranscriptionErrorKind.Type;
-
 /** The only accepted recorded-audio container. */
 export const VoiceAudioMimeType = Schema.Literal("audio/wav");
 export type VoiceAudioMimeType = typeof VoiceAudioMimeType.Type;

@@ -25,16 +25,14 @@ function multiply(m: Matrix, n: ReadonlyArray<unknown>): Matrix {
   const d = Number(n[3]);
   const e = Number(n[4]);
   const f = Number(n[5]);
-  if (
-    !(
-      Number.isFinite(a) &&
-      Number.isFinite(b) &&
-      Number.isFinite(c) &&
-      Number.isFinite(d) &&
-      Number.isFinite(e) &&
-      Number.isFinite(f)
-    )
-  ) {
+  if (!(
+    Number.isFinite(a) &&
+    Number.isFinite(b) &&
+    Number.isFinite(c) &&
+    Number.isFinite(d) &&
+    Number.isFinite(e) &&
+    Number.isFinite(f)
+  )) {
     return m;
   }
   return [

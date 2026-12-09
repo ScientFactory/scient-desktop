@@ -15,20 +15,9 @@ import {
   type TrackedHtmlSource,
 } from "./htmlPdfSource";
 
-export type HtmlPdfUpdatePhase = "idle" | "updating" | "update-available" | "failed";
+export type HtmlPdfUpdatePhase = typeof HtmlPdfUpdatePhaseSchema.Type;
 
-export interface HtmlPdfSourceRelation {
-  readonly id: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly tabId: string | null;
-  readonly source: TrackedHtmlSource;
-  readonly logicalDocumentKey: string;
-  readonly artifactId: string | null;
-  readonly authorizedUrl: string | null;
-  readonly updatePhase: HtmlPdfUpdatePhase;
-  readonly updateMessage: string | null;
-  readonly manualRequestId: number;
-}
+export type HtmlPdfSourceRelation = typeof PersistedHtmlPdfSourceRelation.Type;
 
 interface HtmlPdfSourceState {
   readonly relations: Readonly<Record<string, HtmlPdfSourceRelation>>;

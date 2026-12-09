@@ -1,12 +1,24 @@
 # MCP servers and skills
 
 Scient can add MCP servers to agent sessions on an environment and hide skills from its
-agents. Use [Extensions](./extensions.md) to connect a service with a managed connector. For MCP
-servers configured on this environment, ask an agent to add one. It asks for any key in a private
-card and stores it in Scient's secret store. You can also edit
+agents. To add a server yourself, choose **Add** in
+[Extensions](./extensions.md#add-a-local-connector). It creates a connector, which reaches more
+agents than the settings described here.
+
+You can also ask an agent to add a server to this environment's settings. It asks for any key in a
+private card and stores it in Scient's secret store. These servers are listed under **Yours** in
+**Settings → Extensions → Installed**. With permission to manage providers, use **⋯** to turn one off or on, or to remove it. **Edit** changes the URL or
+command of a server that has no headers, environment variables, `oauth` or `${NAME}`. For the
+others, ask an agent, so the connection and its keys change together. You can also edit
 the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userdata/settings.json` by default)
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
+
+**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
+Antigravity and fx load from their own config files on that environment. **Add** copies one
+into Scient's list, so every agent gets it. `${NAME}` references come along; keys and other values
+written into the agent's config don't, so the form asks for them again. Scient never changes those
+files. A server that signs in with OAuth needs signing in again in Scient.
 
 If the file isn't valid JSON or holds a value Scient can't read, Scient runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -42,8 +54,9 @@ file stays there in plain text and reaches the server as written.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
-them yourself. Give that client's ID and secret under `oauth`, the secret as a `${NAME}` variable or
-saved by an agent like any other key:
+them yourself. In Settings → Tools, edit the server and fill in **OAuth client**, or give that
+client's ID and secret under `oauth` in the file, the secret as a `${NAME}` variable or saved by an
+agent like any other key:
 
 ```json
 {
@@ -59,7 +72,9 @@ saved by an agent like any other key:
 }
 ```
 
-Only Claude and Codex use `oauth`; other agents connect to the server without it.
+With **Settings → Labs → MCP gateway** on, Scient signs in to such servers itself, and every agent
+that gets your servers reaches them through Scient, which keeps the sign-in out of the agent's
+config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
 
 Set `"enabled": false` on a server to switch it off without removing it. Scient reserves the names it uses for its own servers.
 

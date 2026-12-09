@@ -21,6 +21,13 @@ authenticated connection, transcribed there, and discarded. The choice is saved
 on this device only, so every computer and browser you use asks for it once.
 Set it back to **Off** at any time; a recording in progress is discarded.
 
+- **Web and desktop**: Nothing is recorded or sent until you choose a destination in **Settings → Voice → Transcribe with**:
+  - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
+  - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
+  - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and Scient requests zero data retention.
+- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep Scient open while dictating on Android.
+- **Read aloud** is in **Settings → Voice**.
+
 If the chosen environment goes offline, voice input waits for it. Scient never
 substitutes another environment.
 
@@ -78,7 +85,9 @@ matching the selected environment's transcription backend. Recommendations use
 the same reference tier for every selected language. Choose **All languages** to
 browse without a language preference. Filtering does not switch your model.
 
-**Advanced** controls GPU or CPU use and when an idle model is unloaded. With hardware set to
+**Advanced** controls GPU or CPU use and when an idle model is unloaded. **Unload now** frees the
+loaded model from memory while the engine is idle; the model stays downloaded and selected and
+loads again when you next transcribe. With hardware set to
 **Auto**, a recording that fails on the GPU is retried once on that same
 environment's CPU; a GPU you picked yourself reports the error instead. Nothing
 is ever retried on another environment. Models marked **Live preview** show

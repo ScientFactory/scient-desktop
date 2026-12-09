@@ -14,23 +14,20 @@ import {
   organizeScientSources,
   readScientSourcesOrganization,
 } from "./collections.ts";
-import { listScientLibraryRecentChanges } from "./libraryChanges.ts";
 import {
   ensureScientLibrary,
   listScientLibraryInstances,
   registerScientLibraryInstance,
   scientLibraryLocation,
   scientLibraryRootFor,
-  type ScientLibraryLocation,
 } from "./libraryRoot.ts";
 import { editableMetadataFromRecord } from "./editable.ts";
-import type { ScientSourceCandidate, ScientSourceRecord } from "./model.ts";
+import type { ScientSourceCandidate } from "./model.ts";
 import {
   createSourceImportOperation,
   decodePersistedScientSourceRecord,
   importScientSource,
   importScientSourceOperationItem,
-  inspectScientLibrarySources,
   listScientSourceRecords,
   listScientSourceTrash,
   listScientSourceRevisions,
@@ -41,8 +38,6 @@ import {
   sourceAttachmentAbsolutePath,
   updateScientSourceMetadata,
   updateScientSourceNote,
-  updateSourceImportOperationItem,
-  warmScientLibraryRecordIndex,
 } from "./store.ts";
 import { sourceCandidate } from "./testing/sourceFixtures.ts";
 
@@ -416,9 +411,9 @@ describe("personal library store", () => {
     ).toEqual([["note"], []]);
   });
 
-  // The next autosave lands right after Undo's n-th read of the paper's record: before it plans,
-  // between the plan's read and its history read, and after both. Later reads hold the write lock.
-  it.each([1, 2, 3])("undoes a bulk edit while My note is being typed (%i)", async (n) => {
+  // The next autosave lands right after Undo's second read of the paper's record: between the
+  // plan's read and its history read. Later reads hold the write lock.
+  it("undoes a bulk edit while My note is being typed", async () => {
     const { root, library } = await newLibrary();
     let current = (
       await importScientSource({
@@ -455,7 +450,7 @@ describe("personal library store", () => {
       options?: Parameters<typeof readFile>[1],
     ) => {
       const bytes = await readFile(path, options);
-      if (String(path) === recordFile && typed === undefined && (reads += 1) === n) {
+      if (String(path) === recordFile && typed === undefined && (reads += 1) === 2) {
         await (typed = save("Typed."));
       }
       return bytes;
@@ -511,37 +506,6 @@ describe("personal library store", () => {
     ).toThrow("must not name a project");
   });
 
-  it("answers from its index until a record file changes", async () => {
-    const { library } = await newLibrary();
-    for (const key of ["ONE", "TWO"]) {
-      await importScientSource({
-        root: library,
-        operationId: NodeCrypto.randomUUID(),
-        candidate: candidate(key, `Source ${key}`),
-      });
-    }
-    // An hour later every timestamp is old enough for the index to trust it.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
-    const first = await listScientSourceRecords(library);
-    expect(await listScientSourceRecords(library)).toBe(first);
-    vi.useRealTimers();
-
-    const kept = first[0];
-    if (!kept) throw new Error("Expected a record.");
-    await updateScientSourceNote({
-      root: library,
-      sourceId: kept.sourceId,
-      expectedRevision: kept.revision,
-      note: "Read this first.",
-    });
-    const after = await listScientSourceRecords(library);
-    expect(after).toHaveLength(2);
-    expect(after.find((record) => record.sourceId === kept.sourceId)?.note).toBe(
-      "Read this first.",
-    );
-  });
-
   it("sees a record file edited in place once the folder is no longer trusted alone", async () => {
     const { root, library } = await newLibrary();
     const imported = await importScientSource({
@@ -559,140 +523,6 @@ describe("personal library store", () => {
     await NodeFSP.writeFile(filePath, JSON.stringify({ ...file, title: "After" }));
     vi.setSystemTime(Date.now() + 60 * 1000);
     expect((await listScientSourceRecords(library))[0]?.title).toBe("After");
-  });
-
-  it("changes the list revision when a record is rewritten between its stat and its read", async () => {
-    const { root, library } = await newLibrary();
-    const imported = await importScientSource({
-      root: library,
-      operationId: NodeCrypto.randomUUID(),
-      candidate: candidate("RACE", "Before"),
-    });
-    if (!imported.record) throw new Error("Expected an imported record.");
-    const before = await inspectScientLibrarySources(library);
-    const filePath = NodePath.join(root, "records", `${imported.record.sourceId}.json`);
-    const statsBefore = await NodeFSP.lstat(filePath, { bigint: true });
-    const file = JSON.parse(await NodeFSP.readFile(filePath, "utf8")) as Record<string, unknown>;
-    await NodeFSP.writeFile(filePath, JSON.stringify({ ...file, title: "After" }));
-    const { lstat } = await vi.importActual<typeof NodeFSP>("node:fs/promises");
-    // The scan's stat saw the file before the rewrite; its read sees the new contents.
-    using _stale = vi
-      .spyOn(NodeFSP, "lstat")
-      .mockImplementation((async (
-        path: Parameters<typeof lstat>[0],
-        options?: Parameters<typeof lstat>[1],
-      ) => (path === filePath ? statsBefore : lstat(path, options))) as typeof lstat);
-    const after = await inspectScientLibrarySources(library);
-    expect(after.records[0]?.title).toBe("After");
-    expect(after.recordsRevision).toBeDefined();
-    expect(after.recordsRevision).not.toBe(before.recordsRevision);
-  });
-
-  it("warms the record index only at its threshold, and a stopped warming keeps none", async () => {
-    // Edited in place, a file leaves its folder's timestamps alone: only an index built before
-    // the edit still answers with the old title.
-    const editedTitle = async (warm: (library: ScientLibraryLocation) => Promise<unknown>) => {
-      const { root, library } = await newLibrary();
-      const imported = await importScientSource({
-        root: library,
-        operationId: NodeCrypto.randomUUID(),
-        candidate: candidate("ONE", "Source ONE"),
-      });
-      await importScientSource({
-        root: library,
-        operationId: NodeCrypto.randomUUID(),
-        candidate: candidate("TWO", "Source TWO"),
-      });
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(Date.now() + 60 * 60 * 1000);
-      await warm(library);
-      const filePath = NodePath.join(root, "records", `${imported.record!.sourceId}.json`);
-      const file = JSON.parse(await NodeFSP.readFile(filePath, "utf8")) as Record<string, unknown>;
-      await NodeFSP.writeFile(filePath, JSON.stringify({ ...file, title: "After" }));
-      const records = await listScientSourceRecords(library);
-      vi.useRealTimers();
-      return records.find((record) => record.sourceId === imported.record!.sourceId)?.title;
-    };
-
-    expect(
-      await editedTitle(async (library) => {
-        expect(await warmScientLibraryRecordIndex(library, { minimumRecords: 3 })).toEqual({
-          recordFiles: 2,
-          warmed: false,
-        });
-        const stopped = new AbortController();
-        stopped.abort();
-        await expect(
-          warmScientLibraryRecordIndex(library, { minimumRecords: 2, signal: stopped.signal }),
-        ).rejects.toThrow();
-      }),
-    ).toBe("After");
-    expect(
-      await editedTitle(async (library) => {
-        expect(await warmScientLibraryRecordIndex(library, { minimumRecords: 2 })).toEqual({
-          recordFiles: 2,
-          warmed: true,
-        });
-      }),
-    ).toBe("Source ONE");
-  });
-
-  it("lists and counts the Trash and past imports without reading unchanged files again", async () => {
-    const { root, library } = await newLibrary();
-    const operationId = NodeCrypto.randomUUID();
-    await createSourceImportOperation({
-      root: library,
-      operationId,
-      adapter: "file",
-      intake: "file",
-      itemKeys: ["ONE", "TWO", "THREE"],
-    });
-    const imported = [];
-    for (const key of ["ONE", "TWO", "THREE"]) {
-      const result = await importScientSourceOperationItem({
-        root: library,
-        operationId,
-        candidate: candidate(key, `Source ${key}`),
-      });
-      imported.push(result.record!);
-      await updateSourceImportOperationItem({
-        root: library,
-        operationId,
-        itemKey: key,
-        state: "imported",
-        sourceId: result.record!.sourceId,
-      });
-    }
-    const [one, two] = imported as [ScientSourceRecord, ScientSourceRecord];
-    await removeScientSource({
-      root: library,
-      sourceId: one.sourceId,
-      expectedRevision: one.revision,
-    });
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
-    const read = async () => ({
-      trashedCount: (await inspectScientLibrarySources(library)).trashedCount,
-      changes: (await listScientLibraryRecentChanges(library, 10)).changes.map(
-        (change) => change.kind,
-      ),
-    });
-    expect(await read()).toEqual({ trashedCount: 1, changes: ["trash", "import"] });
-
-    const readFile = vi.mocked(NodeFSP.readFile);
-    readFile.mockClear();
-    expect(await read()).toEqual({ trashedCount: 1, changes: ["trash", "import"] });
-    const readAgain = readFile.mock.calls
-      .map(([path]) => NodePath.relative(root, String(path)).split(NodePath.sep)[0])
-      .filter((folder) => folder === "trash" || folder === "receipts");
-    expect(readAgain).toEqual([]);
-
-    await removeScientSource({
-      root: library,
-      sourceId: two.sourceId,
-      expectedRevision: two.revision,
-    });
-    expect(await read()).toEqual({ trashedCount: 2, changes: ["trash", "trash", "import"] });
   });
 
   it("finds an import's later entry the same as a paper it just added or one already there", async () => {

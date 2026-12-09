@@ -6,7 +6,6 @@ import {
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2InternalCommand,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -17,10 +16,11 @@ import * as Effect from "effect/Effect";
 import type * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import type { OrchestratorDispatchError, OrchestratorProjectionError } from "../Orchestrator.ts";
+import type { OrchestratorProjectionError } from "../Orchestrator.ts";
 import type { ProjectionStoreV2Shape } from "../ProjectionStore.ts";
 import { ProviderCurrentInputError } from "../ScientCurrentInput.ts";
 import type { ThreadManagementServiceShape } from "../ThreadManagementService.ts";
+import type { Emit, MapDispatchError } from "./DispatchDeps.ts";
 
 type SteerInputRefuseCommand = Extract<
   OrchestrationV2InternalCommand,
@@ -74,17 +74,8 @@ export const dispatchSteerInputRefusal = Effect.fn("SteerInputRefusal.dispatch")
       ProjectionStoreV2Shape,
       "getThread" | "getTurnItem" | "getThreadRecords"
     >;
-    readonly mapDispatchError: (
-      command: OrchestrationV2ServerCommand,
-    ) => <A, E, R>(
-      effect: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, OrchestratorDispatchError, R>;
-    readonly emit: (
-      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-      command: OrchestrationV2ServerCommand,
-    ) => <Event extends OrchestrationV2DomainEvent>(
-      event: Omit<Event, "id">,
-    ) => Effect.Effect<Event, OrchestratorDispatchError>;
+    readonly mapDispatchError: MapDispatchError;
+    readonly emit: Emit;
     readonly nextTurnItemOrdinal: (
       projection: Pick<OrchestrationV2ThreadProjection, "thread">,
     ) => Effect.Effect<number, OrchestratorProjectionError>;

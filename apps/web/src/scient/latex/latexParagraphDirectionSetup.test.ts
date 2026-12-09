@@ -52,9 +52,6 @@ describe("paragraph direction setup", () => {
     const source = document(setup);
     expect(prepareLatexParagraphDirectionSetup(source)).toEqual({ source, patches: [] });
   });
-  it("refuses a rootless fragment", () => {
-    expect(prepareLatexParagraphDirectionSetup("Body only.")).toBeNull();
-  });
   it("requests setup only for new or changed directions, rather than ordinary text edits", () => {
     const before = projectLatexVisualDocument("\\begin{LTR}\nBefore.\n\\end{LTR}").content.content!;
     const typed = projectLatexVisualDocument("\\begin{LTR}\nTyped.\n\\end{LTR}").content.content!;

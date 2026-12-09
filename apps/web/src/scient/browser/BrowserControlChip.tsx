@@ -85,7 +85,7 @@ export function BrowserControlChip(props: {
     <div
       role="status"
       className={cn(
-        "absolute right-2 z-20 flex items-center gap-2 rounded-full border border-border/70 bg-background/95 py-1 ps-2.5 pe-1 text-xs text-muted-foreground shadow-sm",
+        "absolute end-2 z-20 flex items-center gap-2 rounded-full border border-border/70 bg-background/95 py-1 ps-2.5 pe-1 text-xs text-muted-foreground shadow-sm",
         props.position === "bottom" ? "bottom-2" : "top-2",
         !action && "pe-2.5",
       )}

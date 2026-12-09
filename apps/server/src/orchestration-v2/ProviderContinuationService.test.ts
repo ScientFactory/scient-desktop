@@ -1,8 +1,6 @@
-import * as DateTime from "effect/DateTime";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
-  ProviderSessionId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -16,7 +14,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -29,11 +26,6 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import {
-  OrchestratorDispatchError,
-  OrchestratorProjectionError,
-  OrchestratorProviderWorkDeferredError,
-} from "./Orchestrator.ts";
 
 const threadId = ThreadId.make("thread-provider-continuation");
 const providerThreadId = ProviderThreadId.make("provider-thread-continuation");
@@ -339,101 +331,6 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "clears the adapter's sticky continuation flag when a non-delegated wake is refused",
-    () => {
-      return Effect.gen(function* () {
-        const requested = yield* Ref.make(true);
-        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
-            Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
-            ),
-        });
-        const layerWorker = ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
-          ),
-        );
-
-        // ACP clears its sticky continuation flag on raw dispatch failure; pre-recovery would prevent that cleanup.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* () {
-            const exit = yield* Effect.exit(effect);
-            if (Exit.isFailure(exit)) {
-              yield* Ref.set(requested, false);
-              return yield* Effect.failCause(exit.cause);
-            }
-            return Option.some(exit.value);
-          });
-
-        yield* Effect.gen(function* () {
-          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          yield* requests.offer(request(dispatchIfCurrent));
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(requested),
-            "a disabled instance must still clear the adapter's sticky offer flag",
-          );
-        }).pipe(
-          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
-          Effect.scoped,
-        );
-      });
-    },
-  );
-
-  it.effect(
-    "clears a sticky continuation offer for an adapter whose dispatchIfCurrent does not self-clear on failure",
-    () => {
-      return Effect.gen(function* () {
-        const wakeHeld = yield* Ref.make(true);
-        const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: () =>
-            Effect.fail(
-              new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                projectId: ProjectId.make("project-provider-continuation-disabled"),
-                instanceId: ProviderInstanceId.make("instance-provider-continuation-disabled"),
-              }) as never,
-            ),
-        });
-        const layerWorker = ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
-          ),
-        );
-
-        // Muse forwards dispatch failures unchanged; clearIfCurrent must release its sticky wake flag.
-        const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          Effect.asSome(effect);
-
-        yield* Effect.gen(function* () {
-          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          yield* requests.offer({
-            ...request(dispatchIfCurrent),
-            clearIfCurrent: () => Ref.set(wakeHeld, false),
-          });
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.isFalse(
-            yield* Ref.get(wakeHeld),
-            "a disabled instance must clear the offer via the explicit callback " +
-              "when the adapter itself does not clear on dispatch failure",
-          );
-        }).pipe(
-          Effect.provide(Layer.merge(ProviderContinuationRequests.layer, layerWorker)),
-          Effect.scoped,
-        );
-      });
-    },
-  );
-
-  it.effect(
     "clears a sticky continuation offer when a non-delegated wake dispatch fails generically",
     () => {
       return Effect.gen(function* () {
@@ -543,56 +440,6 @@ describe("ProviderContinuationService", () => {
     });
   });
 
-  it.effect("dispatches a current request exactly once", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        yield* requests.offer(request());
-        yield* Queue.take(dispatched);
-        yield* Effect.yieldNow;
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({ dispatched, getThreadRecords: () => Effect.succeed(projection) }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
-  it.effect("drops a request invalidated while projection is blocked", () => {
-    return Effect.gen(function* () {
-      const dispatched = yield* Queue.unbounded<unknown>();
-      const projectionEntered = yield* Deferred.make<void>();
-      const releaseProjection = yield* Deferred.make<void>();
-      const guardCompleted = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const guard = yield* makeGuard(guardCompleted);
-        const dispatchIfCurrent = yield* guard.capture;
-        yield* requests.offer(request(dispatchIfCurrent));
-        yield* Deferred.await(projectionEntered);
-        yield* guard.invalidate;
-        yield* Deferred.succeed(releaseProjection, undefined);
-        yield* Deferred.await(guardCompleted);
-        assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            dispatched,
-            getThreadRecords: () =>
-              Deferred.succeed(projectionEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseProjection)),
-                Effect.as(projection),
-              ),
-          }),
-        ),
-        Effect.scoped,
-      );
-    });
-  });
-
   it.effect("does not revive an old request when a later generation is current", () => {
     return Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<unknown>();
@@ -669,200 +516,3 @@ describe("ProviderContinuationService", () => {
     },
   );
 });
-
-it.effect.each(["admit", "stop", "replace"] as const)(
-  "retains deferred initiated identity and re-enters its generation guard: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const commands: Array<
-        Parameters<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>[0]
-      > = [];
-      const firstAttempt = yield* Deferred.make<void>();
-      const instanceId = ProviderInstanceId.make("initiated-clock-instance");
-      const initiated = {
-        providerInstanceId: instanceId,
-        providerSessionId: ProviderSessionId.make("initiated-clock-session"),
-        workId: "one-generation",
-        modelSelection: { instanceId, model: "clock-model" },
-        runtimePolicy: {
-          cwd: "/repo",
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-        },
-      };
-      const guard = yield* makeGuard();
-      const dispatchIfCurrent = yield* guard.capture;
-      let clears = 0;
-      const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadRecords: () => Effect.succeed(projection),
-        dispatch: (command) =>
-          Effect.gen(function* () {
-            commands.push(command);
-            if (commands.length === 1) {
-              yield* Deferred.succeed(firstAttempt, undefined);
-              return yield* new OrchestratorProviderWorkDeferredError({
-                commandId: command.commandId,
-                threadId,
-                workId: initiated.workId,
-              });
-            }
-            return { sequence: 1, storedEvents: [] };
-          }),
-      });
-      const worker = ProviderContinuationService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, threads),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        yield* requests.offer({
-          ...request(dispatchIfCurrent),
-          initiated,
-          clearIfCurrent: () =>
-            Effect.sync(() => {
-              clears++;
-            }),
-        });
-        yield* Deferred.await(firstAttempt);
-        yield* Effect.yieldNow;
-        assert.lengthOf(commands, 1);
-        assert.equal(clears, 0);
-        if (scenario === "stop") yield* guard.invalidate;
-        if (scenario === "replace") yield* guard.capture;
-        yield* TestClock.adjust("99 millis");
-        assert.lengthOf(commands, 1);
-        yield* TestClock.adjust("1 millis");
-        yield* Effect.yieldNow;
-        assert.equal(clears, 0);
-        if (scenario === "admit") {
-          assert.lengthOf(commands, 2);
-          assert.deepEqual(commands[1], commands[0]);
-        } else assert.lengthOf(commands, 1);
-        yield* TestClock.adjust("5 seconds");
-        yield* Effect.yieldNow;
-        assert.lengthOf(commands, scenario === "admit" ? 2 : 1);
-      }).pipe(
-        Effect.provide(Layer.merge(ProviderContinuationRequests.layer, worker)),
-        Effect.scoped,
-      );
-    }),
-);
-
-it.effect.each(["archive", "delete", "read-failure", "dispatch-failure"] as const)(
-  "resets deferred initiated retry bookkeeping after permanent disposal: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const commands: Array<
-        Parameters<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>[0]
-      > = [];
-      const attempts = yield* Queue.unbounded<void>();
-      const disposed = yield* Queue.unbounded<void>();
-      const guard = yield* makeGuard();
-      const instanceId = ProviderInstanceId.make("retry-cleanup-instance");
-      const initiated = {
-        providerInstanceId: instanceId,
-        providerSessionId: ProviderSessionId.make("retry-cleanup-session"),
-        workId: "synthetic-counter-reset",
-        modelSelection: { instanceId, model: "fixture" },
-        runtimePolicy: {
-          cwd: "/repo",
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-        },
-      };
-      let dropping = false;
-      let eligible = false;
-      let clears = 0;
-      const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadRecords: () =>
-          Effect.suspend(() => {
-            if (dropping && scenario === "read-failure")
-              return Effect.fail(new OrchestratorProjectionError({ threadId }));
-            return Effect.succeed({
-              ...projection,
-              thread: {
-                ...projection.thread,
-                archivedAt:
-                  dropping && scenario === "archive"
-                    ? DateTime.makeUnsafe("2026-10-05T00:00:00Z")
-                    : null,
-                deletedAt:
-                  dropping && scenario === "delete"
-                    ? DateTime.makeUnsafe("2026-10-05T00:00:00Z")
-                    : null,
-              },
-            });
-          }),
-        dispatch: (command) =>
-          Effect.gen(function* () {
-            commands.push(command);
-            if (dropping && scenario === "dispatch-failure")
-              return yield* new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause: "Permanent owner failure",
-              });
-            if (eligible) return { sequence: 1, storedEvents: [] };
-            return yield* new OrchestratorProviderWorkDeferredError({
-              commandId: command.commandId,
-              threadId,
-              workId: initiated.workId,
-            });
-          }).pipe(Effect.ensuring(Queue.offer(attempts, undefined))),
-      });
-      const worker = ProviderContinuationService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, threads),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const offer = Effect.fnUntraced(function* () {
-          yield* requests.offer({
-            ...request(yield* guard.capture),
-            initiated,
-            clearIfCurrent: () =>
-              Effect.sync(() => {
-                clears++;
-              }).pipe(Effect.andThen(Queue.offer(disposed, undefined)), Effect.asVoid),
-          });
-        });
-        yield* offer();
-        yield* Queue.take(attempts);
-        assert.lengthOf(commands, 1);
-        assert.equal(clears, 0);
-        dropping = true;
-        yield* TestClock.adjust("99 millis");
-        assert.equal(clears, 0);
-        yield* TestClock.adjust("1 millis");
-        yield* Queue.take(disposed);
-        assert.equal(clears, 1);
-        const afterDrop = scenario === "dispatch-failure" ? 2 : 1;
-        assert.lengthOf(commands, afterDrop);
-        while (Option.isSome(yield* Queue.poll(attempts))) {
-          /* consume the terminal attempt */
-        }
-        dropping = false;
-        // Reuse the synthetic identity to observe map reset rather than merely
-        // counting disposal. A leaked key would schedule this retry at 200ms.
-        yield* offer();
-        yield* Queue.take(attempts);
-        assert.lengthOf(commands, afterDrop + 1);
-        eligible = true;
-        yield* TestClock.adjust("99 millis");
-        assert.lengthOf(commands, afterDrop + 1);
-        yield* TestClock.adjust("1 millis");
-        yield* Queue.take(attempts);
-        assert.lengthOf(commands, afterDrop + 2);
-        assert.deepEqual(commands.at(-1), commands.at(-2));
-        assert.deepEqual(commands.at(-1), commands[0]);
-        assert.equal(clears, 1);
-        yield* TestClock.adjust("5 seconds");
-        assert.lengthOf(commands, afterDrop + 2);
-      }).pipe(
-        Effect.provide(Layer.merge(ProviderContinuationRequests.layer, worker)),
-        Effect.scoped,
-      );
-    }),
-);

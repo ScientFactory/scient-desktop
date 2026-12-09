@@ -942,14 +942,6 @@ export default function(pi) {
           yield* relocate(cwd);
           yield* relocate(workspaceB);
           const manager = yield* ProviderSessionManagerV2;
-          assert.deepEqual(
-            yield* manager.resolveMcpInvocationPolicy({
-              threadId: h.threadId,
-              providerInstanceId: h.instanceId,
-              providerSessionId: `mcp:${h.threadId}`,
-            }),
-            Option.some({ runtimeMode: "approval-required", interactionMode: "plan" }),
-          );
           assert.equal(yield* fs.readFileString(`${cwd}/native-answer.txt`), "Initial A\n");
           assert.lengthOf(requests, 1);
           if (scenario === "stop" || scenario === "close") {

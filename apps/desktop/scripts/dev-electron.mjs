@@ -19,6 +19,7 @@ import {
   developmentLauncherIsActive,
   findOwnedDevelopmentProcesses,
   inspectProcessCommand,
+  inspectProcesses,
   makeMacDevelopmentAppLaunchCommand,
   readOwnedDevelopmentAppProcess,
   removeDevelopmentLaunchFiles,
@@ -221,19 +222,32 @@ function signalCapturedBackend(app, signal) {
 async function waitForManagedProcessesToExit(app, timeoutMs) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
+    // One blocking `ps` listing per check answers all four questions.
+    const processes = inspectProcesses();
+    const inspectAllProcesses = () => processes;
+    const inspectCommand = (pid) =>
+      processes.find((entry) => entry.pid === pid)?.command.trim() || null;
     const ownedApp = readOwnedDevelopmentAppProcess({
       pidFilePath: appPidFilePath,
       electronBinaryPath: app.electronBinaryPath,
+      inspectCommand,
     });
     const ownedBackend = readOwnedDevelopmentAppProcess({
       pidFilePath: backendPidFilePath,
       electronBinaryPath: app.backendCommandPrefix,
+      inspectCommand,
     });
     const ownedApps = app.mainCommandPrefix
-      ? findOwnedDevelopmentProcesses({ commandPrefix: app.mainCommandPrefix })
+      ? findOwnedDevelopmentProcesses({
+          commandPrefix: app.mainCommandPrefix,
+          inspectAllProcesses,
+        })
       : [];
     const ownedBackends = app.backendCommandPrefix
-      ? findOwnedDevelopmentProcesses({ commandPrefix: app.backendCommandPrefix })
+      ? findOwnedDevelopmentProcesses({
+          commandPrefix: app.backendCommandPrefix,
+          inspectAllProcesses,
+        })
       : [];
     if (
       !ownedApp &&

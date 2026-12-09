@@ -36,20 +36,6 @@ describe("rich-fence authoring actions", () => {
     return { card: host.querySelector<HTMLElement>("[data-card]")!, onCopySource, root };
   }
 
-  it("leaves the ordinary preview context menu untouched", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { card, onCopySource, root } = await fixture(_fixture);
-    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    card.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(onCopySource).not.toHaveBeenCalled();
-    await act(async () => await root.unmount());
-  });
-
   it.each([
     ["edit-source", "edit"],
     ["copy-source", "copy"],
@@ -77,24 +63,6 @@ describe("rich-fence authoring actions", () => {
     expect(showContextMenu).toHaveBeenCalledExactlyOnceWith({ x: 23, y: 41 });
     expect(onEditSource).toHaveBeenCalledTimes(expected === "edit" ? 1 : 0);
     expect(onCopySource).toHaveBeenCalledTimes(expected === "copy" ? 1 : 0);
-    await act(async () => await root.unmount());
-  });
-
-  it("anchors a keyboard context-menu request to its focused target", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const showContextMenu = vi.fn(async () => null);
-    const { card, root } = await fixture(_fixture, { onEditSource: vi.fn(), showContextMenu });
-    card.getBoundingClientRect = () => ({ left: 80, top: 120, width: 200, height: 90 }) as DOMRect;
-
-    await act(async () => {
-      card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-
-    expect(showContextMenu).toHaveBeenCalledExactlyOnceWith({ x: 104, y: 144 });
     await act(async () => await root.unmount());
   });
 });

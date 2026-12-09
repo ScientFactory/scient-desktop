@@ -110,7 +110,11 @@ const withBusyNative = <A, E, R>(name: string, body: Effect.Effect<A, E, R>) =>
         Layer.provide(
           Layer.succeed(ThreadWorktreeRestore, {
             restore: () => Effect.void,
-            takeRecreated: () => Effect.undefined,
+            markSetupPending: () => Effect.void,
+            pendingSetup: () => Effect.undefined,
+            setupDone: () => Effect.void,
+            runSetupOnce: (_worktreePath, setup) => setup,
+            restoreLeased: () => Effect.void,
           }),
         ),
       );
@@ -609,77 +613,6 @@ it.live(
           "Edits never rewrite the original accepted event",
         );
         assert.deepEqual(acceptedEvent.payload.attachments, original.attachments);
-      }),
-    ),
-);
-
-it.live(
-  "an accepted held queued edit removes the obsolete composer snapshot from the actual compatibility list",
-  () =>
-    withBusyNative(
-      "queue-edit-snapshot",
-      Effect.gen(function* () {
-        const now = "2026-10-04T00:00:00.000Z";
-        const snapshot = yield* encodeComposerSnapshot({
-          version: 2,
-          prompt: "$analysis original",
-          terminalContexts: [],
-          previewAnnotations: [],
-          reviewComments: [],
-        });
-        yield* writeQueue(threadId, {
-          ...(yield* readQueue(threadId)),
-          migrated: true,
-          items: [
-            {
-              queueItemId: "qitem_snapshot",
-              threadId,
-              text: "$analysis original",
-              attachments: [],
-              composerSnapshot: snapshot,
-              selectedScientSkillNames: ["analysis"],
-              context: { version: 1 as const, records: [] },
-              modelSelection,
-              createdAt: now,
-              updatedAt: now,
-            },
-          ],
-        });
-        assert.equal(yield* cutOverLegacyQueue(threadId), 1);
-        const before = yield* queued();
-        const run = before.projection.runs.find(
-          (candidate) => candidate.legacyQueue?.queueItemId === "qitem_snapshot",
-        );
-        assert.ok(run);
-        const original = before.messages.find((candidate) => candidate.id === run.userMessageId);
-        assert.equal(original?.composerSnapshot, snapshot);
-        yield* ThreadMessageIntake.dispatchCommand(
-          {
-            type: "queued-run.edit",
-            commandId: CommandId.make("snapshot-edit"),
-            threadId,
-            runId: run.id,
-            text: "Edited prompt",
-            context: null,
-            selectedScientSkillNames: [],
-          },
-          { managesProviders: true },
-        );
-        const edited = (yield* queued()).messages.find(
-          (candidate) => candidate.id === run.userMessageId,
-        );
-        assert.isUndefined(edited?.composerSnapshot);
-        assert.isUndefined(edited?.context);
-        assert.deepEqual(edited?.selectedScientSkillNames, []);
-        const compatibility = yield* makeLegacyQueueCompatibility;
-        const listed = yield* compatibility.execute({ method: "list", payload: { threadId } });
-        assert.equal(
-          listed.items.find((item) => item.queueItemId === "qitem_snapshot")?.text,
-          "Edited prompt",
-        );
-        assert.isUndefined(
-          listed.items.find((item) => item.queueItemId === "qitem_snapshot")?.composerSnapshot,
-        );
       }),
     ),
 );

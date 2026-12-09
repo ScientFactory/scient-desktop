@@ -60,7 +60,11 @@
   display: inline-block;
   max-width: 100%;
   /* A trailing subscript or root ends in KaTeX's 2px strut (.vlist-s), past the
-     formula's box; the room keeps it from scrolling, the margin keeps the spacing. */
+     formula's box; the room keeps it from scrolling, the margin keeps the spacing.
+     The cap applies to the formula alone: a shrink-wrapped parent, like the Markdown
+     editor's math node, is sized by the margin box, and a border-box cap would leave
+     the formula 2px short, so KaTeX wrapped it after = or +. */
+  box-sizing: content-box;
   padding-inline-end: 2px;
   margin-inline-end: -2px;
   vertical-align: middle;

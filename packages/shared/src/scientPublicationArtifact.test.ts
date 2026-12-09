@@ -6,12 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as HostProcess from "./HostProcess.ts";
-import {
-  NATIVE_CHECK_DEADLINE_MS,
-  NativeCheckDeadlineError,
-  publicationDigest,
-  validatePublicationArtifact,
-} from "./scientPublicationArtifact.ts";
+import { publicationDigest, validatePublicationArtifact } from "./scientPublicationArtifact.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -106,23 +101,6 @@ describe("the Windows helper permission check", () => {
     ]);
   });
 
-  it("refuses a folder above that another principal can delete from, or an untrusted owner", async () => {
-    descriptor = (path) =>
-      path === "/install/file-exchange" ? `${PRIVATE}(A;;0x6;;;WD)` : PRIVATE;
-    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
-      "writable by another principal. (/install/file-exchange)",
-    );
-    descriptor = (path) => (path === "/install" ? `${PRIVATE}(A;;DT;;;WD)` : PRIVATE);
-    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
-      "writable by another principal. (/install)",
-    );
-    descriptor = (path) =>
-      path === helper ? PRIVATE.replace(`O:${USER}`, "O:S-1-5-21-1-2-3-1002") : PRIVATE;
-    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
-      "Unexpected native resource owner",
-    );
-  });
-
   it("checks again each time, so a folder above that changed is seen", async () => {
     version = 10;
     await validatePublicationArtifact(helper);
@@ -157,51 +135,20 @@ describe("the Windows helper permission check", () => {
     expect(checks).toBe(3);
   });
 
-  it("ends a check at its deadline only once PowerShell has closed, and records no pass", async () => {
-    version = 60;
-    const passing = vi.mocked(NodeChildProcess.execFile).getMockImplementation() as (
-      ...args: unknown[]
-    ) => unknown;
-    let close = () => {};
-    vi.mocked(NodeChildProcess.execFile).mockImplementation(((...args: unknown[]) => {
-      if (!String(args[0]).endsWith("powershell.exe")) return passing(...args);
-      vi.mocked(NodeChildProcess.execFile).mockImplementation(passing as never);
-      checks += 1;
-      const child = fakeProcess();
-      // Stopped, it exits and closes later, as a real process does.
-      child.kill.mockImplementation(() => {
-        close = () => {
-          child.emit("exit", null, "SIGTERM");
-          (args.at(-1) as (error: Error) => void)(new Error("Command failed"));
-        };
-        return true;
-      });
-      return child;
-    }) as never);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      let settled = false;
-      const outcome = validatePublicationArtifact(helper)
-        .catch((error: unknown) => error)
-        .finally(() => {
-          settled = true;
-        });
-      await expect.poll(() => vi.getTimerCount()).toBeGreaterThan(0);
-      await vi.advanceTimersByTimeAsync(NATIVE_CHECK_DEADLINE_MS);
-      // Stopped but not yet closed: the check is still running.
-      expect(settled).toBe(false);
-      close();
-      expect(await outcome).toBeInstanceOf(NativeCheckDeadlineError);
-    } finally {
-      vi.useRealTimers();
-    }
-    await validatePublicationArtifact(helper);
-    expect(checks).toBe(2);
-  });
-
-  it("shares one check among questions asked while it runs", async () => {
-    version = 50;
-    await Promise.all([validatePublicationArtifact(helper), validatePublicationArtifact(helper)]);
-    expect(checks).toBe(1);
+  it("refuses a folder above that another principal can delete from, or an untrusted owner", async () => {
+    descriptor = (path) =>
+      path === "/install/file-exchange" ? `${PRIVATE}(A;;0x6;;;WD)` : PRIVATE;
+    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
+      "writable by another principal. (/install/file-exchange)",
+    );
+    descriptor = (path) => (path === "/install" ? `${PRIVATE}(A;;DT;;;WD)` : PRIVATE);
+    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
+      "writable by another principal. (/install)",
+    );
+    descriptor = (path) =>
+      path === helper ? PRIVATE.replace(`O:${USER}`, "O:S-1-5-21-1-2-3-1002") : PRIVATE;
+    await expect(validatePublicationArtifact(helper)).rejects.toThrow(
+      "Unexpected native resource owner",
+    );
   });
 });

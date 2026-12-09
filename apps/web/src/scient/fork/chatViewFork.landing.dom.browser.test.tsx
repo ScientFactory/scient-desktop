@@ -1,9 +1,4 @@
-import {
-  render as _fixtureRender,
-  type Screen,
-  fakeTimers as _fixtureFakeTimers,
-  act,
-} from "../../../test/render";
+import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -153,38 +148,6 @@ describe("fork landing in the chat view", () => {
     });
     expect(_fixture.probed.landing).toMatchObject({ pending: false, landed: false });
     expect(_fixture.probed.reveal.messagesClassName).toBeUndefined();
-  });
-
-  it("shows the fork when the landing times out, but still holds no origin rows", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    try {
-      await render(_fixture, { routeThreadKey: origin, detailLoaded: true });
-      expect(peekRememberedThreadTimeline(origin)).toEqual([`${origin} row`]);
-      markForkLanding(fork, 100);
-      await render(_fixture, {
-        routeThreadKey: fork,
-        detailLoaded: false,
-      });
-      expect(_fixture.probed.reveal.messagesClassName).toBe("opacity-0");
-      expect(
-        _fixture.container.querySelector("[data-landing-surface]")?.hasAttribute("inert"),
-      ).toBe(true);
-      await act(() => vi.advanceTimersByTime(100));
-      expect(_fixture.probed.landing.pending).toBe(false);
-      expect(
-        _fixture.container.querySelector("[data-landing-surface]")?.hasAttribute("inert"),
-      ).toBe(false);
-      expect(_fixture.probed.reveal.messagesClassName).not.toContain("opacity-0");
-      expect(_fixture.probed.timeline).toEqual([]);
-      expect(_fixture.container.querySelector("h1")?.textContent).toBe(fork);
-      expect(_fixture.container.textContent).not.toContain(`${origin} row`);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

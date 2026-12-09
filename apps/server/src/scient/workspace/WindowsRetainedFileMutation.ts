@@ -5,38 +5,36 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  assertSameRetainedIntent,
   bytesRevision,
   durableJson,
   fileIdentity,
   fileRevision,
   inspectGuardedFile,
+  leasePoint,
   peerEntry,
   holdsOnly,
-  retainedPaths,
+  retainedReceipt,
   retainedStorageBytes,
   readRetainedRecord,
   RetainedMutationError,
+  sameIdentity as same,
   type RetainedRefusal,
   type WindowsRetainedRecord,
   type RetainedMutationInput,
   type RetainedMutationResult,
   type RetainedMutationHooks,
-  type MutationPoint,
 } from "./RetainedFileMutation.ts";
 import { windowsFileIdentity, windowsNativeFile } from "./WindowsNativeFile.ts";
+import { isAbsentError as absent } from "./WorkspaceFileErrors.ts";
 import { overleafFilesAvailability } from "../overleaf/overleafFileAvailability.ts";
 import type {
   NativeFileBinding,
-  NativeFileIdentity,
   NativeFilePublicationLease,
   NativeFilePublicationRequest,
   NativeFilePublicationResult,
 } from "./NativeFilePublication.ts";
 
-const same = (a: NativeFileIdentity | null | undefined, b: NativeFileIdentity | null | undefined) =>
-  !!a && !!b && a.dev === b.dev && a.ino === b.ino;
-const absent = (error: unknown) =>
-  ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 const good = (reply: NativeFilePublicationResult) =>
   reply.code === 0 &&
   reply.outcome === "applied" &&
@@ -130,53 +128,20 @@ export async function runWindowsRetainedMutation(
     originalSecurity: "original-security",
     originalDescriptor: null,
   };
-  if (
-    record.target !== target ||
-    record.mutationId !== (input.mutationId ?? input.id) ||
-    record.kind !== kind ||
-    record.condition !== condition ||
-    record.expected !== input.expectedRevision ||
-    record.destination !== (input.destination ?? null) ||
-    record.executable !== (input.executable ?? false) ||
-    record.guardMaxBytes !== (input.guardMaxBytes ?? null) ||
-    (record.expectedMutationEpoch ?? null) !== (input.expectedMutationEpoch ?? null) ||
-    JSON.stringify(record.peerGuards ?? []) !== JSON.stringify(input.peerGuards ?? []) ||
-    (input.bytes !== undefined &&
-      record.desired !== (input.bytes === null ? null : bytesRevision(input.bytes)))
-  )
-    throw new RetainedMutationError(
-      "intent",
-      "Retained mutation id was reused with a different intent.",
-      input.id,
-    );
+  assertSameRetainedIntent(record, input, target, kind, condition, {
+    compareVisibleRetention: false,
+  });
   const save = async (patch: Partial<WindowsRetainedRecord>) => {
     lease.assertHeld();
     record = { ...record, ...patch, generation: record.generation + 1 };
     await durableJson(NodePath.join(directory, "record.json"), record);
   };
-  const point = async (name: MutationPoint) => {
-    lease.assertHeld();
-    await hooks.at?.(name);
-    lease.assertHeld();
-  };
-  const result = async (): Promise<RetainedMutationResult> => {
-    const paths = await retainedPaths(directory);
-    const kept = paths.find((path) => NodePath.basename(path) === "retained") ?? null;
-    return {
-      outcome: record.outcome ?? "attention",
-      recordDirectory: directory,
-      retainedPath: kept,
-      retainedPaths: paths,
-      retainedRevision: kept ? await fileRevision(kept) : null,
-      retainedIdentity: kept ? await fileIdentity(kept, input.nativePublicationHelper) : null,
-      mutationId: record.mutationId,
-      revision: record.publishedRevision,
-      currentRevision: record.currentRevision,
-      failure: record.failure,
-      sourceMutation: record.sourceMutation ?? false,
-      ...(record.publicationEpoch ? { publicationEpoch: record.publicationEpoch } : {}),
-    };
-  };
+  const point = leasePoint(lease, hooks);
+  // This mechanism keeps only a `retained` copy and writes `publicationEpoch` only when set.
+  const result = async (): Promise<RetainedMutationResult> => ({
+    ...(await retainedReceipt(record, directory, input.nativePublicationHelper)),
+    sourceMutation: record.sourceMutation ?? false,
+  });
   const finish = async (
     outcome: RetainedMutationResult["outcome"],
     failure: WindowsRetainedRecord["failure"] = null,

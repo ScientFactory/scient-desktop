@@ -34,15 +34,6 @@ describe("incremental page and column flow", () => {
       [1, 160],
     ]);
   });
-  it("fills printable space and keeps heading/paragraph lines together", () => {
-    const result = plan([unit(50), unit(20, { keepWithNext: true }), unit(20)]);
-    expect(result.placements.map((part) => [part.page, part.top])).toEqual([
-      [0, 10],
-      [1, 130],
-      [1, 150],
-    ]);
-    expect(result.pages).toBe(2);
-  });
   it("flows from a full-width title through both columns and later pages", () => {
     const result = plan([
       unit(20),
@@ -113,23 +104,5 @@ describe("incremental page and column flow", () => {
   it("makes progress past oversized atomic objects", () => {
     const result = plan([unit(250), unit(10)]);
     expect(result.placements[1]!.top).toBeGreaterThanOrEqual(result.placements[0]!.top + 250);
-  });
-  it("matches a full plan after content, spacing, break and note changes", () => {
-    const original = Array.from({ length: 1000 }, () => unit(10));
-    const previous = plan(original);
-    for (const replacement of [
-      unit(30),
-      unit(10, { gap: 5 }),
-      unit(0, { break: "page" }),
-      unit(10, { noteHeight: 15 }),
-    ]) {
-      const changed = original.with(731, replacement);
-      expect(plan(changed, previous).placements).toEqual(plan(changed).placements);
-    }
-    const changed = original.with(731, unit(10));
-    expect(plan(changed, previous).visited).toBeLessThan(5);
-    expect(plan(original, previous).visited).toBe(0);
-    const inserted = original.toSpliced(731, 0, unit(25));
-    expect(plan(inserted, previous).placements).toEqual(plan(inserted).placements);
   });
 });

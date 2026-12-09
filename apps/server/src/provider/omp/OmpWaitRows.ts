@@ -3,6 +3,7 @@
  * grouped subagents show no row (as T3 does for Codex), idle repeats are dropped, anything
  * new stays visible, and a shown row is always settled.
  */
+import { isRecord } from "effect-omp-rpc/schema";
 
 const WAIT_TOOL = "wait";
 const MAX_LABEL_LENGTH = 80;
@@ -26,9 +27,6 @@ interface WaitResult {
   readonly idle: boolean;
   readonly interrupted: boolean;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;

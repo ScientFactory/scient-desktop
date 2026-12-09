@@ -2,19 +2,10 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  formatAboutVersionLabel,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
   shouldShowDesktopUpdateChannelSelector,
 } from "./SettingsPanels.logic";
-
-describe("about version label", () => {
-  // regression: e08dc7e7d0 fix(desktop): keep Scient updates on the stable track
-  it("distinguishes development builds without changing release version labels", () => {
-    expect(formatAboutVersionLabel("0.0.42", "Dev")).toBe("0.0.42 · Dev");
-    expect(formatAboutVersionLabel("0.6.13", null)).toBe("0.6.13");
-  });
-});
 
 describe("desktop update channel selector", () => {
   it("stays hidden for a stable-only compatibility policy", () => {

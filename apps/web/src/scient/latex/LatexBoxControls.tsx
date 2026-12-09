@@ -1,14 +1,7 @@
 import { T, useGT } from "gt-react";
-import { useContext, useId, useState, type ReactNode } from "react";
+import { useContext, useId, useState } from "react";
 import { Input } from "~/components/ui/input";
-import {
-  MenuCheckboxItem,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
+import { MenuCheckboxItem, MenuRadioGroup, MenuSeparator } from "~/components/ui/menu";
 import {
   DockCommandItem,
   DockCommandRadioItem,
@@ -16,27 +9,11 @@ import {
   dockButtonClass,
 } from "../writing/dockChrome";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexAuthoringContext } from "./latexObjectAuthoring";
 import { latexColorCss, latexDocumentColors } from "./latexColorBoxes";
 import { latexLayoutLength } from "./latexPageLayouts";
-
-function BoxSubmenu(props: { label: string; contentSized?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id}>{props.label}</MenuSubTrigger>
-      <MenuSubPopup
-        className={props.contentSized ? "w-max min-w-0 max-w-(--available-width)" : undefined}
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
 
 /** Literal document colors and xcolor mixtures retain their original source names. */
 function BoxColor(props: { label: string; value: string; onChange: (value: string) => void }) {
@@ -118,21 +95,11 @@ function BoxPadding(props: { value: string; onChange: (value: string) => void })
   )?.value;
   return (
     <>
-      <MenuRadioGroup value={selected ?? "custom"}>
-        {choices.map((choice) => (
-          <DockCommandRadioItem
-            key={choice.value}
-            value={choice.value}
-            onClick={() => props.onChange(choice.value)}
-          >
-            {choice.label}
-          </DockCommandRadioItem>
-        ))}
-      </MenuRadioGroup>
+      <LatexRadioChoices value={selected ?? "custom"} options={choices} onChoose={props.onChange} />
       <MenuSeparator />
-      <BoxSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
+      <LatexFooterSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
         <BoxDimension label={gt`Padding`} value={props.value} onChange={props.onChange} />
-      </BoxSubmenu>
+      </LatexFooterSubmenu>
     </>
   );
 }
@@ -160,34 +127,34 @@ export function LatexBoxControls(props: {
         commandScope="latex"
         disabled={!props.editable}
       >
-        <BoxSubmenu label={gt`Background`}>
+        <LatexFooterSubmenu label={gt`Background`}>
           <BoxColor
             label={gt`Box background`}
             value={props.background}
             onChange={(value) => props.onOption("colback", value)}
           />
-        </BoxSubmenu>
-        <BoxSubmenu label={gt({ context: "box border" })`Border`}>
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt({ context: "box border" })`Border`}>
           <DockCommandItem onClick={() => props.onOption("boxrule", "0pt")}>
             <T>No border</T>
           </DockCommandItem>
           <MenuSeparator />
-          <BoxSubmenu label={gt({ context: "box border color" })`Color`}>
+          <LatexFooterSubmenu label={gt({ context: "box border color" })`Color`}>
             <BoxColor
               label={gt`Box border color`}
               value={props.border}
               onChange={(value) => props.onOption("colframe", value)}
             />
-          </BoxSubmenu>
-          <BoxSubmenu label={gt`Thickness`} contentSized>
+          </LatexFooterSubmenu>
+          <LatexFooterSubmenu label={gt`Thickness`} contentSized>
             <BoxDimension
               label={gt`Thickness`}
               value={props.borderWidth}
               onChange={(value) => props.onOption("boxrule", value)}
             />
-          </BoxSubmenu>
-        </BoxSubmenu>
-        <BoxSubmenu label={gt`Corners`}>
+          </LatexFooterSubmenu>
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Corners`}>
           <MenuRadioGroup value={rounded ? "rounded" : "square"}>
             <DockCommandRadioItem value="square" onClick={() => props.onOption("arc", "0pt")}>
               <T context="box corners">Square</T>
@@ -200,17 +167,17 @@ export function LatexBoxControls(props: {
             </DockCommandRadioItem>
           </MenuRadioGroup>
           <MenuSeparator />
-          <BoxSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
+          <LatexFooterSubmenu label={gt({ context: "custom size" })`Custom`} contentSized>
             <BoxDimension
               label={gt`Radius`}
               value={props.radius}
               onChange={(value) => props.onOption("arc", value)}
             />
-          </BoxSubmenu>
-        </BoxSubmenu>
-        <BoxSubmenu label={gt`Padding`}>
+          </LatexFooterSubmenu>
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Padding`}>
           <BoxPadding value={props.padding} onChange={(value) => props.onOption("boxsep", value)} />
-        </BoxSubmenu>
+        </LatexFooterSubmenu>
         <MenuSeparator />
         <MenuCheckboxItem
           variant="switch"

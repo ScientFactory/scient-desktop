@@ -8,7 +8,6 @@ import {
   FeedbackSubmitResult,
 } from "../../../feedback/FeedbackReport.ts";
 import * as Feedback from "../../../feedback/FeedbackService.ts";
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -16,8 +15,6 @@ const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    // SCIENT-FORK: thread callers' writes resolve the live owner's invocation policy.
-    ProviderSessionManagerV2,
     Feedback.FeedbackService,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,

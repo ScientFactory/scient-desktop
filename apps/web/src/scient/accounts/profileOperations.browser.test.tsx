@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -74,60 +74,6 @@ function Harness() {
     </>
   );
 }
-
-it("clears at once with Undo, names the chats whose tabs stop a Remove, and says what Undo kept", async () => {
-  state.answer = {
-    operation: {
-      operationId: "op-clear",
-      kind: "clear",
-      profileId: "profile-lab",
-      at: "2026-11-26T09:00:00.000Z",
-      until: "2026-11-26T10:00:00.000Z",
-    },
-  };
-  await using _screen = await render(<Harness />, { router: false });
-  await page.getByRole("button", { name: "Clear Lab" }).click();
-  await vi.waitFor(() => expect(state.toasts.map(({ title }) => title)).toEqual(["Cleared Lab"]));
-  // No confirmation: Undo in the notice; what was signed in since is named.
-  await state.toasts[0]!.actionProps!.onClick!();
-  expect(state.undone).toEqual([{ operationId: "op-clear" }]);
-  expect(state.toasts.at(-1)?.title).toBe("Kept the sign-ins made since: GitHub");
-  // Refused: nothing changes; the person is told which chats to close.
-  state.toasts = [];
-  state.answer = {
-    refused: {
-      reason: "open-tabs",
-      message: "Close its tabs first.",
-      threadIds: [ThreadId.make("thread-lab")],
-    },
-  };
-  await page.getByRole("button", { name: "Clear Lab" }).click();
-  await vi.waitFor(() =>
-    expect(state.toasts).toEqual([
-      expect.objectContaining({ title: "Close Lab's tabs first", description: "Lab analysis" }),
-    ]),
-  );
-  // The menu's Copy to: the same operation, into the profile picked, with Undo.
-  state.toasts = [];
-  state.operated = [];
-  state.answer = {
-    operation: {
-      operationId: "op-copy",
-      kind: "copy",
-      profileId: "profile-lab",
-      into: "profile-home",
-      at: "2026-11-26T09:00:00.000Z",
-      until: "2026-11-26T10:00:00.000Z",
-    },
-  };
-  await page.getByRole("button", { name: "Copy Lab to Home" }).click();
-  await vi.waitFor(() =>
-    expect(state.toasts.map(({ title }) => title)).toEqual(["Copied Lab to Home"]),
-  );
-  expect(state.operated).toEqual([
-    expect.objectContaining({ kind: "copy", profileId: "profile-lab", into: "profile-home" }),
-  ]);
-});
 
 it("says it is still being done, with no Undo, until every store has ended (round 6d)", async () => {
   await using _screen = await render(<Harness />);

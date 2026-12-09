@@ -54,6 +54,7 @@ import {
   droidDefaultReasoningNote,
   droidReasoningNote,
   reasoningLevelName,
+  useOpenerFinalFocus,
 } from "./customModels";
 
 const DEFAULT_CUSTOM_MODEL_PRESET = CUSTOM_MODEL_PRESETS[0]!;
@@ -244,16 +245,7 @@ export function ModelConnectionEditor({
   const gt = useGT();
   const messages = useMessages();
   const reasoningLevelLabel = (level: string) => reasoningLevelName(level, messages);
-  // This dialog opens programmatically, so retain its invoking control for closure.
-  const [opener] = useState(() => {
-    if (typeof document === "undefined" || typeof HTMLElement === "undefined") return null;
-    const control = document.activeElement;
-    return control instanceof HTMLElement &&
-      control !== document.body &&
-      control !== document.documentElement
-      ? { control, dialog: control.closest<HTMLElement>("[data-slot=dialog-popup]") }
-      : null;
-  });
+  const finalFocus = useOpenerFinalFocus();
   // A provider that already has a connection reuses it by default; the key
   // field offers "Enter a new API key" to start a second one.
   const initialConnection =
@@ -558,16 +550,7 @@ export function ModelConnectionEditor({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogPopup
-        className="max-w-lg"
-        finalFocus={() =>
-          opener?.control.isConnected
-            ? opener.control
-            : opener?.dialog?.isConnected
-              ? opener.dialog
-              : true
-        }
-      >
+      <DialogPopup className="max-w-lg" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>{editing ? gt`Edit model` : gt`Add custom model`}</DialogTitle>
           <DialogDescription className="sr-only">
@@ -752,12 +735,12 @@ export function ModelConnectionEditor({
                   if (open || !limitsInvalid) setAdvancedOpen(open);
                 }}
               >
-                <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-md py-1 pr-2 text-sm/4 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
-                  <ChevronRightIcon className="size-4 text-icon-muted transition-transform duration-200 group-data-panel-open:rotate-90" />
+                <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-md py-1 pe-2 text-sm/4 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
+                  <ChevronRightIcon className="size-4 text-icon-muted transition-transform duration-200 group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100" />
                   <T context="advanced settings section">Advanced</T>
                 </CollapsibleTrigger>
                 <CollapsiblePanel keepMounted>
-                  <div className="mt-4 space-y-4 border-l border-border pl-4 text-sm">
+                  <div className="mt-4 space-y-4 border-s border-border ps-4 text-sm">
                     <Field label={gt`Display name`}>
                       <Input
                         maxLength={256}

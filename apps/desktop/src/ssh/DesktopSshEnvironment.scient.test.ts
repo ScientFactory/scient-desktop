@@ -1,13 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as SshAuth from "@t3tools/ssh/auth";
+import { resolveRemoteT3CliPackageSpec } from "@t3tools/ssh/command";
 import * as SshTunnel from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import serverPackageJson from "../../../server/package.json" with { type: "json" };
+
+import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopSshEnvironment from "./DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
 
@@ -67,3 +73,41 @@ it.effect("preserves prompt presentation diagnostics through the desktop service
     Effect.scoped,
   );
 });
+
+const packagedEnvironment = DesktopEnvironment.DesktopEnvironment.pipe(
+  Effect.provide(
+    DesktopEnvironment.layer({
+      dirname: "/Applications/T3 Code.app/Contents/Resources/app.asar/dist-electron",
+      homeDirectory: "/Users/alice",
+      platform: "darwin",
+      processArch: "arm64",
+      appVersion: "0.0.22",
+      appPath: "/Applications/T3 Code.app/Contents/Resources/app.asar",
+      isPackaged: true,
+      resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
+      runningUnderArm64Translation: false,
+    }).pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeServices.layer, NodePath.layerPosix, DesktopConfig.layerTest({})),
+      ),
+    ),
+  ),
+);
+
+// The remote runs this release's Scient server package; a T3 mirror's archive is ignored.
+it.effect("runs the Scient server published with this release, not a mirror's archive", () =>
+  Effect.gen(function* () {
+    const environment = yield* packagedEnvironment;
+
+    const runner = DesktopSshEnvironment.resolveDesktopSshCliRunner(environment, {
+      T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/t3code",
+    });
+
+    const packageSpec = resolveRemoteT3CliPackageSpec({ appVersion: "0.0.22" });
+    assert.isDefined(packageSpec);
+    assert.deepStrictEqual(runner, {
+      packageSpec,
+      nodeEngineRange: serverPackageJson.engines.node,
+    });
+  }),
+);

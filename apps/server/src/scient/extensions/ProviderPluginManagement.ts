@@ -36,6 +36,10 @@ const failure = (reason: ExtensionsError["reason"], message: string) =>
 
 const isExtensionsError = Schema.is(ExtensionsError);
 
+/** Replaces any failure, the generation's retirement included, with this one. */
+const failWith = (reason: ExtensionsError["reason"], message: string) =>
+  Effect.mapError(() => failure(reason, message));
+
 const retiredDuring = (what: string) =>
   failure("state-unavailable", `The provider changed while Scient was ${what}. Try again.`);
 
@@ -241,27 +245,19 @@ export function makeProviderPluginManagement(
       actions,
       "checking the plugin",
       actions.listPlugins({ cwd: input.cwd }),
-    ).pipe(
-      Effect.mapError(() => failure("state-unavailable", "Could not list the agent's plugins.")),
-    );
+    ).pipe(failWith("state-unavailable", "Could not list the agent's plugins."));
     if (!current.plugins.some((plugin) => plugin.id === pluginId && plugin.canSetEnabled))
       return yield* failure("unsupported", "This plugin cannot be switched from Scient.");
     yield* untilRetired(
       actions,
       "changing the plugin",
       actions.setEnabled({ pluginId, enabled, cwd: input.cwd }),
-    ).pipe(
-      Effect.mapError(() => failure("provider-rejected", "The agent did not confirm the change.")),
-    );
+    ).pipe(failWith("provider-rejected", "The agent did not confirm the change."));
     const listing = yield* untilRetired(
       actions,
       "verifying the plugin",
       actions.listPlugins({ cwd: input.cwd }),
-    ).pipe(
-      Effect.mapError(() =>
-        failure("state-unavailable", "The change was sent, but could not be verified."),
-      ),
-    );
+    ).pipe(failWith("state-unavailable", "The change was sent, but could not be verified."));
     if (listing.plugins.find((plugin) => plugin.id === pluginId)?.enabled !== enabled)
       return yield* failure(
         "provider-rejected",
@@ -295,9 +291,7 @@ export function makeProviderPluginManagement(
         source.actions,
         "reading the shared plugin",
         source.actions.store.entry(entryId),
-      ).pipe(
-        Effect.mapError(() => failure("state-unavailable", "Could not read the source plugin.")),
-      );
+      ).pipe(failWith("state-unavailable", "Could not read the source plugin."));
       if (sourceEntry.kind !== "shared")
         return yield* failure(
           "unsupported",
@@ -307,21 +301,15 @@ export function makeProviderPluginManagement(
         source.actions,
         "reading the marketplace",
         source.actions.store.marketplaceSource(entryId),
-      ).pipe(
-        Effect.mapError(() =>
-          failure("state-unavailable", "Could not read the source marketplace."),
-        ),
-      );
+      ).pipe(failWith("state-unavailable", "Could not read the source marketplace."));
       yield* untilRetired(
         actions,
         "adding the marketplace",
         actions.store.ensureMarketplace({ name: sourceEntry.marketplace, source: uri }),
       ).pipe(
-        Effect.mapError(() =>
-          failure(
-            "provider-rejected",
-            "Claude Code could not confirm this marketplace. Refresh to check.",
-          ),
+        failWith(
+          "provider-rejected",
+          "Claude Code could not confirm this marketplace. Refresh to check.",
         ),
       );
       if (yield* source.actions.isRetired)
@@ -331,11 +319,7 @@ export function makeProviderPluginManagement(
       actions,
       "checking the plugin",
       actions.store.entry(entryId),
-    ).pipe(
-      Effect.mapError(() =>
-        failure("state-unavailable", "Could not read the plugin before installing."),
-      ),
-    );
+    ).pipe(failWith("state-unavailable", "Could not read the plugin before installing."));
     if (entry.disabledReason) return yield* failure("unsupported", entry.disabledReason);
     const installed = yield* untilRetired(
       actions,
@@ -350,11 +334,7 @@ export function makeProviderPluginManagement(
       actions,
       "verifying the installation",
       actions.store.entry(entryId),
-    ).pipe(
-      Effect.mapError(() =>
-        failure("state-unavailable", "The installation was sent, but could not be verified."),
-      ),
-    );
+    ).pipe(failWith("state-unavailable", "The installation was sent, but could not be verified."));
     if (!verified.installed)
       return yield* failure(
         "provider-rejected",
@@ -365,9 +345,7 @@ export function makeProviderPluginManagement(
       "reading installed plugins",
       actions.listPlugins({ cwd: input.cwd }),
     ).pipe(
-      Effect.mapError(() =>
-        failure("state-unavailable", "Installed, but could not refresh the agent’s inventory."),
-      ),
+      failWith("state-unavailable", "Installed, but could not refresh the agent’s inventory."),
     );
     return {
       ...(installed ? installed : {}),
@@ -565,19 +543,13 @@ export function makeProviderPluginManagement(
                 "adding the store",
                 actions.store.addOfficialStore(),
               ).pipe(
-                Effect.mapError(() =>
-                  failure("provider-rejected", "The store could not be added. Refresh to check."),
-                ),
+                failWith("provider-rejected", "The store could not be added. Refresh to check."),
               );
               const page = yield* untilRetired(
                 actions,
                 "verifying the store",
                 actions.store.search({ limit: 1 }),
-              ).pipe(
-                Effect.mapError(() =>
-                  failure("state-unavailable", "Could not verify the new store."),
-                ),
-              );
+              ).pipe(failWith("state-unavailable", "Could not verify the new store."));
               if (page.canAddOfficialStore)
                 return yield* failure(
                   "provider-rejected",
@@ -599,11 +571,7 @@ export function makeProviderPluginManagement(
                     input.action.type === "refresh-inventory" &&
                     input.action.connectionsOnly === true,
                 }),
-              ).pipe(
-                Effect.mapError(() =>
-                  failure("state-unavailable", "Could not refresh this agent's extensions."),
-                ),
-              );
+              ).pipe(failWith("state-unavailable", "Could not refresh this agent's extensions."));
             return { providers: yield* providerRegistry.getProviders };
           });
         case "set-enabled":

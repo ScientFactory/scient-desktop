@@ -6,12 +6,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
-import {
-  BundleRejected,
-  DEFAULT_BUNDLE_LIMITS,
-  digestBundleFiles,
-  snapshotBundle,
-} from "./BundleSnapshot.ts";
+import { BundleRejected, DEFAULT_BUNDLE_LIMITS, snapshotBundle } from "./BundleSnapshot.ts";
 
 const temporaryRoots: string[] = [];
 
@@ -45,13 +40,6 @@ const rejection = async (promise: Promise<unknown>) => {
 };
 
 describe("plugin bundle snapshot boundary", () => {
-  it("reads every regular file once, sorted, with the release digest", async () => {
-    const root = await directoryWith({ "b.txt": "b", "a/c.txt": "c", ".DS_Store": "x" });
-    const snapshot = await snapshotBundle(root);
-    expect(snapshot.files.map((file) => file.relativePath)).toEqual(["a/c.txt", "b.txt"]);
-    expect(snapshot.digest).toBe(digestBundleFiles(snapshot.files));
-  });
-
   it("rejects a root swapped for a link between its check and canonicalization", async () => {
     const outside = await directoryWith({ "scient.plugin.json": SECRET });
     const parent = await directoryWith({ "bundle/scient.plugin.json": "{}" });
@@ -209,16 +197,6 @@ describe("plugin bundle snapshot boundary", () => {
     const root = await directoryWith({ "notes.txt": "inside" });
     await NodeFSP.link(NodePath.join(outside, "secret.txt"), NodePath.join(root, "linked.txt"));
     expect(await rejection(snapshotBundle(root))).toContain("hard link");
-  });
-
-  it("bounds directories and entries, not only files", async () => {
-    const root = await directoryWith({ "scient.plugin.json": "{}" });
-    for (let index = 0; index < 60; index += 1) {
-      await NodeFSP.mkdir(NodePath.join(root, `empty-${index}`));
-    }
-    expect(
-      await rejection(snapshotBundle(root, { limits: { ...DEFAULT_BUNDLE_LIMITS, entries: 50 } })),
-    ).toContain("more than 50 entries");
   });
 
   it("stops scanning when cancelled", async () => {

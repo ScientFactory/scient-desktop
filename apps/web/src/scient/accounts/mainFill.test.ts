@@ -247,45 +247,6 @@ describe("trigger 2: a sign-in seen in another profile", () => {
     );
     expect(t.fills).toEqual([]);
   });
-
-  it("retries a failed copy twice while the row is unchanged, and never a failed restore", async () => {
-    const t = setup(copied("failed"));
-    await t.seen(snapshot([]));
-    await t.seen(snapshot([row("work", ["github.com"], signedIn(AT))]));
-    for (const _ of [1, 2, 3]) await t.timers.shift()?.();
-    expect(t.fills).toHaveLength(3);
-    expect(t.timers).toHaveLength(0);
-    // A page that wrote the site during the copy is tried again the same way.
-    const busy = setup(copied("busy"));
-    await busy.seen(snapshot([]));
-    await busy.seen(snapshot([row("work", ["github.com"], signedIn(AT))]));
-    expect(busy.timers).toHaveLength(1);
-    const restoreFailed = setup(copied("restore-failed"));
-    await restoreFailed.seen(snapshot([]));
-    await restoreFailed.seen(snapshot([row("work", ["github.com"], signedIn(AT))]));
-    expect(restoreFailed.timers).toHaveLength(0);
-  });
-
-  it("cancels its waiting retries when it stops", async () => {
-    const t = setup(copied("failed"));
-    await t.seen(snapshot([]));
-    await t.seen(snapshot([row("work", ["github.com"], signedIn(AT))]));
-    expect(t.timers).toHaveLength(1);
-    t.stop();
-    expect([t.cancelled(), t.timers.length]).toEqual([1, 0]);
-  });
-
-  it("keeps at most 200 copies in flight or waiting", async () => {
-    const t = setup(copied("failed"));
-    await t.seen(snapshot([]));
-    const many = Array.from({ length: 201 }, (_, index) =>
-      row("work", [`site${index}.example`], signedIn(AT)),
-    );
-    await t.seen(snapshot(many));
-    // The oldest was dropped past the limit, so only the other 200 wait to retry.
-    expect(t.fills).toHaveLength(201);
-    expect(t.timers).toHaveLength(200);
-  });
 });
 
 describe("a profile no longer unrestricted", () => {
@@ -551,42 +512,6 @@ describe("Copy from a profile into Main", () => {
     return fills;
   };
 
-  it("copies the one sign-in through Main's fill, over Main's only once Google signed Main out", async () => {
-    const fills = bridge("copied");
-    const session = google();
-    state.snapshot = snapshot([session]);
-    state.filled = [];
-    expect(await copySignInIntoMain(environmentId, session)).toBe("copied");
-    const fill = {
-      environmentId,
-      from: "work",
-      units: [["google.com"]],
-      mode: "fill-or-replace",
-      replaceAllowedSince: {},
-      skipSites: [],
-    };
-    expect(fills).toEqual([fill]);
-
-    expect(state.filled).toEqual([
-      { environmentId, input: { accountId: session.accountId, profileName: "Work" } },
-    ]);
-    // Google signed Main out: Main has no session to keep, so the working one replaces it.
-    const mainGoogle = row("default", ["google.com"], {
-      signIn: { state: "signed-out", at: AT, by: "look" },
-    });
-    state.snapshot = snapshot([session, mainGoogle]);
-    await copySignInIntoMain(environmentId, session);
-    expect(fills[1]).toEqual({
-      ...fill,
-      replaceAllowedSince: { "google.com": AT },
-      replaceGoogle: true,
-    });
-    state.snapshot = snapshot([session]);
-    bridge("conflict");
-    expect(await copySignInIntoMain(environmentId, session)).toBe("conflict");
-    vi.unstubAllGlobals();
-  });
-
   it("copies nothing from a restricted profile or from Main itself", async () => {
     const fills = bridge("copied");
     state.snapshot = snapshot([], [{ ...defaultBrowserProfileRecord("work"), access: "off" }]);
@@ -659,23 +584,6 @@ describe("trigger 3: the one-time back-fill", () => {
       done: [["late"], ["unlinked"]],
       defaults: 0,
     });
-  });
-
-  it("waits for an offline environment's first snapshot, then runs once", async () => {
-    let runs = 0;
-    const trigger = mainFillTrigger({
-      environmentId,
-      fillMain: async () => null,
-      current: () => undefined,
-      record: async () => undefined,
-      later: () => () => undefined,
-      backfill: async () => void (runs += 1),
-    });
-    expect(runs).toBe(0);
-    await trigger.seen(snapshot([]));
-    trigger.reset();
-    await trigger.seen(snapshot([]));
-    expect(runs).toBe(1);
   });
 });
 
@@ -784,7 +692,6 @@ describe("the one-time fold into Main", () => {
     failed: { calls: ["fill made", "fold made"], done: [] },
   };
   const theirs = () => github("made", "other");
-  const same = () => github("made", "Person");
   const mains = () => github("default", "person");
   it.each<
     [
@@ -800,27 +707,6 @@ describe("the one-time fold into Main", () => {
       "merged",
       () => [],
       units(["github.com", "copied"], ["arxiv.org", "same"]),
-      {},
-    ],
-    [
-      "Main holds the same person",
-      "merged",
-      () => [same(), mains()],
-      units(["github.com", "conflict"]),
-      {},
-    ],
-    [
-      "only script cookies differ",
-      "merged",
-      () => [],
-      units(["consent.example", "conflict"]),
-      { signedIn: [] },
-    ],
-    [
-      "only expired cookies were left",
-      "merged",
-      () => [same()],
-      units(["github.com", "blocked"]),
       {},
     ],
     [

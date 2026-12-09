@@ -89,10 +89,13 @@ export function useScientSources(input: {
   // tokens. Keep import, overview, and Zotero lanes independent so routine refreshes cannot
   // invalidate import progress.
   const requestRef = useRef(0);
-  /** The finished parts of the large Zotero import this panel is showing. */
+  /**
+   * The finished parts of the large Zotero import this panel is showing, by reference: a
+   * reference a later part took again keeps its first place and its last state.
+   */
   const runSoFar = useRef<{
     readonly runId: string;
-    readonly items: Array<ScientSourceImportOperation["items"][number]>;
+    readonly items: Map<string, ScientSourceImportOperation["items"][number]>;
     notBrought?: ScientSourceImportOperation["notBrought"];
   } | null>(null);
   const overviewRequestRef = useRef(0);
@@ -493,14 +496,37 @@ export function useScientSources(input: {
    */
   const wholeRun = (part: ScientSourceImportOperation): ScientSourceImportOperation => {
     const before = runSoFar.current;
-    if (!part.run || before?.runId !== part.run.runId || before.items.length === 0) return part;
-    const items = new Map([...before.items, ...part.items].map((item) => [item.itemKey, item]));
+    if (!part.run || before?.runId !== part.run.runId || before.items.size === 0) return part;
+    // Copies the finished parts as one map, so a progress step does not re-key the whole run.
+    const items = new Map(before.items);
+    for (const item of part.items) items.set(item.itemKey, item);
     return {
       ...part,
       items: [...items.values()],
       ...(before.notBrought ? { notBrought: before.notBrought } : {}),
     };
   };
+
+  /**
+   * Drives an import operation to its end. Each step is shown, as `shown` makes it, while
+   * `request` is still the current one.
+   */
+  const followImport = (
+    request: number,
+    operation: ScientSourceImportOperation,
+    shown?: (value: ScientSourceImportOperation) => ScientSourceImportOperation,
+  ) =>
+    continueSourceImport({
+      environmentId: input.environmentId,
+      operation,
+      advance: (operationId) =>
+        advanceSourcesImport(input.environmentId, { root: input.root, operationId }),
+      onProgress: (value) => {
+        if (isCurrentRequest(request)) {
+          dispatch({ type: "operationArrived", request, operation: shown ? shown(value) : value });
+        }
+      },
+    });
 
   /**
    * Imports a Zotero scope to its end. A scope too large for one operation comes as a run of
@@ -518,7 +544,7 @@ export function useScientSources(input: {
       return { ...shown, ...(next.run ? { run: next.run } : {}) };
     }
     if (next.run && runSoFar.current?.runId !== next.run.runId) {
-      runSoFar.current = { runId: next.run.runId, items: [] };
+      runSoFar.current = { runId: next.run.runId, items: new Map() };
     }
     for (let first = true; ; first = false) {
       if (isCurrentRequest(request)) {
@@ -529,18 +555,7 @@ export function useScientSources(input: {
           ...(first && shown === null ? { clearLibrary: true } : {}),
         });
       }
-      next = await continueSourceImport({
-        environmentId: input.environmentId,
-        root: input.root,
-        operation: next,
-        advance: (operationId) =>
-          advanceSourcesImport(input.environmentId, { root: input.root, operationId }),
-        onProgress: (value) => {
-          if (isCurrentRequest(request)) {
-            dispatch({ type: "operationArrived", request, operation: wholeRun(value) });
-          }
-        },
-      });
+      next = await followImport(request, next, wholeRun);
       const { run } = next;
       if (next.state !== "completed" || !run || run.remaining === 0 || !isCurrentRequest(request)) {
         return wholeRun(next);
@@ -550,7 +565,7 @@ export function useScientSources(input: {
       if (began.operationId === next.operationId) return wholeRun(began);
       const before = runSoFar.current;
       if (before?.runId === run.runId) {
-        before.items.push(...next.items);
+        for (const item of next.items) before.items.set(item.itemKey, item);
         // What belongs to no reference was counted once, with the first part.
         if (!before.notBrought && next.notBrought) before.notBrought = next.notBrought;
       }
@@ -681,18 +696,7 @@ export function useScientSources(input: {
       if (isCurrentRequest(request)) {
         dispatch({ type: "operationArrived", request, operation: begun.operation });
       }
-      const next = await continueSourceImport({
-        environmentId: input.environmentId,
-        root: input.root,
-        operation: begun.operation,
-        advance: (operationId) =>
-          advanceSourcesImport(input.environmentId, { root: input.root, operationId }),
-        onProgress: (value) => {
-          if (isCurrentRequest(request)) {
-            dispatch({ type: "operationArrived", request, operation: value });
-          }
-        },
-      });
+      const next = await followImport(request, begun.operation);
       if (isCurrentRequest(request)) {
         dispatch({ type: "operationArrived", request, operation: next });
         await refreshAfterChange();
@@ -765,18 +769,7 @@ export function useScientSources(input: {
         clearPreflight: true,
       });
     }
-    next = await continueSourceImport({
-      environmentId: input.environmentId,
-      root: input.root,
-      operation: next,
-      advance: (operationId) =>
-        advanceSourcesImport(input.environmentId, { root: input.root, operationId }),
-      onProgress: (value) => {
-        if (isCurrentRequest(options.request)) {
-          dispatch({ type: "operationArrived", request: options.request, operation: value });
-        }
-      },
-    });
+    next = await followImport(options.request, next);
 
     if (isCurrentRequest(options.request)) {
       dispatch({ type: "operationArrived", request: options.request, operation: next });
@@ -1054,18 +1047,7 @@ export function useScientSources(input: {
     const request = nextRequestToken();
     dispatch({ type: "requestStarted", request });
     return await (async () => {
-      const next = await continueSourceImport({
-        environmentId: input.environmentId,
-        root: input.root,
-        operation,
-        advance: (operationId) =>
-          advanceSourcesImport(input.environmentId, { root: input.root, operationId }),
-        onProgress: (value) => {
-          if (isCurrentRequest(request)) {
-            dispatch({ type: "operationArrived", request, operation: value });
-          }
-        },
-      });
+      const next = await followImport(request, operation);
       // A large import that was under way when Scient closed goes on to its end.
       const { run } = next;
       const last =

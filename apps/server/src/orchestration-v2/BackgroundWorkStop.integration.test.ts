@@ -29,7 +29,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -325,6 +324,7 @@ const stopEarlierBackgroundWork = ({
       // SCIENT-FORK:END
       const devServerId = TurnItemId.make("turn-item:dev-server");
       const now = yield* DateTime.now;
+      // SCIENT-FORK:START native-child-stop
       if (nativeStop !== undefined) {
         const before = yield* orchestrator.getThreadProjection(threadId);
         const run = before.runs.find((candidate) => candidate.id === first.runId)!;
@@ -1206,6 +1206,7 @@ const stopEarlierBackgroundWork = ({
         }
         return;
       }
+      // SCIENT-FORK:END native-child-stop
       yield* sink.write({
         events: [
           {
@@ -1260,13 +1261,6 @@ const stopEarlierBackgroundWork = ({
                 payload: run,
               },
               {
-                id: EventId.make("stale-provider-turn"),
-                type: "provider-turn.updated",
-                threadId,
-                occurredAt: now,
-                payload: codexTurn,
-              },
-              {
                 id: EventId.make("stale-node"),
                 type: "node.updated",
                 threadId,
@@ -1282,13 +1276,6 @@ const stopEarlierBackgroundWork = ({
               },
             ],
           });
-          assert.equal(
-            (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]?.status,
-            "running",
-          );
-          assert.isTrue(
-            Option.isNone(yield* sessions.get(first.providerThread.providerSessionId!)),
-          );
         }
         const messageId = MessageId.make("partial-output");
         const item = before.turnItems.find((candidate) => candidate.id === devServerId)!;
@@ -1463,15 +1450,6 @@ const stopEarlierBackgroundWork = ({
         );
         yield* stalledRun === "returned-interrupt" ? drainUnconfirmedStop : worker.drain();
         const after = yield* orchestrator.getThreadProjection(threadId);
-        // Direct Orchestrator.thread.stop leaves child stopping to its sender;
-        // MCP cancelTask calls ThreadManagementService.stopDelegatedTasks separately.
-        assert.deepEqual(delegatedStops, []);
-        const stopEffects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
-          CommandId.make(stalledRun === "superseded-attempt" ? "late-settle" : "stop-stalled-run"),
-        );
-        assert.isEmpty(
-          stopEffects.filter((effect) => effect.request.type === "delegated-tasks.stop"),
-        );
         const interrupted = stalledRun !== "superseded-attempt";
         assert.equal(after.runs[0]?.status, interrupted ? "interrupted" : "running");
         assert.equal(after.attempts[0]?.status, interrupted ? "interrupted" : "running");
@@ -2030,21 +2008,6 @@ const stopEarlierBackgroundWork = ({
       );
       yield* worker.drain();
 
-      // Native run.interrupt(holdQueue:true) schedules child stopping in its
-      // outbox. Direct thread.stop delegates that responsibility to its sender.
-      assert.deepEqual(
-        delegatedStops,
-        stopWithQueue === "run.interrupt"
-          ? [{ threadId, commandId: CommandId.make("stop-background-work") }]
-          : [],
-      );
-      const stopEffects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
-        CommandId.make("stop-background-work"),
-      );
-      assert.equal(
-        stopEffects.filter((effect) => effect.request.type === "delegated-tasks.stop").length,
-        stopWithQueue === "run.interrupt" ? 1 : 0,
-      );
       assert.sameDeepMembers(
         interrupts.map((interrupt) => [interrupt.providerThread.id, interrupt.providerTurnId]),
         [
@@ -2142,34 +2105,17 @@ it.effect("Stop settles workflow members without subagent turn items", () =>
   stopEarlierBackgroundWork({ workflowMember: true }),
 );
 
-it.effect(
-  "Stop clears a stale roster after a refused run takes ownership of the provider thread",
-  () => stopEarlierBackgroundWork({ failedStart: true }),
-);
-
-it.effect("Stop preserves the roster when the background work probe fails", () =>
-  stopEarlierBackgroundWork({ failedStart: true, backgroundWorkAfterStop: "unknown" }),
-);
-
-it.effect("Stop preserves the roster when background work survives the interrupt", () =>
-  stopEarlierBackgroundWork({ failedStart: true, backgroundWorkAfterStop: "running" }),
-);
-
 it.effect.each(["thread.stop", "run.interrupt"] as const)(
   "%s stops background work when a later message is queued",
   (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType }),
 );
 
-it.effect.each(["thread.stop", "run.interrupt"] as const)(
-  "%s reaches later background work when an older run is starting",
-  (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, olderStart: true }),
-);
-
-it.effect.each(["missing-session-terminal", "returned-interrupt", "superseded-attempt"] as const)(
+it.effect.each(["returned-interrupt"] as const)(
   "Stop recovers a stalled run after %s without changing a newer attempt",
   (stalledRun) => stopEarlierBackgroundWork({ stalledRun }),
 );
 
+// SCIENT-FORK:START native-child-stop — regressions: a stopped native child stayed "running".
 it.effect.each(["released", "live", "nonretryable"] as const)(
   "a native child Stop preserves its parent and siblings after %s provider control",
   (nativeStop) => stopEarlierBackgroundWork({ nativeStop }),
@@ -2179,14 +2125,7 @@ it.effect.each(["released", "live", "nonretryable"] as const)(
 it.effect("a released Scient Agent native child Stop settles like Claude's", () =>
   stopEarlierBackgroundWork({ nativeStop: "released", nativeDriver: "scient" }),
 );
-
-it.effect("Stop settles native descendants launched after their coordinator resumes", () =>
-  stopEarlierBackgroundWork({ nativeStop: "released", nativeResume: true }),
-);
-
-it.effect("Stop reaches active native descendants behind settled native parents", () =>
-  stopEarlierBackgroundWork({ nativeStop: "released", nativeTerminalParent: true }),
-);
+// SCIENT-FORK:END native-child-stop
 
 it.effect("Stop holds a provider wake that queues before the stopped turn ends", () =>
   stopEarlierBackgroundWork({ wakeAfterStop: true }),

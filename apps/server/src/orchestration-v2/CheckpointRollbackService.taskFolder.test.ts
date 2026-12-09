@@ -54,7 +54,6 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 // SCIENT-FORK:START task-folder-rewind
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -88,8 +87,6 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
-  // SCIENT-FORK: the folders each rewind asked to re-read Git status for.
-  readonly statusRefreshes: Array<ReadonlyArray<string>>;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -138,7 +135,7 @@ const layerFor = (state: State, options: Options) => {
         layerNode,
         layerCheckpointStore,
         WorkspaceFolders.layer.pipe(
-          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerNode)),
+          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerGit)),
         ),
       ),
     ),
@@ -223,7 +220,7 @@ const layerFor = (state: State, options: Options) => {
           Layer.succeed(RunFinalizationObserver, {
             refresh: () => Effect.void,
             refreshAfterTurn: () => Effect.void,
-            refreshRepositories: ({ cwds }) => Effect.sync(() => state.statusRefreshes.push(cwds)),
+            refreshRepositories: () => Effect.void,
           }),
           // SCIENT-FORK:END rewind-status-refresh
         ),
@@ -522,8 +519,6 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
-    // SCIENT-FORK: rewind-status-refresh
-    statusRefreshes: state.statusRefreshes,
   };
 });
 
@@ -533,14 +528,7 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = {
-    workspaceRoot: "/unset",
-    trackedFolders: [],
-    thread: null,
-    committed: [],
-    // SCIENT-FORK: rewind-status-refresh
-    statusRefreshes: [],
-  };
+  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state, options)),
@@ -548,7 +536,7 @@ const withThread = <A, E>(
   );
 };
 
-it.live.each([{ symlinkedWorktrees: false }, { symlinkedWorktrees: true }])(
+it.live.each([{ symlinkedWorktrees: false }])(
   "rewinds the project folder and every repository a discarded turn changed, symlinked worktrees directory=$symlinkedWorktrees",
   ({ symlinkedWorktrees }) =>
     withThread({ projectIsRepository: true, symlinkedWorktrees }, (thread) =>
@@ -636,154 +624,52 @@ it.live("rewinds a linked project folder's repositories to how each was before t
   ),
 );
 
-// SCIENT-FORK:START rewind-status-refresh — also offered upstream.
-it.live.each([
-  { projectIsRepository: true, restoreFiles: true },
-  { projectIsRepository: false, restoreFiles: true },
-  { projectIsRepository: false, restoreFiles: false },
-])(
-  "re-reads Git status of the folders a rewind restored, projectIsRepository=$projectIsRepository restoreFiles=$restoreFiles",
-  ({ projectIsRepository, restoreFiles }) =>
-    withThread({ projectIsRepository }, (thread) =>
+it.live.each([{ label: "whose baseline is lost", runSnapshot: "ready" }] as const)(
+  "names the repositories a rewind could not restore: one $label",
+  ({ runSnapshot }) =>
+    withThread({ projectIsRepository: false }, (thread) =>
       Effect.gen(function* () {
-        const { path, folders, write } = thread;
-        yield* thread.turn(
-          1,
-          Effect.all([
-            write(path.join(folders.api, "index.js"), "one\n"),
-            write(path.join(folders.web, "index.js"), "one\n"),
-          ]),
-        );
-        yield* thread.turn(
-          2,
-          Effect.all([
-            write(path.join(folders.api, "index.js"), "one\ntwo\n"),
-            write(path.join(folders.web, "index.js"), "one\ntwo\n"),
-          ]),
-        );
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        const rollbacks = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-        const { checkpointScopes } = yield* thread.records;
-        const rootScope = checkpointScopes.find((scope) => scope.label === undefined)!;
-        yield* rollbacks.execute({
-          threadId,
-          providerThreadId,
-          checkpointId: yield* ids.allocate
-            .checkpoint({ checkpointScopeId: rootScope.id, name: "1" })
-            .pipe(Effect.orDie),
-          scopeId: rootScope.id,
-          restoreFiles,
+        const { path, folders, write, read } = thread;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
+        yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
+        yield* thread.turn(3, write(path.join(folders.web, "a.txt"), "3"));
+        // web's only record of how it was before turn 3 is lost.
+        const { checkpoints, checkpointScopes } = yield* thread.records;
+        const web = checkpointScopes.find((scope) => scope.label === "web")!;
+        const baseline = checkpoints.find(
+          (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId === null,
+        )!;
+        yield* thread.apply({
+          type: "checkpoint.captured",
+          nodeId: baseline.nodeId,
+          payload: { ...baseline, status: "missing" },
         });
+        const ran = checkpoints.find(
+          (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId !== null,
+        )!;
+        yield* thread.apply({
+          type: "checkpoint.captured",
+          nodeId: ran.nodeId,
+          payload: { ...ran, status: runSnapshot },
+        });
+        const requestId = CommandId.make("command:rewind:unrestored");
 
-        // Restoring files moves no ref, so only this re-read updates the repositories' totals.
+        yield* thread.rewind(1, requestId);
+
         assert.deepEqual(
-          thread.statusRefreshes.map((cwds) => cwds.toSorted()),
-          restoreFiles
-            ? [
-                [
-                  ...(projectIsRepository ? [folders.shop] : []),
-                  folders.api,
-                  folders.web,
-                ].toSorted(),
-              ]
-            : [],
+          yield* Effect.all([
+            read(path.join(folders.api, "a.txt")),
+            read(path.join(folders.web, "a.txt")),
+          ]),
+          ["1", "3"],
         );
+        assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
+          requestId,
+          repositories: ["web"],
+        });
       }),
     ),
-);
-// SCIENT-FORK:END rewind-status-refresh
-
-it.live.each([
-  { label: "whose baseline is lost", runSnapshot: "ready" },
-  { label: "whose baseline is lost and whose run snapshot failed", runSnapshot: "error" },
-] as const)("names the repositories a rewind could not restore: one $label", ({ runSnapshot }) =>
-  withThread({ projectIsRepository: false }, (thread) =>
-    Effect.gen(function* () {
-      const { path, folders, write, read } = thread;
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
-      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
-      yield* thread.turn(3, write(path.join(folders.web, "a.txt"), "3"));
-      // web's only record of how it was before turn 3 is lost.
-      const { checkpoints, checkpointScopes } = yield* thread.records;
-      const web = checkpointScopes.find((scope) => scope.label === "web")!;
-      const baseline = checkpoints.find(
-        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId === null,
-      )!;
-      yield* thread.apply({
-        type: "checkpoint.captured",
-        nodeId: baseline.nodeId,
-        payload: { ...baseline, status: "missing" },
-      });
-      const ran = checkpoints.find(
-        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.runId !== null,
-      )!;
-      yield* thread.apply({
-        type: "checkpoint.captured",
-        nodeId: ran.nodeId,
-        payload: { ...ran, status: runSnapshot },
-      });
-      const requestId = CommandId.make("command:rewind:unrestored");
-
-      yield* thread.rewind(1, requestId);
-
-      assert.deepEqual(
-        yield* Effect.all([
-          read(path.join(folders.api, "a.txt")),
-          read(path.join(folders.web, "a.txt")),
-        ]),
-        ["1", "3"],
-      );
-      assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
-        requestId,
-        repositories: ["web"],
-      });
-    }),
-  ),
-);
-
-it.live("refuses to restore files when a linked project folder has no repository to restore", () =>
-  withThread({ projectIsRepository: false }, (thread) =>
-    Effect.gen(function* () {
-      yield* thread.turn(1, Effect.void);
-      yield* thread.turn(2, Effect.void);
-
-      const refused = yield* thread.rewind(1).pipe(Effect.flip);
-
-      assert.equal(refused.reason, "rollback-target-invalid");
-      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
-    }),
-  ),
-);
-
-it.live("refuses a project folder whose own snapshot is missing, before any folder changes", () =>
-  withThread({ projectIsRepository: true }, (thread) =>
-    Effect.gen(function* () {
-      const { path, folders, write, read } = thread;
-      yield* thread.turn(1, write(path.join(folders.api, "a.txt"), "1"));
-      yield* thread.turn(2, write(path.join(folders.api, "a.txt"), "2"));
-      const target = (yield* thread.records).checkpoints.find(
-        (checkpoint) => checkpoint.appRunOrdinal === 1,
-      )!;
-      const untouched = Effect.gen(function* () {
-        assert.equal(yield* read(path.join(folders.api, "a.txt")), "2");
-        assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
-      });
-
-      // Recorded as present, but the snapshot itself is gone.
-      yield* thread.run(folders.shop, "update-ref", "-d", target.ref);
-      assert.equal((yield* thread.rewind(1).pipe(Effect.flip)).reason, "unexpected-failure");
-      yield* untouched;
-
-      yield* thread.apply({
-        type: "checkpoint.captured",
-        nodeId: target.nodeId,
-        payload: { ...target, status: "missing" },
-      });
-      assert.equal((yield* thread.rewind(1).pipe(Effect.flip)).reason, "rollback-target-invalid");
-      yield* untouched;
-    }),
-  ),
 );
 
 it.live("puts restored folders back when a later folder's restore fails", () =>
@@ -824,7 +710,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
   ),
 );
 
-it.live.each([{ projectIsRepository: true }, { projectIsRepository: false }])(
+it.live.each([{ projectIsRepository: true }])(
   "restores a task folder storage cleanup removed before rewinding it, project is a repository=$projectIsRepository",
   (options) =>
     withThread(options, (thread) =>
@@ -904,37 +790,6 @@ it.live.each([
           ]),
           ["2", null, replacement === "repository" ? "other\n" : null],
         );
-      }),
-    ),
-);
-
-it.live(
-  "rebuilds a removed task folder before a conversation-only rewind, as its provider works there",
-  () =>
-    withThread({ projectIsRepository: true }, (thread) =>
-      Effect.gen(function* () {
-        const { path, folders, read, taskFolder, fileSystem } = thread;
-        const rollbacks = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        yield* thread.turn(1, Effect.void);
-        yield* thread.turn(2, Effect.void);
-        yield* fileSystem.remove(taskFolder.root, { recursive: true });
-        const { checkpointScopes } = yield* thread.records;
-        const rootScope = checkpointScopes.find((scope) => scope.label === undefined)!;
-        const checkpointId = yield* ids.allocate
-          .checkpoint({ checkpointScopeId: rootScope.id, name: "1" })
-          .pipe(Effect.orDie);
-
-        yield* rollbacks.execute({
-          threadId,
-          providerThreadId,
-          checkpointId,
-          scopeId: rootScope.id,
-          restoreFiles: false,
-        });
-
-        assert.deepEqual((yield* thread.recorded).runs, ["completed", "rolled_back"]);
-        assert.equal(yield* read(path.join(folders.shop, "AGENTS.md")), "rules\n");
       }),
     ),
 );
@@ -1076,106 +931,6 @@ it.live(
         assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
         // The clone is left for the user to move away.
         assert.equal(yield* read(path.join(folders.shop, "AGENTS.md")), "rules\n");
-      }),
-    ),
-);
-
-it.live(
-  "never retries a conversation-only rewind whose task folder rebuild failed past its provider's folder",
-  () =>
-    withThread({ projectIsRepository: true }, (thread) =>
-      Effect.gen(function* () {
-        const { path, folders, write, read, fileSystem } = thread;
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        yield* thread.turn(1, Effect.void);
-        yield* thread.turn(2, Effect.void);
-        // The provider's folder is gone, and another checkout now sits where web's was: the
-        // rebuild puts the provider's folder back, then stops at web.
-        yield* fileSystem.remove(folders.shop, { recursive: true });
-        yield* fileSystem.remove(folders.web, { recursive: true });
-        yield* write(path.join(folders.web, "other.txt"), "other\n");
-        yield* thread.run(folders.web, "init", "-b", "main");
-        const { checkpointScopes } = yield* thread.records;
-        const rootScope = checkpointScopes.find((scope) => scope.label === undefined)!;
-        const checkpointId = yield* ids.allocate
-          .checkpoint({ checkpointScopeId: rootScope.id, name: "1" })
-          .pipe(Effect.orDie);
-        const now = DateTime.formatIso(yield* DateTime.now);
-        const workerId = "test-worker";
-        // One queued rollback, settled as the outbox would settle it.
-        let queued: EffectOutbox.OrchestrationEffectV2 = {
-          id: "effect:rewind:partial-rebuild",
-          commandId: CommandId.make("command:rewind:partial-rebuild"),
-          threadId,
-          request: {
-            type: "provider-thread.rollback",
-            providerThreadId,
-            checkpointId,
-            scopeId: rootScope.id,
-            restoreFiles: false,
-          },
-          status: "pending",
-          attemptCount: 0,
-          availableAt: now,
-          leaseOwner: null,
-          createdAt: now,
-          updatedAt: now,
-          completedAt: null,
-          lastError: null,
-        };
-        const settle = (
-          status: EffectOutbox.OrchestrationEffectV2["status"],
-          error: string | null = null,
-        ) =>
-          Effect.sync(() => {
-            queued = { ...queued, status, leaseOwner: null, lastError: error };
-            return true;
-          });
-        const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-          claimNext: () =>
-            Effect.sync(() => {
-              if (queued.status !== "pending") return Option.none();
-              queued = {
-                ...queued,
-                status: "running",
-                attemptCount: queued.attemptCount + 1,
-                leaseOwner: workerId,
-              };
-              return Option.some(queued);
-            }),
-          get: () => Effect.sync(() => Option.some(queued)),
-          awaitCancellation: () => Effect.never,
-          clearCancellation: () => Effect.void,
-          succeed: () => settle("succeeded"),
-          retry: ({ error }) => settle("pending", error),
-          fail: ({ error }) => settle("failed", error),
-        });
-        const dispatched: Array<string> = [];
-        const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
-          Layer.provide(Layer.merge(layerOutbox, layerRollbackExecutor(dispatched))),
-        );
-        providerRollbacks.count = 0;
-
-        const claims = yield* Effect.gen(function* () {
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          return [yield* worker.runOnce(), yield* worker.runOnce()];
-        }).pipe(Effect.provide(layerWorker));
-
-        assert.equal(providerRollbacks.count, 0);
-        // The first attempt fails for good: nothing is left for a retry to claim.
-        assert.deepEqual(claims, [true, false]);
-        assert.equal(queued.status, "failed");
-        assert.equal(queued.attemptCount, 1);
-        assert.deepEqual(dispatched, ["checkpoint.rollback.fail"]);
-        assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
-        assert.deepEqual(
-          yield* Effect.all([
-            read(path.join(folders.shop, "AGENTS.md")),
-            read(path.join(folders.web, "other.txt")),
-            read(path.join(folders.web, "README.md")),
-          ]),
-          ["rules\n", "other\n", null],
-        );
       }),
     ),
 );

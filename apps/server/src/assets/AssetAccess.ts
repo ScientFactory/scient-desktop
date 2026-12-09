@@ -180,6 +180,7 @@ const AssetClaimsSchema = Schema.Union([
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    mcpAppDocumentId: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -245,6 +246,7 @@ export type ResolvedAsset =
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
+      readonly mcpAppDocumentProof?: string;
     }
   | {
       readonly kind: "bytes";
@@ -872,7 +874,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
         ...(input.resource.renderIntent === "mcp-app" && inlinePreviewMimeType === "text/html"
-          ? { renderIntent: "mcp-app" as const }
+          ? {
+              renderIntent: "mcp-app" as const,
+              ...(input.resource.mcpAppDocumentId !== undefined
+                ? { mcpAppDocumentId: input.resource.mcpAppDocumentId }
+                : {}),
+            }
           : {}),
         expiresAt,
       };
@@ -1056,20 +1063,15 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
       // SCIENT-FORK:START — documents, exports and Library previews issue URLs through this
       // function without source control; only this resource needs its drivers.
-      const drivers = Option.getOrElse(
-        yield* Effect.serviceOption(BuiltInDrivers.SourceControlDrivers),
-        () => [],
-      );
+      const drivers = yield* Effect.serviceOption(BuiltInDrivers.SourceControlDrivers);
       // SCIENT-FORK:END
       // A host whose driver is off cannot serve the signed URL; failing here lets clients load
       // the original URL directly.
-      if (
-        media === null ||
-        !drivers.some(
-          ({ driver, instance }) =>
-            driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
-        )
-      ) {
+      const driver =
+        media === null || Option.isNone(drivers)
+          ? null
+          : yield* drivers.value.get(media.definition.kind);
+      if (media === null || driver?.fetchMedia === undefined) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;
@@ -1106,12 +1108,23 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
   const token = `${encodedPayload}.${signature}`;
+  const mcpAppDocumentProof =
+    claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
+      ? yield* signer
+          .sign(`mcp-app-document:${encodedPayload}`)
+          .pipe(
+            Effect.mapError(
+              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
+            ),
+          )
+      : undefined;
   return {
     relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
     expiresAt,
     ...(sourcePath !== undefined ? { sourcePath } : {}),
     ...(imageDimensions !== null ? { imageDimensions } : {}),
     ...(fileRevision !== undefined ? { fileRevision } : {}),
+    ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
 });
 
@@ -1152,16 +1165,22 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => Option.none()),
     );
-    return Option.isSome(info) && info.value.type === "File"
-      ? ({
-          kind: "file",
-          path: attachmentPath,
-          ...(claims.download ? { download: true } : {}),
-          ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
-          ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
-          ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),
-        } satisfies ResolvedAsset)
-      : null;
+    if (Option.isNone(info) || info.value.type !== "File") return null;
+    const mcpAppDocumentProof =
+      claims.mcpAppDocumentId !== undefined
+        ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
+        : Option.none();
+    return {
+      kind: "file",
+      path: attachmentPath,
+      ...(claims.download ? { download: true } : {}),
+      ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
+      ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
+      ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),
+      ...(Option.isSome(mcpAppDocumentProof)
+        ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
+        : {}),
+    } satisfies ResolvedAsset;
   }
 
   if (claims.kind === "project-favicon") {

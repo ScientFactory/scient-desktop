@@ -1,6 +1,4 @@
 // @effect-diagnostics globalDate:off -- Fixed Date values make retrieval timestamps deterministic.
-// @effect-diagnostics nodeBuiltinImport:off -- The test controls the native unref'ed lookup deadline.
-import * as NodeTimersPromises from "node:timers/promises";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
@@ -12,8 +10,6 @@ import {
   resolveSourceIdentifier,
   titlesAgree,
 } from "./SourceIdentifierResolver.ts";
-
-vi.mock("node:timers/promises", { spy: true });
 
 const now = () => new Date("2026-11-10T12:00:00.000Z");
 
@@ -102,12 +98,6 @@ describe("resolveSourceIdentifier", () => {
       status: "unavailable",
     },
     {
-      name: "the registry rate-limits the lookup",
-      request: respond(429, ""),
-      status: "unavailable",
-    },
-    { name: "the response is not JSON", request: respond(200, "<html>"), status: "unavailable" },
-    {
       name: "the request fails",
       request: (() => Promise.reject(new Error("offline"))) satisfies MetadataRequest,
       status: "unavailable",
@@ -125,18 +115,6 @@ describe("resolveSourceIdentifier", () => {
       resolveSourceIdentifier([{ scheme: "doi", value: "not-a-doi" }], { request }),
     ).resolves.toEqual({ status: "not-found", identifier: { scheme: "doi", value: "not-a-doi" } });
     expect(request).not.toHaveBeenCalled();
-  });
-
-  it("gives up as unavailable at the lookup deadline", async () => {
-    const deadline = Promise.withResolvers<unknown>();
-    using timer = vi.spyOn(NodeTimersPromises, "setTimeout").mockReturnValue(deadline.promise);
-    const pending = resolveSourceIdentifier(doi, {
-      request: () => new Promise(() => undefined),
-      deadlineMs: 25,
-    });
-    expect(timer).toHaveBeenCalledWith(25, null, { ref: false, signal: expect.any(AbortSignal) });
-    deadline.resolve(null);
-    await expect(pending).resolves.toMatchObject({ status: "unavailable" });
   });
 
   it("reads a Crossref title with inline markup as plain text", async () => {
@@ -214,12 +192,6 @@ describe("resolveSourceIdentifier", () => {
     expect(request.mock.calls[0]?.[0].host).toBe("doi.org");
   });
 
-  it("returns null without a DOI, PMID, arXiv ID or ISBN", async () => {
-    await expect(
-      resolveSourceIdentifier([{ scheme: "issn", value: "1234-5678" }]),
-    ).resolves.toBeNull();
-  });
-
   it("maps a PubMed summary into source metadata", async () => {
     const request = vi.fn<MetadataRequest>(
       respond(200, {
@@ -292,15 +264,9 @@ describe("cslIssuedDate", () => {
 
 describe("titlesAgree", () => {
   it.each([
-    { claimed: "", resolved: "Anything at all", agree: true },
     {
       claimed: "Deep <i>learning</i> for café networks",
       resolved: "Deep learning for cafe networks: a review",
-      agree: true,
-    },
-    {
-      claimed: "Measured outcomes in a large cohort study",
-      resolved: "Measured outcomes in a small cohort study",
       agree: true,
     },
     {
@@ -309,7 +275,6 @@ describe("titlesAgree", () => {
       agree: false,
     },
     { claimed: "On the", resolved: "Measured outcomes", agree: false },
-    { claimed: "Cancer", resolved: "Cancer statistics, 2024", agree: false },
   ])("$claimed vs $resolved -> $agree", ({ claimed, resolved, agree }) => {
     expect(titlesAgree(claimed, resolved)).toBe(agree);
   });

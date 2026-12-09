@@ -136,10 +136,6 @@ export function extractPluginSignInChallenge(text: string): PluginSignInChalleng
   };
 }
 
-function pluginDisplayName(plugin: string): string | undefined {
-  return DISPLAY_NAMES[plugin];
-}
-
 /** A URL that sends a sign-in back to this computer; an unfinished one counts once it looks like one. */
 function isSignInUrl(token: string, unfinished: boolean): boolean {
   const url = parseUrl(token);
@@ -529,13 +525,16 @@ export function makeAntigravityPluginSignIns(
       sessionGenerations.set(sessionId, input.generation);
       if (
         (update.sessionUpdate === "agent_message_chunk" ||
-          update.sessionUpdate === "agent_thought_chunk") &&
+          update.sessionUpdate === "agent_thought_chunk" ||
+          update.sessionUpdate === "compaction_summary_chunk") &&
         update.content.type === "text"
       ) {
         return {
           notifications: streamChunk(
             notification,
-            update.sessionUpdate,
+            update.sessionUpdate === "compaction_summary_chunk"
+              ? `compaction:${update.compactionId}`
+              : update.sessionUpdate,
             update.content.text,
             (text) => ({
               ...notification,
@@ -561,20 +560,6 @@ export function makeAntigravityPluginSignIns(
           notifications: [
             { ...notification, update: { ...update, ...(summary ? { summary } : {}) } },
           ],
-          candidate: undefined,
-        };
-      }
-      if (update.sessionUpdate === "compaction_summary_chunk" && update.content.type === "text") {
-        return {
-          notifications: streamChunk(
-            notification,
-            `compaction:${update.compactionId}`,
-            update.content.text,
-            (text) => ({
-              ...notification,
-              update: { ...update, content: { ...update.content, text } },
-            }),
-          ),
           candidate: undefined,
         };
       }
@@ -635,10 +620,10 @@ export function makeAntigravityPluginSignIns(
         outputs: [update.rawOutput, update.content, terminal ? tool.streamed : undefined],
       });
       const command = commandOf(tool.rawInput);
+      const program = command === undefined ? undefined : plainCommandProgram(command);
       let candidate: PluginSignInCandidate | undefined;
       if (challenge !== undefined) {
         rememberSecrets(sessionId, challenge.secrets);
-        const program = command === undefined ? undefined : plainCommandProgram(command);
         if (tool.kind === "execute" && program !== undefined) {
           candidate = {
             sessionId,
@@ -649,7 +634,6 @@ export function makeAntigravityPluginSignIns(
           };
         }
       } else if (update.status === "completed" && exitCodeOf(update.rawOutput) === 0) {
-        const program = command === undefined ? undefined : plainCommandProgram(command);
         const waiting = [...attempts.values()]
           .toReversed()
           .find(
@@ -699,7 +683,7 @@ export function makeAntigravityPluginSignIns(
         attempt = {
           id: verified.attemptId,
           plugin: challenge.plugin,
-          displayName: verified.displayName ?? pluginDisplayName(challenge.plugin),
+          displayName: verified.displayName ?? DISPLAY_NAMES[challenge.plugin],
           programs: verified.programs,
           url: challenge.authorizationUrl,
           sessionId,

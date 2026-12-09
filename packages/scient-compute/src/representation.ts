@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { ByteLength, ContentHash, Count, ObservedAt, Sequence } from "./primitives.ts";
 
 const MAXIMUM_COMPUTE_REPRESENTATIONS_PER_BUNDLE = 32;
-export const MAXIMUM_COMPUTE_INLINE_REPRESENTATION_BYTES = 1024 * 1024;
+const MAXIMUM_COMPUTE_INLINE_REPRESENTATION_BYTES = 1024 * 1024;
 const MAXIMUM_COMPUTE_REPRESENTATION_METADATA_BYTES = 256 * 1024;
 export const MAXIMUM_COMPUTE_REPRESENTATION_BUNDLE_BYTES = 8 * 1024 * 1024;
 

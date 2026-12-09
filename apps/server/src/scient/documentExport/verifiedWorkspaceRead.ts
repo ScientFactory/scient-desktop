@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Workspace reads use an open fd with a hard byte cap.
 import * as NodeFS from "node:fs";
+import type * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
@@ -49,6 +50,26 @@ const isInsideNative = (root: string, candidate: string) => {
   );
 };
 
+/** Whether an opened file's stat still describes the file its path check saw. */
+const matchesChecked = (info: NodeFS.BigIntStats, checked: CheckedFile) =>
+  info.isFile() &&
+  Number(info.dev) === checked.dev &&
+  (checked.ino === null || Number(info.ino) === checked.ino) &&
+  Number(info.size) === checked.size &&
+  (checked.mtimeMs === null || Number(info.mtimeMs) === checked.mtimeMs);
+
+/** Reads at most `maxBytes` plus one, so a longer file shows as too large. */
+const readUpTo = async (handle: NodeFSP.FileHandle, size: bigint, maxBytes: number) => {
+  const buffer = Buffer.allocUnsafe(Math.min(Number(size), maxBytes) + 1);
+  let length = 0;
+  while (length < buffer.byteLength) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, null);
+    if (bytesRead === 0) break;
+    length += bytesRead;
+  }
+  return buffer.subarray(0, length);
+};
+
 // Darwin's O_NOFOLLOW_ANY applies to every path component, unlike O_NOFOLLOW.
 // Node does not expose it as a named constant, but passes numeric open flags through.
 const DARWIN_O_NOFOLLOW_ANY = 0x20000000;
@@ -88,22 +109,9 @@ export const readVerifiedWorkspaceFile = (
         }
         // Match Effect's bigint stat: numeric mtimeMs can round into the next millisecond.
         const before = await handle.stat({ bigint: true });
-        if (
-          !before.isFile() ||
-          Number(before.dev) !== located.dev ||
-          (located.ino !== null && Number(before.ino) !== located.ino) ||
-          Number(before.size) !== located.size ||
-          (located.mtimeMs !== null && Number(before.mtimeMs) !== located.mtimeMs)
-        )
-          return { _tag: "unreadable" };
-        const buffer = Buffer.allocUnsafe(Math.min(Number(before.size), maxBytes) + 1);
-        let length = 0;
-        while (length < buffer.byteLength) {
-          const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, null);
-          if (bytesRead === 0) break;
-          length += bytesRead;
-        }
-        if (length > maxBytes) return { _tag: "too-large" };
+        if (!matchesChecked(before, located)) return { _tag: "unreadable" };
+        const read = await readUpTo(handle, before.size, maxBytes);
+        if (read.length > maxBytes) return { _tag: "too-large" };
         const after = await handle.stat({ bigint: true });
         const current = await NodeFS.promises.lstat(located.canonicalPath, { bigint: true });
         if (
@@ -118,10 +126,10 @@ export const readVerifiedWorkspaceFile = (
           current.size !== before.size ||
           current.mtimeNs !== before.mtimeNs ||
           current.ctimeNs !== before.ctimeNs ||
-          BigInt(length) !== before.size
+          BigInt(read.length) !== before.size
         )
           return { _tag: "unreadable" };
-        return { _tag: "bytes", bytes: new Uint8Array(buffer.subarray(0, length)) };
+        return { _tag: "bytes", bytes: new Uint8Array(read) };
       } finally {
         await handle.close();
       }
@@ -143,23 +151,10 @@ export const readCappedFile = (checked: CheckedFile, maxBytes: number) =>
       );
       try {
         const info = await handle.stat({ bigint: true });
-        if (
-          !info.isFile() ||
-          Number(info.dev) !== checked.dev ||
-          (checked.ino !== null && Number(info.ino) !== checked.ino) ||
-          Number(info.size) !== checked.size ||
-          (checked.mtimeMs !== null && Number(info.mtimeMs) !== checked.mtimeMs)
-        )
-          return { _tag: "unreadable" };
-        const buffer = Buffer.allocUnsafe(Math.min(Number(info.size), maxBytes) + 1);
-        let length = 0;
-        while (length < buffer.byteLength) {
-          const { bytesRead } = await handle.read(buffer, length, buffer.byteLength - length, null);
-          if (bytesRead === 0) break;
-          length += bytesRead;
-        }
-        if (length > maxBytes) return { _tag: "too-large" };
-        return { _tag: "bytes", bytes: new Uint8Array(buffer.subarray(0, length)) };
+        if (!matchesChecked(info, checked)) return { _tag: "unreadable" };
+        const read = await readUpTo(handle, info.size, maxBytes);
+        if (read.length > maxBytes) return { _tag: "too-large" };
+        return { _tag: "bytes", bytes: new Uint8Array(read) };
       } finally {
         await handle.close();
       }

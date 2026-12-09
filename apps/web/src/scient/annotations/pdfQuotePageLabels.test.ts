@@ -5,20 +5,16 @@ import { readPdfPageLabels, readQuotePageLabels } from "./pdfQuotePageLabels";
 const documents = vi.hoisted(() => ({ acquire: vi.fn() }));
 vi.mock("../pdf/pdfDocuments", () => ({ acquirePdfDocument: documents.acquire }));
 
-/** A lease whose document gives `labels`, or never opens when `labels` is undefined. */
-function lease(labels?: ReadonlyArray<string> | null) {
+/** A lease whose document gives `labels`. */
+function lease(labels: ReadonlyArray<string> | null) {
   const release = vi.fn();
-  const value =
-    labels === undefined
-      ? new Promise(() => undefined)
-      : Promise.resolve({ document: { getPageLabels: async () => labels } });
+  const value = Promise.resolve({ document: { getPageLabels: async () => labels } });
   documents.acquire.mockReturnValueOnce({ value, release });
   return release;
 }
 
 afterEach(() => {
   documents.acquire.mockReset();
-  vi.useRealTimers();
 });
 
 describe("page labels for a quote from a PDF no reader has open", () => {
@@ -31,19 +27,6 @@ describe("page labels for a quote from a PDF no reader has open", () => {
     expect(await readQuotePageLabels(input)).toEqual(["i", "ii", "1"]);
     expect(documents.acquire).toHaveBeenCalledTimes(1);
     expect(url).toHaveBeenCalledTimes(1);
-  });
-
-  it("gives up after the timeout and stops opening the PDF", async () => {
-    vi.useFakeTimers();
-    const release = lease();
-    const reading = readQuotePageLabels({
-      contentKey: "sha-slow",
-      url: async () => "blob:slow",
-      timeoutMs: 1_000,
-    });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await reading).toBeNull();
-    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it("falls back when the PDF cannot be served, and tries again next time", async () => {

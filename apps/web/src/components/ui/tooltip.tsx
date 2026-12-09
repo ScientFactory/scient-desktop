@@ -11,11 +11,19 @@ import {
 
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+// SCIENT-FORK: a tooltip shown from an English surface keeps its language and direction.
+import {
+  usePortalInterfaceProps,
+  type PortalInterfaceProps,
+} from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 // Base UI's default, restated because a padding object zeroes the sides it omits.
 const COLLISION_PADDING = 5;
 
 const TooltipProvider = TooltipPrimitive.Provider;
+
+export type TooltipVariant = "default" | "glass" | "code" | "path";
 
 type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
 
@@ -109,7 +117,10 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   );
 }
 
-function TooltipPositioner(props: TooltipPrimitive.Positioner.Props) {
+function TooltipPositioner({
+  instantPosition = false,
+  ...props
+}: TooltipPrimitive.Positioner.Props & { instantPosition?: boolean }) {
   const titlebarHeight = useNativeTitlebarHeight();
   const holdPositionOnExit = use(TooltipScrollContext)?.holdPositionOnExit;
   return (
@@ -118,6 +129,7 @@ function TooltipPositioner(props: TooltipPrimitive.Positioner.Props) {
         "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none",
         // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
         holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
+        instantPosition && "transition-none",
       )}
       collisionPadding={{
         top: COLLISION_PADDING + titlebarHeight,
@@ -131,6 +143,18 @@ function TooltipPositioner(props: TooltipPrimitive.Positioner.Props) {
   );
 }
 
+function TooltipPath({ children }: { children: string }) {
+  return (
+    <span dir="ltr" className="whitespace-pre-wrap">
+      {Array.from(children.matchAll(/[^\\/]*[\\/]+|[^\\/]+/gu), (segment) => (
+        <span key={segment.index} className="inline-block max-w-full align-top">
+          {segment[0]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function TooltipPopup({
   className,
   align = "center",
@@ -139,37 +163,68 @@ function TooltipPopup({
   variant = "default",
   size = "default",
   anchor,
+  instantPosition = false,
+  interfaceProps,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
   align?: TooltipPrimitive.Positioner.Props["align"];
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
-  variant?: "default" | "glass" | "code";
+  variant?: TooltipVariant;
   size?: "default" | "compact";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
+  /** Move to a new anchor at once rather than sliding from the previous one. */
+  instantPosition?: boolean;
+  // SCIENT-FORK: the trigger's surface, for a popup mounted elsewhere (the shared tooltip).
+  interfaceProps?: PortalInterfaceProps | undefined;
 }) {
+  const scopeInterfaceProps = usePortalInterfaceProps();
   return (
-    <TooltipPrimitive.Portal>
-      <TooltipPositioner align={align} anchor={anchor} side={side} sideOffset={sideOffset}>
+    <TooltipPrimitive.Portal
+      container={usePortalContainer()}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...(interfaceProps ?? scopeInterfaceProps)}
+    >
+      <TooltipPositioner
+        align={align}
+        anchor={anchor}
+        side={side}
+        sideOffset={sideOffset}
+        instantPosition={instantPosition}
+      >
         <TooltipPrimitive.Popup
           className={cn(
             "relative flex origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             variant === "glass"
               ? "dropdown-glass shadow-xl shadow-black/25 before:hidden"
               : "border bg-popover not-dark:bg-clip-padding shadow-md/5",
-            size === "compact" ? "max-w-72" : variant === "code" ? "max-w-120" : "max-w-80",
-            // Code dumps use monospace text and break anywhere.
-            variant === "code"
-              ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
+            // SCIENT-FORK: the compact size caps the width for short hints.
+            size === "compact"
+              ? "max-w-72"
+              : variant === "code"
+                ? "max-w-120"
+                : variant === "path"
+                  ? "max-w-[min(30rem,var(--available-width))]"
+                  : "max-w-80",
+            // Code dumps and paths use monospace text and break anywhere.
+            variant === "code" || variant === "path"
+              ? "wrap-anywhere text-start font-mono text-[11px] leading-relaxed"
               : "wrap-anywhere whitespace-normal leading-snug",
+            variant === "path" && "data-open:pointer-events-auto",
             className,
           )}
           data-slot="tooltip-popup"
+          // SCIENT-FORK: a code dump (path, id, version) reads left to right in every interface.
+          {...(variant === "code" ? { dir: "ltr" } : {})}
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {children}
+            {variant === "path" && typeof children === "string" ? (
+              <TooltipPath>{children}</TooltipPath>
+            ) : (
+              children
+            )}
           </div>
         </TooltipPrimitive.Popup>
       </TooltipPositioner>
@@ -187,6 +242,7 @@ export {
   Tooltip,
   TooltipTrigger,
   TooltipPopup,
+  TooltipPath,
   TooltipScrollDismissArea,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,

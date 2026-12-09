@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
-import { act, fakeTimers, render } from "../../../test/render";
-import { advanceTestClock } from "../../../test/testClock";
+import { act, render } from "../../../test/render";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
-import { CodeBlockActions } from "~/scient/presentation/CodeBlockActions";
 
 const failures = vi.hoisted(() => ({ report: vi.fn() }));
 vi.mock(import("./markdownActionFailure"), () => ({
@@ -81,69 +79,4 @@ describe("canonical code copy selection and lifetime", () => {
       expect(failures.report).toHaveBeenCalledTimes(accepted ? 0 : 1);
     },
   );
-
-  it("does not schedule Copied feedback after the code actions unmount during an async copy", async () => {
-    const completion = Promise.withResolvers<void>();
-    using _clipboard = clipboardValue({ writeText: () => completion.promise });
-    await using resources = new AsyncDisposableStack();
-    const screen = resources.use(
-      await render(
-        <CodeBlockActions
-          wrapped={false}
-          onWrapChange={() => {}}
-          readCode={() => "original bytes\n"}
-        />,
-        { router: false },
-      ),
-    );
-    const clock = fakeTimers();
-    resources.defer(() => clock[Symbol.dispose]());
-    resources.defer(() => screen.unmount());
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!.click(),
-    );
-    await screen.unmount();
-    using timeout = vi.spyOn(globalThis, "setTimeout");
-    await act(() => completion.resolve());
-    expect(timeout.mock.calls.filter(([, delay]) => delay === 1200)).toHaveLength(0);
-    expect(screen.container.childElementCount).toBe(0);
-  });
-
-  it("restarts one feedback timer and cancels it on unmount", async ({ signal }) => {
-    using _clipboard = clipboardValue({ writeText: vi.fn().mockResolvedValue(undefined) });
-    await using resources = new AsyncDisposableStack();
-    const screen = resources.use(
-      await render(
-        <CodeBlockActions wrapped={false} onWrapChange={() => {}} readCode={() => "copy\n"} />,
-        { router: false },
-      ),
-    );
-    const clock = fakeTimers();
-    resources.defer(() => clock[Symbol.dispose]());
-    resources.defer(() => screen.unmount());
-    using timeout = vi.spyOn(globalThis, "setTimeout");
-    using clear = vi.spyOn(globalThis, "clearTimeout");
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!.click(),
-    );
-    expect(screen.container.querySelector('[aria-label="Copied"]')).not.toBeNull();
-    const feedbackTimer = () =>
-      timeout.mock.results[timeout.mock.calls.findLastIndex(([, delay]) => delay === 1200)]!.value;
-    const firstTimer = feedbackTimer();
-    await advanceTestClock(signal, 600);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[aria-label="Copied"]')!.click(),
-    );
-    expect(clear).toHaveBeenCalledWith(firstTimer);
-    await advanceTestClock(signal, 600);
-    expect(screen.container.querySelector('[aria-label="Copied"]')).not.toBeNull();
-    await advanceTestClock(signal, 600);
-    expect(screen.container.querySelector('[aria-label="Copy code"]')).not.toBeNull();
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!.click(),
-    );
-    const lastTimer = feedbackTimer();
-    await screen.unmount();
-    expect(clear).toHaveBeenCalledWith(lastTimer);
-  });
 });

@@ -254,6 +254,8 @@ export function parkVisualTypingSnapshot(key: string, snapshot: string): boolean
 const LIVE_SOURCE = "live-source:";
 const LIVE_TYPING = "live-typing:";
 const LIVE_FIELD = "live-field:";
+const liveField = (identity: string) =>
+  JSON.parse(identity.slice(LIVE_FIELD.length)) as { slot: string; record: string };
 // Work that could be stored nowhere and is held by the editor that offers it.
 const UNSTORED = "unstored:";
 
@@ -473,10 +475,7 @@ export function isRecoveryStored(key: string, recovery: LatexVisualRecovery): bo
   if (recovery.identity.startsWith(LIVE_TYPING))
     return typingDraftIdentity(key) === recovery.identity.slice(LIVE_TYPING.length);
   if (recovery.identity.startsWith(LIVE_FIELD)) {
-    const field = JSON.parse(recovery.identity.slice(LIVE_FIELD.length)) as {
-      slot: string;
-      record: string;
-    };
+    const field = liveField(recovery.identity);
     try {
       return localStorage.getItem(field.slot) === field.record;
     } catch {
@@ -492,10 +491,7 @@ export function isRecoveryStored(key: string, recovery: LatexVisualRecovery): bo
 /** Remove one recovered record, and only that one. False when it could not be removed. */
 export function removeRecovery(key: string, recovery: LatexVisualRecovery): boolean {
   if (recovery.identity.startsWith(LIVE_FIELD)) {
-    const field = JSON.parse(recovery.identity.slice(LIVE_FIELD.length)) as {
-      slot: string;
-      record: string;
-    };
+    const field = liveField(recovery.identity);
     try {
       if (localStorage.getItem(field.slot) === field.record) localStorage.removeItem(field.slot);
       return true;

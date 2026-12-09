@@ -156,10 +156,8 @@ export function startAnalyticsWorker(
     flushTimer = null;
   };
 
-  const canDeliver = () => !closed;
-
   const scheduleFlush = () => {
-    if (!canDeliver() || flushTimer !== null || outbox.size() === 0) return;
+    if (closed || flushTimer !== null || outbox.size() === 0) return;
     flushTimer = setTimeout(
       () => {
         flushTimer = null;
@@ -279,7 +277,7 @@ export function startAnalyticsWorker(
   ) => {
     const timestamp = Date.now();
     if (
-      !canDeliver() ||
+      closed ||
       timestamp - lastDiagnosticsAt < 60_000 ||
       // Do not report diagnostic-only delivery: that would perpetuate its own queue.
       !events.some((event) => event.name !== "app.diagnostics")
@@ -300,7 +298,7 @@ export function startAnalyticsWorker(
   };
 
   const flush = (): Promise<number> => {
-    if (!canDeliver()) return Promise.resolve(0);
+    if (closed) return Promise.resolve(0);
     if (activeFlush !== null) return activeFlush;
 
     const operation = (async () => {
@@ -311,7 +309,7 @@ export function startAnalyticsWorker(
       for (
         let batches = 0;
         batches < MAX_BATCHES_PER_FLUSH &&
-        canDeliver() &&
+        !closed &&
         Date.now() >= transportRetryAt &&
         (batches === 0 || Date.now() - started + SEND_DEADLINE_MS <= FLUSH_DEADLINE_MS);
         batches += 1

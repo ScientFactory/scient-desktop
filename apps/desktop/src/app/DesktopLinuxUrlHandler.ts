@@ -95,6 +95,10 @@ export function renderUrlHandlerDesktopEntry(input: {
   readonly execTarget: string;
   readonly scheme: string;
   readonly iconPath?: string;
+  // SCIENT-FORK:START linux-app-menu-entry
+  /** Shown in application menus, for an AppImage no integrator has added an entry for. */
+  readonly listed?: boolean;
+  // SCIENT-FORK:END
 }): string {
   return [
     "[Desktop Entry]",
@@ -103,7 +107,9 @@ export function renderUrlHandlerDesktopEntry(input: {
     `Exec=${escapeUrlHandlerExecTarget(input.execTarget)} %U`,
     ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
     "Terminal=false",
-    "NoDisplay=true",
+    // SCIENT-FORK:START linux-app-menu-entry
+    ...(input.listed === true ? ["Categories=Science;Education;Office;"] : ["NoDisplay=true"]),
+    // SCIENT-FORK:END
     "StartupNotify=false",
     `MimeType=x-scheme-handler/${input.scheme};${CONVERSATION_FILE_TYPE.mediaType};`,
     "",
@@ -120,6 +126,48 @@ function parseUrlHandlerExecTarget(entry: string): string | null {
   return (
     quoted === undefined ? unescaped : quoted.replace(/\\([\\`$"])/gu, (_, char: string) => char)
   ).replaceAll("%%", "%");
+}
+
+export const appImageUrlHandlerPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+// The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
+// A running app's own mount needs no new one; a cold start extracts instead. /tmp paths outlive
+// the app and anyone can recreate them: reach the mount through /proc/<pid>/root, which stops
+// resolving when our process exits, and extract into a private directory.
+export function renderAppImageUrlHandler(input: {
+  readonly appImagePath: string;
+  readonly executablePath: string;
+  readonly pid: number;
+}): string {
+  return [
+    "#!/bin/sh",
+    "# Written by Scient: opens links in the AppImage without mounting it again.",
+    `app=${shellWord(input.appImagePath)}`,
+    `exe=${shellWord(input.executablePath)}`,
+    `pid=${input.pid}`,
+    'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
+    '  mount="/proc/$pid/root${exe%/*}"',
+    '  APPDIR="$mount" APPIMAGE="$app" "$mount/AppRun" "$@"',
+    "  status=$?",
+    // 126/127: the app exited before AppRun started, so launch it instead.
+    '  [ "$status" -eq 126 ] || [ "$status" -eq 127 ] || exit "$status"',
+    "fi",
+    "if ! grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
+    '  exec "$app" "$@"',
+    "fi",
+    "tmp=$(mktemp -d) || exit 1",
+    'TMPDIR="$tmp" APPIMAGE_EXTRACT_AND_RUN=1 "$app" "$@"',
+    "status=$?",
+    'rm -rf "$tmp"',
+    'exit "$status"',
+    "",
+  ].join("\n");
 }
 
 const APPIMAGE_NAME_VERSION = /\d+\.\d+\.\d+/u;
@@ -150,6 +198,43 @@ function linuxThemeIconNames(desktopEntryName: string): readonly string[] {
   return [...new Set([appId.toLowerCase(), appId])];
 }
 
+// SCIENT-FORK:START linux-app-menu-entry
+/** The program an `Exec=` value launches: its first argument, unquoted per the Desktop Entry spec. */
+function desktopEntryExecProgram(exec: string): string {
+  const value = exec.trimStart();
+  if (!value.startsWith('"')) return value.split(/\s/u, 1)[0] ?? "";
+  let program = "";
+  for (let index = 1; index < value.length; index++) {
+    const char = value[index];
+    if (char === '"') return program;
+    if (char === "\\" && index + 1 < value.length) {
+      index += 1;
+      program += value[index];
+    } else {
+      program += char;
+    }
+  }
+  return program;
+}
+
+/** Whether another desktop entry (AppImageLauncher, appimaged) already launches this AppImage. */
+export function isIntegratedAppImageEntry(entry: string, appImagePath: string): boolean {
+  return entry
+    .split(/\r?\n/u)
+    .some(
+      (line) =>
+        line.startsWith("Exec=") &&
+        desktopEntryExecProgram(line.slice("Exec=".length)) === appImagePath,
+    );
+}
+
+/** Whether Scient's own entry was written listed, so a later rewrite keeps it in the menu. */
+export function isListedDesktopEntry(entry: string): boolean {
+  const lines = entry.split(/\r?\n/u);
+  return lines.some((line) => line.startsWith("Categories=")) && !lines.includes("NoDisplay=true");
+}
+// SCIENT-FORK:END
+
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((byte, index) => byte === right[index]);
 
@@ -179,25 +264,77 @@ export const make = Effect.gen(function* () {
     environment.linuxApplicationsDir,
     CONVERSATION_FILE_TYPE.linuxMimePackageName,
   );
+  const appImageHandlerPath = appImageUrlHandlerPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
   const themeIconDir = environment.path.join(hicolorDir, LINUX_THEME_ICON_SIZE, "apps");
 
+  // SCIENT-FORK:START linux-app-menu-entry
+  const hasIntegratedEntry = Effect.fn("DesktopLinuxUrlHandler.hasIntegratedEntry")(
+    function* (appImagePath: string) {
+      const names = yield* fileSystem.readDirectory(environment.linuxApplicationsDir);
+      for (const name of names) {
+        if (!name.endsWith(".desktop") || name === environment.linuxDesktopEntryName) continue;
+        const entry = yield* fileSystem
+          .readFileString(environment.path.join(environment.linuxApplicationsDir, name))
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (isIntegratedAppImageEntry(entry, appImagePath)) return true;
+      }
+      return false;
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+  );
+  // SCIENT-FORK:END
+
   const writeDesktopEntry = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
     // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
     // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must launch the AppImage itself.
-    const execTarget = environment.desktopLauncherPath.pipe(
-      Option.orElse(() => environment.appImagePath),
-      Option.getOrElse(() => process.execPath),
-    );
+    // /tmp/.mount_* path — the handler must reach the AppImage itself.
+    const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
+    const appImagePath = Option.getOrUndefined(environment.appImagePath);
+    let execTarget = launcherPath ?? process.execPath;
+    if (launcherPath === undefined && appImagePath !== undefined) {
+      const script = renderAppImageUrlHandler({
+        appImagePath,
+        executablePath: process.execPath,
+        pid: process.pid,
+      });
+      const currentScript = yield* fileSystem
+        .readFileString(appImageHandlerPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (currentScript !== script) {
+        yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
+          recursive: true,
+        });
+        // A link opened now must not read a half-written script.
+        const staging = `${appImageHandlerPath}.${process.pid}.tmp`;
+        yield* fileSystem.writeFileString(staging, script, { mode: 0o755 });
+        yield* fileSystem.rename(staging, appImageHandlerPath);
+      }
+      execTarget = appImageHandlerPath;
+    }
+    // SCIENT-FORK:START linux-app-menu-entry
+    // Without an AppImage integrator nothing else puts Scient in the application menu.
+    const listed =
+      environment.isPackaged &&
+      launcherPath === undefined &&
+      appImagePath !== undefined &&
+      !(yield* hasIntegratedEntry(appImagePath));
+    // SCIENT-FORK:END
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,
       execTarget,
       scheme,
       ...(environment.isPackaged ? { iconPath } : {}),
+      // SCIENT-FORK:START linux-app-menu-entry
+      listed,
+      // SCIENT-FORK:END
     });
     // Avoid truncating the pre-ready entry while the portal may be reading it.
     const existing = yield* fileSystem

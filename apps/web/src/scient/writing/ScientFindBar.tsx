@@ -136,9 +136,6 @@ export function ScientFindBar({
               if (event.key === "Enter") {
                 event.preventDefault();
                 controller.navigateFind(event.shiftKey ? -1 : 1);
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                close();
               }
             }}
           />
@@ -211,9 +208,6 @@ export function ScientFindBar({
                 if (event.key === "Enter") {
                   event.preventDefault();
                   controller.replaceFind(replacement, false);
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  close();
                 }
               }}
             />

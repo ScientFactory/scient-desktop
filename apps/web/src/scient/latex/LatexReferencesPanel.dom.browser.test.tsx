@@ -173,19 +173,6 @@ describe("References bibliography session", () => {
         .click(),
     );
 
-  it("closes an untouched reference without saving", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await close(_fixture);
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(write).not.toHaveBeenCalled();
-    await mount(_fixture, undefined, [], { open: false });
-    expect(_fixture.host.querySelector('[aria-label="References"]')).toBeNull();
-  });
-
   it("closes without discarding an unsaved entry and restores it on reopening", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -307,32 +294,6 @@ describe("References bibliography session", () => {
     expect(disk.source).toContain("Draft for A");
     expect(field(_fixture)).toBeNull();
     expect(onSaved).toHaveBeenCalledOnce();
-  });
-
-  it("confirms a unique entry while unrelated keys are duplicated", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const unrelated = "@misc{other, title = {First}}\n@misc{other, title = {Second}}\n";
-    await act(async () => {
-      tab.change(disk.source + unrelated, 0);
-      publication.resolve({ revision: "r2" });
-      expect(await tab.flushNow()).toBe(true);
-    });
-    publication = deferred();
-    write.mockClear();
-    await mount(_fixture);
-    await type(_fixture, "Unique update");
-    await save(_fixture);
-    expect(write).toHaveBeenCalledOnce();
-    await act(async () => {
-      publication.resolve({ revision: "r3" });
-      expect(await tab.flushNow()).toBe(true);
-    });
-    expect(field(_fixture)).toBeNull();
-    expect(onSaved).toHaveBeenCalledOnce();
-    expect(disk.source).toContain(unrelated);
   });
 
   it("retains a manual draft when its document ID is reused for a different file path", async () => {

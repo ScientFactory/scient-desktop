@@ -413,7 +413,7 @@ export function PullRequestApproveWorkflowsButton({
   return (
     <SharedTooltipTrigger
       render={
-        <span className="ml-auto inline-flex shrink-0">
+        <span className="ms-auto inline-flex shrink-0">
           <Button
             size="xs"
             variant="warning-outline"

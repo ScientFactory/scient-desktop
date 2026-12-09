@@ -3,11 +3,7 @@
  * advertised ACP capabilities and scope the child to the attempt; never parse TUI wording as
  * lifecycle authority.
  */
-import type {
-  DroidSettings,
-  ProviderConnectionFailureReason,
-  ProviderConnectionMethod,
-} from "@t3tools/contracts";
+import type { DroidSettings, ProviderConnectionMethod } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,22 +24,11 @@ import {
   DROID_AUTH_METHOD_DEVICE_PAIRING,
 } from "../../provider/acp/DroidAcpSupport.ts";
 import {
-  ProviderConnectionActionError,
+  providerConnectionActionError as connectionError,
   withProviderSessionShutdown,
 } from "./ProviderConnectionActions.ts";
 
 const ACP_START_TIMEOUT = "30 seconds";
-
-const connectionError = (
-  message: string,
-  cause?: unknown,
-  reason?: ProviderConnectionFailureReason,
-) =>
-  new ProviderConnectionActionError({
-    ...(reason === undefined ? {} : { failureReason: reason }),
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
 
 export function droidProcessEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {

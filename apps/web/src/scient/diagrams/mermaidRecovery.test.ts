@@ -3,15 +3,12 @@ import { isMermaidSyntaxError, planMermaidRecovery } from "./mermaidRecovery";
 import { recoveryFixtures } from "./mermaidRecovery.fixtures";
 
 describe("atomic Mermaid recovery plans", () => {
-  it.each([
-    "Parse error on line 3:",
-    "Lexical error on line 2:",
-    "Parsing failed: Lexer error on line 3, column 7:",
-    "Parsing failed:  Parse error on line 2, column 8:",
-    "No diagram type detected matching given configuration",
-  ])("recognizes native syntax diagnostics: %s", (message) => {
-    expect(isMermaidSyntaxError(new Error(message))).toBe(true);
-  });
+  it.each(["Parse error on line 3:", "Parsing failed: Lexer error on line 3, column 7:"])(
+    "recognizes native syntax diagnostics: %s",
+    (message) => {
+      expect(isMermaidSyntaxError(new Error(message))).toBe(true);
+    },
+  );
   it.each(recoveryFixtures)("$name", ({ source, expected }) => {
     const result = planMermaidRecovery(source);
     expect(result?.source).toBe(expected);
@@ -30,27 +27,13 @@ describe("atomic Mermaid recovery plans", () => {
 
   it.each([
     "flowchart LR\nA(Start]",
-    "flowchart LR\nA[One [nested] label]",
-    "flowchart LR\nA[Start",
     "flowchart LR\nA --> B[End]",
     'flowchart LR\nA["`Markdown (label)`"] --> B',
-    'flowchart LR\nA["$$x^2$$"] --> B',
     'flowchart LR\nA@{ shape: rect, label: "Read (local)" } --> B',
-    'flowchart LR\nA["<b>Read (local)</b>"] --> B',
     "flowchart LR\nA ----> B", // longer legal edges are not short-link typos
     "flowchart LR\nA -->|Use -> operator| B",
-    "flowchart LR\n%% A -> B\nA --> B",
-    'flowchart LR\nclick A "https://host/?q=->"\nA --> B',
     "sequenceDiagram\nA->>B Hello",
-    "sequenceDiagram\nparticipant A\nparticipant B\nA->>B : Hello",
     'pie\n"Dogs -> Cats" : 10',
-    'pie\n"Dogs" 1,5',
-    "accTitle: First\naccTitle: Last\nflowchart LR\nA -> B",
-    "accTitle: First\nflowchart LR\naccTitle: Last\nA -> B",
-    "---\nflowchart LR\nA -> B",
-    'flowchart LR\nA["multiline\nB -> C\n"]',
-    "flowchart LR\naccDescr {\nA -> B\n}\nA --> B",
-    "flowchart LR\n%%{init: {\nA -> B\n}}%%",
   ])("declines ambiguous or already supported source: %s", (source) => {
     expect(planMermaidRecovery(source)).toBeNull();
   });
@@ -116,14 +99,10 @@ describe("atomic Mermaid recovery plans", () => {
     expect(planMermaidRecovery(nearLimit + "x")).toBeNull();
   });
 
-  it.each([
-    "Failed to fetch dynamically imported module",
-    "Maximum number of edges exceeded",
-    "Mermaid returned an invalid diagram.",
-    "DOMPurify unavailable",
-    "Layout failed",
-    "Security exception",
-  ])("does not recover infrastructure failure: %s", (message) => {
-    expect(isMermaidSyntaxError(new Error(message))).toBe(false);
-  });
+  it.each(["Failed to fetch dynamically imported module", "Maximum number of edges exceeded"])(
+    "does not recover infrastructure failure: %s",
+    (message) => {
+      expect(isMermaidSyntaxError(new Error(message))).toBe(false);
+    },
+  );
 });

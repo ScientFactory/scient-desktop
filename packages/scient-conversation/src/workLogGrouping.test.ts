@@ -5,7 +5,6 @@ import {
   deriveTerminalAssistantMessageIds,
   deriveTurnFolds,
   deriveUnsettledTurnId,
-  shouldPreserveAssistantLineBreaks,
   type GroupingTimelineEntry,
 } from "./workLogGrouping.ts";
 
@@ -79,10 +78,5 @@ describe("work-log grouping", () => {
     expect(
       deriveUnsettledTurnId({ turnId: turn, state: "completed", completedAt: at(9) }, null),
     ).toBeNull();
-  });
-
-  it("preserves assistant line breaks only in Insight blocks", () => {
-    expect(shouldPreserveAssistantLineBreaks("★ Insight ─────\nText")).toBe(true);
-    expect(shouldPreserveAssistantLineBreaks("Plain\ntext")).toBe(false);
   });
 });

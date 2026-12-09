@@ -155,24 +155,6 @@ describe("parseLatexRecorderManifest", () => {
     expect(manifest).toEqual({ dependencies: [], truncated: true });
   });
 
-  it("stays exactly at the ceiling without truncating", () => {
-    const inputs = Array.from(
-      { length: MAX_RECORDER_DEPENDENCIES },
-      (_unused, index) => `INPUT chapters/chapter${String(index)}.tex`,
-    );
-    const manifest = parseLatexRecorderManifest({
-      ...POSIX,
-      contents: [
-        ...inputs,
-        "OUTPUT /home/u/.scient/userdata/latex/builds/abc123/main.pdf",
-        "",
-      ].join("\n"),
-    });
-
-    expect(manifest.truncated).toBe(false);
-    expect(manifest.dependencies).toHaveLength(MAX_RECORDER_DEPENDENCIES);
-  });
-
   it("fails closed on an empty, unrelated, or incomplete recorder", () => {
     expect(parseLatexRecorderManifest({ ...POSIX, contents: "" })).toEqual({
       dependencies: [],

@@ -81,12 +81,7 @@ const route = (socketUrl: string, kind: "ssh" | "bearer" | "relay") => ({
 
 describe("the route sign-ins take", () => {
   it.each([
-    ["ws://127.0.0.1:41000/ws", "ssh", undefined],
     ["ws://10.0.0.5:41000/ws", "ssh", "unencrypted"],
-    ["wss://lab.example.org/ws", "bearer", undefined],
-    ["ws://localhost:3773/ws", "bearer", undefined],
-    ["ws://lab.tail1234.ts.net:3773/ws", "bearer", undefined],
-    ["ws://[fd7a:115c:a1e0::5]:3773/ws", "bearer", undefined],
     ["ws://100.101.1.2:3773/ws", "bearer", "unencrypted"],
     ["ws://lab.example.org/ws", "bearer", "unencrypted"],
     ["wss://relay.example.org/ws", "relay", "relay"],

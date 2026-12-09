@@ -151,26 +151,34 @@ export function useCatalogDictation(language: VoiceLanguagePreference): {
     },
     onModelDownloadProgress: (listener) => {
       let active = true;
-      const interval = window.setInterval(() => {
-        void runEnvironmentSpeech(getEnvironmentSpeechModels(prepared, false))
-          .then(({ models }) => {
-            if (!active) return;
-            const model = models.find(
-              (item) => item.state === "downloading" || item.state === "verifying",
-            );
-            if (model) {
-              listener({
-                modelId: model.id,
-                downloadedBytes: model.downloaded ?? 0,
-                totalBytes: model.size,
-              });
-            }
-          })
-          .catch(() => undefined);
-      }, 500);
+      let timer: number | undefined;
+      // Each poll waits for the last answer, so slow answers never pile up or arrive out of order.
+      const poll = () => {
+        timer = window.setTimeout(() => {
+          void runEnvironmentSpeech(getEnvironmentSpeechModels(prepared, false))
+            .then(({ models }) => {
+              if (!active) return;
+              const model = models.find(
+                (item) => item.state === "downloading" || item.state === "verifying",
+              );
+              if (model) {
+                listener({
+                  modelId: model.id,
+                  downloadedBytes: model.downloaded ?? 0,
+                  totalBytes: model.size,
+                });
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+              if (active) poll();
+            });
+        }, 500);
+      };
+      poll();
       return () => {
         active = false;
-        window.clearInterval(interval);
+        window.clearTimeout(timer);
       };
     },
     forModel,

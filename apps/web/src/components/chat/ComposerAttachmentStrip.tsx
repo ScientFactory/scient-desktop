@@ -7,6 +7,7 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   AudioLinesIcon,
@@ -296,7 +297,7 @@ export function ComposerAttachmentMediaRow({
                     <span
                       role="img"
                       aria-label={gt`Draft attachment may not persist`}
-                      className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
+                      className="absolute start-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
                     >
                       <CircleAlertIcon className="size-3" />
                     </span>
@@ -327,7 +328,7 @@ export function ComposerAttachmentMediaRow({
                     <Button
                       variant="overlay"
                       size="icon-xs"
-                      className="absolute bottom-1 left-1"
+                      className="absolute bottom-1 start-1"
                       onClick={() =>
                         retryAttachmentUpload({
                           environmentId,
@@ -346,7 +347,7 @@ export function ComposerAttachmentMediaRow({
               )}
               <span
                 className={cn(
-                  "absolute right-1 top-1 flex",
+                  "absolute end-1 top-1 flex",
                   source?.kind === "snap-shot" &&
                     "opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
                 )}
@@ -423,7 +424,7 @@ export function ComposerAttachmentMediaRow({
                   <Button
                     variant="overlay"
                     size="icon-xs"
-                    className="absolute bottom-1 left-1"
+                    className="absolute bottom-1 start-1"
                     onClick={() =>
                       retryAttachmentUpload({
                         environmentId,
@@ -443,7 +444,7 @@ export function ComposerAttachmentMediaRow({
             <Button
               variant="media-close"
               size="icon-xs"
-              className="absolute right-1 top-1"
+              className="absolute end-1 top-1"
               onClick={() => onRemoveFile(file.id)}
               aria-label={gt`Remove ${{ name: file.name }}`}
             >
@@ -482,6 +483,7 @@ export function ComposerAttachmentFileList({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   return (
     <div className="mb-3 flex flex-col gap-1">
@@ -545,10 +547,10 @@ export function ComposerAttachmentFileList({
                 <ComposerAttachmentUploadProgress
                   id={file.id}
                   upload={upload}
-                  fallback={formatAttachmentSize(file.sizeBytes, messages)}
+                  fallback={formatAttachmentSize(file.sizeBytes, messages, locale)}
                 />
               ) : recording ? null : (
-                formatAttachmentSize(file.sizeBytes, messages)
+                formatAttachmentSize(file.sizeBytes, messages, locale)
               )}
             </span>
             {!needsReattach && upload?.status === "failed" ? (
@@ -766,7 +768,7 @@ export function ComposerQueuedAttachmentRow({
           <Button
             variant="media-close"
             size="icon-xs"
-            className="absolute right-1 top-1"
+            className="absolute end-1 top-1"
             onClick={() => onRemove(attachment.id)}
             aria-label={gt`Remove ${{ name: attachment.name }}`}
           >
@@ -782,12 +784,10 @@ export function ComposerQueuedAttachmentRow({
 // footer unmounts, and a detached input never delivers its change event.
 export function ComposerAttachInput({
   ref,
-  addComposerAttachments,
-  focusComposer,
+  onPickFiles,
 }: {
   readonly ref: Ref<HTMLInputElement>;
-  readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
-  readonly focusComposer: () => void;
+  readonly onPickFiles: (files: File[]) => void;
 }) {
   return (
     <input
@@ -798,12 +798,7 @@ export function ComposerAttachInput({
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? []);
         event.currentTarget.value = "";
-        // Inserting a chip refocuses the editor after the draft renders;
-        // focusing synchronously here would report the editor's stale text
-        // over the prompt that was just written.
-        void addComposerAttachments(files).then((inserted) => {
-          if (!inserted) focusComposer();
-        });
+        onPickFiles(files);
       }}
     />
   );

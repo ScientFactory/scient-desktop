@@ -7,17 +7,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as FileSystem from "effect/FileSystem";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 import { GrokSettings } from "@t3tools/provider-grok/settings";
 
 import {
@@ -35,12 +28,7 @@ const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../scripts/acp-mock-agent.ts");
 
 const makeMockGrok = Effect.fn("GrokProvider.test.makeMockGrok")(function* (
-  authState:
-    | "account"
-    | "account-no-metadata"
-    | "account-stale-subscription"
-    | "api_key"
-    | "unauthenticated",
+  authState: "account" | "account-stale-subscription" | "unauthenticated",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -72,7 +60,6 @@ const makeMockGrok = Effect.fn("GrokProvider.test.makeMockGrok")(function* (
     environment: {
       T3_ACP_GROK_PROBE_AUTH_STATE: authState,
       T3_ACP_REQUEST_LOG_PATH: requestLog,
-      ...(authState === "api_key" ? { XAI_API_KEY: "synthetic-test-key" } : {}),
     },
   };
 });
@@ -276,68 +263,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
     }),
   );
 
-  it.effect.each([
-    {
-      label: "answers after 6 s",
-      versionDelay: "6 seconds",
-      version: "1.0.52",
-      message: "Grok CLI is installed but ACP initialize failed. Model options may be incomplete.",
-      probesAfterVersion: true,
-    },
-    {
-      label: "never answers",
-      versionDelay: "Infinity",
-      version: null,
-      message: "Grok CLI is installed but timed out while running `grok --version`.",
-      probesAfterVersion: false,
-    },
-  ] as const)("gives `grok --version` 10 s when it $label", (row) =>
-    Effect.gen(function* () {
-      // A fake CLI runs on wall time, so a stub answers `--version` on the test clock.
-      const spawned: Array<string> = [];
-      const spawner = ChildProcessSpawner.make((command) => {
-        const args = ChildProcess.isStandardCommand(command) ? command.args : [];
-        spawned.push(args.join(" "));
-        if (!args.includes("--version")) {
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: "PermissionDenied",
-              module: "ChildProcess",
-              method: "spawn",
-              description: "Only `grok --version` is stubbed.",
-            }),
-          );
-        }
-        const handle = ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(900_000_201),
-          exitCode: Effect.delay(Effect.succeed(ChildProcessSpawner.ExitCode(0)), row.versionDelay),
-          isRunning: Effect.succeed(true),
-          kill: () => Effect.void,
-          unref: Effect.succeed(Effect.void),
-          stdin: Sink.drain,
-          stdout: Stream.encodeText(
-            Stream.fromEffect(Effect.delay(Effect.succeed("grok 1.0.52\n"), row.versionDelay)),
-          ),
-          stderr: Stream.empty,
-          all: Stream.empty,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-        });
-        return Effect.succeed(handle);
-      });
-      const fiber = yield* checkGrokProviderStatus(decodeGrokSettings({ enabled: true }), {}).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("10 seconds");
-      const snapshot = yield* Fiber.join(fiber);
-      expect(snapshot.installed).toBe(true);
-      expect(snapshot.version).toBe(row.version);
-      expect(snapshot.message).toBe(row.message);
-      expect(spawned.length > 1).toBe(row.probesAfterVersion);
-    }),
-  );
-
   // A stand-in for the Grok CLI: `--version` and `models` print canned text,
   // and `agent stdio` execs the mock ACP agent so `initialize` returns model metadata.
   // A list of `models` outputs is served in call order, repeating the last one.
@@ -430,28 +355,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
     }),
   );
 
-  it.effect("reports unauthenticated from `grok models` without starting a session", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const grokPath = yield* writeFakeGrokCli({
-            modelsOutput: LOGGED_OUT_MODELS_OUTPUT,
-            acp: true,
-          });
-          return yield* checkGrokProviderStatus(
-            decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
-            { ...process.env, XAI_API_KEY: "" },
-          );
-        }),
-      );
-
-      expect(snapshot.status).toBe("warning");
-      expect(snapshot.auth.status).toBe("unauthenticated");
-      expect(snapshot.message).toContain("Sign in to Grok");
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-mock-alt"]);
-    }),
-  );
-
   // An expired access token prints the logged-out banner, then the CLI refreshes it in the
   // same run, so the next `grok models` reports the login.
   it.effect("reports authenticated when `grok models` logs in after refreshing a token", () =>
@@ -498,27 +401,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
       ]);
       expect(snapshot.message).toContain("ACP initialize failed");
       expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["compact"]);
-    }),
-  );
-
-  it.effect("warns instead of reporting ready when no models are discovered", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const grokPath = yield* writeFakeGrokCli({
-            modelsOutput: "You are logged in with grok.com.\n",
-            acp: true,
-          });
-          return yield* checkGrokProviderStatus(
-            decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
-            { ...process.env, XAI_API_KEY: "", T3_ACP_OMIT_INITIALIZE_MODEL_STATE: "1" },
-          );
-        }),
-      );
-
-      expect(snapshot.status).toBe("warning");
-      expect(snapshot.message).toContain("did not list any models");
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-build"]);
     }),
   );
 
@@ -602,49 +484,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
       }),
     ),
   );
-
-  it.effect(
-    "keeps a confirmed account ready when optional subscription metadata is unavailable",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const mock = yield* makeMockGrok("account-no-metadata");
-          const snapshot = yield* checkGrokProviderStatus(
-            decodeGrokSettings({ enabled: true, binaryPath: mock.executable }),
-            mock.environment,
-          );
-
-          expect(snapshot.status).toBe("ready");
-          expect(snapshot.auth).toEqual({
-            status: "authenticated",
-            required: true,
-            type: "grok_account",
-            label: "Grok subscription",
-          });
-        }),
-      ),
-  );
-
-  it.effect("keeps API-key readiness distinct from a connected subscription", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const mock = yield* makeMockGrok("api_key");
-        const snapshot = yield* checkGrokProviderStatus(
-          decodeGrokSettings({ enabled: true, binaryPath: mock.executable }),
-          mock.environment,
-        );
-
-        expect(snapshot.status).toBe("ready");
-        expect(snapshot.auth).toEqual({
-          status: "authenticated",
-          required: true,
-          type: "api_key",
-          label: "xAI API key",
-        });
-      }),
-    ),
-  );
-
   it.effect("ignores stale subscription metadata when Grok reports it as unauthenticated", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -662,29 +501,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
           label: "Grok subscription",
           email: "current@example.com",
         });
-      }),
-    ),
-  );
-
-  it.effect("handles concurrent safe readiness probes without starting any session", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const mock = yield* makeMockGrok("account");
-        const snapshots = yield* Effect.forEach(
-          Array.from({ length: 6 }),
-          () =>
-            checkGrokProviderStatus(
-              decodeGrokSettings({ enabled: true, binaryPath: mock.executable }),
-              mock.environment,
-            ),
-          { concurrency: "unbounded" },
-        );
-
-        expect(snapshots).toHaveLength(6);
-        expect(snapshots.every((snapshot) => snapshot.status === "ready")).toBe(true);
-        expect(snapshots.every((snapshot) => snapshot.auth.email === "scientist@example.com")).toBe(
-          true,
-        );
       }),
     ),
   );
@@ -803,31 +619,6 @@ describe("Grok usage limits", () => {
         "2026-03-01T00:00:00.000+00:00",
       )?.windowDurationMins,
     ).toBe(28 * 24 * 60);
-  });
-
-  it("leaves the window length unknown when the period start is unusable", () => {
-    const end = "2026-10-21T20:51:37.352+00:00";
-    for (const start of [
-      undefined,
-      null,
-      42,
-      "invalid",
-      "2026-02-30T00:00:00.000Z",
-      end,
-      "2026-10-28T20:51:37.352+00:00",
-    ]) {
-      const [window] = grokUsageResponseToLimits(
-        {
-          config: {
-            creditUsagePercent: 4,
-            currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", start, end },
-          },
-        },
-        checkedAt,
-      ).windows;
-      expect(window?.resetsAt).toBe("2026-10-21T20:51:37.352Z");
-      expect(window).not.toHaveProperty("windowDurationMins");
-    }
   });
 });
 

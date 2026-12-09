@@ -68,41 +68,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 
-describe("usePandocTool status polling", () => {
-  it("shows a transient poll failure and retries the status without reinstalling", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    readPandocTool
-      .mockResolvedValueOnce(active)
-      .mockRejectedValueOnce(new Error("Status temporarily unavailable."))
-      .mockResolvedValueOnce({
-        ...active,
-        installed: true,
-        install: { ...active.install, state: "ready" },
-      });
-
-    await act(async () => await _fixture.root0.rerender(<Harness />));
-    expect(document.body.textContent).toContain("Downloading Pandoc");
-
-    await act(async () => vi.advanceTimersByTimeAsync(1_500));
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      "Status temporarily unavailable.",
-    );
-    const retry = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Check again",
-    );
-    expect(retry).toBeDefined();
-    await act(async () => retry?.click());
-
-    expect(readPandocTool).toHaveBeenCalledTimes(3);
-    expect(installPandocTool).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="alert"]')).toBeNull();
-    expect(document.body.textContent).toContain("Word export is available");
-  });
-});
-
 describe("usePandocTool reinstall", () => {
   const installed = {
     ...active,

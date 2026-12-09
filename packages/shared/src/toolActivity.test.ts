@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyToolActivity, dynamicToolSurface, mergeToolActivityData } from "./toolActivity.ts";
+import { classifyToolActivity, mergeToolActivityData } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
   it("classifies from kind and toolName without sniffing titles", () => {
@@ -13,37 +13,6 @@ describe("toolActivity", () => {
     expect(classifyToolActivity({ title: "Find", data: {} })).toBe("other");
   });
 
-  it("classifies Claude search tools ahead of their broad file-read request kind", () => {
-    for (const toolName of ["Glob", "Grep", "LS"]) {
-      expect(classifyToolActivity({ requestKind: "file-read", data: { toolName } })).toBe("search");
-    }
-    expect(classifyToolActivity({ requestKind: "file-read", data: { toolName: "Read" } })).toBe(
-      "read",
-    );
-  });
-
-  // SCIENT-FORK:START
-  // regression: cac738b234 fix(timeline): refine trace symbols and thought typography
-  it.each(["Edit", "Write", "MultiEdit", "edit", "write", "multi_edit"])(
-    "classifies native %s tools without edit-kind metadata",
-    (toolName) => {
-      expect(
-        classifyToolActivity({
-          itemType: "dynamic_tool_call",
-          data: { toolName, rawInput: { file_path: "src/example.ts" } },
-        }),
-      ).toBe("file_change");
-    },
-  );
-
-  it("keeps namespaced edit tools and edit-like titles generic", () => {
-    for (const toolName of ["github.edit", "mcp__other__Write", "other/MultiEdit", "EditReport"]) {
-      expect(classifyToolActivity({ data: { toolName } })).toBe("other");
-    }
-    expect(classifyToolActivity({ title: "Edit", data: {} })).toBe("other");
-  });
-
-  // SCIENT-FORK:END
   it("keeps the previous rawInput when a later update is empty and replaces it otherwise", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: {}, kind: "read" }),
@@ -54,17 +23,5 @@ describe("toolActivity", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
     ).toEqual({ rawInput: { startLine: 4 } });
-  });
-
-  it("recognizes computer-use REPL calls before result metadata exists", () => {
-    expect(dynamicToolSurface("cua_repl.js", {})).toBe("computer");
-    for (const name of ["node_repl.js", "js"]) {
-      expect(dynamicToolSurface(name, { code: "await sky.get_app_state(app);" })).toBe("computer");
-      expect(dynamicToolSurface(name, { code: "const sky = await import('@oai/sky');" })).toBe(
-        "computer",
-      );
-      expect(dynamicToolSurface(name, { code: "await fs.readFile(path);" })).toBeUndefined();
-    }
-    expect(dynamicToolSurface("github.js", { code: "await sky.click(app);" })).toBeUndefined();
   });
 });

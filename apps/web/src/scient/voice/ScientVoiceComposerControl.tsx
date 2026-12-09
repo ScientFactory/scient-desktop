@@ -151,9 +151,34 @@ interface VoiceModelSetupPickerProps {
 }
 
 const SETUP_OPTION_CLASS_NAME =
-  "group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-start outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const SETUP_OPTION_ICON_CLASS_NAME =
   "mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground group-focus-visible:text-foreground";
+
+function VoiceTooltipButton({
+  label,
+  tooltip,
+  onClick,
+  variant = "ghost",
+  children,
+}: {
+  label: string;
+  tooltip: ReactNode;
+  onClick: () => void;
+  variant?: "ghost" | "round-primary";
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button aria-label={label} onClick={onClick} size="icon-sm" variant={variant} />}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup>{tooltip}</TooltipPopup>
+    </Tooltip>
+  );
+}
 
 function VoiceModelSetupPicker({
   disabled,
@@ -431,58 +456,29 @@ export function ScientVoiceComposerControl({
       {controller.phase === "recording" ? (
         <TooltipProvider delay={40} closeDelay={0} timeout={300}>
           <div data-scient-voice-actions="true" className={actionsClassName}>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt`Cancel recording (Esc)`}
-                    onClick={() => void controller.cancel()}
-                    size="icon-sm"
-                    variant="ghost"
-                  />
-                }
-              >
-                <XIcon />
-              </TooltipTrigger>
-              <TooltipPopup>
-                <T>Cancel recording (Esc)</T>
-              </TooltipPopup>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt`Transcribe and insert (Enter)`}
-                    onClick={() => void controller.stop(false)}
-                    size="icon-sm"
-                    variant="ghost"
-                  />
-                }
-              >
-                <CornerDownLeftIcon />
-              </TooltipTrigger>
-              <TooltipPopup>
-                <T>Transcribe and insert (Enter)</T>
-              </TooltipPopup>
-            </Tooltip>
+            <VoiceTooltipButton
+              label={gt`Cancel recording (Esc)`}
+              tooltip={<T>Cancel recording (Esc)</T>}
+              onClick={() => void controller.cancel()}
+            >
+              <XIcon />
+            </VoiceTooltipButton>
+            <VoiceTooltipButton
+              label={gt`Transcribe and insert (Enter)`}
+              tooltip={<T>Transcribe and insert (Enter)</T>}
+              onClick={() => void controller.stop(false)}
+            >
+              <CornerDownLeftIcon />
+            </VoiceTooltipButton>
             {onRequestSubmit ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      aria-label={gt`Transcribe and send`}
-                      onClick={() => void controller.stop(true)}
-                      size="icon-sm"
-                      variant="round-primary"
-                    />
-                  }
-                >
-                  <ArrowUpIcon />
-                </TooltipTrigger>
-                <TooltipPopup>
-                  <T>Transcribe and send</T>
-                </TooltipPopup>
-              </Tooltip>
+              <VoiceTooltipButton
+                label={gt`Transcribe and send`}
+                tooltip={<T>Transcribe and send</T>}
+                onClick={() => void controller.stop(true)}
+                variant="round-primary"
+              >
+                <ArrowUpIcon />
+              </VoiceTooltipButton>
             ) : null}
           </div>
         </TooltipProvider>
@@ -548,23 +544,13 @@ export function ScientVoiceComposerControl({
             </span>
           </div>
           <TooltipProvider delay={40} closeDelay={0} timeout={300}>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt`Cancel voice setup`}
-                    onClick={() => void controller.cancel()}
-                    size="icon-sm"
-                    variant="ghost"
-                  />
-                }
-              >
-                <XIcon />
-              </TooltipTrigger>
-              <TooltipPopup>
-                <T>Cancel voice setup</T>
-              </TooltipPopup>
-            </Tooltip>
+            <VoiceTooltipButton
+              label={gt`Cancel voice setup`}
+              tooltip={<T>Cancel voice setup</T>}
+              onClick={() => void controller.cancel()}
+            >
+              <XIcon />
+            </VoiceTooltipButton>
           </TooltipProvider>
         </div>
       ) : (

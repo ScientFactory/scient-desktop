@@ -146,7 +146,7 @@ export function SettingsSourceStripItem(props: {
         type="button"
         aria-controls={props.controls}
         aria-expanded={props.expanded}
-        className="group flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-foreground/[0.035]"
+        className="group flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-foreground/[0.035]"
         onClick={props.onToggle}
       >
         {props.icon}

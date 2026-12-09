@@ -5,6 +5,7 @@
 //   vp run i18n:translate export <locale> <dir> [--batch-size 300] [--skip-kept-by <locale>]
 //   vp run i18n:translate check <locale> <dir>/<app>-NNN.json
 //   vp run i18n:translate apply <locale> <dir>
+//   vp run i18n:translate isolate <locale>
 //
 // `export` writes `<app>-NNN.json` batches of every key whose <locale> value is still the English
 // text. `--skip-kept-by de` leaves out keys German also keeps in English (names, commands, code).
@@ -17,6 +18,8 @@
 // count markers must match the English, and plurals must cover every plural form the language
 // has. Rejected entries go to `rejected.json` with the reason; they stay English, so the next
 // `export` offers them again.
+// For a right-to-left language, `apply` isolates the plain variables of each message
+// (`lib/i18n-isolate.ts`); `isolate` does it once over the language's existing catalogs.
 // Docs: docs/internals/14_i18n.md ("Filling a language").
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -27,6 +30,9 @@ import {
   messageTreeToIcu,
 } from "@generaltranslation/icu/convert";
 import { isMessageTree, type MessageNode, type MessageTree } from "@generaltranslation/icu";
+
+import { localeDirection } from "@t3tools/shared/localeDirection";
+import { isolateMessageVariables } from "./lib/i18n-isolate.ts";
 
 type Catalog = Record<string, unknown>;
 interface Batch {
@@ -47,7 +53,8 @@ function usage(): never {
   console.error(
     "usage: i18n-translate export <locale> <dir> [--batch-size N] [--skip-kept-by <locale>]\n" +
       "       i18n-translate check <locale> <dir>/<app>-NNN.json\n" +
-      "       i18n-translate apply <locale> <dir>",
+      "       i18n-translate apply <locale> <dir>\n" +
+      "       i18n-translate isolate <locale>",
   );
   process.exit(2);
 }
@@ -380,6 +387,8 @@ function exportBatches(locale: string, dir: string, batchSize: number, keptBy: s
   NodeFS.mkdirSync(dir, { recursive: true });
   let total = 0;
   for (const app of APPS) {
+    // An app that does not ship the language (Hebrew has no mobile catalog) has nothing to fill.
+    if (!NodeFS.existsSync(catalogPath(app, locale))) continue;
     const english: Catalog = readJson(catalogPath(app, "en"));
     const target: Catalog = readJson(catalogPath(app, locale));
     const reference: Catalog | undefined = keptBy ? readJson(catalogPath(app, keptBy)) : undefined;
@@ -461,6 +470,7 @@ function checkBatch(locale: string, batchFile: string) {
 }
 
 function applyBatches(locale: string, dir: string) {
+  const isolated = isolatedFor(locale);
   const catalogs = new Map<string, { english: Catalog; target: Catalog; changed: number }>();
   const rejected: Record<string, Rejection> = {};
   let missingOutputs = 0;
@@ -483,7 +493,7 @@ function applyBatches(locale: string, dir: string) {
       catalogs.set(batch.app, catalog);
     }
     const review = reviewBatch(batch, readJson(outFile), catalog.english, locale);
-    for (const [key, translation] of review.accepted) catalog.target[key] = translation;
+    for (const [key, translation] of review.accepted) catalog.target[key] = isolated(translation);
     catalog.changed += review.accepted.length;
     Object.assign(rejected, review.rejected);
   }
@@ -502,18 +512,53 @@ function applyBatches(locale: string, dir: string) {
   console.log("Next: vp fmt apps/*/src/i18n/translations, then vp run i18n:check.");
 }
 
+/** A message with its variables isolated when the language reads right to left; JSX as it is. */
+function isolatedFor(locale: string) {
+  const rightToLeft = localeDirection(locale) === "rtl";
+  return (entry: unknown) =>
+    rightToLeft && isMessageTree(entry) ? isolateMessageVariables(entry) : entry;
+}
+
+function isolateCatalogs(locale: string) {
+  if (localeDirection(locale) !== "rtl") {
+    console.error(`${locale} reads left to right: its variables need no isolation.`);
+    process.exit(2);
+  }
+  const isolated = isolatedFor(locale);
+  for (const app of APPS) {
+    const file = catalogPath(app, locale);
+    if (!NodeFS.existsSync(file)) continue;
+    const english: Catalog = readJson(catalogPath(app, "en"));
+    const catalog: Catalog = readJson(file);
+    let changed = 0;
+    for (const [key, value] of Object.entries(catalog)) {
+      // A value still equal to its English text is untranslated: it shows in English.
+      if (same(value, english[key])) continue;
+      const next = isolated(value);
+      if (same(next, value)) continue;
+      catalog[key] = next;
+      changed += 1;
+    }
+    if (changed > 0) NodeFS.writeFileSync(file, `${JSON.stringify(catalog, null, 2)}\n`);
+    console.log(`${app}: ${changed} messages isolated`);
+  }
+}
+
 const args = process.argv.slice(2);
 const batchSize = Number(option(args, "--batch-size") ?? 300);
 const keptBy = option(args, "--skip-kept-by");
 const [command, locale, dir] = args;
-if (locale === undefined || dir === undefined || locale === "en") usage();
+if (locale === undefined || locale === "en") usage();
+if (dir === undefined && command !== "isolate") usage();
 if (!NodeFS.existsSync(catalogPath(APPS[0]!, locale))) {
   console.error(
     `No ${locale}.json catalog: add the locale to each gt.config.json and run i18n:generate.`,
   );
   process.exit(2);
 }
-if (command === "export") exportBatches(locale, NodePath.resolve(dir), batchSize, keptBy);
+if (command === "isolate") isolateCatalogs(locale);
+else if (dir === undefined) usage();
+else if (command === "export") exportBatches(locale, NodePath.resolve(dir), batchSize, keptBy);
 else if (command === "check") checkBatch(locale, NodePath.resolve(dir));
 else if (command === "apply") applyBatches(locale, NodePath.resolve(dir));
 else usage();

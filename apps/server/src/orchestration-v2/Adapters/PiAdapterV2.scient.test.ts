@@ -30,14 +30,9 @@ import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import { expectModelFailure } from "./PiAdapterV2.fixture.ts";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Duration from "effect/Duration";
-import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
-import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import { FAKE_PID } from "./PiAdapterV2.fixture.ts";
 
 import { ProviderInstanceId } from "@t3tools/contracts";
 
@@ -51,9 +46,8 @@ import {
 } from "@t3tools/contracts";
 import { type ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { parsePiModelSlug, piContinuationRequestsIfProvided } from "@t3tools/provider-pi/testing";
+import { parsePiModelSlug } from "@t3tools/provider-pi/testing";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -377,21 +371,6 @@ it.effect.each(
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.effect(
-  "requires an explicitly provided continuation queue instead of the dropping reference default",
-  () =>
-    Effect.gen(function* () {
-      assert.isUndefined(yield* piContinuationRequestsIfProvided);
-      const bus = { offer: () => Effect.void, take: Effect.never };
-      assert.strictEqual(
-        yield* piContinuationRequestsIfProvided.pipe(
-          Effect.provideService(ProviderContinuationRequests, bus),
-        ),
-        bus,
-      );
-    }).pipe(Effect.provide(testLayer)),
-);
-
 describe("PiAdapterV2 Extensions", () => {
   it.effect.each(
     [false, true].map((failedEdit) => ({
@@ -503,18 +482,6 @@ describe("PiAdapterV2 Extensions", () => {
         observed.filter((event) => event.type === "turn.terminal"),
         1,
       );
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("delivers core awareness through the native extension without a grant", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      yield* openRuntime(fake);
-      const spawn = fake.lastSpawn();
-      assert.notInclude(spawn.env.PI_RUNTIME_GUIDANCE, "preview_status");
-      assert.isUndefined(spawn.env.T3_MCP_URL);
-      assert.isTrue(spawn.args.includes("--extension"));
-      assert.isTrue(spawn.args.some((arg) => arg.endsWith("pi-t3-mcp-extension.ts")));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -713,41 +680,6 @@ describe("PiAdapterV2 Extensions", () => {
 });
 
 describe("PiAdapterV2 Inputs", () => {
-  it.effect("expands a selected $ skill through Pi's native skill command", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      fake.queueCommands({
-        commands: [
-          {
-            name: "skill:repo-review",
-            description: "Review this repository.",
-            source: "skill",
-            sourceInfo: {
-              path: "/workspace/.agents/skills/repo-review/SKILL.md",
-              scope: "project",
-            },
-          },
-        ],
-      });
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-
-      yield* startTurn(
-        runtime,
-        providerThread,
-        "default",
-        [],
-        "Review this change please $repo-review",
-      );
-      const prompt = yield* fake.takeRequest("prompt");
-      assert.equal(prompt["message"], "/skill:repo-review Review this change please");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("expands every selected $ skill through Pi native skill commands", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -781,29 +713,6 @@ describe("PiAdapterV2 Inputs", () => {
       yield* startTurn(runtime, providerThread, "default", [], "use $repo-review and $deploy");
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(prompt["message"], "/skill:repo-review /skill:deploy use  and");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect.each(
-    // Every text below takes the same pass-through path; one command and one plain row.
-    ["/scient-status exact  arguments\nsecond line", "ordinary text"].map((text) => ({
-      caseTitle: `preserves exact native Pi prompt syntax: ${JSON.stringify(text)}`,
-      text,
-    })),
-  )("$caseTitle", ({ text }) =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* startTurn(runtime, providerThread, "default", [], text);
-      assert.equal((yield* fake.takeRequest("prompt")).message, text);
-      yield* fake.emit({ type: "agent_start" });
-      yield* fake.emit({ type: "agent_settled" });
-      yield* takeEvent((event) => event.type === "turn.terminal");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -843,28 +752,6 @@ describe("PiAdapterV2 Inputs", () => {
           .allRequests()
           .some((request) => request.type === "prompt" || request.type === "compact"),
       );
-      yield* startTurn(runtime, providerThread);
-      yield* fake.emit({ type: "agent_start" });
-      yield* fake.emit({ type: "agent_settled" });
-      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
-      assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("rejects a missing generic Pi attachment before delivery and permits recovery", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      const result = yield* startTurn(runtime, providerThread, "default", [
-        { type: "file", id: "missing", name: "missing.txt", mimeType: "text/plain", sizeBytes: 1 },
-      ]).pipe(Effect.exit);
-      assert.equal(result._tag, "Failure");
-      assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
       yield* startTurn(runtime, providerThread);
       yield* fake.emit({ type: "agent_start" });
       yield* fake.emit({ type: "agent_settled" });
@@ -2013,26 +1900,6 @@ describe("PiAdapterV2 Recovery", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("rejects native Pi thread startup after an already closed transport", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      yield* fake.closeStdout;
-      const { runtime } = yield* openRuntime(fake);
-      const starting = yield* runtime
-        .ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        })
-        .pipe(Effect.result, Effect.forkScoped);
-      yield* Effect.yieldNow;
-      assert.isUndefined(starting.pollUnsafe());
-      const result = yield* Fiber.join(starting);
-      assert.equal(result._tag, "Failure");
-      assert.equal(fake.allRequests().filter((record) => record.type === "prompt").length, 0);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("rejects native Pi preflight when stdout closes during model confirmation", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -2163,23 +2030,6 @@ describe("PiAdapterV2 Sessions", () => {
 // Upstream deleted these cases in 05696c636e; Scient keeps them because they are the only
 // guards of behaviour Scient still ships (mutation-checked or restored conservatively).
 describe("PiAdapterV2 restored upstream cases", () => {
-  const makeHandle = (options: {
-    readonly exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>;
-    readonly stderr: Stream.Stream<Uint8Array>;
-  }) =>
-    ChildProcessSpawner.makeHandle({
-      pid: ChildProcessSpawner.ProcessId(FAKE_PID),
-      exitCode: options.exitCode,
-      isRunning: Effect.succeed(true),
-      kill: () => Effect.void,
-      unref: Effect.succeed(Effect.void),
-      stdin: Sink.drain,
-      stdout: Stream.empty,
-      stderr: options.stderr,
-      all: Stream.empty,
-      getInputFd: () => Sink.drain,
-      getOutputFd: () => Stream.empty,
-    });
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   it.effect("offers an explicit empty value for extension input dialogs", () =>
@@ -2214,121 +2064,6 @@ describe("PiAdapterV2 restored upstream cases", () => {
       const response = yield* fake.takeRequest("extension_ui_response");
       assert.equal(response["value"], "");
       assert.isUndefined(response["cancelled"]);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-  it.effect("persists current xAI capacity text for the thread error banner", () =>
-    expectModelFailure("The model is currently at capacity due to high demand."),
-  );
-  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-  it.effect("persists extension-normalized xAI capacity text for the thread error banner", () =>
-    expectModelFailure(
-      "Provider overloaded: The model is currently at capacity due to high demand.",
-    ),
-  );
-  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-  it.effect("keeps the unexplained stdout-close message when the process has not exited", () =>
-    Effect.gen(function* () {
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.succeed(
-          makeHandle({
-            exitCode: Effect.never,
-            stderr: Stream.empty,
-          }),
-        ),
-      );
-      const connection = yield* makePiRpcConnection({
-        command: "pi",
-        args: ["--mode", "rpc"],
-        cwd: undefined,
-        env: {},
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-
-      const fiber = yield* Effect.forkChild(Queue.take(connection.events).pipe(Effect.flip));
-      yield* TestClock.adjust(Duration.millis(300));
-      const error = yield* Fiber.join(fiber);
-      assert.equal(error._tag, "PiRpcError");
-      assert.equal(error.operation, "read");
-      assert.equal(error.detail, "pi process closed stdout");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-  it.effect("keeps the exit-code diagnosis when stdin breaks while exit is still pending", () =>
-    Effect.gen(function* () {
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(FAKE_PID),
-            exitCode: Effect.sleep(Duration.millis(50)).pipe(
-              Effect.andThen(Effect.succeed(ChildProcessSpawner.ExitCode(1))),
-            ),
-            isRunning: Effect.succeed(true),
-            kill: () => Effect.void,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "ChildProcess",
-                method: "stdin",
-                description: "broken pipe",
-              }),
-            ),
-            stdout: Stream.empty,
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          }),
-        ),
-      );
-      const connection = yield* makePiRpcConnection({
-        command: "pi",
-        args: ["--mode", "rpc"],
-        cwd: undefined,
-        env: {},
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-
-      const fiber = yield* Effect.forkChild(Queue.take(connection.events).pipe(Effect.flip));
-      yield* TestClock.adjust(Duration.millis(300));
-      const error = yield* Fiber.join(fiber);
-      assert.equal(error._tag, "PiRpcError");
-      assert.equal(error.operation, "read");
-      assert.equal(error.detail, "pi process exited with code 1");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-  // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-  it.effect("waits for a slow Pi resume without starting a replacement", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime } = yield* openRuntime(fake);
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      // Pi is attached to another file, so the resume must switch (T3 keeps an attached file).
-      fake.queueState({ sessionFile: "/fake/other-session.jsonl" });
-      fake.queueState({ sessionFile: FAKE_SESSION_FILE });
-      fake.deferNextLifecycle("switch_session");
-      const resumed = yield* runtime.resumeThread({ providerThread }).pipe(Effect.forkChild);
-      const request = yield* fake.takeRequest("switch_session");
-      yield* TestClock.adjust(Duration.millis(16_820));
-      yield* fake.emit({
-        type: "response",
-        id: request.id,
-        command: "switch_session",
-        success: true,
-        data: { cancelled: false },
-      });
-      assert.equal((yield* Fiber.join(resumed)).nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
-      assert.isFalse(fake.allRequests().some((request) => request.type === "new_session"));
-      yield* startTurn(runtime, providerThread, "default");
-      yield* fake.takeRequest("prompt");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)

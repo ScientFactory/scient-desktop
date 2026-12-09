@@ -15,9 +15,7 @@ import type {
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Client for Scient's Overleaf manual sync (`/api/scient/overleaf/v1/*`).
@@ -39,19 +37,13 @@ type Group = "scientOverleaf";
 const request = Effect.fn("clientRuntime.state.overleafRequest")(function* <A, E, R>(input: {
   readonly prepared: PreparedConnection;
   readonly timeoutMs: number;
-  readonly url: Parameters<
-    typeof executeAuthenticatedEnvironmentHttpRequest<Group, A, E, R>
-  >[0]["url"];
+  readonly url: Parameters<typeof executeScientEnvironmentHttpRequest<Group, A, E, R>>[0]["url"];
   readonly run: Parameters<
-    typeof executeAuthenticatedEnvironmentHttpRequest<Group, A, E, R>
+    typeof executeScientEnvironmentHttpRequest<Group, A, E, R>
   >[0]["request"];
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: input.url,
     timeoutMs: input.timeoutMs,

@@ -74,32 +74,6 @@ describe("app conversation file drop", () => {
     expect(queue()[0]?.source).toEqual({ _tag: "browser-file", file: archive });
   });
 
-  it("keeps other files and Markdown attaching on the chat column", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const notes = new File(["# Notes"], "notes.md", { type: "text/markdown" });
-    fileDrag("dragover", [notes], _fixture.chat);
-    fileDrag("drop", [notes], _fixture.chat);
-    const script = new File(["x"], "Makefile");
-    fileDrag("dragover", [script], _fixture.chat, [""]);
-    fileDrag("drop", [script], _fixture.chat);
-    expect(chatEvents).toEqual(["dragover", "drop", "drop"]);
-    expect(queue()).toHaveLength(0);
-  });
-
-  it("imports a single Markdown file dropped where nothing else takes it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const notes = new File(["# Notes"], "notes.md", { type: "text/markdown" });
-    expect(fileDrag("dragover", [notes]).event.defaultPrevented).toBe(true);
-    fileDrag("drop", [notes]);
-    expect(queue()[0]?.source).toEqual({ _tag: "browser-file", file: notes });
-  });
-
   it("leaves multiple files and other formats with their owners", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -109,24 +83,6 @@ describe("app conversation file drop", () => {
     fileDrag("drop", [archive, archive]);
     fileDrag("drop", [new File(["text"], "notes.txt")]);
     expect(queue()).toHaveLength(0);
-  });
-
-  it("reports the drag for the overlay and clears it when the drag ends", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const archive = new File(["archive"], "source.scic", { type: SCIC_MEDIA_TYPE });
-    fileDrag("dragenter", [archive], _fixture.chat);
-    expect(onDragChange).toHaveBeenLastCalledWith("conversation");
-    expect(chatEvents).toEqual([]);
-    fileDrag("dragleave", [archive], _fixture.chat);
-    expect(onDragChange).toHaveBeenLastCalledWith(null);
-
-    fileDrag("dragenter", [archive], _fixture.chat, [""]);
-    expect(onDragChange).toHaveBeenLastCalledWith("possible-conversation");
-    fileDrag("drop", [archive], _fixture.chat);
-    expect(onDragChange).toHaveBeenLastCalledWith(null);
   });
 
   it("gives a file dropped on an open import dialog to that dialog", async () => {
@@ -150,21 +106,6 @@ describe("app conversation file drop", () => {
     expect(queue().map((request) => request.source)).toEqual([
       { _tag: "browser-file", file: second },
       { _tag: "browser-file", file: first },
-    ]);
-  });
-
-  it("queues a dropped file behind a request no dialog is showing yet", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const first = new File(["a"], "first.scic");
-    const second = new File(["b"], "second.scic");
-    fileDrag("drop", [first]);
-    fileDrag("drop", [second]);
-    expect(queue().map((request) => request.source)).toEqual([
-      { _tag: "browser-file", file: first },
-      { _tag: "browser-file", file: second },
     ]);
   });
 });

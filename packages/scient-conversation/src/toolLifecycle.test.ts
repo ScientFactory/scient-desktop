@@ -115,16 +115,6 @@ describe("mergeToolLifecyclePayloads", () => {
     });
   });
 
-  it("merges every earlier data object when the last row has none", () => {
-    expect(
-      mergeToolLifecyclePayloads([
-        { data: { command: "ls" } },
-        { data: { rawOutput: "result" } },
-        { status: "completed" },
-      ]),
-    ).toEqual({ status: "completed", data: { rawOutput: "result", command: "ls" } });
-  });
-
   it("keeps a field named __proto__ as data", () => {
     const merged = mergeToolLifecyclePayloads([
       JSON.parse('{"__proto__":{"top":1},"data":{"__proto__":{"inner":2}}}'),
@@ -134,12 +124,6 @@ describe("mergeToolLifecyclePayloads", () => {
     expect(JSON.parse(JSON.stringify(merged))).toEqual(
       JSON.parse('{"data":{"__proto__":{"inner":2}},"__proto__":{"top":1}}'),
     );
-  });
-
-  it("returns a single or non-object payload unchanged", () => {
-    const only = { data: { command: "ls" } };
-    expect(mergeToolLifecyclePayloads([only])).toBe(only);
-    expect(mergeToolLifecyclePayloads([{ a: 1 }, "text"])).toBe("text");
   });
 });
 

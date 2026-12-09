@@ -65,8 +65,8 @@ verification/recovery to reject; it cannot abort source migration. Old summary-o
 include it whole when it fits. Their JSON string is decoded in bounded byte chunks, preserving
 UTF-16 offsets and escapes. A summary too large to include is replaced by a pointer to
 `scient_handoff_summary_read({threadId, contextHandoffId, textOffset})`, which pages retained
-summary text under the `threads:read` grant within the caller's project. Continue with
-`textOffset=nextTextOffset` until null. Inherited summaries
+summary text under the `threads:read` grant in any project. Webhook tokens are withheld before
+paging, as in T3's thread reads. Continue with `textOffset=nextTextOffset` until null. Inherited summaries
 come from the fork's frozen version, including after a parent changes its summary. Routine startup,
 projection, single-item detail, inherited timeline and replay reads strip
 handoff bodies in SQL before the driver creates JavaScript strings. These compatibility sources

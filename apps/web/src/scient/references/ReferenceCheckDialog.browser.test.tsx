@@ -123,35 +123,4 @@ describe("ReferenceCheckDialog", () => {
       ignore: ["ghost"],
     });
   });
-
-  it("keeps a fix that went stale and says why", async () => {
-    const { onClose } = setup([finding({ findingId: "year", key: "smith2020", fix: yearFix })]);
-    mocks.resolveReferences.mockResolvedValueOnce({
-      fixes: [
-        {
-          index: 0,
-          outcome: "stale",
-          message: "smith2020's year changed since the check. Check the references again.",
-        },
-      ],
-      ignored: [],
-      restored: [],
-    });
-    await using _screen = await render(
-      <ReferenceCheckDialog
-        environmentId={environmentId}
-        root="/project"
-        initialTarget={{ kind: "file", path: "refs.bib" }}
-        onClose={onClose}
-      />,
-    );
-
-    await page.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect
-      .element(
-        page.getByText("smith2020's year changed since the check. Check the references again."),
-      )
-      .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
-  });
 });

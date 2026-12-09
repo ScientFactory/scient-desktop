@@ -160,6 +160,8 @@ export function markdownTablePlugin(): Plugin {
           if (node.attrs.colspan !== 1 || node.attrs.rowspan !== 1 || node.attrs.colwidth !== null)
             supported = false;
         }
+        // Cells hold inline content, so no cell sits inside a textblock.
+        return supported && !node.isTextblock;
       });
       // This also covers pasted HTML and commands invoked outside the menus.
       // Reject the transaction rather than silently dropping covered cells.
@@ -169,7 +171,7 @@ export function markdownTablePlugin(): Plugin {
       if (!transactions.some((transaction) => transaction.docChanged)) return null;
       const transaction = state.tr;
       state.doc.descendants((table, tablePos) => {
-        if (table.type.spec.tableRole !== "table") return true;
+        if (table.type.spec.tableRole !== "table") return !table.isTextblock;
         const alignments: unknown[] = [];
         table.forEach((row) =>
           row.forEach((cell, _offset, column) => {

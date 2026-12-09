@@ -17,10 +17,14 @@ import {
   formatScientReleaseVersion,
   type ScientReleaseNote,
 } from "./model";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useReleaseHistoryRequests } from "./releaseHistoryRequests";
 import { useScientReleaseNotes, type ScientReleaseNotesController } from "./useScientReleaseNotes";
 
 type ReleaseView = "release" | "history";
+
+/** Release copy is written in English only: it keeps its language and direction in any interface. */
+const RELEASE_COPY = { lang: "en", dir: "ltr" } as const;
 
 // One controller for the whole app: the sidebar card and the dialog must share their state.
 const ScientReleaseNotesContext = createContext<ScientReleaseNotesController | null>(null);
@@ -97,10 +101,10 @@ function ScientReleaseNotesCard({
       className="group-data-[collapsible=icon]:hidden relative mb-1 w-full overflow-hidden rounded-xl border border-[color-mix(in_srgb,var(--scient-burgundy)_13%,var(--border))] bg-white shadow-[0_8px_26px_-22px_color-mix(in_srgb,var(--scient-burgundy)_55%,transparent)] dark:bg-[#151315]"
       data-scient-release-card
     >
-      <ScientSymbol className="pointer-events-none absolute -bottom-7 -right-6 size-28 opacity-[0.055] dark:opacity-[0.09]" />
+      <ScientSymbol className="pointer-events-none absolute -bottom-7 -end-6 size-28 opacity-[0.055] dark:opacity-[0.09]" />
       <button
         aria-label={gt`Read what is new in Scient version ${{ version: displayVersion }}`}
-        className="group relative flex w-full flex-col items-start px-3 pb-3 pt-3.5 pe-8 text-left outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
+        className="group relative flex w-full flex-col items-start px-3 pb-3 pt-3.5 pe-8 text-start outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
         onClick={onOpen}
         type="button"
       >
@@ -109,7 +113,10 @@ function ScientReleaseNotesCard({
             New in Scient · v<Var>{displayVersion}</Var>
           </T>
         </span>
-        <span className="mt-1.5 max-w-[16rem] text-[13px] font-semibold leading-[1.35] text-foreground">
+        <span
+          {...RELEASE_COPY}
+          className="mt-1.5 max-w-[16rem] text-[13px] font-semibold leading-[1.35] text-foreground"
+        >
           {release.headline}
         </span>
         <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[color-mix(in_srgb,var(--scient-slate)_88%,var(--foreground))] transition-colors group-hover:text-[var(--scient-slate)] dark:text-[color-mix(in_srgb,var(--scient-warm-white)_68%,var(--scient-slate))]">
@@ -119,7 +126,7 @@ function ScientReleaseNotesCard({
       </button>
       <button
         aria-label={gt`Dismiss this release note`}
-        className="absolute right-1.5 top-1.5 z-10 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
+        className="absolute end-1.5 top-1.5 z-10 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
         onClick={onDismiss}
         type="button"
       >
@@ -244,11 +251,12 @@ function ScientReleaseDialogHeader({
   readonly titleRef: React.RefObject<HTMLHeadingElement | null>;
   readonly view: ReleaseView;
 }) {
+  const formattingLocale = useFormattingLocale();
   return (
     <div className="relative h-20" data-slot="dialog-header">
-      <ScientSymbol className="pointer-events-none absolute -right-3 -top-4 size-32 opacity-[0.065] mask-[linear-gradient(to_bottom,#000_65%,transparent_100%)] dark:opacity-[0.09]" />
+      <ScientSymbol className="pointer-events-none absolute -end-3 -top-4 size-32 opacity-[0.065] mask-[linear-gradient(to_bottom,#000_65%,transparent_100%)] dark:opacity-[0.09]" />
       {view === "release" ? (
-        <div className="relative flex h-full w-full items-center gap-3 px-5 pr-14">
+        <div className="relative flex h-full w-full items-center gap-3 px-5 pe-14">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--scient-burgundy)_13%,var(--border))] bg-[var(--scient-warm-white)] dark:bg-white/5">
             <ScientSymbol className="size-[1.125rem]" />
           </div>
@@ -259,13 +267,13 @@ function ScientReleaseDialogHeader({
             <DialogDescription className="mt-0.5" size="compact">
               <T>
                 Version <Var>{formatScientReleaseVersion(release.version)}</Var> ·{" "}
-                <Var>{formatScientReleaseMonth(release.publishedAt)}</Var>
+                <Var>{formatScientReleaseMonth(release.publishedAt, formattingLocale)}</Var>
               </T>
             </DialogDescription>
           </div>
         </div>
       ) : (
-        <div className="relative flex h-full w-full items-center px-5 pr-14">
+        <div className="relative flex h-full w-full items-center px-5 pe-14">
           <div>
             <DialogTitle size="large" ref={titleRef} tabIndex={-1}>
               <T>Release history</T>
@@ -285,7 +293,9 @@ function ScientReleaseDetail({ release }: { readonly release: ScientReleaseNote 
     return (
       <div>
         <div className="-mx-5 -mt-5 px-5 pb-5 pt-7">
-          <p className="text-lg font-semibold leading-snug text-foreground">{release.headline}</p>
+          <p {...RELEASE_COPY} className="text-lg font-semibold leading-snug text-foreground">
+            {release.headline}
+          </p>
         </div>
 
         <ScientReleaseParagraphs
@@ -299,13 +309,21 @@ function ScientReleaseDetail({ release }: { readonly release: ScientReleaseNote 
   return (
     <div>
       <div className="-mx-5 -mt-5 px-5 pb-5 pt-7">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--scient-burgundy)] dark:text-[color-mix(in_srgb,var(--scient-warm-white)_82%,var(--scient-burgundy))]">
+        <p
+          {...RELEASE_COPY}
+          className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--scient-burgundy)] dark:text-[color-mix(in_srgb,var(--scient-warm-white)_82%,var(--scient-burgundy))]"
+        >
           {release.kicker}
         </p>
-        <p className="mt-1.5 text-base font-semibold leading-snug text-foreground">
+        <p
+          {...RELEASE_COPY}
+          className="mt-1.5 text-base font-semibold leading-snug text-foreground"
+        >
           {release.headline}
         </p>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{release.summary}</p>
+        <p {...RELEASE_COPY} className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          {release.summary}
+        </p>
       </div>
 
       <ScientReleaseParagraphs highlights={release.highlights} />
@@ -331,9 +349,12 @@ function ScientReleaseParagraphs({
 }) {
   return (
     <div>
-      <ol className="mt-1 grid list-decimal gap-4 pl-[1.625rem] marker:text-sm marker:font-medium marker:text-[var(--scient-slate)] dark:marker:text-[var(--scient-warm-white)]">
+      <ol
+        {...RELEASE_COPY}
+        className="mt-1 grid list-decimal gap-4 ps-[1.625rem] marker:text-sm marker:font-medium marker:text-[var(--scient-slate)] dark:marker:text-[var(--scient-warm-white)]"
+      >
         {highlights.map((highlight) => (
-          <li className="min-w-0 pl-0.5" key={highlight.id}>
+          <li className="min-w-0 ps-0.5" key={highlight.id}>
             <div className="min-w-0">
               <p className="text-sm font-semibold leading-5 text-foreground">{highlight.title}</p>
               {releaseParagraphs(highlight.description).map(({ text, key }) => (
@@ -350,7 +371,9 @@ function ScientReleaseParagraphs({
           <p className="text-sm font-semibold leading-5 text-foreground">
             <T>Also included</T>
           </p>
-          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{alsoIncluded}</p>
+          <p {...RELEASE_COPY} className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+            {alsoIncluded}
+          </p>
         </div>
       ) : null}
     </div>
@@ -367,6 +390,7 @@ function ScientReleaseHistory({
   readonly onSelect: (release: ScientReleaseNote) => void;
 }) {
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   return (
     <div className="divide-y divide-border/70" role="list">
       {releases.map((release) => {
@@ -382,8 +406,8 @@ function ScientReleaseHistory({
               }
               className={
                 isCurrent
-                  ? "block w-full cursor-pointer bg-[linear-gradient(90deg,color-mix(in_srgb,var(--scient-warm-white)_74%,white)_0%,transparent_100%)] px-5 py-4 text-left outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_55%,white)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)] dark:bg-[linear-gradient(90deg,color-mix(in_srgb,var(--scient-burgundy)_12%,transparent)_0%,transparent_100%)]"
-                  : "block w-full cursor-pointer px-5 py-4 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
+                  ? "block w-full cursor-pointer from-[color-mix(in_srgb,var(--scient-warm-white)_74%,white)] to-transparent ltr:bg-linear-to-r rtl:bg-linear-to-l px-5 py-4 text-start outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_55%,white)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)] dark:from-[color-mix(in_srgb,var(--scient-burgundy)_12%,transparent)]"
+                  : "block w-full cursor-pointer px-5 py-4 text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
               }
               onClick={() => onSelect(release)}
               type="button"
@@ -399,9 +423,12 @@ function ScientReleaseHistory({
                 ) : null}
               </span>
               <span className="mt-1 block text-xs leading-4 text-muted-foreground">
-                {formatScientReleaseMonth(release.publishedAt)}
+                {formatScientReleaseMonth(release.publishedAt, formattingLocale)}
               </span>
-              <span className="mt-1.5 block text-[13px] leading-5 text-muted-foreground">
+              <span
+                {...RELEASE_COPY}
+                className="mt-1.5 block text-[13px] leading-5 text-muted-foreground"
+              >
                 {release.headline}
               </span>
             </button>

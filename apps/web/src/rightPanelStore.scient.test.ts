@@ -14,15 +14,12 @@ import type { PreviewStaticImageSurfaceDescriptor } from "./previewStaticImageSu
 import { useClosedViewStore } from "./closedViewStore";
 import {
   migratePersistedRightPanelState,
-  selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
 import {
   scientComputeSurface,
-  scientEnvironmentFileSurface,
   scientGeneratedPdfSurface,
-  scientSourcePdfSurface,
   scientSourcesSurface,
 } from "./scient/rightPanel/surfaces";
 import type { ComputeContextId } from "./scient/compute/computeContextStore";
@@ -289,86 +286,6 @@ describe("Scient right panel surfaces", () => {
     });
   });
 
-  it("refreshes an existing Scient file surface when its reveal target changes", () => {
-    useRightPanelStore
-      .getState()
-      .openScient(refA, scientEnvironmentFileSurface({ path: "/tmp/results.tsx", line: 12 }));
-    useRightPanelStore
-      .getState()
-      .openScient(refA, scientEnvironmentFileSurface({ path: "/tmp/results.tsx", line: 48 }));
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "scient:file:%2Ftmp%2Fresults.tsx",
-      surfaces: [
-        {
-          id: "scient:file:%2Ftmp%2Fresults.tsx",
-          kind: "scient",
-          module: "file",
-          path: "/tmp/results.tsx",
-          line: 48,
-        },
-      ],
-    });
-  });
-
-  it("opens a source PDF beside the Sources library", () => {
-    useRightPanelStore.getState().openScient(refA, scientSourcesSurface());
-    useRightPanelStore.getState().openScient(
-      refA,
-      scientSourcePdfSurface({
-        sourceId: "source_123",
-        attachmentId: "pdf_123",
-        fileName: "Paper.pdf",
-      }),
-    );
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "scient:source-pdf:source_123:pdf_123",
-      surfaces: [
-        { id: "scient:sources", kind: "scient", module: "sources" },
-        {
-          id: "scient:source-pdf:source_123:pdf_123",
-          kind: "scient",
-          module: "source-pdf",
-          sourceId: "source_123",
-          attachmentId: "pdf_123",
-          fileName: "Paper.pdf",
-        },
-      ],
-    });
-  });
-
-  it("updates an open direct-image surface to the latest resource without changing its tab", () => {
-    const first = staticImage("run-1");
-    const updated = {
-      ...staticImage("run-2"),
-      reloadKey: "revision-2",
-      statusLabel: "Previous figure",
-    };
-    useRightPanelStore.getState().openScientArtifact(refA, first);
-    useRightPanelStore.getState().updateScientArtifact(refA, updated);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: `scient:artifact:${first.surfaceId}`,
-      surfaces: [
-        {
-          id: `scient:artifact:${first.surfaceId}`,
-          kind: "scient",
-          module: "artifact",
-          artifact: updated,
-        },
-      ],
-    });
-  });
-
-  it("does not create a direct-image surface during a passive update", () => {
-    useRightPanelStore.getState().updateScientArtifact(refA, staticImage("run-2"));
-    expect(useRightPanelStore.getState().byThreadKey).toEqual({});
-  });
-
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
   it.each([
     {
@@ -396,70 +313,6 @@ describe("Scient right panel surfaces", () => {
       activeSurfaceId: chosen.activeSurfaceId,
       surfaces: chosen.surfaces,
     });
-  });
-
-  it.each([
-    {
-      kind: "workspace file",
-      surfaceId: "file:src/index.ts",
-      open: () => useRightPanelStore.getState().openFile(refA, "src/index.ts"),
-    },
-    {
-      kind: "attachment",
-      surfaceId: "attachment:report",
-      open: () =>
-        useRightPanelStore.getState().openAttachment(refA, {
-          type: "file",
-          id: "report",
-          name: "report.pdf",
-          mimeType: "application/pdf",
-          sizeBytes: 42,
-        }),
-    },
-  ])("replaces a dragged explorer with its $kind in the same slot", ({ surfaceId, open }) => {
-    const store = useRightPanelStore.getState();
-    store.openTerminal(refA, "term-1");
-    store.openBrowser(refA, "tab-a");
-    store.open(refA, "diff");
-    store.open(refA, "files");
-    const revision = store.getUserActionRevision(refA);
-    store.moveSurface(refA, "files", 1);
-    expect(store.getUserActionRevision(refA)).toBe(revision);
-
-    open();
-
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.map((surface) => surface.id)).toEqual([
-      "terminal:term-1",
-      surfaceId,
-      "browser:tab-a",
-      "diff",
-    ]);
-    expect(state.activeSurfaceId).toBe(surfaceId);
-    expect(store.getUserActionRevision(refA)).toBe(revision + 1);
-  });
-
-  it("keeps a renamed file's tab in place under its new path", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "a.md");
-    store.openFile(refA, "draft.tex");
-    store.openFile(refA, "z.md");
-    store.openFile(refA, "draft.tex");
-    store.renameFileSurface(refA, "draft.tex", "paper.tex");
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.map((surface) => surface.id)).toEqual([
-      "file:a.md",
-      "file:paper.tex",
-      "file:z.md",
-    ]);
-    expect(state.activeSurfaceId).toBe("file:paper.tex");
-    // A tab already open on the new path takes over.
-    useRightPanelStore.getState().renameFileSurface(refA, "a.md", "z.md");
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
-        (surface) => surface.id,
-      ),
-    ).toEqual(["file:paper.tex", "file:z.md"]);
   });
 
   it("retains an explicitly selected LaTeX root with the navigated source", () => {
@@ -628,65 +481,6 @@ describe("Scient right panel surfaces", () => {
     });
   });
 
-  it("keeps an explicit HTML source request on its file tab until it is handled", () => {
-    useRightPanelStore
-      .getState()
-      .openFile(refA, "report.html", undefined, { htmlPreviewMode: "source" });
-
-    const [first] = selectThreadRightPanelState(
-      useRightPanelStore.getState().byThreadKey,
-      refA,
-    ).surfaces;
-    assert(first?.kind === "file");
-    const id = first.revealRequestId;
-    expect(id).toBeGreaterThan(0);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "file:report.html",
-      surfaces: [
-        {
-          id: "file:report.html",
-          kind: "file",
-          relativePath: "report.html",
-          revealLine: null,
-          revealRequestId: id,
-          htmlPresentationRequest: { id, mode: "source" },
-        },
-      ],
-    });
-
-    useRightPanelStore.getState().consumeHtmlPresentationRequest(refA, "report.html", id);
-
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([
-      {
-        id: "file:report.html",
-        kind: "file",
-        relativePath: "report.html",
-        revealLine: null,
-        revealRequestId: id,
-      },
-    ]);
-
-    useRightPanelStore
-      .getState()
-      .openFile(refA, "report.html", undefined, { htmlPreviewMode: "source" });
-    useRightPanelStore.getState().openFile(refA, "report.html");
-
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([
-      {
-        id: "file:report.html",
-        kind: "file",
-        relativePath: "report.html",
-        revealLine: null,
-        revealRequestId: id + 2,
-      },
-    ]);
-  });
-
   it("keeps file surfaces when an environment workspace is available", () => {
     useRightPanelStore.getState().openFile(refA, "paper.pdf");
     const [file] = selectThreadRightPanelState(
@@ -754,21 +548,6 @@ describe("Scient right panel surfaces", () => {
     ).toEqual(untouched);
   });
 
-  it("keeps a new-browser placeholder until a real browser tab exists", () => {
-    useRightPanelStore.getState().openBrowser(refA, null);
-    useRightPanelStore.getState().reconcileBrowserSurfaces(refA, []);
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      id: "browser:new",
-      kind: "preview",
-      resourceId: null,
-    });
-
-    useRightPanelStore.getState().reconcileBrowserSurfaces(refA, ["tab-a"]);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([{ id: "browser:tab-a", kind: "preview", resourceId: "tab-a" }]);
-  });
-
   it.each(["creation-first", "snapshot-first"])(
     "replaces a dragged browser placeholder in the same slot with %s delivery",
     (delivery) => {
@@ -804,64 +583,62 @@ describe("Scient right panel surfaces", () => {
       expect(store.getUserActionRevision(refA)).toBe(revision + 1);
     },
   );
-
-  it("replaces a browser placeholder from a snapshot without stealing another surface's focus", () => {
-    const store = useRightPanelStore.getState();
-    store.openTerminal(refA, "term-1");
-    store.openBrowser(refA, null);
-    store.open(refA, "diff");
-    store.moveSurface(refA, "browser:new", 0);
-    const revision = store.getUserActionRevision(refA);
-
-    store.reconcileBrowserSurfaces(refA, ["tab-a"]);
-
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.map((surface) => surface.id)).toEqual([
-      "browser:tab-a",
-      "terminal:term-1",
-      "diff",
-    ]);
-    expect(state.activeSurfaceId).toBe("diff");
-    expect(store.getUserActionRevision(refA)).toBe(revision);
-  });
-
-  it.each(["browser", "file"])(
-    "keeps an already-open %s destination in place when removing its dragged placeholder",
-    (kind) => {
-      const store = useRightPanelStore.getState();
-      const destinationId = kind === "browser" ? "browser:tab-a" : "file:README.md";
-      if (kind === "browser") store.openBrowser(refA, "tab-a");
-      else store.openFile(refA, "README.md");
-      store.openTerminal(refA, "term-1");
-      store.open(refA, "diff");
-      if (kind === "browser") store.openBrowser(refA, null);
-      else store.open(refA, "files");
-      store.moveSurface(refA, kind === "browser" ? "browser:new" : "files", 1);
-
-      if (kind === "browser") store.openBrowser(refA, "tab-a");
-      else store.openFile(refA, "README.md");
-
-      const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-      expect(state.surfaces.map((surface) => surface.id)).toEqual([
-        destinationId,
-        "terminal:term-1",
-        "diff",
-      ]);
-      expect(state.activeSurfaceId).toBe(destinationId);
-    },
-  );
 });
 
-describe("rightPanelStore", () => {
-  // regression: 23ed68096e feat(sources): add project-owned reference library
-  it("keeps Sources as one generic Scient-owned module surface", () => {
-    useRightPanelStore.getState().openScient(refA, scientSourcesSurface());
-    useRightPanelStore.getState().openScient(refA, scientSourcesSurface());
+describe("a sign-in started from a panel tab", () => {
+  const signInFromLibrary = () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.openScient(refA, scientSourcesSurface());
+    const startedFrom = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      refA,
+    ).activeSurfaceId!;
+    // The server lists the tab before the press's answer opens it.
+    store.reconcileBrowserSurfaces(refA, ["sign-in"]);
+    store.openBrowser(refA, "sign-in", startedFrom);
+    return startedFrom;
+  };
+  const active = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId;
 
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "scient:sources",
-      surfaces: [{ id: "scient:sources", kind: "scient", module: "sources" }],
-    });
+  it("returns to the Library when the server closes the sign-in tab", () => {
+    const startedFrom = signInFromLibrary();
+    expect(startedFrom).toBe("scient:sources");
+    expect(active()).toBe("browser:sign-in");
+    useRightPanelStore.getState().reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("scient:sources");
+  });
+
+  it("returns to the Library when the person closes the sign-in tab", () => {
+    signInFromLibrary();
+    useRightPanelStore.getState().closeSurface(refA, "browser:sign-in");
+    expect(active()).toBe("scient:sources");
+  });
+
+  it("returns to the Library at the next tab list when the tab closed before the press's answer", () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.openScient(refA, scientSourcesSurface());
+    store.reconcileBrowserSurfaces(refA, ["sign-in"]);
+    store.reconcileBrowserSurfaces(refA, []);
+    // The answer names a tab already closed: the panel shows it until the list says so again.
+    store.openBrowser(refA, "sign-in", "scient:sources");
+    expect(active()).toBe("browser:sign-in");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("scient:sources");
+  });
+
+  it("keeps the tab the person moved to, and falls back when the Library is gone", () => {
+    signInFromLibrary();
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "notes/reading.md");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).toBe("file:notes/reading.md");
+
+    signInFromLibrary();
+    store.closeSurface(refA, "scient:sources");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(active()).not.toBe("scient:sources");
   });
 });

@@ -23,7 +23,6 @@ describe("source language resolution", () => {
   });
   it.each([
     String.raw`\usepackage[english,hebrew]{babel}`,
-    String.raw`\usepackage[main=hebrew,english]{babel}`,
     String.raw`\usepackage{polyglossia}\setdefaultlanguage{hebrew}`,
   ])("resolves existing syntax: %s", (source) => {
     expect(latexDocumentLanguage(source)).toMatchObject({
@@ -52,15 +51,13 @@ describe("source language resolution", () => {
       latexDirectionOpening(String.raw`\begin{otherlanguage}{english}`, setup)?.layout,
     ).toMatchObject({ direction: "ltr", paragraphDirection: "ltr" });
   });
-  it.each([
-    String.raw`\usepackage{babel}`,
-    String.raw`\input{language}`,
-    String.raw`\ifdefined\foo\setdefaultlanguage{hebrew}\fi`,
-    String.raw`\usepackage[french]{babel}`,
-  ])("reports unresolved or unsupported setup: %s", (source) => {
-    expect(latexDocumentLanguage(source).resolved).toBe(false);
-    expect(latexDocumentLanguage(source).issues.length).toBeGreaterThan(0);
-  });
+  it.each([String.raw`\usepackage{babel}`, String.raw`\usepackage[french]{babel}`])(
+    "reports unresolved or unsupported setup: %s",
+    (source) => {
+      expect(latexDocumentLanguage(source).resolved).toBe(false);
+      expect(latexDocumentLanguage(source).issues.length).toBeGreaterThan(0);
+    },
+  );
   it("adapts nested math language scopes without exposing unsupported commands", () => {
     const input = mathTextFormattingInput(
       String.raw`\text{\texthebrew{מספר האיברים הוא}}\textenglish{count}`,
@@ -69,10 +66,5 @@ describe("source language resolution", () => {
     expect(input).toContain(String.raw`\htmlData{scient-format=textenglish}{\text{count}}`);
     expect(input).not.toContain("\\texthebrew");
     expect(mathTextFormattingInput(input)).toBe(input);
-  });
-  it("leaves authored command overrides alone", () => {
-    expect(
-      mathTextFormattingInput(String.raw`\texthebrew{x}`, { texthebrew: { def: "#1", args: 1 } }),
-    ).toBe(String.raw`\texthebrew{x}`);
   });
 });

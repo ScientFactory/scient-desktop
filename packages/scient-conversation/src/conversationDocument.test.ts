@@ -475,98 +475,6 @@ describe("conversation document", () => {
     expect(parsed.messages[1]!.parts.map((part) => part.kind)).toEqual(["work-log", "reasoning"]);
   });
 
-  it("is content-identical for the same snapshot", () => {
-    const source = thread({
-      messages: [
-        message({ id: "m1", role: "user", text: "hello", attachments: [pdf] }),
-        message({ id: "m2", role: "assistant", text: "world", turnId: "t1" }),
-      ],
-    });
-    const first = exportMarkdown(snapshotOf(source));
-    const second = exportMarkdown(snapshotOf(source));
-    expect(second.markdown).toBe(first.markdown);
-    expect(second.document.bundle.metadata.source).toEqual({
-      _tag: "conversation",
-      threadId: "thread-1",
-      contentDigest: DIGEST,
-      snapshotSequence: 10,
-    });
-  });
-
-  it("carries known source omissions into an imported thread's next export", () => {
-    const source = {
-      ...thread({ messages: [message({ id: "m1", role: "user", text: "partial history" })] }),
-      conversationImport: {
-        source: "scic" as const,
-        exportId: "earlier-export",
-        sourceThreadId: "other-installation-thread",
-        packageDigest: `sha256:${"a".repeat(64)}`,
-        sourceFormat: "scient-conversation",
-        sourceFormatVersion: 1,
-        importedAt: "2026-09-27T14:00:00.000Z",
-        omissions: [{ _tag: "range-truncated" as const, throughMessageN: 1 }],
-      },
-    };
-    const snapshot = snapshotOf(source);
-    expect(snapshot.provenance).toMatchObject({
-      _tag: "import",
-      omissions: [{ _tag: "range-truncated", throughMessageN: 1 }],
-    });
-    const { markdown, document } = exportMarkdown(snapshot);
-    expect(document.bundle.warnings).toContainEqual(
-      expect.objectContaining({ code: "source-history-incomplete" }),
-    );
-    expect(markdown).toContain("earlier transfer stopped at message 1");
-  });
-
-  it("says in every readable export when imported times were moved back", () => {
-    const conversationImport = {
-      source: "scic" as const,
-      exportId: "earlier-export",
-      sourceThreadId: "other-installation-thread",
-      packageDigest: `sha256:${"a".repeat(64)}`,
-      sourceFormat: "scient-conversation",
-      sourceFormatVersion: 1,
-      importedAt: "2026-09-27T14:00:00.000Z",
-      omissions: [],
-      timesShiftedMs: 86_436_000,
-    };
-    const note =
-      "Times are shown 1 day 36 seconds earlier than in the file, because the file's times were later than the moment it was imported.";
-    const messages = [message({ id: "m1", role: "user", text: "moved history" })];
-    const imported = snapshotOf({ ...thread({ messages }), conversationImport });
-    // The transfer file keeps the field; readable exports say it in words.
-    expect(imported.provenance).toMatchObject({ _tag: "import", timesShiftedMs: 86_436_000 });
-    const { markdown, document } = exportMarkdown(imported);
-    // PDF and Word are made from this bundle; its notes go into their preamble.
-    expect(document.bundle.warnings).toContainEqual({ code: "times-shifted", message: note });
-    const shown = "Times are shown 1 day 36 seconds earlier than in the file";
-    expect(document.bundle.markdown).toContain(shown);
-    expect(markdown).toContain("**Export notes**");
-    expect(markdown).toContain(shown);
-
-    const forked = exportMarkdown(
-      snapshotOf({
-        ...thread({ messages }),
-        forkLineage: {
-          originThreadId: "origin" as never,
-          baselineAssistantMessageId: null,
-          sourceImport: conversationImport,
-        },
-      }),
-    );
-    expect(forked.document.bundle.warnings).toContainEqual({
-      code: "times-shifted",
-      message: note,
-    });
-
-    const { timesShiftedMs: _moved, ...unmovedImport } = conversationImport;
-    const unmoved = exportMarkdown(
-      snapshotOf({ ...thread({ messages }), conversationImport: unmovedImport }),
-    );
-    expect(unmoved.markdown).not.toContain("Times are shown");
-  });
-
   it("skips async answer messages chat folds into their question", () => {
     const { markdown } = exportMarkdown(
       snapshotOf(
@@ -689,40 +597,6 @@ describe("conversation document", () => {
     ]);
   });
 
-  it("reads an HTML image's source from its own attribute only", () => {
-    const { markdown, document } = exportMarkdown(
-      snapshotOf(
-        thread({
-          messages: [
-            message({ id: "m1", role: "user", text: "Images" }),
-            message({
-              id: "m2",
-              role: "assistant",
-              text: [
-                `<p><img alt='x src="https://e/a.png"' src="./x.png"></p>`,
-                `<p><img alt='y src="./y.png"' src="https://e/b.png"></p>`,
-                "<p><img src=./u.png alt=U></p>",
-                "<p><img src='./s.png' alt='S'></p>",
-              ].join("\n\n"),
-              turnId: "t1",
-            }),
-          ],
-        }),
-      ),
-    );
-    expect(bodies(markdown)[1]).toBe(
-      [
-        `<p><em>[Image not included: x src="https://e/a.png"]</em></p>`,
-        `<p><img alt='y src="./y.png"' src="https://e/b.png"></p>`,
-        "<p><em>[Image not included: U]</em></p>",
-        "<p><em>[Image not included: S]</em></p>",
-      ].join("\n\n"),
-    );
-    expect(
-      document.bundle.warnings.filter((warning) => warning.code === "resource-unresolved"),
-    ).toHaveLength(3);
-  });
-
   it("bounds every quoted value so a warning always fits its contract", () => {
     const alt = "A".repeat(5_000);
     const name = `${"研".repeat(250)}.png`;
@@ -820,20 +694,6 @@ describe("conversation document", () => {
     expect(document.bundle.warnings.map((warning) => warning.message)).toEqual([
       "Attachment “later.pdf” in message 3 was unavailable and is listed by name only.",
       "Attachment “answer.pdf” was unavailable and is listed by name only.",
-    ]);
-  });
-
-  it("says an attachment over the export's budget is too large, not unreadable", () => {
-    const { document } = exportMarkdown(
-      snapshotOf(
-        thread({
-          messages: [message({ id: "m1", role: "user", text: "Big", attachments: [pdf] })],
-        }),
-      ),
-      { resolve: () => ({ _tag: "unavailable", reason: "too-large" }) },
-    );
-    expect(document.bundle.warnings.map((warning) => warning.message)).toEqual([
-      "Attachment “notes.pdf” is too large to include and is listed by name only.",
     ]);
   });
 

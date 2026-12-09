@@ -59,38 +59,6 @@ it.layer(layer)("PreviewManager", (it) => {
     }),
   );
 
-  it.effect("keeps the tab's profile across status reports", () =>
-    Effect.gen(function* () {
-      const threadId = freshThreadId();
-      const manager = yield* PreviewManager.PreviewManager;
-
-      const opened = yield* manager.open({ threadId, profileId: "work" });
-      expect(opened.profileId).toBe("work");
-
-      yield* manager.reportStatus({
-        threadId,
-        tabId: opened.tabId,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
-        canGoBack: true,
-        canGoForward: false,
-      });
-      const listed = yield* manager.list({ threadId });
-      expect(listed.sessions.find((s) => s.tabId === opened.tabId)?.profileId).toBe("work");
-    }),
-  );
-
-  it.effect("opens a server tab with the requested zoom and appearance", () =>
-    Effect.gen(function* () {
-      const threadId = freshThreadId();
-      const manager = yield* PreviewManager.PreviewManager;
-      const rendering = { zoomFactor: 0.8, colorScheme: "dark" } as const;
-
-      const opened = yield* manager.open({ threadId, runtime: "server", ...rendering });
-
-      expect(opened).toMatchObject(rendering);
-    }),
-  );
-
   it.effect("reissues presentation requests without replaying them on navigation", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();
@@ -122,51 +90,6 @@ it.layer(layer)("PreviewManager", (it) => {
       if (last?.type === "navigated")
         expect(last.snapshot.revealRequest).toEqual(second?.revealRequest);
     }),
-  );
-
-  it.effect(
-    "publishes fresh suppression without closing the browser or replaying it on status",
-    () =>
-      Effect.gen(function* () {
-        const threadId = freshThreadId();
-        const manager = yield* PreviewManager.PreviewManager;
-        const collector = yield* collectEvents;
-        const opened = yield* manager.open({ threadId, runtime: "server", reveal: true });
-        yield* manager.requestReveal({ threadId, tabId: opened.tabId, force: true });
-        const shown = yield* manager.list({ threadId });
-        yield* manager.requestReveal({
-          threadId,
-          tabId: opened.tabId,
-          force: false,
-          reveal: false,
-        });
-        const hidden = yield* manager.list({ threadId });
-        expect(hidden.sessions).toHaveLength(1);
-        expect(hidden.sessions[0]).toMatchObject({ tabId: opened.tabId, reveal: false });
-        expect(hidden.sessions[0]?.revealRequest?.id).not.toBe(
-          shown.sessions[0]?.revealRequest?.id,
-        );
-        expect(hidden.revision).toBeGreaterThan(shown.revision);
-        const last = (yield* collector.drain).at(-1);
-        expect(last).toMatchObject({
-          type: "navigated",
-          snapshot: { reveal: false, revealRequest: hidden.sessions[0]?.revealRequest },
-        });
-        yield* manager.reportStatus({
-          threadId,
-          tabId: opened.tabId,
-          serverControlled: true,
-          navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
-          canGoBack: false,
-          canGoForward: false,
-        });
-        expect((yield* manager.list({ threadId })).sessions[0]).toMatchObject({
-          reveal: false,
-          revealRequest: hidden.sessions[0]?.revealRequest,
-        });
-        yield* manager.requestReveal({ threadId, tabId: opened.tabId, force: false });
-        expect((yield* manager.list({ threadId })).sessions[0]?.reveal).toBe(true);
-      }),
   );
 
   it.effect("orders list snapshots and events with one monotonic revision", () =>
@@ -266,23 +189,30 @@ it.layer(layer)("PreviewManager", (it) => {
       }),
   );
 
-  it.effect("gives every tab in a batch close its own monotonic revision", () =>
+  it.effect("failed events carry the current Back/Forward availability", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();
       const manager = yield* PreviewManager.PreviewManager;
-      yield* manager.open({ threadId, url: "http://localhost:5173" });
-      yield* manager.open({ threadId, url: "http://localhost:3000" });
+      const opened = yield* manager.open({ threadId, url: "http://localhost:5173" });
       const collector = yield* collectEvents;
 
-      yield* manager.close({ threadId });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: opened.tabId,
+        navStatus: {
+          _tag: "LoadFailed",
+          url: "http://localhost:5173/",
+          title: "",
+          code: -2,
+          description: "Page crashed",
+        },
+        canGoBack: false,
+        canGoForward: true,
+      });
 
       const events = yield* collector.drain;
-      const listed = yield* manager.list({ threadId });
-      expect(events).toHaveLength(2);
-      expect(events.every((event) => event.type === "closed")).toBe(true);
-      expect(events[1]!.revision).toBeGreaterThan(events[0]!.revision);
-      expect(listed.revision).toBe(events[1]!.revision);
-      expect(listed.sessions).toHaveLength(0);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "failed", canGoBack: false, canGoForward: true });
     }),
   );
 

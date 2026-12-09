@@ -767,7 +767,6 @@ describe("XAiAcpExtension", () => {
   it.each([
     { rawInput: { task_id: "call-bg-1" }, rawOutput: { type: "KillTask" } },
     { rawInput: { task_id: "call-bg-1" }, rawOutput: { type: "KillTask", outcome: "killed" } },
-    { rawInput: { variant: "KillTask", task_id: "call-bg-1" } },
     {
       rawInput: { variant: "KillTask", task_id: "call-bg-1" },
       rawOutput: { type: "KillTask", outcome: "already_exited" },
@@ -826,23 +825,6 @@ describe("XAiAcpExtension", () => {
       }),
     ).toEqual([]);
   });
-
-  it.each(["failed", "inProgress"] as const)(
-    "does not close the target of a %s KillTask call",
-    (status) => {
-      expect(
-        extractXAiKilledBackgroundTasks({
-          toolCallId: "call-kill",
-          title: "kill call-bg-1 (killed)",
-          status,
-          data: {
-            rawInput: { variant: "KillTask", task_id: "call-bg-1" },
-            rawOutput: { type: "KillTask", outcome: "killed" },
-          },
-        }),
-      ).toEqual([]);
-    },
-  );
 
   it("tombstones confirmed kills and ignores failed kill calls", () => {
     expect(

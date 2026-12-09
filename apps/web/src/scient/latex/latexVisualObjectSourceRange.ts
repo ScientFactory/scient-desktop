@@ -8,6 +8,25 @@ import { latexMathSourceRange } from "./latexMathSourceRange";
 import { mathSelectionPoint, mathSelectionAtOffset } from "./mathLiveSelection";
 import type { MathfieldElement } from "mathlive";
 
+/** The array cells holding a math selection, or the pointer when nothing is selected. */
+export function mathCellPath(
+  math: MathfieldElement,
+  content: LatexSelectionSnapshot["content"] | null,
+  point: { left: number; top: number },
+) {
+  return (
+    content?.selected
+      ? mathSelectionAtOffset(math, content.to).path
+      : mathSelectionPoint(math, point.left, point.top).path
+  ).map((cell) => ({
+    environment: cell.array.environmentName ?? "",
+    row: cell.row,
+    rows: cell.array.rowCount ?? 0,
+    column: cell.column,
+    columns: cell.array.colCount ?? 0,
+  }));
+}
+
 /** Map the selected field through its authored slot, including repeated cell text. */
 export function latexVisualObjectSourceRange(
   node: JSONContent,
@@ -33,18 +52,7 @@ export function latexVisualObjectSourceRange(
     if (!slot) return null;
     const raw = source.slice(slot.from, slot.to);
     const math = reading.element as MathfieldElement;
-    const path = point
-      ? (reading.snapshot.content.selected
-          ? mathSelectionAtOffset(math, reading.snapshot.content.to).path
-          : mathSelectionPoint(math, point.left, point.top).path
-        ).map((cell) => ({
-          environment: cell.array.environmentName ?? "",
-          row: cell.row,
-          rows: cell.array.rowCount ?? 0,
-          column: cell.column,
-          columns: cell.array.colCount ?? 0,
-        }))
-      : [];
+    const path = point ? mathCellPath(math, reading.snapshot.content, point) : [];
     const selected = latexMathSourceRange(raw, path, reading.snapshot.content.text);
     return {
       from: sourceFrom + slot.from + (selected?.from ?? 0),

@@ -1,7 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { buildScientPromptAwareness } from "./ScientAwareness.ts";
-
 import {
   buildScientAcpPromptWithInstructions,
   buildScientOrchestrationPrompt,
@@ -23,13 +21,17 @@ describe("Scient provider instruction composition", () => {
         prompt,
         hasT3Mcp: input.hasT3Mcp ?? true,
         hasDeviceTools: input.hasDeviceTools ?? false,
+        // Scient's awareness carries the browser text, so the grant adds nothing here.
+        hasBrowserTools: true,
         orchestrationDelivered: input.orchestrationDelivered ?? false,
         deviceInstructionsDelivered: input.deviceInstructionsDelivered ?? false,
+        browserInstructionsDelivered: false,
       });
     const firstRun = scientPrompt({});
     assert.include(firstRun, "<scient_orchestration_instructions>");
     assert.include(firstRun, SCIENT_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.notInclude(firstRun, "## Scient devices");
+    assert.notInclude(firstRun, "## T3 Code browser");
     assert.include(firstRun, `<user_request>\n${prompt}\n</user_request>`);
     assert.include(scientPrompt({ hasDeviceTools: true }), SCIENT_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(scientPrompt({ orchestrationDelivered: true }), prompt);
@@ -56,6 +58,7 @@ describe("Scient provider instruction composition", () => {
       interactionMode: "default",
       hasT3Mcp: true,
       hasDeviceTools: false,
+      hasBrowserTools: true,
     } as const;
     assert.equal(
       buildScientAcpPromptWithInstructions({ prompt: "/help", state: defaultState }),
@@ -71,7 +74,12 @@ describe("Scient provider instruction composition", () => {
     );
     const planPrompt = buildScientAcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "plan", hasT3Mcp: true, hasDeviceTools: false },
+      state: {
+        interactionMode: "plan",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: true,
+      },
       previousState: defaultState,
     });
     assert.include(planPrompt, "Scient interaction mode: Plan");
@@ -81,7 +89,12 @@ describe("Scient provider instruction composition", () => {
     assert.include(planPrompt, "<scient_instructions>");
     const withoutMcp = buildScientAcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
     });
     assert.include(withoutMcp, "Scient interaction mode: Default");
     assert.notInclude(withoutMcp, "Scient browser");
@@ -89,51 +102,20 @@ describe("Scient provider instruction composition", () => {
 
     const withMcpAfterDisabled = buildScientAcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true },
-      previousState: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false },
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: true,
+        hasBrowserTools: true,
+      },
+      previousState: {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
     });
     assert.include(withMcpAfterDisabled, "Scient orchestration");
     assert.include(withMcpAfterDisabled, SCIENT_DEVICE_TOOL_INSTRUCTIONS);
-  });
-
-  it("sends first-run awareness with the orchestration text and not after it", () => {
-    const awareness = buildScientPromptAwareness(new Set(["compute"]));
-    const firstRun = buildScientOrchestrationPrompt({
-      prompt: "Go.",
-      hasT3Mcp: true,
-      hasDeviceTools: false,
-      orchestrationDelivered: false,
-      deviceInstructionsDelivered: false,
-      awareness,
-    });
-    assert.include(firstRun, `<scient_orchestration_instructions>${awareness}\n\n## Scient`);
-    assert.include(firstRun, "## Scient Compute");
-    assert.equal(
-      buildScientOrchestrationPrompt({
-        prompt: "Go.",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        orchestrationDelivered: true,
-        deviceInstructionsDelivered: false,
-        awareness,
-      }),
-      "Go.",
-    );
-  });
-
-  it("puts prompt-delivered awareness, with its gated browser text, inside the instructions", () => {
-    const awareness = buildScientPromptAwareness(new Set(["preview", "device"]));
-    const text = buildScientAcpPromptWithInstructions(
-      {
-        prompt: "Continue.",
-        state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true },
-      },
-      awareness,
-    );
-    assert.include(text, `<scient_instructions>\n## Scient interaction mode: Default`);
-    assert.include(text, `${awareness}\n\n## Scient orchestration`);
-    assert.equal(text.split("## Scient browser").length, 2);
-    assert.equal(text.split("## Scient devices").length, 2);
-    assert.include(text, "</scient_instructions>\n\n<user_request>\nContinue.\n</user_request>");
   });
 });

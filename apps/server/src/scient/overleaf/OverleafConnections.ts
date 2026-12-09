@@ -187,6 +187,12 @@ const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).
 const gitBlobId = (bytes: Uint8Array) =>
   NodeCrypto.createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
+/** Relink or disconnect did nothing, for this reason. */
+const refused = (reason: OverleafConnectionRefusal): OverleafManageResult => ({
+  _tag: "refused",
+  reason,
+});
+
 const summarize = (document: OverleafConnectionDocument): OverleafConnectionSummary => ({
   connectionId: document.connectionId,
   checkoutRoot: document.checkout.canonicalRoot,
@@ -670,13 +676,10 @@ export const makeOverleafConnections = Effect.fn("OverleafConnections.make")(fun
       updatedAt: started,
     });
     if (begun._tag === "existing" && begun.receipt.status === "running")
-      return { _tag: "refused", reason: "request-incomplete" } satisfies OverleafManageResult;
+      return refused("request-incomplete");
     if (begun._tag === "existing") {
       if (begun.receipt.status === "failed")
-        return {
-          _tag: "refused",
-          reason: (begun.receipt.resultCategory ?? "git-failed") as OverleafConnectionRefusal,
-        } satisfies OverleafManageResult;
+        return refused((begun.receipt.resultCategory ?? "git-failed") as OverleafConnectionRefusal);
       const now = yield* store.readConnection(input.connectionId);
       if (now._tag === "ready")
         return {
@@ -714,8 +717,7 @@ export const makeOverleafConnections = Effect.fn("OverleafConnections.make")(fun
         },
         Effect.gen(function* () {
           const document = yield* readActive(input.connectionId);
-          if (!(yield* input.stillAuthorized))
-            return { _tag: "refused", reason: "authority-changed" } satisfies OverleafManageResult;
+          if (!(yield* input.stillAuthorized)) return refused("authority-changed");
           // Unlinking only changes this record, so nothing can keep a person in a link. An
           // unfinished apply stays in the archive, and linking the folder again finishes it.
           const next = archived(document, DateTime.formatIso(yield* DateTime.now));
@@ -748,36 +750,27 @@ export const makeOverleafConnections = Effect.fn("OverleafConnections.make")(fun
           },
           Effect.gen(function* () {
             if (folderPath !== "" && manuscriptPathProblem(folderPath) !== null)
-              return { _tag: "refused", reason: "folder-invalid" } satisfies OverleafManageResult;
+              return refused("folder-invalid");
             const document = yield* readActive(input.connectionId);
             if (document.activeApply !== null || document.stagingPaths.length > 0)
-              return {
-                _tag: "refused",
-                reason: "local-work-pending",
-              } satisfies OverleafManageResult;
+              return refused("local-work-pending");
             const absolute =
               folderPath === ""
                 ? input.checkoutRoot
                 : NodePath.join(input.checkoutRoot, folderPath);
             const contained = yield* containedFolder(input.checkoutRoot, folderPath);
             if (contained !== "ok")
-              return {
-                _tag: "refused",
-                reason: contained === "missing" ? "folder-missing" : "folder-outside-checkout",
-              } satisfies OverleafManageResult;
+              return refused(
+                contained === "missing" ? "folder-missing" : "folder-outside-checkout",
+              );
             const checkoutIdentity = yield* identityOf(input.checkoutRoot);
             const folderIdentity = yield* identityOf(absolute);
             if (checkoutIdentity === null || folderIdentity === null)
-              return { _tag: "refused", reason: "folder-missing" } satisfies OverleafManageResult;
+              return refused("folder-missing");
             const chain = yield* Effect.promise(() => identityChain(absolute));
-            if (chain === null)
-              return { _tag: "refused", reason: "folder-missing" } satisfies OverleafManageResult;
+            if (chain === null) return refused("folder-missing");
             const all = yield* readAll;
-            if (all.unreadable)
-              return {
-                _tag: "refused",
-                reason: "records-unreadable",
-              } satisfies OverleafManageResult;
+            if (all.unreadable) return refused("records-unreadable");
             const gone: OverleafConnectionDocument[] = [];
             for (const other of all.found) {
               if (other.connectionId === document.connectionId || other.state !== "active")
@@ -791,17 +784,9 @@ export const makeOverleafConnections = Effect.fn("OverleafConnections.make")(fun
                 other.checkout.canonicalRoot === input.checkoutRoot;
               if (!sameFolder && !sameProject) continue;
               if (!(yield* stands(other))) gone.push(other);
-              else
-                return {
-                  _tag: "refused",
-                  reason: sameFolder ? "folder-overlaps" : "project-already-linked",
-                } satisfies OverleafManageResult;
+              else return refused(sameFolder ? "folder-overlaps" : "project-already-linked");
             }
-            if (!(yield* input.stillAuthorized))
-              return {
-                _tag: "refused",
-                reason: "authority-changed",
-              } satisfies OverleafManageResult;
+            if (!(yield* input.stillAuthorized)) return refused("authority-changed");
             yield* archiveGone(gone);
             // The kept copies' folder is found again by its recorded identity.
             const retention = yield* store.prepareRetention({

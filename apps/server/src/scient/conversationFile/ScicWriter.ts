@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import {
   buildConversationDocument,
+  snapshotAttachments,
   warningValue,
   writeConversationMarkdown,
   type ExternalAttachmentContent,
@@ -300,12 +301,10 @@ function checkOwnSnapshot(input: {
   readonly packageSnapshot: ConversationSnapshotV1;
 }): string | null {
   const pastedText = new Map(
-    [
-      ...input.packageSnapshot.messages.flatMap((message) => message.attachments),
-      ...input.packageSnapshot.questionAnswers.flatMap((answer) =>
-        answer.items.flatMap((item) => item.attachments),
-      ),
-    ].map((attachment) => [attachment.localId, attachment.pastedText]),
+    snapshotAttachments(input.packageSnapshot).map((attachment) => [
+      attachment.localId,
+      attachment.pastedText,
+    ]),
   );
   const validated = decodeValidated({
     importId: SELF_CHECK_IMPORT_ID,

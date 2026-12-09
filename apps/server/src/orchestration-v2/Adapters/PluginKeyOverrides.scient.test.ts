@@ -80,3 +80,15 @@ it("delivers only launcher paths for Claude and Codex stdio replacements", () =>
   });
   expect(codex.config['plugins."sample@synthetic".mcp_servers."api.v1".enabled']).toBe(false);
 });
+
+it("has Codex list a connector's tools again when told they changed", () => {
+  // The local host answers a slow connector's discovery early only for a Codex that lists again.
+  const feature = "features.mcp_tool_list_changed";
+  expect(codexThreadRuntimeParams({ threadId: null, mcpSession: session }).config[feature]).toBe(
+    true,
+  );
+  const withoutConnectors = { ...session, connectors: [] };
+  expect(
+    codexThreadRuntimeParams({ threadId: null, mcpSession: withoutConnectors }).config[feature],
+  ).toBeUndefined();
+});

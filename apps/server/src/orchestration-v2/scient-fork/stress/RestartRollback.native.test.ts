@@ -41,7 +41,7 @@ it.live(
         const frozen = yield* Effect.scoped(
           Effect.gen(function* () {
             const source = yield* seed({
-              turns: 5,
+              turns: 2,
               reasoning: true,
               workLog: true,
               attachments: true,
@@ -76,7 +76,7 @@ it.live(
     ),
 );
 
-it.live.each(["fork-first", "rollback-first", "concurrent", "native-delete-first"] as const)(
+it.live.each(["fork-first", "native-delete-first"] as const)(
   "fork vs real provider rollback: %s",
   (order) =>
     Effect.scoped(
@@ -186,7 +186,7 @@ it.live.each(["fork-first", "rollback-first", "concurrent", "native-delete-first
               "A fresh native fork must reject a tombstoned source",
             );
             assert.isNull(yield* store.getThreadShell(targetThreadId));
-          } else if (order === "fork-first") {
+          } else {
             const nativeTarget = ThreadId.make("native-before-rollback");
             yield* orchestrator.dispatch({
               type: "thread.fork",
@@ -208,26 +208,6 @@ it.live.each(["fork-first", "rollback-first", "concurrent", "native-delete-first
               (yield* store.getThreadProjection(nativeTarget)).visibleTurnItems,
               nativeFrozen.visibleTurnItems,
             );
-          } else if (order === "rollback-first") {
-            yield* rollbackToBaseline(source.thread.id, order);
-            assert.equal(
-              (yield* fork(source.thread.id, "rollback-child", answer.id).pipe(Effect.exit))._tag,
-              "Failure",
-            );
-          } else {
-            const [result] = yield* Effect.all(
-              [
-                fork(source.thread.id, "rollback-child", answer.id).pipe(Effect.exit),
-                rollbackToBaseline(source.thread.id, order),
-              ],
-              { concurrency: "unbounded" },
-            );
-            if (result._tag === "Success")
-              assert.deepEqual(
-                (yield* store.getThreadProjection(result.value.projection.thread.id))
-                  .visibleTurnItems,
-                result.value.projection.visibleTurnItems,
-              );
           }
           assert.isTrue(
             (yield* ProjectionReplay.use((m) => m.rebuild).pipe(

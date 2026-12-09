@@ -1,115 +1,234 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
-import * as LegacySpeechKeys from "./LegacySpeechKeys.ts";
-import { AccountsService } from "../scient/accounts/AccountsService.ts";
-import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
 
-it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved key", (provider) =>
+// ElevenLabs takes its key in its own header; the others take a bearer token.
+const sentKey = (init: RequestInit | undefined) => {
+  const headers = new Headers(init?.headers);
+  return headers.get("xi-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "");
+};
+
+it.effect.each(["openai", "xai", "elevenlabs"] as const)(
+  "sends only to %s using its own saved key",
+  (provider) =>
+    Effect.gen(function* () {
+      const reference = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/Voice/key",
+      };
+      let resolved: string | undefined;
+      let cached: string | undefined;
+      const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
+      // SCIENT-FORK: the reply holds a saved word's variant, which Scient corrects.
+      const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello word alias" }));
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            // SCIENT-FORK: Scient's own vocabulary sends saved words and corrects their variants.
+            Layer.provide(
+              ServerSettings.ServerSettingsService.layerTest({
+                transcriptionWords: [
+                  { term: "Canonical", variants: ["word alias"], language: "en", source: "user" },
+                  { term: "Excluded", language: "fr", source: "user" },
+                ],
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(SecretResolver.SecretResolver)({
+                read,
+                label: () => Effect.succeed("Work"),
+                invalidate: () =>
+                  Effect.sync(() => {
+                    cached = undefined;
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      // SCIENT-FORK: Scient sends hints with its saved words, within its own smaller term limit.
+      const words = Array.from({ length: 14 }, (_, index) => `word${index}`);
+      const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
+        service
+          .transcribe(provider, pcm, {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "en",
+            speechHints: ["Server", "T3 Code", ...words],
+          })
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
+      expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
+      yield* service.setKey(provider, Redacted.make("chosen"));
+      expect(yield* service.configured).toEqual({
+        openai: true,
+        xai: provider !== "elevenlabs",
+        openrouter: false,
+        elevenlabs: provider === "elevenlabs",
+      });
+      yield* Effect.flip(transcribe(new Uint8Array(3)));
+      expect(upstream).not.toHaveBeenCalled();
+      expect(yield* transcribe()).toBe("hello Canonical"); // SCIENT-FORK
+      const [url, init] = upstream.mock.calls[0]!;
+      expect(String(url)).toBe(
+        {
+          openai: "https://api.openai.com/v1/audio/transcriptions",
+          xai: "https://api.x.ai/v1/stt",
+          elevenlabs: "https://api.elevenlabs.io/v1/speech-to-text",
+        }[provider],
+      );
+      expect(init?.redirect).toBe("error");
+      expect(sentKey(init)).toBe("chosen");
+      if (provider === "elevenlabs")
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+      const form = init?.body as FormData;
+      const fields = {
+        openai: { model: "model", keyterms: "keywords[]", language: "languages[]" },
+        xai: { model: "model", keyterms: "keyterm", language: "language" },
+        elevenlabs: { model: "model_id", keyterms: "keyterms", language: "language_code" },
+      }[provider];
+      expect(form.get(fields.model)).toBe(
+        { openai: "gpt-transcribe", xai: "grok-voice-transcribe-2.0", elevenlabs: "scribe_v3" }[
+          provider
+        ],
+      );
+      // SCIENT-FORK: saved words go first.
+      expect(form.getAll(fields.keyterms)).toEqual([
+        "Canonical",
+        "Server",
+        "T3 Code",
+        ...words.slice(0, 13),
+      ]);
+      expect(form.get(fields.language)).toBe("en");
+      expect([...form.keys()].at(-1)).toBe("file");
+      const wav = new DataView(
+        yield* Effect.promise(() => (form.get("file") as Blob).arrayBuffer()),
+      );
+      expect(wav.getUint32(24, true)).toBe(16_000);
+      expect(wav.getInt16(46, true)).toBe(16384);
+      upstream.mockResolvedValueOnce(
+        new Response("sensitive upstream diagnostic", { status: 401 }),
+      );
+      expect(yield* Effect.flip(transcribe())).toMatchObject({ provider, reason: "rejected-key" });
+      yield* service.setKey(provider, null);
+      expect((yield* service.configured)[provider]).toBe(false);
+      yield* Effect.flip(transcribe());
+      expect(upstream).toHaveBeenCalledTimes(2);
+      yield* service.setKey(provider, reference);
+      expect((yield* service.configured)[provider]).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+      resolved = "resolved-fixture";
+      expect(yield* transcribe()).toBe("hello Canonical"); // SCIENT-FORK
+      expect(read).toHaveBeenCalledWith([reference]);
+      expect(sentKey(upstream.mock.calls[2]?.[1])).toBe("resolved-fixture");
+      resolved = undefined;
+      expect(yield* Effect.flip(transcribe())).toMatchObject({
+        provider,
+        reason: "unreadable-key",
+      });
+      expect(upstream).toHaveBeenCalledTimes(3);
+    }),
+);
+
+it.effect.each([
+  {
+    provider: "xai",
+    window: "between pieces",
+    text: "Read this sentence aloud. ".repeat(200),
+    model: "",
+    uploads: 1,
+  },
+  // An empty voice makes OpenRouter's request builder fetch the catalog for a default.
+  {
+    provider: "openrouter",
+    window: "while the request is built",
+    text: "Read this reply.",
+    model: "acme/voice",
+    uploads: 0,
+  },
+] as const)(
+  "stops a reply when its vault-backed key locks $window",
+  ({ provider, text, model, uploads }) =>
+    Effect.gen(function* () {
+      const reference = {
+        provider: SecretProviderId.make("work"),
+        reference: "op://Work/Voice/key",
+      };
+      let secret: string | undefined = "vault-key";
+      const upstream = vi.fn<typeof fetch>(async (input) => {
+        secret = undefined;
+        return new URL(String(input)).pathname.endsWith("/models")
+          ? Response.json({ data: [{ id: "acme/voice", supported_voices: ["reader"] }] })
+          : new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } });
+      });
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(
+              Layer.mock(SecretResolver.SecretResolver)({
+                read: () => Effect.sync(() => [secret]),
+                label: () => Effect.succeed("Work"),
+                invalidate: () => Effect.void,
+              }),
+            ),
+          ),
+        ),
+      );
+      yield* service.setKey(provider, reference);
+      const failure = yield* service
+        .stream(provider, { text, model, voice: "", speed: 1, language: "en" })
+        .pipe(Stream.runDrain, Effect.flip, Effect.provideService(FetchHttpClient.Fetch, upstream));
+      expect(failure).toMatchObject({ reason: "unreadable-key" });
+      expect(
+        upstream.mock.calls.filter(([url]) => !new URL(String(url)).pathname.endsWith("/models")),
+      ).toHaveLength(uploads);
+    }),
+);
+
+it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   Effect.gen(function* () {
-    const reference = {
-      provider: SecretProviderId.make("work"),
-      reference: "op://Work/Voice/key",
-    };
-    let resolved: string | undefined;
-    let cached: string | undefined;
-    const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
-    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello word alias" }));
+    const upstream = vi.fn<typeof fetch>(
+      async () =>
+        new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } }),
+    );
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
-          Layer.provide(
-            ServerSettings.ServerSettingsService.layerTest({
-              transcriptionWords: [
-                { term: "Canonical", variants: ["word alias"], language: "en", source: "user" },
-                { term: "Excluded", language: "fr", source: "user" },
-              ],
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(SecretResolver.SecretResolver)({
-              read,
-              label: () => Effect.succeed("Work"),
-              invalidate: () =>
-                Effect.sync(() => {
-                  cached = undefined;
-                }),
-            }),
-          ),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         ),
       ),
     );
-    const words = Array.from({ length: 14 }, (_, index) => `word${index}`);
-    const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
-      service
-        .transcribe(provider, pcm, {
-          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          speechLanguage: "en",
-          speechHints: ["Server", "T3 Code", ...words],
-        })
-        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
-    yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
-    expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
-    yield* service.setKey(provider, Redacted.make("chosen"));
-    expect(yield* service.configured).toEqual({ openai: true, xai: true, openrouter: false });
-    yield* Effect.flip(transcribe(new Uint8Array(3)));
-    expect(upstream).not.toHaveBeenCalled();
-    expect(yield* transcribe()).toBe("hello Canonical");
-    const [url, init] = upstream.mock.calls[0]!;
-    expect(String(url)).toBe(
-      {
-        openai: "https://api.openai.com/v1/audio/transcriptions",
-        xai: "https://api.x.ai/v1/stt",
-      }[provider],
+    yield* service.setKey("xai", Redacted.make("speech-key"));
+    yield* service
+      .stream("xai", {
+        text: "読み上げのテストです。".repeat(250),
+        model: "grok-tts",
+        voice: "",
+        speed: 1,
+        language: "ja",
+      })
+      .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const inputs = upstream.mock.calls.map(
+      ([, init]) => (JSON.parse(String(init?.body)) as { text: string }).text,
     );
-    expect(init?.redirect).toBe("error");
-    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer chosen");
-    const form = init?.body as FormData;
-    expect(form.get("model")).toBe(
-      provider === "openai" ? "gpt-transcribe" : "grok-voice-transcribe-2.0",
-    );
-    expect(form.getAll(provider === "openai" ? "keywords[]" : "keyterm")).toEqual([
-      "Canonical",
-      "Server",
-      "T3 Code",
-      ...words.slice(0, 13),
-    ]);
-    expect(form.get(provider === "openai" ? "languages[]" : "language")).toBe("en");
-    expect([...form.keys()].at(-1)).toBe("file");
-    const wav = new DataView(yield* Effect.promise(() => (form.get("file") as Blob).arrayBuffer()));
-    expect(wav.getUint32(24, true)).toBe(16_000);
-    expect(wav.getInt16(46, true)).toBe(16384);
-    upstream.mockResolvedValueOnce(new Response("sensitive upstream diagnostic", { status: 401 }));
-    expect(yield* Effect.flip(transcribe())).toMatchObject({ provider, reason: "rejected-key" });
-    yield* service.setKey(provider, null);
-    expect((yield* service.configured)[provider]).toBe(false);
-    yield* Effect.flip(transcribe());
-    expect(upstream).toHaveBeenCalledTimes(2);
-    yield* service.setKey(provider, reference);
-    expect((yield* service.configured)[provider]).toBe(true);
-    expect(read).not.toHaveBeenCalled();
-    resolved = "resolved-fixture";
-    expect(yield* transcribe()).toBe("hello Canonical");
-    expect(read).toHaveBeenCalledWith([reference]);
-    expect(new Headers(upstream.mock.calls[2]?.[1]?.headers).get("authorization")).toBe(
-      "Bearer resolved-fixture",
-    );
-    resolved = undefined;
-    expect(yield* Effect.flip(transcribe())).toMatchObject({
-      provider,
-      reason: "unreadable-key",
-    });
-    expect(upstream).toHaveBeenCalledTimes(3);
+    expect(inputs.length).toBeGreaterThan(1);
+    expect(inputs.every((input) => input.length <= 1000)).toBe(true);
   }),
 );
 
@@ -123,6 +242,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
           Layer.provide(FetchHttpClient.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
@@ -174,79 +294,4 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
-);
-
-it.effect.each(["remove", "replace"] as const)(
-  "blocks an Accounts-backed upload when Set Key will %s the key during catalog lookup",
-  (change) =>
-    Effect.gen(function* () {
-      const { service: accounts } = yield* makeHarness();
-      const resolveSpeechKey = vi.fn(accounts.resolveSpeechKey);
-      const service = yield* CloudSpeech.CloudSpeech.pipe(
-        Effect.provide(
-          CloudSpeech.layer.pipe(
-            Layer.provide(LegacySpeechKeys.layer),
-            Layer.provide(Layer.succeed(AccountsService, { ...accounts, resolveSpeechKey })),
-            Layer.provide(FetchHttpClient.layer),
-            Layer.provide(
-              ServerSettings.ServerSettingsService.layerTest({
-                cloudSpeechCredentials: { openrouter: "synthetic-old-key" },
-              }),
-            ),
-            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
-          ),
-        ),
-      );
-      expect((yield* service.configured).openrouter).toBe(true);
-      expect(resolveSpeechKey).not.toHaveBeenCalled();
-      expect((yield* accounts.snapshot).accounts).toHaveLength(0);
-      const catalogStarted = Promise.withResolvers<void>();
-      const catalog = Promise.withResolvers<Response>();
-      const uploads = vi.fn<(_init: RequestInit | undefined) => Response>(() =>
-        Response.json({ text: "uploaded" }),
-      );
-      const upstream: typeof fetch = async (input, init) => {
-        if (new URL(String(input)).pathname.endsWith("/models")) {
-          catalogStarted.resolve();
-          return catalog.promise;
-        }
-        return uploads(init);
-      };
-      const transcribe = service
-        .transcribe(
-          "openrouter",
-          new Uint8Array(4),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          "acme/voice",
-        )
-        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
-      const job = yield* transcribe.pipe(Effect.forkChild);
-      yield* Effect.promise(() => catalogStarted.promise);
-      const before = (yield* accounts.snapshot).accounts;
-      expect(before).toHaveLength(1);
-      resolveSpeechKey.mockClear();
-      expect((yield* service.configured).openrouter).toBe(true);
-      expect(resolveSpeechKey).not.toHaveBeenCalled();
-      yield* service.setKey(
-        "openrouter",
-        change === "replace" ? Redacted.make("synthetic-new-key") : null,
-      );
-      catalog.resolve(Response.json({ data: [{ id: "acme/voice" }] }));
-      expect(Exit.findErrorOption(yield* Fiber.await(job))).toMatchObject({
-        value: { reason: change === "replace" ? "key-changed" : "missing-key" },
-      });
-      expect(uploads).not.toHaveBeenCalled();
-      if (change === "replace") {
-        expect((yield* accounts.snapshot).accounts.map(({ accountId }) => accountId)).toEqual(
-          before.map(({ accountId }) => accountId),
-        );
-        expect(yield* transcribe).toBe("uploaded");
-        expect(new Headers(uploads.mock.lastCall?.[0]?.headers).get("authorization")).toBe(
-          "Bearer synthetic-new-key",
-        );
-      } else {
-        expect((yield* service.configured).openrouter).toBe(false);
-        expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
-      }
-    }),
 );

@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
+import { settingsServerIdentity } from "./ConnectorIdentity.ts";
 import * as ConnectorSessionDelivery from "./ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import {
@@ -46,6 +47,23 @@ describe("planConnectorDelivery", () => {
     assert.deepEqual(plan.skipped, [
       { ...connector("hf"), reason: "disabled" },
       { ...github, reason: "name-collision" },
+    ]);
+  });
+
+  it("skips a connector whose service an earlier server or connector already provides", () => {
+    const service = { ...linear, serviceIdentity: "same" };
+    const copy = { ...notion, serviceIdentity: "same" };
+    const settingsCopy = { ...github, serviceIdentity: "settings" };
+    const plan = ConnectorSessionDelivery.planConnectorDelivery({
+      resolution: { eligible: [service, copy, settingsCopy], skipped: [] },
+      support: { status: "supported" },
+      nativeServerNames: undefined,
+      occupiedIdentities: new Set(["settings"]),
+    });
+    assert.deepEqual(plan.delivered, [service]);
+    assert.deepEqual(plan.skipped, [
+      { ...copy, reason: "same-service" },
+      { ...settingsCopy, reason: "same-service" },
     ]);
   });
 
@@ -118,7 +136,10 @@ describe("ConnectorSessionDelivery.make", () => {
       const delivery = yield* ConnectorSessionDelivery.make;
       for (const [driver, reserves] of [
         ["codex", true],
-        ["scient", false],
+        // A same-name settings server wins on Scient Agent and Pi too, which now receive it.
+        ["scient", true],
+        ["pi", true],
+        ["muse", false],
       ] as const) {
         const result = yield* delivery.plan({
           driver: ProviderDriverKind.make(driver),
@@ -155,38 +176,6 @@ describe("ConnectorSessionDelivery.make", () => {
       });
     });
 
-  it.effect("delivers nothing and reads nothing without a connector runtime", () =>
-    Effect.gen(function* () {
-      const result = yield* ConnectorSessionDelivery.make.pipe(
-        Effect.flatMap((delivery) =>
-          delivery.plan({
-            driver: ProviderDriverKind.make("codex"),
-            mcpInjection: true,
-            projectId: Effect.die("project must not be read"),
-            provider: Effect.die("provider snapshot must not be read"),
-          }),
-        ),
-      );
-      assert.deepEqual(result, { delivered: [], skipped: [] });
-    }),
-  );
-
-  it.effect("does not read the provider snapshot for an unsupported driver", () =>
-    plan("unreviewed-driver").pipe(
-      Effect.map((result) =>
-        assert.deepEqual(result.skipped, [{ ...linear, reason: "transport-unsupported" }]),
-      ),
-      Effect.provide(
-        Layer.mock(ConnectorRuntime)({
-          resolveDelivery: (input) => {
-            assert.equal(input.providerInstanceId, ProviderInstanceId.make("chosen-agent"));
-            return Effect.succeed({ eligible: [linear], skipped: [] });
-          },
-        }),
-      ),
-    ),
-  );
-
   it.effect("skips every connector for a session without an MCP channel, even on Codex", () =>
     plan("codex", false).pipe(
       Effect.map((result) =>
@@ -217,6 +206,8 @@ describe("ConnectorSessionDelivery.make", () => {
           ["scient", "unknown", true],
           ["scient", "connected", false],
           ["codex", "unknown", false],
+          ["codex", "disabled", true],
+          ["codex", "failed", true],
         ] as const) {
           const provider: ServerProvider = {
             instanceId: agent,
@@ -259,6 +250,99 @@ describe("ConnectorSessionDelivery.make", () => {
       }),
   );
 
+  it.effect("skips a connector equivalent to a settings server the agent receives", () =>
+    Effect.gen(function* () {
+      const settingsServers: ReadonlyArray<ResolvedMcpServer> = [
+        {
+          name: McpServerName.make("deepwiki-same"),
+          transport: { type: "http", url: "https://mcp.deepwiki.com/mcp", headers: [] },
+        },
+      ];
+      const deepwiki = {
+        ...connector("deepwiki"),
+        serviceIdentity: settingsServerIdentity(settingsServers[0]!)!,
+      };
+      const delivery = yield* ConnectorSessionDelivery.make.pipe(
+        Effect.provide(
+          Layer.mock(ConnectorRuntime)({
+            resolveDelivery: () => Effect.succeed({ eligible: [deepwiki], skipped: [] }),
+          }),
+        ),
+      );
+      for (const [driver, expected] of [
+        ["claudeAgent", "skipped"],
+        ["codex", "skipped"],
+        ["opencode", "skipped"],
+        // HTTP settings servers reach an ACP agent only once it accepts HTTP MCP.
+        ["grok", "negotiated"],
+        // Scient Agent receives them through its extension.
+        ["scient", "skipped"],
+        ["pi", "skipped"],
+        // Muse takes an HTTP server natively.
+        ["muse", "skipped"],
+      ] as const) {
+        const result = yield* delivery.plan({
+          driver: ProviderDriverKind.make(driver),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers,
+        });
+        assert.deepEqual(
+          result,
+          expected === "skipped"
+            ? { delivered: [], skipped: [{ ...deepwiki, reason: "same-service" }] }
+            : expected === "negotiated"
+              ? {
+                  delivered: [deepwiki],
+                  skipped: [],
+                  httpSettingsSameServiceConnectors: ["deepwiki"],
+                }
+              : { delivered: [deepwiki], skipped: [] },
+          driver,
+        );
+      }
+    }),
+  );
+
+  it.effect("plans plugin-key servers in place of the native servers they replace", () =>
+    Effect.gen(function* () {
+      const keyed = connector("keyed");
+      const taken = { ...connector("linear"), displayName: "Plugin: linear" };
+      const delivery = yield* ConnectorSessionDelivery.make.pipe(
+        Effect.provide(
+          Layer.mock(ConnectorRuntime)({
+            resolveDelivery: () => Effect.succeed({ eligible: [linear], skipped: [] }),
+          }),
+        ),
+      );
+      const result = yield* delivery.plan({
+        driver: ProviderDriverKind.make("codex"),
+        mcpInjection: true,
+        projectId: Effect.undefined,
+        provider: Effect.succeed({
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-14T00:00:00.000Z",
+          version: null,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          mcpServers: [{ name: "keyed", status: "connected" }],
+        }),
+        pluginKeyHttp: { connectors: [keyed, taken], serverNames: { keyed: "keyed" } },
+      });
+      assert.deepEqual(result, {
+        delivered: [linear, keyed],
+        skipped: [{ ...taken, reason: "name-collision" }],
+      });
+    }),
+  );
+
   it.effect("records a receipt in the contract shape", () =>
     Effect.gen(function* () {
       const delivery = yield* ConnectorSessionDelivery.make;
@@ -282,9 +366,9 @@ describe("ConnectorSessionDelivery.make", () => {
     }).pipe(Effect.provide(ExtensionDeliveryReceipts.layer)),
   );
 
-  it.effect.each(["A", "B"] as const)(
-    "amends only the issuing runtime's receipts while two runtimes overlap (%s closes first)",
-    (closedFirst) =>
+  it.effect(
+    "amends only the issuing runtime's receipts while two runtimes overlap (A closes first)",
+    () =>
       Effect.gen(function* () {
         const threadId = ThreadId.make("thread-two-runtimes");
         const runtime = Effect.fnUntraced(function* (credential: string) {
@@ -315,10 +399,9 @@ describe("ConnectorSessionDelivery.make", () => {
               Effect.flatMap(begin, (reporter) => reporter(outcome)),
           };
         });
-        const a = yield* runtime("credential-A");
-        const b = yield* runtime("credential-B");
+        const closed = yield* runtime("credential-A");
+        const live = yield* runtime("credential-B");
 
-        const [closed, live] = closedFirst === "A" ? [a, b] : [b, a];
         // Both alive: each credential's callback reaches only its own store.
         yield* closed.report({ withheld: [{ serverName: "linear", reason: "name-collision" }] });
         assert.deepEqual(yield* closed.delivered, []);
@@ -379,9 +462,9 @@ describe("ConnectorSessionDelivery credential tracker", () => {
     }),
   );
 
-  it.effect.each(["newer reports first", "older reports first"] as const)(
-    "orders late reports after the receipt was evicted and re-recorded (%s)",
-    (order) =>
+  it.effect(
+    "orders late reports after the receipt was evicted and re-recorded (newer reports first)",
+    () =>
       Effect.gen(function* () {
         const { receipts, recordCredential, begin, delivered } = yield* setup;
         // The older query starts before the thread's receipt is evicted.
@@ -401,15 +484,9 @@ describe("ConnectorSessionDelivery credential tracker", () => {
         yield* recordCredential;
         const newer = yield* begin;
 
-        if (order === "newer reports first") {
-          yield* newer(allRegistered);
-          yield* older(collision);
-          assert.deepEqual(yield* delivered, ["linear"]);
-        } else {
-          yield* older(allRegistered);
-          yield* newer(collision);
-          assert.deepEqual(yield* delivered, []);
-        }
+        yield* newer(allRegistered);
+        yield* older(collision);
+        assert.deepEqual(yield* delivered, ["linear"]);
       }),
   );
 

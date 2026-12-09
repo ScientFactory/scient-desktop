@@ -62,7 +62,8 @@ export function ComposerBannerStack({
 
 const SUBPIXEL_ROUNDING = 0.001;
 
-export function NoticeText({
+// SCIENT-FORK: exported for Scient's notice details tests.
+function NoticeText({
   children,
   className,
   detailsLabel,

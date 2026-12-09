@@ -70,7 +70,7 @@ export function SidebarNewThreadRow(props: {
             >
               <MessageSquareDashedIcon className="size-3.5" />
             </TooltipTrigger>
-            <TooltipPopup side="right">
+            <TooltipPopup side="inline-end">
               <T>Chat without a project</T>
             </TooltipPopup>
           </Tooltip>
@@ -97,7 +97,7 @@ export function SidebarNewThreadRow(props: {
               <T>New thread</T>
             </span>
           </TooltipTrigger>
-          <TooltipPopup side="right">
+          <TooltipPopup side="inline-end">
             {props.showInProjectHint ? (
               <span className="flex flex-col gap-0.5">
                 <span>{label}</span>

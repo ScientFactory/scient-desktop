@@ -16,48 +16,24 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import {
   type DeviceServiceState,
   AuthAccessTokenType,
-  AuthStandardClientScopes,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
   CommandId,
-  type OrchestrationV2ThreadLaunchInput,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_HEADER,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2ShellStreamItem,
   DEFAULT_SERVER_SETTINGS,
-  DroidSettings,
   type DpopFailureReason,
   EnvironmentId,
   EventId,
-  MessageId,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ShellHttpSnapshot,
-  OrchestrationV2ShellResumable,
-  type OrchestrationV2SubscribeShellInput,
-  type OrchestrationV2SubscribeThreadInput,
-  type EnvironmentOrchestrationShellSnapshotQuery,
-  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
-  type EnvironmentOrchestrationThreadHistoryQuery,
-  OrchestrationV2ThreadBoundedSnapshot,
-  OrchestrationV2SubagentJson,
-  OrchestrationV2TurnItemJson,
-  OrchestrationV2ThreadHistoryPage,
-  ScientThreadQueueOperationError,
-  ScientThreadQueueSnapshot,
   type PreviewEvent,
-  ProjectId,
   type ProviderAuthState,
+  type ProviderInstallState,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  type ProviderInstallState,
   ThreadId,
-  WS_METHODS,
   WsRpcGroup,
-  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import {
   computeDpopAccessTokenHash,
@@ -68,40 +44,30 @@ import { RELAY_HEALTH_REQUEST_TYP, RELAY_MINT_REQUEST_TYP } from "@t3tools/share
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
-import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import {
   FetchHttpClient,
-  HttpBody,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
   HttpRouter,
   HttpServer,
 } from "effect/http";
-import { OtlpSerialization, OtlpTracer } from "effect/observability";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
 import * as SqlClient from "effect/sql/SqlClient";
-import { afterAll, beforeAll, vi } from "vite-plus/test";
-import {
-  filePublicationTestHelper,
-  nativePublicationHost,
-} from "./scient/workspace/fileExchange.testkit.ts";
+import { afterAll, beforeAll } from "vite-plus/test";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -142,6 +108,9 @@ import { AcpRegistryCatalog } from "@t3tools/provider-acp-registry/server/AcpReg
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderLifecycleCoordinator from "./scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
+import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
+import * as McpGateway from "./mcp/McpGateway.ts";
+import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as OrchestrationRuntime from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -169,6 +138,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import { CodexInstallation } from "./provider/CodexInstallation.ts";
+import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -239,7 +209,6 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { ComputeRecipeNetwork } from "./scient/compute/ComputeRecipeSource.ts";
-import { type MeasuredWsClient } from "../integration/NetworkTransferMeasurement.integration.ts";
 import { DEFAULT_SIGNAL_EXPORT, layerOtlpSerialization } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -249,110 +218,8 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 // SCIENT-FORK:END
 // @effect-diagnostics nodeBuiltinImport:off - HTTP router integration uses native transport boundaries.
 
-// SCIENT-FORK:START — ignored-file RPC races exercise the shipped native boundary.
-export const ignoredReadHelper = await filePublicationTestHelper();
-export const ignoredReadNative = await nativePublicationHost();
-// SCIENT-FORK:END
-
-export const decodeWorkflowSubagent = Schema.decodeUnknownSync(OrchestrationV2SubagentJson);
-export const encodeWorkflowSubagent = Schema.encodeSync(OrchestrationV2SubagentJson);
-export const decodeWorkflowTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
-export const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
-const SUCCESSFUL_GIT_EXECUTION = {
-  exitCode: ChildProcessSpawner.ExitCode(0),
-  stdout: "",
-  stderr: "",
-  stdoutTruncated: false,
-  stderrTruncated: false,
-};
-export const decodeTransferThreadSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
-);
-export const decodeLegacyThreadBoundedSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
-);
-export const decodeQueueOperationError = Schema.decodeUnknownEffect(
-  ScientThreadQueueOperationError,
-);
-export const decodeQueueSnapshot = Schema.decodeUnknownEffect(ScientThreadQueueSnapshot);
-export const decodeTransferHistoryPage = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage)),
-);
-export const decodeTransferShellSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellSnapshot)),
-);
-export const decodeTransferShellHttpSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot)),
-);
-export const decodeTransferShellResumable = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellResumable)),
-);
-// The opt-ins current web and mobile clients send, as in integration/transferBudgetV2. Each is
-// `Required`, so an opt-in added to a contract fails typecheck here until this test sends it.
-const TRANSFER_CLIENT_BOUNDED_OPT_INS = {
-  compactTurnItems: "1",
-  dedupeBodies: "1",
-  compactIds: "1",
-  deferWork: "1",
-} satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
-const TRANSFER_CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
-  Omit<
-    typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
-  >
->;
-const TRANSFER_CLIENT_SHELL_OPT_INS = {
-  omitIdleSubagents: "1",
-  omitOlderSettled: "1",
-} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
-const TRANSFER_CLIENT_THREAD_SUBSCRIPTION = {
-  requestCompletionMarker: true,
-  acceptBoundedSnapshot: true,
-  acceptDeferredWork: true,
-  acceptCompactTurnItems: true,
-  acceptCompactIds: true,
-  acceptDedupedBodies: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
-type TransferShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
-const TRANSFER_CLIENT_SHELL_SUBSCRIPTION = {
-  requestCompletionMarker: true,
-  omitIdleSubagents: true,
-  omitOlderSettled: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeShellInput, TransferShellResumeField>>;
-const transferQuery = (optIns: Readonly<Record<string, string>>) =>
-  new URLSearchParams(optIns).toString();
-export const TRANSFER_CLIENT_BOUNDED_QUERY = transferQuery(TRANSFER_CLIENT_BOUNDED_OPT_INS);
-export const TRANSFER_CLIENT_HISTORY_QUERY = transferQuery(TRANSFER_CLIENT_HISTORY_OPT_INS);
-export const TRANSFER_CLIENT_SHELL_QUERY = transferQuery(TRANSFER_CLIENT_SHELL_OPT_INS);
-// A client that holds shell rows names their cursor in the same request.
-export const transferClientShellResumeQuery = (resumeFrom: number) =>
-  transferQuery({
-    ...TRANSFER_CLIENT_SHELL_OPT_INS,
-    resumeFrom: String(resumeFrom),
-  } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>);
-export type TransferSubscription =
-  | ({ readonly thread: ThreadId } & Pick<OrchestrationV2SubscribeThreadInput, "afterSequence">)
-  | ({ readonly shell: true } & Pick<OrchestrationV2SubscribeShellInput, TransferShellResumeField>);
-export function transferSubscriptionStream(
-  client: MeasuredWsClient,
-  subscription: TransferSubscription,
-): Stream.Stream<OrchestrationV2ThreadStreamItem | OrchestrationV2ShellStreamItem, unknown> {
-  if ("thread" in subscription) {
-    const { thread, ...resume } = subscription;
-    return client.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
-      ...TRANSFER_CLIENT_THREAD_SUBSCRIPTION,
-      ...resume,
-      threadId: thread,
-    });
-  }
-  const { shell: _, ...resume } = subscription;
-  return client.client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
-    ...TRANSFER_CLIENT_SHELL_SUBSCRIPTION,
-    ...resume,
-  });
-}
+const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 export const encodeTestJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeTestJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 // The server-router suite exercises the inherited cloud protocol directly.
 // Opt this test file into the otherwise-disabled D4 routes and restore the
@@ -375,7 +242,6 @@ afterAll(() => {
 // SCIENT-FORK:START — the real extensions owners, as the server composes them.
 // SCIENT-FORK:END
 
-export const defaultProjectId = ProjectId.make("project-default");
 const defaultThreadId = ThreadId.make("thread-default");
 export const defaultDesktopBootstrapToken = "test-desktop-bootstrap-token";
 export const defaultModelSelection = {
@@ -431,6 +297,17 @@ export const nativeAdmissionInstance: ProviderInstance = {
 
 export const providerSetupInstanceId = ProviderInstanceId.make("antigravity-custom-profile");
 export const providerSetupDriver = ProviderDriverKind.make("antigravity");
+const idleVendorInstallState = (driver: string): ProviderInstallState => ({
+  driver: ProviderDriverKind.make(driver),
+  operationId: null,
+  phase: "idle",
+  downloadedBytes: 0,
+  totalBytes: null,
+  version: null,
+  installedVersion: null,
+  canRemove: false,
+  message: null,
+});
 export const providerSetupInstallState: ProviderInstallState = {
   driver: providerSetupDriver,
   operationId: "install-operation",
@@ -450,7 +327,6 @@ export const providerSetupAuthState: ProviderAuthState = {
   expiresAt: null,
   message: null,
 };
-export const decodeDroidSettings = Schema.decodeEffect(DroidSettings);
 export const providerSetupInstance: ProviderInstance = {
   instanceId: providerSetupInstanceId,
   driverKind: providerSetupDriver,
@@ -483,11 +359,6 @@ export const testEnvironmentDescriptor = {
     repositoryIdentity: true,
   },
 };
-const browserOtlpTracingLayer = Layer.mergeAll(
-  FetchHttpClient.layer,
-  OtlpSerialization.layerJson,
-  Layer.succeed(HttpClient.TracerDisabledWhen, () => true),
-);
 
 const makeAuthTestLayer = () =>
   EnvironmentAuth.layer.pipe(
@@ -500,105 +371,6 @@ const makeAuthTestLayer = () =>
       }),
     ),
   );
-
-export const makeBrowserOtlpPayload = (spanName: string) =>
-  Effect.gen(function* () {
-    const collector = yield* Effect.acquireRelease(
-      Effect.promise(async () => {
-        const NodeHttp = await import("node:http");
-
-        return await new Promise<{
-          readonly close: () => Promise<void>;
-          readonly firstRequest: Promise<{
-            readonly body: string;
-            readonly contentType: string | null;
-          }>;
-          readonly url: string;
-        }>((resolve, reject) => {
-          let resolveFirstRequest:
-            | ((request: { readonly body: string; readonly contentType: string | null }) => void)
-            | undefined;
-          const firstRequest = new Promise<{
-            readonly body: string;
-            readonly contentType: string | null;
-          }>((resolveRequest) => {
-            resolveFirstRequest = resolveRequest;
-          });
-
-          const server = NodeHttp.createServer((request, response) => {
-            const chunks: Buffer[] = [];
-            request.on("data", (chunk) => {
-              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            });
-            request.on("end", () => {
-              resolveFirstRequest?.({
-                body: Buffer.concat(chunks).toString("utf8"),
-                contentType: request.headers["content-type"] ?? null,
-              });
-              resolveFirstRequest = undefined;
-              response.statusCode = 204;
-              response.end();
-            });
-          });
-
-          server.on("error", reject);
-          server.listen(0, "127.0.0.1", () => {
-            const address = server.address();
-            if (!address || typeof address === "string") {
-              reject(new Error("Expected TCP collector address"));
-              return;
-            }
-
-            resolve({
-              url: `http://127.0.0.1:${address.port}/v1/traces`,
-              firstRequest,
-              close: () =>
-                new Promise<void>((resolveClose, rejectClose) => {
-                  server.close((error) => {
-                    if (error) {
-                      rejectClose(error);
-                      return;
-                    }
-                    resolveClose();
-                  });
-                }),
-            });
-          });
-        });
-      }),
-      ({ close }) => Effect.promise(close),
-    );
-
-    // The exporter's batch fiber is forked while the layer builds and ticks on
-    // a wall-clock interval, so the whole tracer runs on the live clock.
-    yield* Layer.build(
-      OtlpTracer.layer({
-        url: collector.url,
-        exportInterval: "10 millis",
-        resource: {
-          serviceName: "t3code-web",
-          attributes: {
-            "service.runtime": "t3-web",
-            "service.mode": "browser",
-            "service.version": "test",
-          },
-        },
-      }).pipe(Layer.provide(browserOtlpTracingLayer)),
-    ).pipe(
-      Effect.flatMap((tracing) =>
-        Effect.void.pipe(Effect.withSpan(spanName), Effect.provideContext(tracing)),
-      ),
-      TestClock.withLive,
-    );
-
-    const request = yield* Effect.raceFirst(
-      Effect.promise(() => collector.firstRequest).pipe(Effect.orDie),
-      Effect.sleep(Duration.seconds(1)).pipe(
-        Effect.andThen(Effect.die(new Error("Timed out waiting for OTLP trace export"))),
-      ),
-    );
-    return (yield* decodeTestJson(request.body).pipe(Effect.orDie)) as OtlpTracer.TraceData;
-  });
 
 export const buildAppUnderTest = (options?: {
   onPairingChangesSubscribed?: Effect.Effect<void>;
@@ -728,6 +500,8 @@ export const buildAppUnderTest = (options?: {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        copyCheckpointRefIfUnchanged: () =>
+          Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         diffCheckpoints: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         listAuthoredPaths: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -1134,6 +908,8 @@ export const buildAppUnderTest = (options?: {
               setProviderMaintenanceActionState: () => Effect.succeed([]),
               setProviderConnectionOperation: () => Effect.succeed([]),
               setProviderAuthenticationFailure: () => Effect.succeed([]),
+              // SCIENT-FORK: a model account's sign-in proven again by a turn.
+              clearProviderAccountAuthenticationFailure: () => Effect.succeed([]),
               streamChanges: Stream.empty,
               ...options?.layers?.providerRegistry,
             }),
@@ -1154,7 +930,21 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(AntigravityInstallation)({
               managedDirectory: "unused-test-antigravity-runtime",
+              supported: true,
               ...options?.layers?.antigravityInstallation,
+            }),
+            // T3's vendor installs back provider setup; none is running, so it owns no operation.
+            Layer.mock(VendorCliInstallation.VendorCliInstallation)({
+              state: (driver) => Effect.succeed(idleVendorInstallState(driver)),
+              changes: (driver) => Stream.succeed(idleVendorInstallState(driver)),
+              cancel: (driver) =>
+                Effect.fail(
+                  new VendorCliInstallation.VendorCliInstallationError({
+                    driver,
+                    operation: "cancel",
+                    detail: "This installation is no longer current.",
+                  }),
+                ),
             }),
             Layer.mock(DeviceService.DeviceService)({
               state: Effect.succeed(EMPTY_DEVICE_STATE),
@@ -1171,10 +961,18 @@ export const buildAppUnderTest = (options?: {
             Layer.mock(ExternalLauncher.ExternalLauncher)({
               resolveAvailableEditors: () => Effect.succeed([]),
               resolveFileManagerRevealKind: () => Effect.undefined,
+              // The config stream's late discovery reads the settled variants.
+              resolveSettledAvailableEditors:
+                options?.layers?.externalLauncher?.resolveAvailableEditors ??
+                (() => Effect.succeed([])),
+              resolveSettledFileManagerRevealKind:
+                options?.layers?.externalLauncher?.resolveFileManagerRevealKind ??
+                (() => Effect.undefined),
               ...options?.layers?.externalLauncher,
             }),
             Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
               resolveTargets: () => Effect.succeed([]),
+              resolveSettledTargets: () => Effect.succeed([]),
             }),
           ),
         ),
@@ -1360,7 +1158,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({
-            latest: Effect.succeedNone,
+            latest: () => Effect.succeedNone,
           }),
         ),
         Layer.provide(DirectEndpoints.layer),
@@ -1519,6 +1317,15 @@ export const buildAppUnderTest = (options?: {
             ),
           };
         }),
+        // The gateway and agent MCP server owners the routes serve, composed as in server.ts.
+        Layer.provideMerge(
+          Layer.mergeAll(
+            McpGateway.layer.pipe(
+              Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+            ),
+            AgentMcpServers.layer,
+          ),
+        ),
         Layer.provideMerge(makeAuthTestLayer()),
         Layer.provideMerge(
           Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
@@ -1537,7 +1344,13 @@ export const buildAppUnderTest = (options?: {
             : Layer.succeed(HttpClient.HttpClient, options.layers.httpClient),
         ),
         // Hosts are read through each driver's own services; no route test reads host media.
-        Layer.provide(Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, [])),
+        Layer.provide(
+          Layer.mock(SourceControlBuiltInDrivers.SourceControlDrivers)({
+            kinds: [],
+            get: () => Effect.succeed(null),
+            loaded: () => [],
+          }),
+        ),
         Layer.provide(gitVcsDriverLayer),
         Layer.provide(serverSettingsLayer),
         Layer.provide(ThreadCommandExecutor.layer),
@@ -1585,7 +1398,7 @@ export const buildAppUnderTest = (options?: {
     };
   }).pipe(Effect.provide(ManagedPolicy.layerTest()));
 
-export const parseSessionCookieFromWsUrl = (
+const parseSessionCookieFromWsUrl = (
   wsUrl: string,
 ): { readonly cookie: string | null; readonly url: string } => {
   const next = new URL(wsUrl);
@@ -1621,7 +1434,7 @@ const wsRpcProtocolLayer = (wsUrl: string, onMessage?: (message: string) => void
   );
 };
 
-export const makeWsRpcClient = RpcClient.make(WsRpcGroup);
+const makeWsRpcClient = RpcClient.make(WsRpcGroup);
 type WsRpcClient = Effect.Success<typeof makeWsRpcClient>;
 
 export const withWsRpcClient = <A, E, R, E2 = never, R2 = never>(
@@ -1633,36 +1446,6 @@ export const withWsRpcClient = <A, E, R, E2 = never, R2 = never>(
     Effect.flatMap((client) => Effect.suspend<A, E | E2, R | R2>(() => f(client))),
     Effect.provide(wsRpcProtocolLayer(wsUrl, onMessage)),
   );
-
-export const withFirstWsAckHeld = (
-  wsUrl: string,
-  held: Deferred.Deferred<void>,
-  release: Deferred.Deferred<void>,
-  ready?: Deferred.Deferred<void>,
-) => {
-  let holdNextAck = true;
-  return Layer.effect(RpcClient.Protocol)(
-    Effect.map(RpcClient.Protocol, (protocol) =>
-      RpcClient.Protocol.of({
-        ...protocol,
-        send: (clientId, request, transferables) => {
-          const send = protocol.send(clientId, request, transferables);
-          if (request._tag !== "Ack" || !holdNextAck) {
-            return send;
-          }
-          return Effect.gen(function* () {
-            // Shell metadata prefixes must drain before the live producer attaches.
-            if (ready !== undefined && !(yield* Deferred.isDone(ready))) return yield* send;
-            holdNextAck = false;
-            yield* Deferred.succeed(held, undefined);
-            yield* Deferred.await(release);
-            return yield* send;
-          });
-        },
-      }),
-    ),
-  ).pipe(Layer.provide(wsRpcProtocolLayer(wsUrl)));
-};
 
 export const appendSessionCookieToWsUrl = (url: string, sessionCookieHeader: string) => {
   const isAbsoluteUrl = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(url);
@@ -1878,27 +1661,6 @@ export const makeCloudEnvironmentHealthRequest = (input: {
   };
 };
 
-// Cloud configuration is read through Config and straight from process.env, so a test
-// that opts into the cloud route sets the real process environment. Returns the restore.
-export const setProcessEnvironment = (values: Readonly<Record<string, string>>) => {
-  const previous = Object.keys(values).map((name) => [name, process.env[name]] as const);
-  Object.assign(process.env, values);
-  return () => {
-    for (const [name, value] of previous) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-};
-
-export const decodeCompactJwtPayload = <A>(token: string): A => {
-  const encodedPayload = token.split(".")[1];
-  if (!encodedPayload) {
-    throw new Error("JWT does not contain a payload.");
-  }
-  return JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8")) as A;
-};
-
 class AuthenticationGetterError extends Schema.TaggedError<AuthenticationGetterError>()(
   "AuthenticationGetterError",
   { message: Schema.String },
@@ -1977,38 +1739,6 @@ export const getAuthenticatedSessionCookieHeader = (credential = defaultDesktopB
     return cookie.split(";")[0] ?? cookie;
   });
 
-// SCIENT-FORK:START — the desktop's own session skips WebSocket compression, so
-// compression tests connect as a paired client.
-export const getPairedClientCredential = Effect.gen(function* () {
-  const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
-  const response = yield* HttpClient.post("/api/auth/pairing-token", {
-    headers: { cookie: ownerCookie },
-    body: yield* HttpBody.json({}),
-  });
-  return ((yield* response.json) as { readonly credential: string }).credential;
-});
-// SCIENT-FORK:END
-
-export const getAuthenticatedBearerSessionToken = (credential = defaultDesktopBootstrapToken) =>
-  Effect.gen(function* () {
-    const { response, body } = yield* exchangeAccessToken(credential, {
-      scope: AuthStandardClientScopes.join(" "),
-    });
-    if (!responseOk(response)) {
-      return yield* new AuthenticationGetterError({
-        message: `Expected bearer bootstrap response to succeed, got ${response.status}`,
-      });
-    }
-
-    if (!body.access_token) {
-      return yield* new AuthenticationGetterError({
-        message: "Expected token exchange response to include an access token.",
-      });
-    }
-
-    return body.access_token;
-  });
-
 export const extractSessionTokenFromSetCookie = (cookieHeader: string): string => {
   const [nameValue] = cookieHeader.split(";", 1);
   const token = nameValue?.split("=", 2)[1];
@@ -2017,13 +1747,6 @@ export const extractSessionTokenFromSetCookie = (cookieHeader: string): string =
   }
   return token;
 };
-
-export const splitHeaderTokens = (value: string | null | undefined) =>
-  (value ?? "")
-    .split(",")
-    .map((token) => token.trim())
-    .filter((token) => token.length > 0)
-    .toSorted();
 
 export const assertBrowserApiCorsResponseHeaders = (
   headers: Readonly<Record<string, string | undefined>>,
@@ -2039,30 +1762,6 @@ export const assertBrowserApiCorsResponseHeaders = (
   );
 };
 
-export const assertBrowserApiCorsPreflightHeaders = (
-  headers: Readonly<Record<string, string | undefined>>,
-  options?: {
-    readonly origin?: string;
-    readonly credentials?: boolean;
-  },
-) => {
-  assertBrowserApiCorsResponseHeaders(headers, options);
-  assert.deepEqual(splitHeaderTokens(headers["access-control-allow-methods"] ?? null), [
-    "GET",
-    "HEAD",
-    "OPTIONS",
-    "POST",
-  ]);
-  assert.deepEqual(splitHeaderTokens(headers["access-control-allow-headers"]), [
-    "authorization",
-    "b3",
-    "content-type",
-    "dpop",
-    "range",
-    "traceparent",
-    ORCHESTRATION_PROTOCOL_HEADER,
-  ]);
-};
 export const crossOriginClientOrigin = "http://remote-client.test:3773";
 
 export const getWsServerUrl = (
@@ -2138,18 +1837,6 @@ const testFetchClientLayer = FetchHttpClient.layer.pipe(
 export const NodeHttpServerTest = HttpServer.layerTestClient.pipe(
   Layer.provide(Layer.fresh(testFetchClientLayer)),
   Layer.provideMerge(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
-);
-
-// Mirror the production permessage-deflate setting with the same connection policy.
-export const NodeHttpServerTestWithWsDeflate = HttpServer.layerTestClient.pipe(
-  Layer.provide(Layer.fresh(testFetchClientLayer)),
-  Layer.provideMerge(
-    NodeHttpServer.layer(NodeHttp.createServer, {
-      host: "127.0.0.1",
-      port: 0,
-      websocket: { perMessageDeflate: true },
-    }),
-  ),
 );
 
 const EMPTY_DEVICE_STATE: DeviceServiceState = {
@@ -2329,114 +2016,4 @@ export const makeNativeArchiveFixture = Effect.fn("makeNativeArchiveFixture")(fu
       ),
     );
   return { app, threadId, providerSessionId, effects, dispatch };
-});
-
-// Native launches are accepted before asynchronous workspace preparation.
-// Failures keep the authored message and failed run; an explicitly requested
-// worktree never silently falls back to the project checkout.
-export const makeNativeLaunchFixture = Effect.fn("makeNativeLaunchFixture")(function* (
-  name: string,
-  options: NonNullable<Parameters<typeof buildAppUnderTest>[0]> = {},
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: `scient-launch-${name}-` });
-  const worktreePath = path.join(root, "worktree");
-  yield* fs.makeDirectory(worktreePath);
-  const projectId = ProjectId.make(`project-launch-${name}`);
-  const threadId = ThreadId.make(`thread-launch-${name}`);
-  const createWorktree = vi.fn<GitManager.GitManager["Service"]["createWorktree"]>(
-    (_input, progress) =>
-      (progress?.progress?.onWorktreeClaimed?.(worktreePath) ?? Effect.void).pipe(
-        Effect.as({ worktree: { path: worktreePath, refName: "feature/manual" } }),
-      ),
-  );
-  const app = yield* buildAppUnderTest({
-    ...options,
-    layers: {
-      ...options.layers,
-      providerInstanceRegistry: {
-        getInstance: () => Effect.succeed(nativeAdmissionInstance),
-        ...options.layers?.providerInstanceRegistry,
-      },
-      vcsDriver: { isInsideWorkTree: () => Effect.succeed(true), ...options.layers?.vcsDriver },
-      gitVcsDriver: {
-        execute: () => Effect.succeed(SUCCESSFUL_GIT_EXECUTION),
-        resolveWorktreeBaseRemote: () => Effect.succeed(null),
-        fetchWorktreeBaseCommit: () => Effect.die("A local launch must not fetch a remote base"),
-        removeWorktree: () => Effect.void,
-        ...options.layers?.gitVcsDriver,
-      },
-      gitManager: {
-        createWorktree,
-        ...options.layers?.gitManager,
-      },
-    },
-  });
-  yield* app.v2.projects.create({
-    commandId: CommandId.make(`project-launch-${name}`),
-    projectId,
-    title: "Native launch",
-    workspaceRoot: root,
-  });
-  const input = {
-    commandId: CommandId.make(`launch-${name}`),
-    threadId,
-    projectId,
-    title: "Native first send",
-    modelSelection: defaultModelSelection,
-    runtimeMode: "full-access" as const,
-    interactionMode: "default" as const,
-    workspaceStrategy: { type: "worktree" as const, branch: "feature/manual", baseRef: "main" },
-    initialMessage: {
-      messageId: MessageId.make(`launch-message-${name}`),
-      text: "hello",
-      attachments: [],
-    },
-  };
-  const wsUrl = yield* getWsServerUrl("/ws");
-  const launch = (requested: OrchestrationV2ThreadLaunchInput = input) =>
-    Effect.scoped(
-      withWsRpcClient(wsUrl, (client) =>
-        client[ORCHESTRATION_V2_WS_METHODS.launchThread](requested),
-      ),
-    );
-  const awaitRun = (status: "starting" | "failed") =>
-    app.v2.events.streamApplicationEvents({ afterSequence: 0 }).pipe(
-      Stream.filter(
-        (stored) =>
-          "event" in stored &&
-          stored.event.threadId === threadId &&
-          stored.event.type === "run.updated" &&
-          stored.event.payload.status === status,
-      ),
-      Stream.runHead,
-      Effect.flatMap(() => app.v2.threads.getThreadProjection(threadId)),
-    );
-  const snapshotWhere = (predicate: (snapshot: WorktreeSetupSnapshot) => boolean) =>
-    Effect.scoped(
-      withWsRpcClient(wsUrl, (client) =>
-        client[WS_METHODS.subscribeWorktreeSetup]({ threadId }).pipe(
-          Stream.filter(
-            (snapshot): snapshot is WorktreeSetupSnapshot =>
-              snapshot !== null && predicate(snapshot),
-          ),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        ),
-      ),
-    );
-  return {
-    app,
-    input,
-    launch,
-    awaitRun,
-    snapshotWhere,
-    threadId,
-    projectId,
-    root,
-    worktreePath,
-    createWorktree,
-    wsUrl,
-  };
 });

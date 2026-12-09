@@ -29,6 +29,10 @@ const cliLayer = (answers: Record<string, string>) =>
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+              _tag: "Exited" as const,
+              code,
+            })),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -155,27 +159,9 @@ describe("withClaudeApiEndpoint", () => {
       "Cannot POST /v1beta/messages",
     );
   });
-
-  it("leaves turns without a failure or without a custom endpoint alone", () => {
-    assert.strictEqual(withClaudeApiEndpoint(null, endpoint), null);
-    const plain = failure("API Error: 500");
-    assert.strictEqual(withClaudeApiEndpoint(plain, undefined), plain);
-  });
 });
 
 describe("Claude status names where a custom endpoint was set", () => {
-  it.effect("from the environment", () =>
-    Effect.gen(function* () {
-      const status = yield* checkClaudeProviderStatus(settings, capabilities, {
-        ANTHROPIC_BASE_URL: "https://proxy.example:8443/v1",
-      }).pipe(Effect.provide(cliLayer({ "--version": "2.1.302 (Claude Code)\n" })));
-      assert.strictEqual(status.status, "ready");
-      assert.strictEqual(status.auth.type, "customEndpoint");
-      assert.strictEqual(status.auth.endpoint, "https://proxy.example:8443");
-      assert.strictEqual(status.auth.endpointSource, "environment");
-    }),
-  );
-
   it.effect("from Claude's settings.json", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

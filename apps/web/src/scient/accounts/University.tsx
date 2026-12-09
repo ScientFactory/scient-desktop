@@ -25,12 +25,16 @@ import { libraryLinkTemplate } from "./accountsView";
 import { accountsState } from "./accountsState";
 import { SiteFavicon } from "./AccountLogo";
 import { useAccountCommand, useAccounts } from "./useAccounts";
+import { useNowPast } from "./useNowPast";
 import { useSignIn } from "./useSignIn";
 import { useRemoveWithUndo } from "./removeWithUndo";
 import { useSiteSignOut } from "./siteSignOut";
 import {
+  failedSaying,
+  holdEnds,
   lastEndOf,
   openSignOut,
+  readySession,
   recentEnd,
   signingIn,
   unclearedHost,
@@ -180,7 +184,7 @@ export function UniversityPicker({
         <button
           key={university.entityId}
           type="button"
-          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
           onClick={() => void choose(university)}
         >
           <UniversityIcon site={university.domain} />
@@ -380,12 +384,14 @@ export function UniversityCrest({
     }
   });
   const gt = useGT();
+  const nowMs = useNowPast(holdEnds(data));
   const statusOf = (group: UniversityGroup) =>
     universityStatus(
       group,
       data ?? {},
       pressed.get(group.key),
       group.rows.some((row) => unclear.has(row.accountId)),
+      nowMs,
     );
   const picker = (
     <UniversityPicker
@@ -473,8 +479,16 @@ export function UniversityCrest({
                     {ended && ended !== "signed-in"
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`
                       : null}
+                    {status === "ready"
+                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group, data)])}`
+                      : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
+                  {failedSaying(group, data) ? (
+                    <div className="line-clamp-3 text-xs text-muted-foreground">
+                      {failedSaying(group, data)}
+                    </div>
+                  ) : null}
                 </div>
                 {(status === "signed-in" || status === "sign-out-unfinished") && newServer ? (
                   <MenuItem disabled={!canWrite} onClick={() => void signOut(group)}>

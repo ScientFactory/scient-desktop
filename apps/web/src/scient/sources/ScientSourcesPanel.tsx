@@ -1464,7 +1464,7 @@ export function ScientSourcesPanel(props: {
                     <p className="text-sm font-medium text-foreground">
                       <T>Connect Zotero</T>
                     </p>
-                    <ol className="list-decimal space-y-1 pl-4 text-muted-foreground">
+                    <ol className="list-decimal space-y-1 ps-4 text-muted-foreground">
                       <li>
                         <T>Open Zotero on this computer.</T>
                       </li>

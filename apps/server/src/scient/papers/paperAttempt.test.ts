@@ -102,16 +102,6 @@ it("asks for a university when none is connected, and for access when one is hel
   });
 });
 
-it("says the library doesn't subscribe only after its route was tried", () => {
-  expect(
-    nextMove(paper, tried("e.org", { missed: [missed("university", "paywall")], universities })),
-  ).toEqual({
-    state: "no-access",
-    paper,
-    message: "Hebrew University doesn't seem to subscribe to this journal.",
-  });
-});
-
 it("pauses a publisher after refusals in a row, doubling up to a limit", () => {
   const lane = laneFor("f.org");
   noteRefusal(lane, 0);

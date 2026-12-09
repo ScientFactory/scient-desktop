@@ -1,3 +1,5 @@
+import type { ComputeContextLifecycle } from "./computeContextStore";
+
 export type ComputeEmptyResultsState =
   | "loading-history"
   | "starting-session"
@@ -8,14 +10,7 @@ export type ComputeEmptyResultsState =
 
 /** Resolve mutually exclusive empty-result copy from lifecycle truth. */
 export function resolveComputeEmptyResultsState(input: {
-  readonly contextLifecycle:
-    | "unbound"
-    | "starting"
-    | "live"
-    | "closing"
-    | "close-failed"
-    | "terminal"
-    | null;
+  readonly contextLifecycle: ComputeContextLifecycle | null;
   readonly sessionStatus: string | null;
   readonly sessionActivity: string | null;
   readonly historyPending: boolean;

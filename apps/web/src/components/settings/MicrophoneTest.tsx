@@ -3,6 +3,9 @@ import { m } from "~/i18n/messages";
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
+// SCIENT-FORK:START — the playback fill follows the interface direction.
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -287,6 +290,9 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
   const [position, setPosition] = useState(0);
   const [failed, setFailed] = useState(false);
   const progress = duration > 0 ? Math.min(position / duration, 1) * 100 : 0;
+  // SCIENT-FORK:START — the fill grows from the start edge, where the thumb starts.
+  const fillsTo = useDirection() === "rtl" ? "left" : "right";
+  // SCIENT-FORK:END
 
   const togglePlayback = async () => {
     const player = audio.current;
@@ -337,7 +343,9 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
           step={0.01}
           value={Math.min(position, duration)}
           style={{
-            background: `linear-gradient(to right, var(--primary) ${progress}%, var(--muted) ${progress}%)`,
+            // SCIENT-FORK:START
+            background: `linear-gradient(to ${fillsTo}, var(--primary) ${progress}%, var(--muted) ${progress}%)`,
+            // SCIENT-FORK:END
           }}
           disabled={duration <= 0}
           onChange={(event) => {

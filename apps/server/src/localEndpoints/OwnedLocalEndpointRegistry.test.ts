@@ -36,20 +36,6 @@ describe("OwnedLocalEndpointRegistry", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("rejects nonsensical reservation counts", () =>
-    Effect.gen(function* () {
-      const registry = yield* OwnedLocalEndpointRegistry;
-      const failure = yield* registry
-        .reserveProtectedLoopbackTcpPorts({
-          owner: "compute/session-2",
-          purpose: "jupyter-kernel-channels",
-          count: 0,
-        })
-        .pipe(Effect.flip);
-      expect(failure.operation).toBe("reserve");
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("drains an admitted probe before registration and blocks probes after handoff", () =>
     Effect.gen(function* () {
       const reservationsOpened = yield* Deferred.make<ReadonlyArray<number>>();

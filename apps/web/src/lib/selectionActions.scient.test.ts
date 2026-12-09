@@ -7,7 +7,7 @@ function event(type: string, values: Record<string, unknown> = {}) {
 
 // A trusted text surface (PDF quotes, citations) prevents pointerdown for its own
 // selection handling, then still needs the selection actions once the gesture ends.
-function finishPreventedGesture(allowPreventedSelectionStart: boolean) {
+function finishPreventedGesture() {
   const frames: FrameRequestCallback[] = [];
   const view = Object.assign(new EventTarget(), {
     setTimeout: (callback: () => void) => {
@@ -27,9 +27,7 @@ function finishPreventedGesture(allowPreventedSelectionStart: boolean) {
   const onSelection = vi.fn();
   observeSelectionActions({
     element: element as unknown as HTMLElement,
-    ...(allowPreventedSelectionStart
-      ? { allowPreventedSelectionStart: (target: EventTarget | null) => target === element }
-      : {}),
+    allowPreventedSelectionStart: (target: EventTarget | null) => target === element,
     onSelection,
     onDismiss: vi.fn(),
   });
@@ -47,10 +45,6 @@ function finishPreventedGesture(allowPreventedSelectionStart: boolean) {
 
 describe("selection action gestures", () => {
   it("allows an explicitly trusted text surface to finish a prevented selection gesture", () => {
-    expect(finishPreventedGesture(true)).toHaveBeenCalledWith({ x: 240, y: 160 });
-  });
-
-  it("keeps prevented gestures suppressed unless the surface explicitly opts in", () => {
-    expect(finishPreventedGesture(false)).not.toHaveBeenCalled();
+    expect(finishPreventedGesture()).toHaveBeenCalledExactlyOnceWith(240);
   });
 });

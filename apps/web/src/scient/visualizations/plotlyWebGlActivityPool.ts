@@ -27,7 +27,7 @@ export interface PlotlyWebGlActivityPool {
  * small, most-recently-visible working set so long scientific conversations do
  * not exhaust Chromium's per-document context budget.
  */
-export function createPlotlyWebGlActivityPool(
+function createPlotlyWebGlActivityPool(
   capacity = MAX_ACTIVE_PLOTLY_WEBGL_FIGURES,
 ): PlotlyWebGlActivityPool {
   const leases = new Set<PlotlyWebGlActivityLease>();

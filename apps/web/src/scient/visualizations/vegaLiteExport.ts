@@ -7,7 +7,7 @@ import {
 import { copyPngBlobToClipboard } from "../presentation/imageClipboard";
 import type { VegaLiteViewController } from "./VegaLiteView";
 
-export function vegaLiteFileBaseName(title: string | null): string {
+function vegaLiteFileBaseName(title: string | null): string {
   const normalizedTitle = title?.replace(/(?:\.vega-?lite|\.vl)?\.json$/i, "") ?? null;
   return presentationFileBaseName(normalizedTitle, "chart");
 }
@@ -50,7 +50,7 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-export async function vegaLitePngBlob(controller: VegaLiteViewController): Promise<Blob> {
+async function vegaLitePngBlob(controller: VegaLiteViewController): Promise<Blob> {
   const dimensions = controller.getDimensions();
   const scale = presentationPngScale(dimensions.width, dimensions.height, "chart");
   const canvas = await controller.toCanvas(scale);

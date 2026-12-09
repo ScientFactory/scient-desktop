@@ -62,6 +62,9 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+  readonly url?: string;
+  // SCIENT-FORK:END
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
@@ -152,7 +155,7 @@ export interface ApprovalTextLimit {
 // both are bounded: measured in Chromium, the web card at these limits renders in about 100 ms,
 // and past them the time grows in step with the text. The end comes out of the same 100,000
 // units (some 1,250 full lines, 50 of them the end) and adds at most a tenth to the elements.
-export const APPROVAL_TEXT_LIMIT: ApprovalTextLimit = {
+const APPROVAL_TEXT_LIMIT: ApprovalTextLimit = {
   length: 100_000,
   namedRuns: 2_000,
   tailLength: 4_000,
@@ -537,6 +540,9 @@ export function derivePendingThreadRequests(
         : {}),
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
+      // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+      ...(item?.type === "approval_request" && item.url ? { url: item.url } : {}),
+      // SCIENT-FORK:END
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),

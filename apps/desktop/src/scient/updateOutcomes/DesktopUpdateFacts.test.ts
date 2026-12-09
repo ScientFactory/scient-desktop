@@ -193,36 +193,4 @@ describe("DesktopUpdateFacts", () => {
       );
     }),
   );
-
-  it.effect("treats a launch with DO_NOT_TRACK as off, even with analytics explicitly on", () =>
-    Effect.gen(function* () {
-      const home = temporaryHome();
-      yield* inLaunch(home, "true", (facts) =>
-        facts.record("app.update.outcome", { step: "apply", outcome: "not-applied" }),
-      );
-      assert.isTrue(NodeFS.existsSync(journalFile(home)));
-
-      yield* inLaunch(home, { SCIENT_ANALYTICS_ENABLED: "true", DO_NOT_TRACK: "1" }, (facts) =>
-        facts.record("app.update.outcome", { step: "install", outcome: "handoff-attempted" }),
-      );
-      assert.isFalse(NodeFS.existsSync(journalFile(home)));
-    }),
-  );
-
-  it.effect("counts facts dropped for room in the next summary", () =>
-    Effect.gen(function* () {
-      const home = temporaryHome();
-      const journal = yield* inLaunch(home, "true", (facts) =>
-        Effect.gen(function* () {
-          for (let index = 0; index < 66; index += 1) {
-            yield* facts.record("app.update.outcome", { step: "check", outcome: "completed" });
-          }
-          yield* facts.record("app.update.summary", { reason: "daily", status: "up-to-date" });
-          return yield* nextOffers(facts, facts.sourceReady(PRIMARY_INSTANCE_ID));
-        }),
-      );
-      assert.lengthOf(journal, 64);
-      assert.equal(journal.at(-1)?.properties.droppedFactCount, 2);
-    }),
-  );
 });

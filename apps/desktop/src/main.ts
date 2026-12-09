@@ -33,9 +33,6 @@ import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackg
 // SCIENT-FORK:START — feedback reports to the Scient team.
 import * as DesktopFeedback from "./scient/feedback/DesktopFeedback.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — an update check after the computer wakes.
-import * as UpdateCheckOnWake from "./scient/updateChecks/UpdateCheckOnWake.ts";
-// SCIENT-FORK:END
 // SCIENT-FORK:START — the update facts journal the updater writes and the telemetry pipe delivers.
 import * as DesktopUpdateFacts from "./scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopUpdateFactsHttpDelivery from "./scient/updateOutcomes/DesktopUpdateFactsHttpDelivery.ts";
@@ -64,6 +61,7 @@ import * as DesktopUpdateSave from "./app/DesktopUpdateSave.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
 import * as DesktopConnectionCatalogStore from "./app/DesktopConnectionCatalogStore.ts";
 import * as DesktopClerk from "./app/DesktopClerk.ts";
+import * as DesktopCustomFrontend from "./app/DesktopCustomFrontend.ts";
 import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
@@ -271,8 +269,6 @@ const layerDesktopApplication = Layer.mergeAll(
   // SCIENT-FORK:START — feedback reports to the Scient team.
   DesktopFeedback.layer,
   // SCIENT-FORK:END
-  // SCIENT-FORK: an update check after the computer wakes.
-  UpdateCheckOnWake.layer,
   // SCIENT-FORK: update facts over HTTP for a primary without the telemetry pipes (WSL-only).
   DesktopUpdateFactsHttpDelivery.layer.pipe(Layer.provide(DesktopUpdateFacts.layer)),
   DesktopLifecycle.layer,
@@ -282,6 +278,7 @@ const layerDesktopApplication = Layer.mergeAll(
   DesktopLinuxUrlHandler.layer,
   DesktopCliCommand.layer,
 ).pipe(
+  Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
   Layer.provideMerge(
     DesktopUpdates.layer.pipe(

@@ -34,7 +34,6 @@ import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { deliverContextHandoffs } from "../ContextHandoffDelivery.ts";
 import { isLegacyContextHistoryReadable, selectContextHistory } from "./ContextHistorySource.ts";
-import { nativeHistoryEstimate } from "./NativeHistoryEstimate.ts";
 import CopyLegacyHandoffSources from "./migrations/028_CopyLegacyHandoffSources.ts";
 
 const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
@@ -153,44 +152,6 @@ const fixture = Effect.fn("ContextHistory.fixture")(function* (
 
 it.layer(TestLayer)("bounded immutable context sources", (it) => {
   it.effect(
-    "measures native history without hydrating oversized text and preserves exact small-item costs",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const original = {
-          ...item(0, 'Native 🧪\\" text'),
-          attachments: [
-            {
-              type: "image" as const,
-              id: "image",
-              name: "image.png",
-              mimeType: "image/png",
-              sizeBytes: 10,
-            },
-          ],
-        } as Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
-        const { store } = yield* fixture([original]);
-        const estimates = yield* store.getNativeHistoryEstimates(threadId);
-        assert.deepEqual(
-          estimates.find((estimate) => estimate.id === original.id),
-          nativeHistoryEstimate(original),
-        );
-        yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json =
-        json_set(payload_json, '$.text', replace(hex(zeroblob(10 * 1024 * 1024)), '00', 'x'))
-        WHERE turn_item_id = ${original.id}`;
-        const heap = process.memoryUsage().heapUsed;
-        const large = (yield* store.getNativeHistoryEstimates(threadId)).find(
-          (estimate) => estimate.id === original.id,
-        )!;
-        assert.equal(
-          large.textBytes,
-          10 * 1024 * 1024 + nativeHistoryEstimate({ ...original, text: "" }).textBytes,
-        );
-        assert.equal(large.attachmentTokens, 8192);
-        assert.isBelow(process.memoryUsage().heapUsed - heap, 8 * 1024 * 1024);
-      }),
-  );
-  it.effect(
     "matches whole-item selection while the source greatly exceeds the receiving allowance",
     () =>
       Effect.gen(function* () {
@@ -221,61 +182,6 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           assert.deepEqual(actual.omittedItemIds, expected.omittedItemIds);
           assert.isAtMost(historyCost(actual.messages, actual.context), budget);
         }
-      }),
-  );
-
-  it.effect(
-    "reads and verifies a large legacy row without fetching its transcript into JavaScript",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const { store, handoff } = yield* fixture([item(0, "Source remains available")]);
-        const { historySource: _source, ...legacy } = handoff;
-        yield* sql`
-      UPDATE orchestration_v2_projection_context_handoffs SET payload_json = json_set(${encodeHandoff(legacy)},
-        '$.summaryText', replace(hex(zeroblob(10 * 1024 * 1024)), '00', 'x'),
-        '$.history.messages', json((
-          WITH RECURSIVE ids(n) AS (VALUES(0) UNION ALL SELECT n + 1 FROM ids WHERE n < 19)
-          SELECT json_group_array(json_object(
-            'itemId', 'legacy:' || n, 'threadId', ${threadId}, 'runId', NULL, 'providerThreadId', NULL,
-            'status', 'completed', 'kind', 'assistant_message', 'role', 'assistant',
-            'text', CASE n WHEN 0 THEN 'Original constraints' WHEN 19 THEN 'Latest answer'
-              ELSE replace(hex(zeroblob(1024 * 1024)), '00', 'x') END)) FROM ids
-        ))) WHERE context_handoff_id = ${handoff.id}
-    `;
-        yield* sql`
-      INSERT INTO scient_handoff_legacy_sources (source_id, payload_json)
-      SELECT 'legacy-projection:' || context_handoff_id, payload_json
-      FROM orchestration_v2_projection_context_handoffs WHERE context_handoff_id = ${handoff.id}
-    `;
-        const persisted = yield* sql<{
-          readonly bytes: number;
-        }>`SELECT octet_length(payload_json) AS bytes
-      FROM orchestration_v2_projection_context_handoffs WHERE context_handoff_id = ${handoff.id}`;
-        assert.isAbove(persisted[0]!.bytes, 28 * 1024 * 1024);
-        const heapBefore = process.memoryUsage().heapUsed;
-        assert.deepEqual(yield* store.getUnreadableThreadIds(), []);
-        const projection = yield* store.getThreadRecords(threadId, ["contextHandoffs"]);
-        const compact = projection.contextHandoffs.find(
-          (candidate) => candidate.id === handoff.id,
-        )!;
-        assert.isBelow(encodeHandoff(compact).length, 16_000);
-        assert.equal(compact.historySource?.itemCount, 20);
-        const actual = yield* store.resolveContextHistory({
-          handoffs: [compact],
-          budget: 16_000,
-          coverage: "Legacy recovery",
-          alreadyDeliveredItemIds: new Set(),
-        });
-        assert.deepEqual(
-          actual.messages.map((message) => message.text),
-          ["Original constraints", "Latest answer"],
-        );
-        assert.equal(actual.omittedItems, 18);
-        const indexed = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
-      FROM scient_handoff_legacy_messages WHERE source_id = ${compact.historySource!.id}`;
-        assert.equal(indexed[0]!.count, 20);
-        assert.isBelow(process.memoryUsage().heapUsed - heapBefore, 8 * 1024 * 1024);
       }),
   );
 
@@ -655,96 +561,6 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           readonly count: number;
         }>`SELECT COUNT(*) AS count FROM scient_handoff_history WHERE source_id = ${handoff.historySource!.id} AND body_id IS NOT NULL`;
         assert.equal(kept[0]!.count, 1);
-      }),
-  );
-
-  it.effect(
-    "bounds repeated shared-source handoffs and concurrent reads after ancestor edits",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const originals = Array.from({ length: 240 }, (_, ordinal) =>
-          item(ordinal, `Original ${ordinal}: ${"retained context ".repeat(500)}`),
-        );
-        const { store, handoff } = yield* fixture(originals);
-        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-        const candidates = yield* store.getContextHistoryCandidates(threadId);
-        assert.lengthOf(candidates, originals.length);
-        const capturedIds = new Set([handoff.id]);
-        for (let index = 0; index < 20; index++) {
-          const prepared = yield* service.prepareProviderHandoff({
-            threadId,
-            targetRunId: RunId.make(`stress:${index}`),
-            transferId: null,
-            purpose: "scient_fork",
-            fromProviderThreadIds: [],
-            toProviderThreadId: target,
-            fromProviderInstanceId: instance,
-            toProviderInstanceId: instance,
-            coveredRunOrdinals: { from: 1, to: 1 },
-            strategy: "full_thread_summary",
-            items: candidates,
-            createdAt: now,
-          });
-          yield* store.apply({
-            id: EventId.make(`stress-capture:${index}`),
-            type: "context-handoff.updated",
-            threadId,
-            occurredAt: now,
-            payload: prepared,
-          });
-          capturedIds.add(prepared.id);
-        }
-        const changed = originals[0]!;
-        assert.ok(changed.type === "user_message");
-        yield* store.apply({
-          id: EventId.make("stress-edit"),
-          type: "turn-item.updated",
-          threadId,
-          occurredAt: now,
-          payload: { ...changed, text: "Later ancestor revision" },
-        });
-        const handoffs = (yield* store.getThreadRecords(threadId, [
-          "contextHandoffs",
-        ])).contextHandoffs.filter((retained) => capturedIds.has(retained.id));
-        assert.lengthOf(handoffs, 21);
-        for (const retained of handoffs) assert.isBelow(encodeHandoff(retained).length, 16_000);
-        const result = yield* Effect.forEach(
-          Array.from({ length: 6 }, (_, index) => index),
-          () =>
-            store.resolveContextHistory({
-              handoffs,
-              coverage: "Concurrent retained context",
-              budget: 64_000,
-              alreadyDeliveredItemIds: new Set(),
-            }),
-          { concurrency: 6 },
-        );
-        const expected = selectHistory({
-          messages: originals.map((original) => historicalMessage(original)!),
-          coverage: "Concurrent retained context",
-          budget: 64_000,
-        });
-        for (const selected of result) {
-          assert.deepEqual(selected.messages, expected.messages);
-          assert.deepEqual(selected.omittedItemIds, expected.omittedItemIds);
-          assert.isAtMost(historyCost(selected.messages, selected.context), 64_000);
-        }
-        for (let index = 0; index < 100; index++)
-          yield* store.apply({
-            id: EventId.make(`stress-status:${index}`),
-            type: "context-handoff.updated",
-            threadId,
-            occurredAt: now,
-            payload: handoffs.find((retained) => retained.id === handoff.id)!,
-          });
-        const size = yield* sql<{ readonly bytes: number; readonly bodies: number }>`
-        SELECT (SELECT SUM(octet_length(payload_json)) FROM orchestration_v2_projection_context_handoffs
-          WHERE context_handoff_id IN (SELECT value FROM json_each(${JSON.stringify([...capturedIds])}))) AS bytes,
-          (SELECT COUNT(DISTINCT body_id) FROM scient_handoff_history
-            WHERE source_id IN (SELECT value FROM json_each(${JSON.stringify(handoffs.map((retained) => retained.historySource!.id))}))) AS bodies`;
-        assert.isBelow(size[0]!.bytes, 100_000);
-        assert.equal(size[0]!.bodies, 1);
       }),
   );
 

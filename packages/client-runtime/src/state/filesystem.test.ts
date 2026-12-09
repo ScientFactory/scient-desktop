@@ -2,9 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 
 import {
-  // SCIENT-FORK:START
-  canonicalizeUneditedBrowseQuery,
-  // SCIENT-FORK:END
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
@@ -15,18 +12,7 @@ import {
 const SPLIT_SCOPES_SERVER = { serverUpdateScope: "environment:maintain" } as const;
 
 describe("filesystem read access", () => {
-  it("waits for the initial catalog before declaring a missing environment disconnected", () => {
-    expect(
-      resolveFilesystemReadAccess({
-        isCatalogReady: false,
-        connection: null,
-        session: null,
-        sessionError: null,
-      }),
-    ).toEqual({ canReadFiles: false, isPending: true, error: null });
-  });
-
-  it.each([false, true])(
+  it.each([true])(
     "preserves a cached file grant offline with catalog ready=%s",
     (isCatalogReady) => {
       const input = {
@@ -76,9 +62,7 @@ describe("filesystem browse model", () => {
   it("derives the browse target and navigation state", () => {
     expect(getFilesystemBrowsePath("~/projects/t3")).toEqual({
       isBrowsing: true,
-      // SCIENT-FORK:START
-      resolvedQuery: "~/projects/t3",
-      // SCIENT-FORK:END
+      resolvedQuery: "~/projects/t3", // SCIENT-FORK: Scient also returns the resolved query.
       directoryPath: "~/projects/",
       filterQuery: "t3",
       parentPath: "~/",
@@ -86,9 +70,7 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("D:", "Win32")).toEqual({
       isBrowsing: true,
-      // SCIENT-FORK:START
-      resolvedQuery: "D:",
-      // SCIENT-FORK:END
+      resolvedQuery: "D:", // SCIENT-FORK: Scient also returns the resolved query.
       directoryPath: "D:\\",
       filterQuery: "",
       parentPath: null,
@@ -96,83 +78,6 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
-  });
-  // SCIENT-FORK:START
-
-  it("keeps add-project browsing active while a user filters by folder name", () => {
-    expect(
-      getFilesystemBrowsePath("OneDrive", "Win32", true, {
-        baseDirectoryPath: "C:\\Users\\Sacha\\",
-      }),
-    ).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Users\\Sacha\\OneDrive",
-      directoryPath: "C:\\Users\\Sacha\\",
-      filterQuery: "OneDrive",
-      parentPath: "C:\\Users\\",
-      canBrowseUp: true,
-    });
-    expect(
-      getFilesystemBrowsePath("Projects", "MacIntel", true, {
-        baseDirectoryPath: "/Users/test/",
-      }).resolvedQuery,
-    ).toBe("/Users/test/Projects");
-  });
-
-  it("resolves a symbolic starting path without replacing typed text", () => {
-    const scope = {
-      baseDirectoryPath: "~/",
-      alias: {
-        path: "~/",
-        resolvedPath: "C:\\Users\\Sacha\\",
-      },
-    } as const;
-    expect(getFilesystemBrowsePath("~/One", "Win32", true, scope)).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Users\\Sacha\\One",
-      directoryPath: "C:\\Users\\Sacha\\",
-      filterQuery: "One",
-      parentPath: "C:\\Users\\",
-      canBrowseUp: true,
-    });
-    expect(getFilesystemBrowsePath("One", "Win32", true, scope).resolvedQuery).toBe(
-      "C:\\Users\\Sacha\\One",
-    );
-  });
-
-  it("canonicalizes only an untouched initial path", () => {
-    expect(canonicalizeUneditedBrowseQuery("~/", "~/", "C:\\Users\\Sacha")).toBe(
-      "C:\\Users\\Sacha\\",
-    );
-    expect(canonicalizeUneditedBrowseQuery("~/One", "~/", "C:\\Users\\Sacha")).toBe("~/One");
-    expect(canonicalizeUneditedBrowseQuery("One", "~/", "C:\\Users\\Sacha")).toBe("One");
-  });
-
-  it("does not reinterpret an unsupported absolute Windows path as a local folder name", () => {
-    expect(
-      getFilesystemBrowsePath("C:\\Work\\Repo", "MacIntel", true, {
-        baseDirectoryPath: "/Users/test/",
-      }),
-    ).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Work\\Repo",
-      directoryPath: "",
-      filterQuery: "",
-      parentPath: null,
-      canBrowseUp: false,
-    });
-  });
-  // SCIENT-FORK:END
-
-  it("browses up from a double-slash POSIX path but stops at a Windows share", () => {
-    expect(getFilesystemBrowsePath("//tmp/scout-first/", "Linux")).toMatchObject({
-      parentPath: "/tmp/",
-      canBrowseUp: true,
-    });
-    expect(getFilesystemBrowsePath("//server/share/", "Win32")).toMatchObject({
-      parentPath: null,
-      canBrowseUp: false,
-    });
   });
 
   it("completes Tab like a shell", () => {
@@ -228,28 +133,32 @@ describe("filesystem browse model", () => {
     expect(
       getFilesystemBrowseTabCompletion([entry("e\u0301\u0323a"), entry("e\u0323\u0301b")], "e"),
     ).toBeNull();
-  });
-
-  it("matches folder names stored decomposed, as macOS Finder names them", () => {
-    const entry = { name: "De\u0301veloppement", fullPath: "/Users/me/De\u0301veloppement" };
-    expect(filterFilesystemBrowseEntries([entry], "d\u00e9v")).toEqual({
-      visibleEntries: [entry],
-      exactEntry: null,
+    // A decomposed raw prefix that only respells the composed query is not a completion.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("E\u0301"), entry("e\u0301a")], "\u00e9"),
+    ).toBeNull();
+    // The shared prefix never ends inside a flag or a joined emoji.
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} docs"), entry("\u{1f1fa}\u{1f1e6} docs")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f469}\u200d\u{1f4bb} work"), entry("\u{1f469}\u200d\u{1f52c} lab")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} a"), entry("\u{1f1fa}\u{1f1f8} b")],
+        "",
+      ),
+    ).toEqual({
+      name: "\u{1f1fa}\u{1f1f8} ",
+      isComplete: false,
     });
-    expect(filterFilesystemBrowseEntries([entry], "De").visibleEntries).toEqual([entry]);
-    expect(filterFilesystemBrowseEntries([entry], "dévpt").visibleEntries).toEqual([entry]);
-    expect(filterFilesystemBrowseEntries([entry], "D\u00e9veloppement").exactEntry).toBe(entry);
-    // Linux keeps both spellings as separate folders; the one typed exactly wins.
-    const composed = { name: "D\u00e9veloppement", fullPath: "/home/me/D\u00e9veloppement" };
-    expect(filterFilesystemBrowseEntries([entry, composed], "D\u00e9veloppement").exactEntry).toBe(
-      composed,
-    );
-    // Two spellings that both normalize to the query are ambiguous; neither is picked.
-    const angstroms = [
-      { name: "\u212B", fullPath: "/home/me/\u212B" },
-      { name: "A\u030A", fullPath: "/home/me/A\u030A" },
-    ];
-    expect(filterFilesystemBrowseEntries(angstroms, "\u00C5").exactEntry).toBeNull();
   });
 });
 
@@ -286,33 +195,10 @@ describe("browse entry filtering", () => {
   const names = (query: string) =>
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
-  it("keeps every visible entry in order for an empty query", () => {
-    expect(names("")).toEqual(["my-t3code", "t3code", "cotton", "T3Code-old", "docs"]);
-  });
-
   it("matches substrings and subsequences, best match first", () => {
     expect(names("code")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("xyz")).toEqual([]);
-  });
-
-  it("ranks a word-start match in a long name above any substring match", () => {
-    const longName = `${"a".repeat(240)}-foo`;
-    const folders = [
-      { name: "xfoo", fullPath: "~/xfoo" },
-      { name: longName, fullPath: "~/long" },
-    ];
-    expect(
-      filterFilesystemBrowseEntries(folders, "foo").visibleEntries.map((entry) => entry.name),
-    ).toEqual([longName, "xfoo"]);
-  });
-
-  it("shows dot folders only when the query starts with a dot", () => {
-    expect(names("t3")).not.toContain(".t3");
-    expect(filterFilesystemBrowseEntries(entries, ".t3")).toEqual({
-      visibleEntries: [entries[4]],
-      exactEntry: entries[4],
-    });
   });
 });

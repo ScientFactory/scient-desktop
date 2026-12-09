@@ -4,7 +4,7 @@ import { plotlyWebGlActivityPool } from "./plotlyWebGlActivityPool";
 
 const PLOTLY_WEBGL_RELEASE_DELAY_MS = 1_500;
 
-export function plotlyViewportDecision(input: {
+function plotlyViewportDecision(input: {
   readonly everActivated: boolean;
   readonly hasWebGl: boolean;
   readonly nearViewport: boolean;

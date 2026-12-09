@@ -28,14 +28,4 @@ describe("Mermaid drawn in the page", () => {
     expect(rendered.blocked).toEqual([address]);
     expect(probeRequests()).toEqual([]);
   });
-
-  it("gives the page its own image loading back after the draw", async () => {
-    await renderMermaidDiagram("flowchart LR\nA --> B", "light");
-    const image = new Image();
-    image.src = "/scient-page-own-image.png";
-    expect(image.getAttribute("src")).toBe("/scient-page-own-image.png");
-    const svgImage = document.createElementNS("http://www.w3.org/2000/svg", "image");
-    svgImage.setAttribute("href", "/scient-page-own-image.png");
-    expect(svgImage.getAttribute("href")).toBe("/scient-page-own-image.png");
-  });
 });

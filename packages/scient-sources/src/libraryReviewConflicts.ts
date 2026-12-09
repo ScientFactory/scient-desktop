@@ -4,7 +4,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
 import * as Schema from "effect/Schema";
 
 import { resolveScientProjectSources } from "./libraryInstanceMap.ts";
@@ -21,12 +20,13 @@ import {
 import { registerScientLibraryInstance, type ScientLibraryLocation } from "./libraryRoot.ts";
 import { scientLibraryMoveInternals } from "./libraryMove.ts";
 import type { ScientSourceActor } from "./model.ts";
-import { assertScientProjectDirectory } from "./projectFiles.ts";
+import { assertScientProjectDirectory, scientProjectRootFor } from "./projectFiles.ts";
 import { listScientSourceRecords, scientSourceStoreInternals } from "./store.ts";
 import {
   assertSafeIdentifier,
   atomicWriteJson,
   ensureDirectory,
+  formatJson,
   isNodeError,
 } from "./storeFiles.ts";
 import {
@@ -68,12 +68,6 @@ export const SCIENT_REVIEW_COMBINED_NOTE = "Decided differently in two copies";
 export interface ScientReviewConflict {
   readonly conflictId: string;
   readonly review: ScientSystematicReview;
-}
-
-async function projectRootFor(projectRoot: string): Promise<string> {
-  const root = await NodeFSP.realpath(projectRoot);
-  await readScientProjectIdentity(root);
-  return root;
 }
 
 const conflictFolder = (root: string, reviewId: string) => {
@@ -121,7 +115,7 @@ export async function listScientReviewConflicts(input: {
   readonly projectRoot: string;
   readonly reviewId: string;
 }): Promise<ReadonlyArray<ScientReviewConflict>> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = conflictFolder(root, input.reviewId);
   let names: string[];
   try {
@@ -349,8 +343,7 @@ export async function resolveScientReviewConflict(input: {
   | { readonly outcome: "not-found" }
   | { readonly outcome: "version-changed" }
 > {
-  const root = await projectRootFor(input.projectRoot);
-  const { projectId } = await readScientProjectIdentity(root);
+  const { root, projectId } = await scientProjectRootFor(input.projectRoot);
   const { instanceId } = await registerScientLibraryInstance({
     library: input.library,
     projectId,
@@ -443,11 +436,7 @@ export async function resolveScientReviewConflict(input: {
       // Section 4's order: the snapshot first, read back, then the review that names its records.
       // Joined into what is there, so a crash before the review is written loses no entry.
       await publishScientReviewSnapshotAt(inForceSnapshot, kept);
-      await publishChecked(
-        reviewFile(root, input.reviewId),
-        `${JSON.stringify(next, null, 2)}\n`,
-        MAX_REVIEW_BYTES,
-      );
+      await publishChecked(reviewFile(root, input.reviewId), formatJson(next), MAX_REVIEW_BYTES);
     }
     await NodeFSP.rm(conflictReviewPath, { force: true });
     await removeScientReviewSnapshotAt(conflictSnapshot);
@@ -508,7 +497,7 @@ export async function readScientReviewVersions(input: {
   /** With `differencesOf`; null when either version is missing or does not decode. */
   readonly differences?: ScientReviewVersionDifferences | null;
 }> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const conflicts = await listScientReviewConflicts(input);
   const text = conflicts.length > 0 ? await readText(reviewFile(root, input.reviewId)) : null;
   const here = reviewOrNull(text);
@@ -692,7 +681,7 @@ export async function readScientReviewCombineReport(input: {
   readonly projectRoot: string;
   readonly reviewId: string;
 }): Promise<(ScientReviewCombineReport & { readonly combinedAt: string }) | null> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const text = await readText(
     NodePath.join(conflictFolder(root, input.reviewId), COMBINE_REPORT_FILE),
   );
@@ -709,7 +698,7 @@ export async function dismissScientReviewCombineReport(input: {
   readonly projectRoot: string;
   readonly reviewId: string;
 }): Promise<"dismissed" | "nothing-to-dismiss"> {
-  const root = await projectRootFor(input.projectRoot);
+  const { root } = await scientProjectRootFor(input.projectRoot);
   const folder = conflictFolder(root, input.reviewId);
   return scientSourceStoreInternals.withOperationLock(`${root}:reviews-write`, async () => {
     const filePath = NodePath.join(folder, COMBINE_REPORT_FILE);

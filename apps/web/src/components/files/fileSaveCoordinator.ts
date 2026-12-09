@@ -77,6 +77,12 @@ interface OwnedIntent {
   readonly mutationId: string;
 }
 
+/** The recovery the user is reviewing; a null id reviews an unchanged refusal. */
+interface RecoveryReview {
+  readonly recoveryId: string | null;
+  readonly currentRevision: string | null;
+}
+
 /** One owned write intent survives an ambiguous transport outcome, including newer edits. */
 export class FileSaveCoordinator<A = unknown, E = unknown> {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -90,10 +96,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private pendingResolution: PendingResolution | null = null;
   private activePersist: Promise<void> | null = null;
   private activeRecovery: Promise<boolean> | null = null;
-  private activeRecoveryReview: {
-    readonly recoveryId: string | null;
-    readonly currentRevision: string | null;
-  } | null = null;
+  private activeRecoveryReview: RecoveryReview | null = null;
   private intent: OwnedIntent | null = null;
   private failureKind: DocumentPersistenceFailureKind | null = null;
   private failureMutationId: string | null = null;
@@ -114,14 +117,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private observedCurrent: { readonly source: string; readonly revision: string };
   private journalToken: string | undefined;
   private journalLane: Promise<void> = Promise.resolve();
+  /** The lane tail while it is a draft copy that has not taken its snapshot yet. */
+  private queuedCopy: Promise<void> | null = null;
   private journalBlocked = false;
   private retired = false;
   private retainedRenameIntent: DocumentRenameIntent | null = null;
   private completedRenameReceipt: DocumentRenameIntent | null = null;
-  private pendingReview: {
-    readonly recoveryId: string | null;
-    readonly currentRevision: string | null;
-  } | null = null;
+  private pendingReview: RecoveryReview | null = null;
   private readonly initialization: Promise<void>;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {
@@ -499,6 +501,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private checkpoint(): Promise<void> {
     const write = this.journalLane.then(async () => {
       await this.initialization;
+      // The snapshot below carries every change made before this point.
+      this.queuedCopy = null;
       await this.replaceJournal();
     });
     this.journalLane = write.catch((error: unknown) => this.blockJournal(error));
@@ -506,7 +510,11 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   }
 
   private copyDraft(): void {
+    // An unstarted copy at the lane tail snapshots when it runs, so it already
+    // carries this change: a typing burst queues one full-draft write, not one per key.
+    if (this.queuedCopy === this.journalLane) return;
     void this.checkpoint().catch(() => undefined);
+    this.queuedCopy = this.journalLane;
   }
 
   private async restoreJournal(): Promise<void> {
@@ -762,19 +770,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       this.options.canPersist?.() === false
     )
       return Promise.resolve(false);
-    this.clearTimer();
-    this.activeRecoveryReview = { recoveryId, currentRevision };
-    this.pendingReview = this.activeRecoveryReview;
-    this.copyDraft();
-    const operation = this.acceptCurrent(recoveryId, currentRevision);
-    this.activeRecovery = operation;
-    void operation.finally(() => {
-      if (this.activeRecovery === operation) {
-        this.activeRecovery = null;
-        this.activeRecoveryReview = null;
-      }
-    });
-    return operation;
+    return this.runRecovery({ recoveryId, currentRevision }, () =>
+      this.acceptCurrent(recoveryId, currentRevision),
+    );
   }
   /** Review a proven pre-publication refusal without claiming a durable mutation acknowledgement. */
   reviewUnchangedRefusal(currentRevision: string | null): Promise<boolean> {
@@ -792,11 +790,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       this.options.canPersist?.() === false
     )
       return Promise.resolve(false);
-    this.clearTimer();
-    this.activeRecoveryReview = { recoveryId: null, currentRevision };
-    this.pendingReview = this.activeRecoveryReview;
-    this.copyDraft();
-    const operation = (async () => {
+    return this.runRecovery({ recoveryId: null, currentRevision }, async () => {
       try {
         if (!(await this.ready())) return false;
         await this.checkpoint();
@@ -836,7 +830,16 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
         this.options.onRecoveryFailure?.(error);
         return false;
       }
-    })();
+    });
+  }
+
+  /** Copies the draft, then runs one recovery that later reviews of the same choice join. */
+  private runRecovery(review: RecoveryReview, start: () => Promise<boolean>): Promise<boolean> {
+    this.clearTimer();
+    this.activeRecoveryReview = review;
+    this.pendingReview = review;
+    this.copyDraft();
+    const operation = start();
     this.activeRecovery = operation;
     void operation.finally(() => {
       if (this.activeRecovery === operation) {

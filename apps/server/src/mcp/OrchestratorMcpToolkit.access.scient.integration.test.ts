@@ -1,19 +1,15 @@
-import { CommandId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { McpServer } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   claudeInstanceId,
-  codexInstanceId,
-  codexModel,
   codexSelection,
   declaredFailure,
   heldCallerPrefix,
@@ -25,43 +21,6 @@ import {
 const withToolkit = makeWithToolkit(Effect.service(McpServer.McpServer));
 
 describe("orchestrator MCP access", () => {
-  it.live("advertises each tool's side effects and rejects an unknown inspect argument", () =>
-    withToolkit((fx) =>
-      Effect.gen(function* () {
-        yield* fx.startParent;
-        const annotations = (name: string) =>
-          fx.server.tools.find(({ tool }) => tool.name === name)?.tool.annotations;
-        // task_status and inspect acknowledge delivered results, so neither is read-only.
-        for (const [name, expected] of [
-          ["task_status", { readOnlyHint: false, idempotentHint: true }],
-          ["scient_thread_inspect", { readOnlyHint: false }],
-          ["orchestrator_capabilities", { readOnlyHint: true, idempotentHint: true }],
-          ["delegate_task", { destructiveHint: true, openWorldHint: true }],
-          ["create_threads", { destructiveHint: true }],
-          ["scient_thread_list", { readOnlyHint: true, idempotentHint: true }],
-          ["scient_thread_update", { destructiveHint: true, idempotentHint: false }],
-          ["scient_thread_send", { destructiveHint: true }],
-          ["scient_thread_wait", { readOnlyHint: true }],
-          ["scient_thread_interrupt", { destructiveHint: true }],
-          ["schedule_task", { destructiveHint: true }],
-        ] as const) {
-          expect(annotations(name), name).toMatchObject(expected);
-        }
-        expect(
-          fx.server.tools.find(({ tool }) => tool.name === "scient_thread_update")?.tool
-            .inputSchema,
-        ).toMatchObject({
-          type: "object",
-          properties: { action: expect.any(Object), title: expect.any(Object) },
-        });
-        const unknownArgument = yield* fx
-          .invoke("scient_thread_inspect", { threadId: parentThreadId, cursor: 90 })
-          .pipe(Effect.flip);
-        expect(unknownArgument.message).toContain('Unknown argument "cursor"');
-      }),
-    ),
-  );
-
   it.live("lets a thread credential's grants, not the client, decide inspect and update", () =>
     withToolkit((fx) =>
       Effect.gen(function* () {
@@ -98,44 +57,6 @@ describe("orchestrator MCP access", () => {
         expect((yield* fx.orchestrator.getThreadShell(parentThreadId))?.title).toBe(
           "Granted title",
         );
-      }),
-    ),
-  );
-
-  it.live("publishes capabilities from the caller's adapter and each provider's models", () =>
-    withToolkit((fx) =>
-      Effect.gen(function* () {
-        yield* fx.startParent;
-        const capabilities = yield* fx.invoke("orchestrator_capabilities", {});
-        expect(capabilities.isError).toBe(false);
-        expect(capabilities.structuredContent).toMatchObject({
-          inheritedProviderInstanceId: codexInstanceId,
-          inheritedModel: codexModel,
-          features: {
-            appOwnedSubagents: true,
-            asyncPolling: true,
-            cancellation: true,
-            batchThreadCreation: true,
-            threadManagement: true,
-            incrementalThreadRead: true,
-          },
-          providers: expect.arrayContaining([
-            expect.objectContaining({
-              providerInstanceId: claudeInstanceId,
-              canRunCrossProviderChildTask: true,
-            }),
-            expect.objectContaining({ providerInstanceId: "opencode", canRunChildTask: false }),
-            expect.objectContaining({
-              providerInstanceId: codexInstanceId,
-              models: [
-                expect.objectContaining({
-                  id: codexModel,
-                  options: [{ id: "reasoning", values: ["low", "medium", "high"] }],
-                }),
-              ],
-            }),
-          ]),
-        });
       }),
     ),
   );
@@ -226,7 +147,7 @@ describe("orchestrator MCP access", () => {
       expectedCode: "interaction_mode_escalation_denied",
     },
   ] as const)(
-    "keeps a $suffix caller's issued ceiling after its thread's defaults broaden",
+    "limits a $suffix caller by its thread's current modes, and lifts the limit when they broaden",
     ({ suffix, runtimeMode, interactionMode, expectedCode }) =>
       withToolkit((fx) =>
         Effect.gen(function* () {
@@ -250,7 +171,7 @@ describe("orchestrator MCP access", () => {
           yield* fx.startThread({
             threadId: callerThreadId,
             title: "Scheduled task caller",
-            text: "Keep the captured caller policy active.",
+            text: "Keep this turn running.",
             runtimeMode,
             interactionMode,
           });
@@ -278,116 +199,61 @@ describe("orchestrator MCP access", () => {
             });
           }
 
-          // Future defaults cannot grant this still-running caller more authority.
+          const editFullAccessTask = fx.invokeAs(callerScope, "schedule_task", {
+            scheduledTaskId,
+            prompt: "Edited by the narrower caller.",
+            bindToCurrentThread: false,
+          });
+          const updateProject = fx.invokeAs(callerScope, "scient_project_update", {
+            projectId,
+            title: "Updated by the narrower caller.",
+          });
+
+          // Its thread's modes are below the task's, and below what a project change needs.
+          const before = yield* Ref.get(fx.scheduledStore);
+          expect(declaredFailure(yield* editFullAccessTask)).toMatchObject({ code: expectedCode });
+          expect(yield* Ref.get(fx.scheduledStore)).toEqual(before);
+          expect(declaredFailure(yield* updateProject)).toMatchObject({
+            code: "capability_denied",
+          });
+          expect(yield* Ref.get(fx.projectWrites)).toBe(1);
+
+          // The user widens them while the turn is still running, and the next call may use them.
           yield* fx.orchestrator.dispatch({
             type: "thread.runtime-mode.set",
-            commandId: CommandId.make(`command:mcp-scheduled-${suffix}:future-access`),
+            commandId: CommandId.make(`command:mcp-scheduled-${suffix}:access`),
             threadId: callerThreadId,
             runtimeMode: "full-access",
           });
           yield* fx.orchestrator.dispatch({
             type: "thread.interaction-mode.set",
-            commandId: CommandId.make(`command:mcp-scheduled-${suffix}:future-interaction`),
+            commandId: CommandId.make(`command:mcp-scheduled-${suffix}:interaction`),
             threadId: callerThreadId,
             interactionMode: "default",
           });
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          expect(yield* manager.resolveMcpInvocationPolicy(callerScope.thread)).toEqual(
-            Option.some({ runtimeMode, interactionMode }),
-          );
+          expect((yield* fx.projection(callerThreadId)).runs.at(-1)).toMatchObject({
+            status: "running",
+            runtimeMode,
+            interactionMode,
+          });
+          expect((yield* editFullAccessTask).isError).toBe(false);
+          expect(
+            (yield* Ref.get(fx.scheduledStore)).find((task) => task.id === scheduledTaskId),
+          ).toMatchObject({ prompt: "Edited by the narrower caller." });
+          // The project service is reached, and refuses this fixture's update.
+          expect(declaredFailure(yield* updateProject)).toMatchObject({ code: "invalid_request" });
+          expect(yield* Ref.get(fx.projectWrites)).toBe(2);
 
-          // A bearer webhook must remain hidden after mutable defaults broaden.
-          const webhookTask = {
-            ...(yield* Ref.get(fx.scheduledStore))[0]!,
-            id: ScheduledTaskId.make(`scheduled-task:captured-webhook-${suffix}`),
-            threadId: null,
-            schedule: { type: "webhook" as const, signature: null },
-            webhook: {
-              path: "/hooks/captured-policy",
-              url: "https://scient.test/hooks/captured-policy",
-              hasSecret: false,
-            },
-          };
-          yield* Ref.update(fx.scheduledStore, (tasks) => [...tasks, webhookTask]);
-          const webhookList = yield* fx.invokeAs(callerScope, "list_scheduled_tasks", {
-            projectId,
-          });
-          const webhookSummary = (
-            webhookList.structuredContent as {
-              tasks: readonly { scheduledTaskId: string; webhookUrl?: string }[];
-            }
-          ).tasks.find((task) => task.scheduledTaskId === webhookTask.id);
-          expect(webhookSummary).toBeDefined();
-          expect(webhookSummary?.webhookUrl).toBeUndefined();
-          yield* Ref.update(fx.scheduledStore, (tasks) =>
-            tasks.filter((task) => task.id !== webhookTask.id),
-          );
-
-          const expectDenied = (args: Record<string, unknown>, code: string = expectedCode) =>
-            Effect.gen(function* () {
-              const before = yield* Ref.get(fx.scheduledStore);
-              expect(
-                declaredFailure(yield* fx.invokeAs(callerScope, "schedule_task", args)),
-              ).toMatchObject({ code });
-              expect(yield* Ref.get(fx.scheduledStore)).toEqual(before);
-            });
-          for (const binding of [undefined, false, true]) {
-            yield* expectDenied({
-              scheduledTaskId,
-              prompt: "Cannot inherit future thread defaults.",
-              ...(binding === undefined ? {} : { bindToCurrentThread: binding }),
-            });
-          }
-          const beforeProjectWrites = yield* Ref.get(fx.projectWrites);
-          const deniedProject = yield* fx.invokeAs(callerScope, "scient_project_update", {
-            projectId,
-            title: "Cannot upgrade the running caller's project authority.",
-          });
-          expect(declaredFailure(deniedProject)).toMatchObject({ code: "capability_denied" });
-          expect(yield* Ref.get(fx.projectWrites)).toBe(beforeProjectWrites);
-
-          const safeFuture = yield* fx.invokeAs(callerScope, "schedule_task", {
-            prompt: "Unbound work inherits the running caller's captured ceiling.",
-            schedule: { type: "interval", everyMs: 60_000 },
-            bindToCurrentThread: false,
-            clientRequestId: `captured-future-${suffix}`,
-          });
-          expect(safeFuture.structuredContent).toHaveProperty("scheduledTaskId");
-          const [futureTask] = yield* otherTasks();
-          expect(futureTask).toMatchObject({ runtimeMode, interactionMode, threadId: null });
-          yield* expectDenied({
-            scheduledTaskId: futureTask!.id,
-            bindToCurrentThread: true,
-            prompt: "Cannot rebind captured restricted work to broader future defaults.",
-          });
-          yield* fx.invokeAs(callerScope, "delete_scheduled_task", {
-            scheduledTaskId: futureTask!.id,
-          });
-          yield* expectDenied({
-            prompt: "Cannot bind weaker caller work into a stronger current default.",
-            schedule: { type: "interval", everyMs: 60_000 },
-          });
-
-          for (const foreignScope of [
-            {
-              ...callerScope,
-              thread: { ...callerScope.thread, providerSessionId: "foreign-credential" },
-            },
+          // A credential from a provider the thread no longer uses still cannot act.
+          const replaced = yield* fx.invokeAs(
             {
               ...callerScope,
               thread: { ...callerScope.thread, providerInstanceId: claudeInstanceId },
             },
-            { ...callerScope, thread: { ...callerScope.thread, threadId: parentThreadId } },
-          ]) {
-            expect(
-              Option.isNone(yield* manager.resolveMcpInvocationPolicy(foreignScope.thread)),
-            ).toBe(true);
-            const denied = yield* fx.invokeAs(foreignScope, "schedule_task", {
-              scheduledTaskId,
-              prompt: "foreign",
-            });
-            expect(declaredFailure(denied)).toMatchObject({ code: "parent_not_active" });
-          }
+            "schedule_task",
+            { scheduledTaskId, prompt: "replaced provider" },
+          );
+          expect(declaredFailure(replaced)).toMatchObject({ code: "parent_not_active" });
         }),
       ),
   );

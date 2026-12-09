@@ -1,17 +1,9 @@
-/* Scoped to conversational content; the application shell remains LTR. */
+/* Scoped to conversational content; the interface direction follows the UI language (scient-interface-direction.css). */
 .chat-markdown[data-scient-content-direction="rtl"],
 .chat-markdown[data-scient-content-direction="ltr"],
 [data-scient-composer-surface][data-scient-content-direction="rtl"],
 [data-scient-composer-surface][data-scient-content-direction="ltr"] {
   text-align: start;
-}
-
-.chat-markdown[data-scient-content-direction="rtl"] ul,
-.chat-markdown[data-scient-content-direction="ltr"] ul,
-.chat-markdown[data-scient-content-direction="rtl"] ol,
-.chat-markdown[data-scient-content-direction="ltr"] ol {
-  padding: 0;
-  padding-inline-start: 1.25rem;
 }
 
 .chat-markdown[data-scient-content-direction="rtl"] blockquote,
@@ -42,13 +34,6 @@
 
 .chat-markdown :is(th, td)[data-scient-table-column-direction="rtl"] {
   text-align: right;
-}
-
-.chat-markdown[data-scient-content-direction="rtl"] li.task-list-item input[type="checkbox"],
-.chat-markdown[data-scient-content-direction="ltr"] li.task-list-item input[type="checkbox"] {
-  margin: 0 0 0.15em;
-  margin-inline-start: -1.25rem;
-  margin-inline-end: 0.35em;
 }
 
 .chat-markdown [dir="ltr"] {

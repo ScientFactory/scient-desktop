@@ -167,6 +167,13 @@ export const AccountSecretSummary = Schema.Struct({
    */
   refusedAt: Schema.optional(IsoDateTime),
   /**
+   * Passwords only: when the site refused this value once, without saying so on the page, within
+   * 30 days of it working (`verifiedAt`). Written on every copy holding the same value for the
+   * same login. That one refusal is an ordinary failure; the next, on any of those copies, sets
+   * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
+   */
+  doubtedAt: Schema.optional(IsoDateTime),
+  /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
    */
@@ -389,6 +396,26 @@ export const AccountSignInOutcome = Schema.Literals([
   "failed",
 ]);
 export type AccountSignInOutcome = typeof AccountSignInOutcome.Type;
+
+/**
+ * Why Scient won't sign in to a login by itself now (`automaticSignInBlocks`), in its order: what
+ * the site said last, the person's choices, then the hour: a failed sign-in of the login or a
+ * network-level limit on its site (`site-failed`; for tab autofill, any failed sign-in on the
+ * site), or a submit by itself not settled yet (`site-busy`).
+ */
+export const AutomaticSignInBlock = Schema.Literals([
+  "limited",
+  "password-rejected",
+  "code-rejected",
+  "needs-you",
+  "failed",
+  "one-session",
+  "signed-out",
+  "renewal-off",
+  "site-failed",
+  "site-busy",
+]);
+export type AutomaticSignInBlock = typeof AutomaticSignInBlock.Type;
 
 /**
  * Where an account's sign-in stands. Besides `signed-in`, a sign-in attempt ends in `needs-you`,
@@ -883,6 +910,22 @@ export const AccountActivityEntry = Schema.Struct({
   detail: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
   /** A password the user typed while Scient signed them in: kept, or left for its linked store. */
   keptTyped: Schema.optional(Schema.Literals(["kept", "linked"])),
+  /**
+   * A failed sign-in's last page, whose origin is `detail`: whether its form said it refused the
+   * password, and what it said on screen, redacted. Kept by the computer that ran the sign-in and
+   * shown only in the person's own Scient windows; never to agents or telemetry.
+   */
+  lastPage: Schema.optional(
+    Schema.Struct({
+      refused: Schema.Boolean,
+      said: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    }),
+  ),
+  /**
+   * A refusal of the saved password: `doubted` once while it had worked lately (an ordinary
+   * failure), else `counted` against it. A closed code, for telemetry.
+   */
+  refusal: Schema.optional(Schema.Literals(["doubted", "counted"])),
 });
 export type AccountActivityEntry = typeof AccountActivityEntry.Type;
 
@@ -1238,9 +1281,15 @@ export const AccountHandoff = Schema.Struct({
       Schema.Struct({
         codeId: TrimmedNonEmptyString,
         source: Schema.Literals(["messages", "mail"]),
+        /** Found in this app rather than Messages; `source` stays one an older client knows. */
+        app: Schema.optional(Schema.Literal("whatsapp")),
         at: IsoDateTime,
         /** Who sent a code that names no service, or one others share: the person tells. */
         from: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+        /** The switch it was found under, by source id; absent for this Mac's Messages and Mail. */
+        sourceId: Schema.optional(TrimmedNonEmptyString),
+        /** Scient picked it among the message's numbers: the person checks it before inserting. */
+        ambiguous: Schema.optional(Schema.Literal(true)),
       }),
     ),
   ),
@@ -1250,6 +1299,11 @@ export const AccountHandoff = Schema.Struct({
   useSavedRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** The login has backup codes: one tap types the next (`BACKUP_CODE_ID`), never on its own. */
   backupCodes: Schema.optional(Schema.Literal(true)),
+  /**
+   * The box may take the saved authenticator key's code: one tap types it (`SAVED_KEY_CODE_ID`).
+   * Never on a box that says its code was texted or mailed.
+   */
+  savedKey: Schema.optional(Schema.Literal(true)),
   /** The site refused the password last tried in this tab, the person's or Scient's. */
   refused: Schema.optional(Schema.Literal("password")),
   /** The page lists accounts, none of them the saved one: the person picks. */
@@ -1278,6 +1332,17 @@ export const AccountSignInEnd = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "needs-you", "cancelled", "failed", "timed-out"]),
   message: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  /**
+   * A failure's last page and what it said on screen, redacted, its tab closed: kept by the
+   * computer that ran the sign-in, shown only in the person's own Scient windows; never to agents
+   * or telemetry.
+   */
+  siteSaid: Schema.optional(
+    Schema.Struct({
+      host: TrimmedNonEmptyString,
+      text: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    }),
+  ),
   at: IsoDateTime,
 });
 export type AccountSignInEnd = typeof AccountSignInEnd.Type;
@@ -1299,9 +1364,14 @@ export const AccountNeedsYou = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   /** What to do, in a few words. */
   detail: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-  /** What answers it: signing in, allowing a use in its chat, or saving what a card asked for. */
+  /**
+   * What answers it: signing in, allowing a use in its chat, or saving what a card asked for.
+   * Without one, an API key's entry is answered by replacing the key, and a connector's by its repair.
+   */
   action: Schema.optional(Schema.Literals(["sign-in", "allow", "save"])),
   accountId: Schema.optional(AccountId),
+  /** The connector to sign in to again or give a key (`ConnectorId`). */
+  connectorId: Schema.optional(TrimmedNonEmptyString),
   /** The chat it came from, when there is one. */
   threadId: Schema.optional(ThreadId),
   since: IsoDateTime,
@@ -1310,11 +1380,21 @@ export type AccountNeedsYou = typeof AccountNeedsYou.Type;
 export const AccountNeedsYouDismissInput = Schema.Struct({ needId: TrimmedNonEmptyString });
 /** The code id that asks for the login's next backup code instead of a found one. */
 export const BACKUP_CODE_ID = "backup";
-export const AccountHandoffInsertCodeInput = Schema.Struct({
-  handoffId: TrimmedNonEmptyString,
-  /** A found code's id, or `BACKUP_CODE_ID`. */
-  codeId: TrimmedNonEmptyString,
-});
+/** The code id that asks for the saved authenticator key's code. */
+export const SAVED_KEY_CODE_ID = "saved-key";
+export const AccountHandoffInsertCodeInput = Schema.Union([
+  Schema.Struct({
+    handoffId: TrimmedNonEmptyString,
+    /** A found code's id, `BACKUP_CODE_ID` or `SAVED_KEY_CODE_ID`. */
+    codeId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    handoffId: TrimmedNonEmptyString,
+    /** A code the person's phone read from a text they let it read (`ACCOUNTS_PROTOCOL_5`). */
+    code: Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^\d{4,8}$/))),
+  }),
+]);
+export type AccountHandoffInsertCodeInput = typeof AccountHandoffInsertCodeInput.Type;
 
 /**
  * Which browser profile a tab opens in, as the user chose it: per project, and per conversation
@@ -1737,8 +1817,34 @@ export type AccountGoogleSessions = typeof AccountGoogleSessions.Type;
 /** Where Scient may look for a sign-in code: Messages and Mail on the server's Mac. On by default. */
 export const AccountCodeSources = Schema.Struct({
   messages: Schema.Boolean,
+  /**
+   * Connected mailboxes the person allowed for sign-in codes, by source id; absent leaves them as
+   * they are (a client that predates them), and a mailbox not listed is off.
+   */
+  mailboxes: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(50),
+    ),
+  ),
+  /** Linked WhatsApp as a code source: off unless the person turned it on; absent leaves it. */
+  whatsapp: Schema.optional(Schema.Boolean),
 });
 export type AccountCodeSources = typeof AccountCodeSources.Type;
+
+/** A code source beside the Mac's Messages and Mail, on the server's computer. */
+export const AccountConnectedCodeSource = Schema.Struct({
+  /** `mailbox:<connector id>` or `whatsapp`: what `AccountCodeSources` lists. */
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literals(["mailbox", "whatsapp"]),
+  name: TrimmedNonEmptyString,
+  on: Schema.Boolean,
+  /**
+   * `ready`: read when on. `needs-sign-in`: the connector lost its sign-in. `not-linked`: WhatsApp
+   * isn't linked. `unsupported`: a mailbox Scient can't read codes from yet.
+   */
+  state: Schema.Literals(["ready", "needs-sign-in", "not-linked", "unsupported"]),
+});
+export type AccountConnectedCodeSource = typeof AccountConnectedCodeSource.Type;
 
 export const AccountCodeSourcesResult = Schema.Struct({
   /** macOS refused to open Messages; Scient needs Full Disk Access. */
@@ -1748,8 +1854,10 @@ export const AccountCodeSourcesResult = Schema.Struct({
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
+ * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
+ * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
  */
-export const ACCOUNTS_PROTOCOL = 3;
+export const ACCOUNTS_PROTOCOL = 5;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1762,6 +1870,14 @@ export const ACCOUNTS_PROTOCOL_1 = 1;
  * Undo (`accounts.passwords.undo`).
  */
 export const ACCOUNTS_PROTOCOL_2 = 2;
+/**
+ * 4: codes in the person's own tabs: `accounts.tabCode` and its `evidence`, answered in a tab the
+ * server runs no sign-in in, and the hand-off's `savedKey`, which `SAVED_KEY_CODE_ID` inserts. A
+ * client sends `tabCode` only to a server at 4 or above.
+ */
+export const ACCOUNTS_PROTOCOL_4 = 4;
+/** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
+export const ACCOUNTS_PROTOCOL_5 = 5;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -1805,6 +1921,8 @@ export const AccountManagedElsewhereItem = Schema.Struct({
   href: Schema.Literals(["/settings/source-control", "/settings/custom-models"]),
   /** How Source Control holds a GitHub login: the gh CLI, the app sign-in, or a token. */
   via: Schema.optional(Schema.Literals(["gh", "app", "token"])),
+  /** Source Control still holds this GitHub login, but GitHub no longer accepts its sign-in. */
+  signedOut: Schema.optional(Schema.Boolean),
 });
 export type AccountManagedElsewhereItem = typeof AccountManagedElsewhereItem.Type;
 
@@ -1827,11 +1945,33 @@ export const AccountsSnapshot = Schema.Struct({
    * has no such setting.
    */
   renewAutomatically: Schema.optional(Schema.Boolean),
+  /**
+   * Each login's last second step as Scient saw it: `none`, the saved 2FA key (`totp`), or a code
+   * sent to the person (`code`). Absent for a login never seen to sign in, and from older servers.
+   */
+  signInFactors: Schema.optional(
+    Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
+  ),
+  /**
+   * Logins whose sign-ins by itself wait out the hour (`AccountsService.signInBudget`), until
+   * `until`: a failed sign-in of the login, a limit on its site, or its tab's submit not settled.
+   */
+  signInHours: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        accountId: AccountId,
+        block: Schema.Literals(["site-failed", "site-busy"]),
+        until: IsoDateTime,
+      }),
+    ),
+  ),
   codeNotices: Schema.optional(Schema.Array(AccountCodeNotice)),
   /** The server's Mac, where codes are read; absent when the server isn't a Mac. */
   codeSourcesHost: Schema.optional(
     Schema.Struct({ computer: TrimmedNonEmptyString, readable: Schema.Boolean }),
   ),
+  /** Mailboxes and WhatsApp on the server's computer, whatever it runs on; absent when none. */
+  connectedCodeSources: Schema.optional(Schema.Array(AccountConnectedCodeSource)),
   /** Sites (`https://` origins) where the person said not to offer saving a sign-in. */
   neverAsk: Schema.optional(Schema.Array(Schema.String)),
   /**
@@ -2458,6 +2598,22 @@ export const AccountKeepTypedInput = Schema.Struct({
   password: SecretValue,
 });
 export type AccountKeepTypedInput = typeof AccountKeepTypedInput.Type;
+
+/**
+ * A sign-in code box showed in a tab Scient runs no sign-in in, on a site with a saved login: the
+ * server's code handler answers it there, as in its own sign-ins. Digits never reach the client.
+ */
+export const AccountTabCodeInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  origin: AccountFillValuesInput.fields.origin,
+  /**
+   * Why the client takes the box for a sign-in's: it says it takes a one-time code, or a sign-in
+   * form showed in the tab moments before. Absent, the page itself must say so.
+   */
+  evidence: Schema.optional(Schema.Literals(["one-time-code", "sign-in"])),
+});
+export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
 
 /**
  * How a sign-in with this saved password on the user's own tab ended. `attempt`, from the fill,

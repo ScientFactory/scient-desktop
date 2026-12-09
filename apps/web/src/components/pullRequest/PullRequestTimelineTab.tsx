@@ -3,7 +3,7 @@ import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
+import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
@@ -26,7 +26,14 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
@@ -131,7 +138,7 @@ function TimelineMarker({
   return (
     <span
       className={cn(
-        "absolute left-0 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center bg-background",
+        "absolute start-0 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center bg-background",
         className,
       )}
     >
@@ -230,7 +237,7 @@ function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnH
     <Button
       size="icon-xs"
       variant="ghost-muted"
-      className="-mr-1 shrink-0"
+      className="-me-1 shrink-0"
       aria-label={gt`Open activity on host`}
       onClick={(event) => onOpen(url, event)}
     >
@@ -342,7 +349,7 @@ function ConversationCard({
           ) : null}
           {canReact || event.reactions.length > 0 ? (
             <PullRequestReactionBar
-              className="ml-auto justify-end"
+              className="ms-auto justify-end"
               reactions={event.reactions}
               canReact={canReact}
               subjectId={event.id}
@@ -392,7 +399,13 @@ function uniqueConversationActors(events: ReadonlyArray<PullRequestTimelineEvent
   return [...actors.values()];
 }
 
+interface Disclosure {
+  readonly saved: boolean | undefined;
+  readonly onChange: (open: boolean) => void;
+}
+
 function ConversationGroup({
+  disclosure,
   revealAnchor,
   events,
   editable,
@@ -400,6 +413,7 @@ function ConversationGroup({
   onOpen,
   reactions,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
@@ -407,18 +421,23 @@ function ConversationGroup({
   onOpen: OpenOnHost;
   reactions: ReactionSurface;
 }) {
-  const [open, setOpen] = useState(
+  const [open, setOpenState] = useState(
     () =>
-      revealAnchor != null &&
-      events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
+      disclosure.saved ??
+      (revealAnchor != null &&
+        events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url))),
   );
+  const setOpen = (next: boolean) => {
+    setOpenState(next);
+    disclosure.onChange(next);
+  };
   const gt = useGT();
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
 
   return (
-    <div className="relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div className="relative mb-5 ps-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
       <ActorTimelineMarker
         actors={actors}
         className="top-6"
@@ -429,7 +448,7 @@ function ConversationGroup({
         <div>
           <CollapsibleTrigger
             className={cn(
-              "flex w-full min-w-0 items-center gap-3 py-2 text-left transition-opacity hover:opacity-100",
+              "flex w-full min-w-0 items-center gap-3 py-2 text-start transition-opacity hover:opacity-100",
               open ? "text-foreground opacity-100" : "text-muted-foreground opacity-55",
             )}
           >
@@ -486,6 +505,7 @@ function ConversationGroup({
 }
 
 function ReviewThreadEvent({
+  disclosure,
   revealAnchor,
   event,
   thread,
@@ -495,6 +515,7 @@ function ReviewThreadEvent({
   reactions,
   detail,
 }: {
+  disclosure: Disclosure;
   revealAnchor?: string | null;
   event: PullRequestTimelineEvent;
   thread: PullRequestTimelineThread;
@@ -508,16 +529,17 @@ function ReviewThreadEvent({
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
-      (revealAnchor != null &&
+      disclosure.saved ??
+      ((revealAnchor != null &&
         [event, ...thread.replies].some((item) =>
           pullRequestAnchorMatchesUrl(revealAnchor, item.url),
         )) ||
-      (!thread.isResolved && !dismissed),
+        (!thread.isResolved && !dismissed)),
   );
   const replyCount = thread.replies.length + thread.moreReplies;
 
   return (
-    <div className="group relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div className="group relative mb-5 ps-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
         className="top-4"
@@ -526,9 +548,12 @@ function ReviewThreadEvent({
       />
       <button
         type="button"
-        className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-left text-2xs text-muted-foreground hover:text-foreground"
+        className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-start text-2xs text-muted-foreground hover:text-foreground"
         aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => {
+          setExpanded(!expanded);
+          disclosure.onChange(!expanded);
+        }}
       >
         {thread.path === null ? (
           <span className="min-w-0 truncate">
@@ -578,7 +603,7 @@ function ReviewThreadEvent({
         )}
         <ChevronDownIcon
           aria-hidden
-          className={cn("ml-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
+          className={cn("ms-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
         />
       </button>
       {expanded ? (
@@ -601,7 +626,7 @@ function ReviewThreadEvent({
             }
           />
           {thread.replies.length > 0 ? (
-            <div className="ml-2 space-y-1 border-l border-border/60 pl-3">
+            <div className="ms-2 space-y-1 border-s border-border/60 ps-3">
               {thread.replies.map((reply) => (
                 <ConversationCard
                   key={reply.id}
@@ -638,7 +663,7 @@ function CommitEvent({
   return (
     <button
       type="button"
-      className="group relative mb-5 block w-full cursor-pointer rounded-sm pl-12 text-left outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="group relative mb-5 block w-full cursor-pointer rounded-sm ps-12 text-start outline-none [contain-intrinsic-block-size:48px] [content-visibility:auto] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       aria-label={gt`View commit ${{ sha: event.id }}`}
       onClick={() => onOpen(event.id)}
     >
@@ -662,7 +687,7 @@ function CommitEvent({
           <PullRequestDiffStat
             additions={event.additions}
             deletions={event.deletions}
-            className="ml-auto shrink-0 font-mono text-3xs"
+            className="ms-auto shrink-0 font-mono text-3xs"
           />
         ) : null}
       </div>
@@ -716,7 +741,7 @@ function LifecycleEvent({
           };
 
   return (
-    <div className="relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div className="relative mb-5 ps-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
       <IconMarker icon={presentation.icon} />
       <div className="py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -773,14 +798,14 @@ function ReviewVerdictEvent({
       className={cn(
         "group relative mb-5",
         isTarget
-          ? "ml-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40 outline-none"
-          : "pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]",
+          ? "ms-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40 outline-none"
+          : "ps-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]",
         isTarget && event.body && "pb-2",
       )}
     >
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
-        className={cn("top-6", isTarget && "-left-12")}
+        className={cn("top-6", isTarget && "-start-12")}
         fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
       />
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
@@ -830,7 +855,7 @@ function ReviewVerdictEvent({
         ) : null}
         {canReact || event.reactions.length > 0 ? (
           <PullRequestReactionBar
-            className="ml-auto justify-end"
+            className="ms-auto justify-end"
             reactions={event.reactions}
             canReact={canReact}
             subjectId={event.id}
@@ -853,6 +878,11 @@ function ReviewVerdictEvent({
     </div>
   );
 }
+
+// Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
+const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed conversations, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
 export function PullRequestTimelineTab({
   revealUrl,
@@ -921,6 +951,8 @@ export function PullRequestTimelineTab({
       .filter((comment) => canEditPullRequestComment(detail, comment))
       .map((comment) => [comment.id, comment] as const),
   );
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
   const targetIndex = rows.findIndex((row) =>
@@ -944,6 +976,18 @@ export function PullRequestTimelineTab({
     reveal();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs for each clicked link and again when activity resolves its row
   }, [revealUrl, targetIndex]);
+  const restoringScroll = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scroller = listRef.current?.getScrollableNode();
+    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    if (!scroller || scrollTop === 0 || revealUrl !== undefined) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
@@ -952,18 +996,33 @@ export function PullRequestTimelineTab({
   };
 
   const rowKey = (row: PullRequestTimelineRow) => {
-    if (row.kind === "comments")
-      return `comments:${row.events[0]?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+    if (row.kind === "comments") {
+      // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
+      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
+      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+    }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
     return event.thread === undefined
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
+  const disclosureKey = `${environmentId}:${detail.url}`;
+  const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
+    const key = rowKey(row);
+    return {
+      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      onChange: (open) => {
+        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+      },
+    };
+  };
   const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
     if (row.kind === "comments") {
       return (
         <ConversationGroup
+          disclosure={disclosureFor(row)}
           events={row.events}
           revealAnchor={anchor}
           editable={editable}
@@ -977,6 +1036,7 @@ export function PullRequestTimelineTab({
     if (event.thread !== undefined) {
       return (
         <ReviewThreadEvent
+          disclosure={disclosureFor(row)}
           event={event}
           thread={event.thread}
           detail={detail}
@@ -1036,10 +1096,15 @@ export function PullRequestTimelineTab({
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}
+      onScroll={(event) => {
+        if (!restoringScroll.current) {
+          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+        }
+      }}
       tabIndex={-1}
       data-workspace-focus-default
       className="scrollbar-gutter-both h-full px-4 outline-none"
-      contentContainerClassName="relative mx-auto w-full max-w-3xl before:absolute before:bottom-10 before:left-[15px] before:top-6 before:w-px before:bg-border/45"
+      contentContainerClassName="relative mx-auto w-full max-w-3xl before:absolute before:bottom-10 before:start-[15px] before:top-6 before:w-px before:bg-border/45"
       ListHeaderComponent={
         anchor !== null && targetIndex < 0 && revealUrl === undefined ? (
           <p role="status" className="py-4 text-xs text-muted-foreground">

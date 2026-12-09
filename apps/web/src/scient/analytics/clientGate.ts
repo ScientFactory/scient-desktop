@@ -42,7 +42,7 @@ export function createAnalyticsClientGate<Connection extends object>(transport: 
     views: Set<() => void>;
   };
   const states = new WeakMap<Connection, State>();
-  const now = transport.now ?? Date.now;
+  const now = transport.now ?? (() => Date.now());
   const stateFor = (connection: Connection) => {
     let state = states.get(connection);
     if (!state) {

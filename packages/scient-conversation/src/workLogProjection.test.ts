@@ -132,27 +132,6 @@ describe("work-log export projection", () => {
     expect(serialized).not.toContain("native-session-1");
   });
 
-  it("starts a new entry when a finished call's id is reused", () => {
-    const call = (id: string, kind: string, status: string) =>
-      activity({
-        id,
-        kind,
-        turnId: "t1",
-        payload: { itemType: "command_execution", toolCallId: "call-1", status },
-      });
-    const { entries } = projectWorkLog([
-      call("first", "tool.completed", "completed"),
-      call("again", "tool.updated", "inProgress"),
-      call("again-done", "tool.completed", "failed"),
-    ]);
-    expect(entries.map((entry) => (entry._tag === "tool" ? [entry.id, entry.status] : []))).toEqual(
-      [
-        ["first", "completed"],
-        ["again", "failed"],
-      ],
-    );
-  });
-
   it("exports native tool inputs from raw history without depending on client projection", () => {
     const { entries } = projectWorkLog([
       activity({
@@ -242,21 +221,6 @@ describe("work-log export projection", () => {
     expect(entries).toEqual([]);
   });
 
-  it("bounds long output to a head and tail with an omission line", () => {
-    const output = Array.from({ length: 200 }, (_, index) => `line ${index + 1}`).join("\n");
-    const { entries } = projectWorkLog([
-      activity({
-        id: "a1",
-        kind: "tool.completed",
-        payload: { title: "Build", data: { rawOutput: { stdout: output } } },
-      }),
-    ]);
-    const entry = entries[0];
-    if (entry?._tag !== "tool" || entry.output === null) throw new Error("Expected output.");
-    expect(entry.output.omittedLines).toBe(155);
-    expect(entry.output.text).toContain("line 30\n[… 155 lines omitted …]\nline 186");
-  });
-
   it("projects tasks, notices, compactions, failures, and the latest plan per turn", () => {
     const { entries } = projectWorkLog([
       activity({
@@ -317,44 +281,6 @@ describe("work-log export projection", () => {
         { step: "B", status: "in-progress" },
       ],
     });
-  });
-
-  it("keeps answered questions only, with option labels", () => {
-    const { questionAnswers } = projectQuestionAnswers(
-      [
-        activity({
-          id: "q1",
-          kind: "user-input.requested",
-          turnId: "t1",
-          payload: {
-            requestId: "answered",
-            questions: [
-              { id: "pick", question: "Pick one", options: [{ value: "a", label: "Option A" }] },
-            ],
-          },
-        }),
-        activity({
-          id: "q2",
-          kind: "user-input.answer-submitted",
-          turnId: "t1",
-          payload: { requestId: "answered", answers: { pick: ["a"] }, attachmentsByQuestionId: {} },
-        }),
-        activity({
-          id: "q3",
-          kind: "user-input.requested",
-          payload: { requestId: "pending", questions: [{ id: "x", question: "Unanswered?" }] },
-        }),
-      ],
-      () => null,
-    );
-    expect(questionAnswers).toEqual([
-      {
-        id: "answered",
-        turnId: "t1",
-        createdAt: "2026-09-27T14:00:01.000Z",
-        items: [{ question: "Pick one", answer: "Option A", attachments: [] }],
-      },
-    ]);
   });
 
   it("keeps answers providers report only through user-input.resolved", () => {

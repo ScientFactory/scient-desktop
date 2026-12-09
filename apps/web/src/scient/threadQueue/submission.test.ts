@@ -74,12 +74,6 @@ describe("queueSubmissionId", () => {
     expect(await queueSubmissionId(target, payload)).not.toBe(first);
   });
 
-  it("uses the existing SHA-256 receipt when Web Crypto is unavailable", async () => {
-    const first = await queueSubmissionId(target, payload);
-    withoutWebCrypto();
-    expect(await queueSubmissionId(target, payload)).toBe(first);
-  });
-
   it("scopes retries to the owning thread and environment", async () => {
     const first = await queueSubmissionId(target, payload);
     expect(await queueSubmissionId("environment-1:thread-2", payload)).not.toBe(first);

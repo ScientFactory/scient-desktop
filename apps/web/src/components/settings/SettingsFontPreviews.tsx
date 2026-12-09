@@ -106,7 +106,14 @@ function StaticDiffHtml({ html }: { html: string }) {
     bridge.textContent = DIFF_PREVIEW_THEME_BRIDGE;
     shadow.append(bridge);
   };
-  return <div ref={attachHtml} />;
+  return (
+    <div
+      ref={attachHtml}
+      // SCIENT-FORK:START — a code diff reads left to right in every interface language.
+      dir="ltr"
+      // SCIENT-FORK:END
+    />
+  );
 }
 
 const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
@@ -250,6 +257,9 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       ref={mountSurface}
       // The preview fits its transcript; wheel input belongs to the Settings page.
       onWheelCapture={(event) => event.stopPropagation()}
+      // SCIENT-FORK:START — terminal output is left to right in every interface language.
+      dir="ltr"
+      // SCIENT-FORK:END
       className="relative mt-1 mb-2 h-52 overflow-hidden rounded-lg border border-border"
       aria-label={gt`Terminal font preview`}
     />

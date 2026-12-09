@@ -66,6 +66,7 @@ import {
 } from "./overleafStore";
 import { useOverleafAgentRunWatch } from "./useOverleafAgentRunWatch";
 import type { MessageResolver } from "~/i18n/messages";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 /** A person's choice: the engine's three, plus "Ask the agent", which writes the marks too. */
 export type { OverleafReviewChoice } from "./overleafStore";
@@ -86,7 +87,7 @@ function choicesOffered(allowed: ReadonlyArray<ScientOverleafConflictChoice>) {
 }
 
 function changeLabel(change: ScientOverleafChange): string {
-  return change.kind === "renamed" ? `${change.from} → ${change.to}` : change.path;
+  return change.kind === "renamed" ? arrowSequence([change.from, change.to]) : change.path;
 }
 
 function changePath(change: ScientOverleafChange): string | null {
@@ -125,7 +126,7 @@ function ChangeList(props: {
               <button
                 type="button"
                 disabled={path === null}
-                className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left text-sm hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-transparent"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-start text-sm hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-transparent"
                 onClick={() =>
                   path !== null && props.onOpenFile(workspacePathOf(props.folder, path))
                 }
@@ -590,7 +591,7 @@ export function OverleafReviewPanel(props: {
                         <button
                           key={path}
                           type="button"
-                          className="truncate text-left text-sm hover:underline"
+                          className="truncate text-start text-sm hover:underline"
                           onClick={() => openFile(workspacePathOf(connection.folder, path))}
                         >
                           {path}

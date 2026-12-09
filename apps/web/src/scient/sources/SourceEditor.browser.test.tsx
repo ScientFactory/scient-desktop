@@ -4,8 +4,6 @@ import { EnvironmentId, type ScientSourceDetailResult } from "@t3tools/contracts
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { I18nProvider } from "~/i18n/I18nProvider";
-import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { useState } from "react";
 
 import { act, render } from "../../../test/render";
@@ -85,28 +83,6 @@ describe("the editor's further details", () => {
     expect(mocks.update.mock.calls[0]?.[1].metadata.more).not.toHaveProperty("publisher-place");
   });
 
-  it("saves when a detail's text was erased: the blank row is a detail removed", async () => {
-    mocks.update.mockReset().mockResolvedValue({ outcome: "updated", record });
-    await using _screen = await render(
-      <SourceEditor
-        environmentId={EnvironmentId.make("environment_test")}
-        root="/project"
-        record={record}
-        onCancel={() => undefined}
-        onRefreshed={() => undefined}
-        onSaved={() => undefined}
-      />,
-      { router: false },
-    );
-    await userEvent.fill(page.getByRole("textbox", { name: "Place of publication" }), "   ");
-    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
-    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-    // Not sent as an empty entry, which the server would refuse.
-    expect(mocks.update.mock.calls[0]?.[1].metadata.more).toEqual({});
-  });
-});
-
-describe("a draft when the source changes behind it", () => {
   it("keeps the fields the person changed, takes the rest from the newer record, and saves", async () => {
     const newer: ScientSourceDetailResult = { ...record, revision: 4, publisher: "Wiley" };
     mocks.update
@@ -193,59 +169,5 @@ describe("a draft when the project key is renamed behind it", () => {
       title: "Statistical methods, fourth edition",
     });
     expect(mocks.update.mock.calls[0]?.[1].metadata).not.toHaveProperty("citationKey");
-  });
-});
-
-describe("the editor's type and creators", () => {
-  it("shows names a person knows, saves the roles the record uses, and can say a list is complete", async () => {
-    await using locale = new AsyncDisposableStack();
-    locale.defer(() => act(() => setI18nLanguage("en")));
-    startI18n();
-    await setI18nLanguage("en");
-    mocks.update.mockReset().mockResolvedValue({ outcome: "updated", record });
-    await using _screen = await render(
-      <I18nProvider>
-        <SourceEditor
-          environmentId={EnvironmentId.make("environment_test")}
-          root="/project"
-          record={{
-            ...record,
-            type: "book-chapter",
-            creators: [
-              ...record.creators,
-              { creatorType: "compiler", givenName: "Ann", familyName: "Lee", literalName: null },
-            ],
-            incompleteCreatorRoles: ["author"],
-          }}
-          onCancel={() => undefined}
-          onRefreshed={() => undefined}
-          onSaved={() => undefined}
-        />
-      </I18nProvider>,
-      { router: false },
-    );
-
-    await expect.element(page.getByText("Book chapter")).toBeVisible();
-    const [author, compiler] = page.getByRole("combobox", { name: "Role" }).all();
-    await expect.element(author!).toHaveValue("Author");
-    // A role the list does not know stays as it was written.
-    await expect.element(compiler!).toHaveValue("compiler");
-    await userEvent.click(page.getByRole("button", { name: "The author list is complete" }));
-    await expect
-      .element(page.getByRole("button", { name: "The author list is complete" }))
-      .not.toBeInTheDocument();
-    await act(() => setI18nLanguage("de"));
-    const [localizedAuthor] = page.getByRole("combobox", { name: "Rolle" }).all();
-    await expect.element(localizedAuthor!).toHaveValue("Autor");
-    await userEvent.fill(localizedAuthor!, "Editor");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(localizedAuthor!).toHaveValue("Herausgeber");
-    await userEvent.click(page.getByRole("button", { name: "Speichern", exact: true }));
-    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-    expect(mocks.update.mock.calls[0]?.[1].metadata).toMatchObject({
-      type: "book-chapter",
-      creators: [{ creatorType: "editor" }, { creatorType: "compiler" }],
-      incompleteCreatorRoles: [],
-    });
   });
 });

@@ -34,6 +34,7 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -50,7 +51,6 @@ import * as OrchestrationHttp from "./http.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { encodeThreadHistoryCursor } from "./threadHistoryPaging.ts";
 
 const decodeBounded = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
@@ -75,7 +75,10 @@ const longRun = RunId.make("run:compact-transport:long");
 const bodiesRun = RunId.make("run:compact-transport:bodies");
 
 const store = Layer.mergeAll(
-  ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  ),
   SqlitePersistence.layerMemory,
 );
 const management = Layer.unwrap(
@@ -499,27 +502,6 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
           }),
         ),
       ),
-    );
-
-    it.effect(
-      "HTTP: malformed history cursors are rejected while missing anchors retain position fallback",
-      () =>
-        withHttp(async (get) => {
-          const base = `/api/orchestration/threads/${encodeURIComponent(threadId)}/history`;
-          const malformed = await get(`${base}?cursor=not-a-cursor`);
-          assert.strictEqual(malformed.status, 400);
-          assert.include(await malformed.text(), "invalid_history_cursor");
-          const cursor = encodeThreadHistoryCursor({
-            snapshotSequence: 0,
-            sourceThreadId: threadId,
-            sourceItemId: "removed-anchor-item",
-            position: 100_000,
-          });
-          const missingAnchor = await get(`${base}?cursor=${encodeURIComponent(cursor)}`);
-          assert.strictEqual(missingAnchor.status, 200);
-          const page = (await missingAnchor.json()) as { items: unknown[] };
-          assert.isAbove(page.items.length, 0);
-        }),
     );
 
     it.effect("HTTP: the ID table is opt-in and decodes to the same snapshot", () =>

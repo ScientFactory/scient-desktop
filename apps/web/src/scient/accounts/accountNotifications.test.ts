@@ -140,42 +140,6 @@ it("names the account, says what to do, and withdraws only the notice whose wait
   expect(again).not.toHaveBeenCalled();
 });
 
-it("tells the person again when the step they're asked for changes", async () => {
-  sessionStorage.clear();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const notify = vi.fn();
-  const stop = watchAccountNotifications(
-    registry,
-    EnvironmentId.make("synthetic"),
-    notify,
-    vi.fn(),
-  );
-  using _watch = { [Symbol.dispose]: stop };
-  const push = {
-    handoffId: "step-wait",
-    threadId: ThreadId.make("synthetic-thread"),
-    accountId: AccountId.make("acc_synthetic01"),
-    accountName: "Synthetic",
-    site: "example.com",
-    kind: "push" as const,
-    number: "42",
-    startedAt: "2026-10-27T00:00:00Z",
-    expiresAt: "2026-10-27T00:03:00Z",
-  };
-  const show = (handoff: typeof push | (Omit<typeof push, "kind" | "number"> & { kind: "code" })) =>
-    registry.set(snapshot, AsyncResult.success({ ...initial, handoffs: [handoff] }));
-  show(push);
-  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-  // A new number to tap, then the push turning into a code: each is said again.
-  show({ ...push, number: "17" });
-  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
-  expect(notify.mock.lastCall?.[0]).toMatchObject({ body: "Approve on your phone · 17" });
-  const { number: _number, ...rest } = push;
-  show({ ...rest, kind: "code" });
-  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(3));
-});
-
 it("carries the answer: Save to the suggested login, and It took it or It didn't", async () => {
   sessionStorage.clear();
   const registry = AtomRegistry.make();

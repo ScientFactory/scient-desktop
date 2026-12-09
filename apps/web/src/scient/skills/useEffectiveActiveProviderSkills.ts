@@ -1,4 +1,5 @@
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
 import type {
   EnvironmentId,
   ProjectId,
@@ -27,6 +28,7 @@ export function useEffectiveActiveProviderSkills(input: {
   readonly selectedProvider: ProviderDriverKind;
   readonly activeProviderStatus: ServerProvider | null;
   readonly gitCwd: string | null | undefined;
+  readonly disabledSkills: ReadonlyArray<string>;
 }): ReadonlyArray<ServerProvider["skills"][number]> {
   const {
     environmentId,
@@ -36,6 +38,7 @@ export function useEffectiveActiveProviderSkills(input: {
     selectedProvider,
     activeProviderStatus,
     gitCwd,
+    disabledSkills,
   } = input;
   const scientSkills = useEnvironmentQuery(
     scientSkillsInventory({
@@ -54,5 +57,7 @@ export function useEffectiveActiveProviderSkills(input: {
       : EMPTY_PROVIDER_SKILLS,
     inventory: scientSkills,
     includeContextualProviderSkills: true,
+    disabledSkills,
+    nativeSkillNames: enabledNativeSkillNamesForCwd(activeProviderStatus, gitCwd),
   });
 }

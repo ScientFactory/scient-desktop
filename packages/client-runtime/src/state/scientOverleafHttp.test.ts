@@ -4,12 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
-import {
-  cancelEnvironmentOverleafSync,
-  getEnvironmentOverleafStatus,
-  syncEnvironmentOverleaf,
-  undoEnvironmentOverleafSend,
-} from "./scientOverleafHttp.ts";
+import { syncEnvironmentOverleaf, undoEnvironmentOverleafSend } from "./scientOverleafHttp.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -78,58 +73,6 @@ describe("scientOverleafHttp", () => {
           },
         ]);
       }),
-  );
-
-  it.effect("reads a link's status from the status route", () =>
-    Effect.gen(function* () {
-      const server = recordingFetch({
-        connection: {
-          connectionId: "c1",
-          checkoutRoot: "/work/project",
-          folder: "paper",
-          projectId: "0123456789abcdef01234567",
-          branch: "master",
-          state: "active",
-          completedSyncCount: 0,
-          createdAt: "2026-10-24T10:00:00.000Z",
-          updatedAt: "2026-10-24T10:00:00.000Z",
-        },
-        availability: "ready",
-        reasons: [],
-        local: { _tag: "read", changed: 0, deleted: 0, added: 0 },
-        markerPaths: [],
-        unresolvedSends: 0,
-        keptCopies: 0,
-        busy: false,
-        linkedElsewhere: false,
-        revision: 3,
-      });
-      const status = yield* getEnvironmentOverleafStatus({
-        prepared: PREPARED,
-        request: { workspaceRoot: "/work/project", connectionId: "c1" },
-      }).pipe(Effect.provide(layerRemoteHttpClient(server.fetchFn)));
-      expect(status.availability).toBe("ready");
-      expect(server.requests.map((request) => request.url)).toEqual([
-        "https://environment.example.test/api/scient/overleaf/v1/status",
-      ]);
-    }),
-  );
-
-  it.effect("asks a running sync to stop through the cancel route", () =>
-    Effect.gen(function* () {
-      const server = recordingFetch({ _tag: "requested", operationId: "op-1" });
-      const result = yield* cancelEnvironmentOverleafSync({
-        prepared: PREPARED,
-        request: { workspaceRoot: "/work/project", connectionId: "c1" },
-      }).pipe(Effect.provide(layerRemoteHttpClient(server.fetchFn)));
-      expect(result).toEqual({ _tag: "requested", operationId: "op-1" });
-      expect(server.requests).toEqual([
-        {
-          url: "https://environment.example.test/api/scient/overleaf/v1/cancel",
-          body: { workspaceRoot: "/work/project", connectionId: "c1" },
-        },
-      ]);
-    }),
   );
 
   it.effect("posts an undo with its send number, and reads what it put back", () =>

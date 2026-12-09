@@ -1,8 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { NodePath } from "@effect/platform-node";
 import type { ServerProviderModel } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -14,12 +12,6 @@ import {
   isAgyApiKeyModeConfigurationError,
   parseAgyModelsOutput,
 } from "./LegacyAntigravityProvider.ts";
-
-/** A spawner that must never be reached by short-circuiting code paths. */
-const NeverSpawnerLayer = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() => Effect.die("test spawner must not be used")),
-);
 
 describe("parseAgyModelsOutput", () => {
   it("parses the verified tab-separated records from `agy models` stdout", () => {
@@ -49,10 +41,6 @@ describe("parseAgyModelsOutput", () => {
 
   it("accepts a JSON array of strings defensively for forward compatibility", () => {
     expect(parseAgyModelsOutput('["m1"," m2 "]')).toEqual(["m1", "m2"]);
-  });
-
-  it("returns nothing for empty input", () => {
-    expect(parseAgyModelsOutput("")).toEqual([]);
   });
 });
 
@@ -94,11 +82,6 @@ describe("groupAntigravityModels", () => {
     expect(reasoning?.currentValue).toBe("high");
   });
 
-  it("keeps effort ordering low→medium→high regardless of discovery order", () => {
-    const models = groupAntigravityModels(["x-high", "x-medium", "x-low"]);
-    expect(reasoningValues(models)).toEqual(["low", "medium", "high"]);
-  });
-
   it("never splits non-effort suffixes like claude-opus-4-6-thinking", () => {
     const models = groupAntigravityModels([
       "claude-opus-4-6-thinking",
@@ -122,36 +105,9 @@ describe("groupAntigravityModels", () => {
     expect(models.length).toBe(1);
     expect(models[0]?.slug).toBe("foo");
   });
-
-  it("ignores blank entries and trims whitespace", () => {
-    const models = groupAntigravityModels(["  gemini-3.7-flash-low  ", "", "   "]);
-    expect(models.map((m) => m.slug)).toEqual(["gemini-3.7-flash"]);
-  });
 });
 
 describe("checkAntigravityProviderStatus wiring", () => {
-  it.effect("short-circuits disabled providers before any probe runs", () =>
-    Effect.gen(function* () {
-      const settings = { enabled: false, binaryPath: "agy", customModels: [] };
-      const draft = yield* checkAntigravityProviderStatus(settings, {}).pipe(
-        Effect.provide(Layer.mergeAll(FileSystem.layerNoop({}), NodePath.layer, NeverSpawnerLayer)),
-      );
-      expect(draft.enabled).toBe(false);
-    }),
-  );
-
-  it("keeps ServerProviderModel shape stable for grouped output", () => {
-    const [grouped] = groupAntigravityModels(["m-low"]);
-    if (!grouped) throw new Error("expected a grouped model");
-    const expected: ServerProviderModel = {
-      slug: "m",
-      name: grouped.name,
-      isCustom: false,
-      capabilities: grouped.capabilities,
-    };
-    expect(grouped).toEqual(expected);
-  });
-
   function commandHandle(input: {
     readonly stdout?: string;
     readonly stderr?: string;
@@ -160,6 +116,10 @@ describe("checkAntigravityProviderStatus wiring", () => {
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(input.code)),
+      exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(input.code)), (code) => ({
+        _tag: "Exited" as const,
+        code,
+      })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),

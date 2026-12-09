@@ -250,7 +250,7 @@ export const ScientSystematicReviewsToolkitHandlersLive = ScientSystematicReview
 });
 
 /** Library mode's update: the same changes, plus the pick between a review's versions. */
-export const updateLibrarySystematicReviewForInvocation = Effect.fn(
+const updateLibrarySystematicReviewForInvocation = Effect.fn(
   "ScientSystematicReviewsToolkit.updateLibrary",
 )(function* (input: { readonly change: ScientSystematicReviewLibraryAction }) {
   const { change } = input;

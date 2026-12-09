@@ -322,6 +322,7 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(FAKE_PID),
         exitCode: Effect.never,
+        exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
         isRunning: Effect.succeed(true),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -582,7 +583,6 @@ export {
   THREAD_ID,
   SESSION_ID,
   FAKE_SESSION_FILE,
-  FAKE_PID,
   runtimePolicy,
   modelSelection,
   recordedIdleState,

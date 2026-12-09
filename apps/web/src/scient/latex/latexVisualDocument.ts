@@ -116,7 +116,7 @@ import {
   type LatexVisualLayoutProfile,
 } from "./latexVisualLayout";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export { latexVisualLayoutProfile, type LatexVisualLayoutProfile } from "./latexVisualLayout";
 
@@ -159,20 +159,25 @@ interface LatexVisualSetup {
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
 }
 
-const visualSetups = new Map<string, LatexVisualSetup>();
+// Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
+const visualSetups = new Map<
+  string,
+  { readonly preamble: string; readonly characters: number; readonly setup: LatexVisualSetup }
+>();
 let visualSetupCharacters = 0;
 
 function visualSetup(source: string): LatexVisualSetup {
   const preamble = source.slice(0, latexPreambleEnd(source));
-  const key = preamble.length <= 65536 ? JSON.stringify(preamble) : undefined;
-  const cached = key === undefined ? undefined : visualSetups.get(key);
-  if (cached && key !== undefined) {
-    visualSetups.delete(key);
-    visualSetups.set(key, cached);
-    return cached;
+  const cacheable = preamble.length <= 65536;
+  const cached = cacheable ? visualSetups.get(preamble) : undefined;
+  if (cached) {
+    visualSetups.delete(cached.preamble);
+    visualSetups.set(cached.preamble, cached);
+    return cached.setup;
   }
   // Own the small preamble string instead of retaining a substring of the body.
   // A fragment without a document boundary uses its complete declaration input.
+  const key = cacheable ? JSON.stringify(preamble) : undefined;
   const input = key === undefined ? preamble : (JSON.parse(key) as string);
   const setup = {
     contentCalls: latexContentCallCounts(input),
@@ -183,13 +188,13 @@ function visualSetup(source: string): LatexVisualSetup {
     declarations: latexEnvironmentDeclarations(input),
   };
   if (key !== undefined && key.length <= 131072) {
-    visualSetups.set(key, setup);
+    visualSetups.set(input, { preamble: input, characters: key.length, setup });
     visualSetupCharacters += key.length;
     while (visualSetups.size > 8 || visualSetupCharacters > 131072) {
-      const oldest = visualSetups.keys().next().value;
+      const oldest = visualSetups.values().next().value;
       if (oldest === undefined) break;
-      visualSetups.delete(oldest);
-      visualSetupCharacters -= oldest.length;
+      visualSetups.delete(oldest.preamble);
+      visualSetupCharacters -= oldest.characters;
     }
   }
   return setup;
@@ -590,6 +595,31 @@ function closingBrace(source: string, opening: number): number | null {
     }
   }
   return null;
+}
+
+/** Applies non-overlapping patches from the end, so earlier offsets stay valid. */
+function applyPatches(source: string, patches: { from: number; to: number; value: string }[]) {
+  let result = source;
+  for (const patch of patches.sort((a, b) => b.from - a.from))
+    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+  return result;
+}
+
+type FieldTypes = { number: number; string: string; boolean: boolean; unknown: unknown };
+
+/** Checks that `value` is an object whose fields exist and, unless "unknown", have that type. */
+function hasFields<V, F extends Record<string, keyof FieldTypes>>(
+  value: V,
+  fields: F,
+): value is V & { [K in keyof F]: FieldTypes[F[K]] } {
+  const record = value as Record<string, unknown> | null;
+  return (
+    typeof record === "object" &&
+    record !== null &&
+    Object.entries(fields).every(
+      ([key, type]) => key in record && (type === "unknown" || typeof record[key] === type),
+    )
+  );
 }
 
 const LATEX_EM_DASH = String.fromCodePoint(0x2014);
@@ -3992,10 +4022,7 @@ function patchPageLayoutStructure(
       if (float.label && label !== float.label.value)
         patches.push({ from: float.label.from, to: float.label.to, value: label });
     }
-    let result = raw;
-    for (const patch of patches.sort((a, b) => b.from - a.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
-    return result;
+    return applyPatches(raw, patches);
   }
   // Property commands reproject an explicitly changed wrapper before dispatch.
   // Accept its retained source only when it represents the entire requested node.
@@ -4113,9 +4140,7 @@ function patchPageLayoutStructure(
         to: algorithm.to,
         value: `${eol}${retainedRows.join(eol)}${eol}`,
       });
-    let result = raw;
-    for (const patch of patches.sort((left, right) => right.from - left.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+    const result = applyPatches(raw, patches);
     return parseLatexAlgorithm(result) ? result : null;
   }
   if (next.attrs?.layout?.kind === "colorBox") {
@@ -4237,10 +4262,7 @@ function patchPageLayoutStructure(
       });
     if (figure.label && label !== figure.label.value)
       patches.push({ from: figure.label.from, to: figure.label.to, value: label });
-    let result = raw;
-    for (const patch of patches.sort((a, b) => b.from - a.from))
-      result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
-    return result;
+    return applyPatches(raw, patches);
   }
   const row = minipageRowRanges(raw);
   if (next.attrs?.layout?.kind === "row") {
@@ -5455,9 +5477,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             patches.push({ from: originalCaption.from, to: originalCaption.to, value });
           }
         }
-        let result = raw;
-        for (const patch of patches.sort((a, b) => b.from - a.from))
-          result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+        let result = applyPatches(raw, patches);
         if (environment === "lstlisting") {
           const changedCaption =
             (node.attrs.caption ?? null) !== (originalCaption?.display ?? null);
@@ -5567,13 +5587,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         !itemIds ||
         items.length === 0 ||
         items.length !== itemIds.length ||
-        !sourceMeta ||
-        typeof sourceMeta !== "object" ||
-        !("head" in sourceMeta) ||
-        !("tail" in sourceMeta) ||
-        !("originalItems" in sourceMeta) ||
-        typeof sourceMeta.head !== "string" ||
-        typeof sourceMeta.tail !== "string" ||
+        !hasFields(sourceMeta, { head: "string", tail: "string" }) ||
         !Array.isArray(sourceMeta.originalItems)
       )
         return null;
@@ -5591,15 +5605,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       const chunks: string[] = [];
       for (const [index, item] of items.entries()) {
         const id = itemIds[index];
-        if (
-          !item ||
-          typeof item !== "object" ||
-          !("label" in item) ||
-          !("body" in item) ||
-          typeof item.label !== "string" ||
-          typeof item.body !== "string" ||
-          typeof id !== "string"
-        )
+        if (!hasFields(item, { label: "string", body: "string" }) || typeof id !== "string")
           return null;
         const original = originals.get(id);
         if (!original) {
@@ -5607,20 +5613,15 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           continue;
         }
         if (
-          !("raw" in original) ||
-          !("label" in original) ||
-          !("body" in original) ||
-          !("labelFrom" in original) ||
-          !("labelTo" in original) ||
-          !("bodyFrom" in original) ||
-          !("bodyTo" in original) ||
-          typeof original.raw !== "string" ||
-          typeof original.label !== "string" ||
-          typeof original.body !== "string" ||
-          typeof original.labelFrom !== "number" ||
-          typeof original.labelTo !== "number" ||
-          typeof original.bodyFrom !== "number" ||
-          typeof original.bodyTo !== "number"
+          !hasFields(original, {
+            raw: "string",
+            label: "string",
+            body: "string",
+            labelFrom: "number",
+            labelTo: "number",
+            bodyFrom: "number",
+            bodyTo: "number",
+          })
         )
           return null;
         const replacements = [
@@ -5710,24 +5711,17 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     }
     if (node.attrs.tableCanonical === true) {
       if (
-        !sourceMeta ||
-        typeof sourceMeta !== "object" ||
-        !("bodyFrom" in sourceMeta) ||
-        !("bodyTo" in sourceMeta) ||
-        !("openingFrom" in sourceMeta) ||
-        !("openingTo" in sourceMeta) ||
-        !("endingFrom" in sourceMeta) ||
-        !("endingTo" in sourceMeta) ||
-        !("captionRange" in sourceMeta) ||
-        !("labelRange" in sourceMeta) ||
-        !("hasFloat" in sourceMeta) ||
-        typeof sourceMeta.bodyFrom !== "number" ||
-        typeof sourceMeta.bodyTo !== "number" ||
-        typeof sourceMeta.openingFrom !== "number" ||
-        typeof sourceMeta.openingTo !== "number" ||
-        typeof sourceMeta.endingFrom !== "number" ||
-        typeof sourceMeta.endingTo !== "number" ||
-        typeof sourceMeta.hasFloat !== "boolean"
+        !hasFields(sourceMeta, {
+          bodyFrom: "number",
+          bodyTo: "number",
+          openingFrom: "number",
+          openingTo: "number",
+          endingFrom: "number",
+          endingTo: "number",
+          captionRange: "unknown",
+          labelRange: "unknown",
+          hasFloat: "boolean",
+        })
       )
         return null;
       const style = ["plain", "booktabs", "grid"].includes(String(node.attrs.tableStyle))
@@ -5791,13 +5785,11 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     if (
       !ranges ||
       rows.length < ranges.length ||
-      !sourceMeta ||
-      typeof sourceMeta !== "object" ||
-      !("originalRowCount" in sourceMeta) ||
-      !("insertAt" in sourceMeta) ||
-      !("captionRange" in sourceMeta) ||
-      typeof sourceMeta.originalRowCount !== "number" ||
-      typeof sourceMeta.insertAt !== "number" ||
+      !hasFields(sourceMeta, {
+        originalRowCount: "number",
+        insertAt: "number",
+        captionRange: "unknown",
+      }) ||
       sourceMeta.originalRowCount !== ranges.length ||
       sourceMeta.insertAt < 0 ||
       sourceMeta.insertAt > raw.length
@@ -5813,14 +5805,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         const range = rowRanges[cellIndex];
         if (range === null && sourceMeta.preserveStructure === true && value === "") continue;
         if (
-          !range ||
-          typeof range !== "object" ||
-          !("from" in range) ||
-          !("to" in range) ||
-          !("original" in range) ||
-          typeof range.from !== "number" ||
-          typeof range.to !== "number" ||
-          typeof range.original !== "string" ||
+          !hasFields(range, { from: "number", to: "number", original: "string" }) ||
           range.from < 0 ||
           range.to < range.from ||
           range.to > raw.length ||
@@ -5863,14 +5848,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         value: `${eol}${lines.join(eol)}`,
       });
     }
-    replacements.sort((left, right) => right.from - left.from);
-    let serialized = raw;
-    for (const replacement of replacements)
-      serialized =
-        serialized.slice(0, replacement.from) +
-        replacement.value +
-        serialized.slice(replacement.to);
-    return serialized;
+    return applyPatches(raw, replacements);
   }
   if (node.type === "bulletList" || node.type === "orderedList") {
     if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);

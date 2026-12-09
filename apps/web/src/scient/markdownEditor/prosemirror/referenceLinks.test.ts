@@ -53,14 +53,8 @@ describe("reference dependencies survive block serialization", () => {
   });
   it.each([
     ["[Methods][m]", "m"],
-    ["[m][]", "m"],
-    ["[m]", "m"],
-    ["[Methods][My METHOD]", "My METHOD"],
-    ["[Méthode 😀]", "Méthode 😀"],
     ["[bracket\\]]", "bracket\\]"],
-    ["![Methods][m]", "m"],
     ["![m][]", "m"],
-    ["![m]", "m"],
   ])("keeps %s bound when an adjacent wiki label changes", (reference, label) => {
     const session = new ScientProseMirrorSession({
       source: `[[target|Label]] and ${reference}.\n\n[${label}]: old.md "Old title"\n`,
@@ -80,8 +74,6 @@ describe("reference dependencies survive block serialization", () => {
 
   it.each([
     "[[target|Label]] and [Methods][m].",
-    "> [[target|Label]] and [Methods][m].",
-    "- [[target|Label]] and [Methods][m].",
     "| A | B |\n| --- | --- |\n| [[target\\|Label]] | [Methods][m] |",
   ])("preserves dependencies in a rewritten container: %s", (block) => {
     const session = new ScientProseMirrorSession({

@@ -130,6 +130,11 @@ Each key under `settings` is a setting's path in the server's `settings.json`, s
 `storageCleanup.logsAfterDays`. Run `scient policy settings` to list every path a policy can manage,
 with its default.
 
+Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. Scient stops reading,
+waiting on, or interrupting threads through those links and stops checking whether linked machines
+are reachable. You can still unlink and revoke access. Saved links work again after you remove the
+policy and restart Scient, if the links are still valid and linked environments are on.
+
 - `"locked": false` sets a default. It applies wherever the user has not chosen a value of their
   own, and users can change it.
 - `"locked": true` sets the value. Users and agents cannot change it, in Settings or in a project's

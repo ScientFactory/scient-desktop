@@ -6,7 +6,6 @@ import {
   redactLogText,
   rendererCrashesSince,
   runsFixedVersion,
-  tailLines,
   traceFailuresSince,
 } from "./feedbackLogic.ts";
 
@@ -50,13 +49,6 @@ describe("redactLogText", () => {
       "C:\\Users\\Ada",
     );
     expect(redacted).toBe("~\\a.txt and ~/b.txt");
-  });
-});
-
-describe("tailLines", () => {
-  it("keeps the end of a long log from a whole line", () => {
-    const tail = tailLines("first line\nsecond line\nthird line\n", 16);
-    expect(tail).toBe("third line\n");
   });
 });
 

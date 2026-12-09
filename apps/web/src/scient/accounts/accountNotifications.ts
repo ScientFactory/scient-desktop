@@ -11,14 +11,16 @@ import {
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { recordCredentialRepair } from "../analytics/accountBrowserAnalytics";
 import { accountsState } from "./accountsState";
+import { accountRepairPrompt } from "./credentialRepair";
+import { runQuietly } from "./quietCommands";
 
 const isAccountsError = Schema.is(AccountsError);
 
@@ -56,6 +58,8 @@ export interface AccountNotice {
   readonly action?: AccountNoticeButton;
   /** A second button, in the app's own notice only. */
   readonly secondary?: AccountNoticeButton;
+  /** Called when the person opens the notice or presses one of its buttons. */
+  readonly opened?: () => void;
 }
 
 /** Runs a pending secret's answer; a refusal (the login changed meanwhile) says why. */
@@ -64,12 +68,7 @@ const answerPending = (
   environmentId: EnvironmentId,
   input: AccountPendingInput,
 ) =>
-  void runAtomCommand(
-    registry,
-    accountsState.pending,
-    { environmentId, input },
-    { reportFailure: false },
-  ).then((answered) => {
+  void runQuietly(registry, accountsState.pending, environmentId, input).then((answered) => {
     if (answered._tag !== "Failure") return;
     const error = Cause.squash(answered.cause);
     if (isAccountsError(error)) toastManager.add({ type: "error", title: error.message });
@@ -206,15 +205,10 @@ export function watchAccountNotifications(
                 action: {
                   label: m(msg("Insert code")),
                   run: () =>
-                    void runAtomCommand(
-                      registry,
-                      accountsState.insertHandoffCode,
-                      {
-                        environmentId,
-                        input: { handoffId: entry.handoffId, codeId: code!.codeId },
-                      },
-                      { reportFailure: false },
-                    ).then((inserted) => {
+                    void runQuietly(registry, accountsState.insertHandoffCode, environmentId, {
+                      handoffId: entry.handoffId,
+                      codeId: code!.codeId,
+                    }).then((inserted) => {
                       // Another click or Scient itself may have put a code in first.
                       if (inserted._tag !== "Failure") return;
                       const error = Cause.squash(inserted.cause);
@@ -226,14 +220,27 @@ export function watchAccountNotifications(
             : {}),
         });
       }
-      for (const entry of result.value.needsYou ?? [])
+      for (const entry of result.value.needsYou ?? []) {
+        // A sign-in it asks for is a prompt to repair that login; the notice only leads there.
+        const repair =
+          entry.action === "sign-in"
+            ? accountRepairPrompt(
+                result.value.accounts.find((account) => account.accountId === entry.accountId),
+                "notification",
+                entry.since,
+              )
+            : undefined;
         notices.push({
           waitId: entry.needId,
           version: `:${entry.detail}`,
           threadId: entry.threadId,
           title: entry.name,
           body: entry.detail,
+          ...(repair
+            ? { opened: () => recordCredentialRepair(environmentId, repair, "opened") }
+            : {}),
         });
+      }
       for (const entry of result.value.approvals)
         notices.push({
           waitId: entry.approvalId,

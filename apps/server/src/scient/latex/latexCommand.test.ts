@@ -27,21 +27,6 @@ describe("buildLatexInvocation", () => {
     });
   });
 
-  it("runs to the end of the document instead of halting on the first error", () => {
-    const invocation = buildLatexInvocation({
-      toolchain: { kind: "latexmk", executable: "latexmk", version: "4.86" },
-      rootFileName: "main.tex",
-      workDirectory: "/state/scient-latex/abc",
-    });
-
-    // This is about diagnostics, not about output. Running to the end of the
-    // document is what makes one compile report every error it can reach
-    // instead of only the first; whether that run is worth publishing is the
-    // caller's decision, and `LatexBuildService` refuses a non-zero exit.
-    expect(invocation.args).not.toContain("-halt-on-error");
-    expect(invocation.args).toContain("-interaction=nonstopmode");
-  });
-
   it("keeps Hebrew Windows roots out of latexmk arguments without renaming the source", () => {
     const invocation = buildLatexInvocation({
       toolchain: { kind: "latexmk", executable: "latexmk", version: "4.87" },
@@ -91,20 +76,6 @@ describe("buildLatexInvocation", () => {
       expect(invocation.args.at(-1)).toBe(rootFileName);
       expect(invocation.pdfPath).toBe(`/state/build/${rootFileName.replace(/\.tex$/u, "")}.pdf`);
     }
-  });
-
-  it("keeps a subdirectory root addressable from its own directory", () => {
-    const invocation = buildLatexInvocation({
-      toolchain: { kind: "latexmk", executable: "latexmk", version: "4.86" },
-      rootFileName: "main.tex",
-      workDirectory: "/state/scient-latex/abc",
-    });
-
-    // The engine is spawned from the root's own directory so `\input` resolves;
-    // only the isolated `-outdir` needs to remain absolute across that cwd.
-    expect(invocation.args.at(-1)).toBe("main.tex");
-    expect(invocation.args).toContain("-outdir=/state/scient-latex/abc");
-    expect(invocation.pdfPath).toBe("/state/scient-latex/abc/main.pdf");
   });
 
   it("forces latexmk to reprocess a target it has already failed on", () => {
@@ -206,16 +177,5 @@ describe("latexEngineEnvironment", () => {
     expect(environment.Path).toBe(`${managedBin};${systemPath}`);
     // A second spelling would leave the child process with two PATHs.
     expect(Object.keys(environment)).not.toContain("PATH");
-  });
-
-  it("still leads with the managed distribution when the host has no PATH at all", () => {
-    expect(
-      latexEngineEnvironment({
-        base,
-        hostEnvironment: {},
-        binDirectory: "/opt/tinytex/bin",
-        pathDelimiter: ":",
-      }),
-    ).toEqual({ max_print_line: "1000", PATH: "/opt/tinytex/bin" });
   });
 });

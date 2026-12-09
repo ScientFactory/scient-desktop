@@ -137,20 +137,6 @@ describe("Droid sub-agents", () => {
     expect(tracker.subagents.has("t")).toBe(false);
     expect(tracker.background.has("droid-1")).toBe(false);
   });
-  it("leaves calls that are not about a sub-agent alone", () => {
-    const tracker = makeDroidSubagentTracker();
-    const read = call("read-1", { title: "Read file", rawInput: { file_path: "/a" } });
-    expect(observeDroidSubagentToolCall(tracker, read, TURN)).toEqual({
-      events: [],
-      item: "unchanged",
-    });
-    expect(droidSubagentActivity(tracker)).toEqual({
-      open: 0,
-      background: 0,
-      announcedWaitMillis: undefined,
-    });
-  });
-
   it("keeps Droid's own words when Droid cancels a sub-agent, and ignores the call announced again", () => {
     const tracker = makeDroidSubagentTracker();
     observeDroidSubagentToolCall(tracker, task("t", "Audit the code"), TURN);

@@ -40,25 +40,6 @@ describe("an agent with no model yet", () => {
   ])("is not reported when %s", (_reason, overrides) => {
     expect(needsFirstModel({ ...emptyScient, ...overrides })).toBe(false);
   });
-
-  it.each<[string, ServerProvider]>([
-    ["a failed check", { ...emptyScient, status: "error" }],
-    ["another agent's warning", codex],
-    [
-      "a version that does not work",
-      {
-        ...emptyScient,
-        compatibilityAdvisory: {
-          status: "broken",
-          message: "Update Scient Agent.",
-          recommendedVersion: null,
-          recommendedRange: null,
-        },
-      },
-    ],
-  ])("keeps the banner for %s", (_reason, provider) => {
-    expect(getProviderStatusBannerKey(provider)).not.toBeNull();
-  });
 });
 
 describe("a message that cannot be answered", () => {

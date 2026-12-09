@@ -300,20 +300,6 @@ describe("beginning a production over a discredited revision", () => {
       },
     });
   });
-
-  it("replaces the carried reason when the retry fails for its own reason", () => {
-    const failed = failDocumentProduction(rebuildingOverStaleRevision(), {
-      generation: retryIdentity.generation,
-      operationId: retryIdentity.operationId,
-      producerId: retryIdentity.producerId,
-      reason: "Undefined control sequence.",
-      nowEpochMs: 6,
-    });
-    expect(failed).toMatchObject({
-      _tag: "Accepted",
-      binding: { status: "stale", staleReason: "Undefined control sequence." },
-    });
-  });
 });
 
 describe("abandoning a document production", () => {

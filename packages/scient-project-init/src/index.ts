@@ -7,8 +7,6 @@ import * as NodePath from "node:path";
 
 import { renderAgentsTemplate, renderProjectTemplate } from "./templates.ts";
 
-export { renderAgentsTemplate, renderProjectTemplate } from "./templates.ts";
-
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";

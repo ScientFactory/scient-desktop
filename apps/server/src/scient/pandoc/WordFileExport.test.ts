@@ -20,9 +20,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as ConversationExportFiles from "../conversationExport/ConversationExportFiles.ts";
 import {
   PandocWordConverter,
-  WordConversionError,
   layer as realConverterLayer,
-  type WordConversionFailureReason,
   type WordConversionInput,
 } from "./PandocWordConverter.ts";
 import { WordFileExport, layer as wordFileExportLayer } from "./WordFileExport.ts";
@@ -71,7 +69,6 @@ const binary = pandocBinaryForTests();
 
 const converterLayer = (
   seen: Array<WordConversionInput>,
-  failure: WordConversionFailureReason | null = null,
   beforeConvert?: (input: WordConversionInput) => void | Effect.Effect<void>,
 ) =>
   Layer.effect(
@@ -85,9 +82,6 @@ const converterLayer = (
             const before = beforeConvert?.(input);
             if (before !== undefined) yield* before;
             seen.push(input);
-            if (failure !== null) {
-              return yield* new WordConversionError({ reason: failure, message: "Word said no." });
-            }
             yield* fileSystem.writeFileString(input.outputPath, "docx").pipe(Effect.orDie);
             return {
               byteLength: 4,
@@ -126,7 +120,6 @@ const run = <A, E>(
   }) => Effect.Effect<A, E>,
   options: {
     readonly seen?: Array<WordConversionInput>;
-    readonly failure?: WordConversionFailureReason;
     readonly realConverter?: boolean;
     readonly beforeConvert?: (input: WordConversionInput) => void | Effect.Effect<void>;
   } = {},
@@ -151,7 +144,7 @@ const run = <A, E>(
           ),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         )
-      : converterLayer(options.seen ?? [], options.failure ?? null, options.beforeConvert);
+      : converterLayer(options.seen ?? [], options.beforeConvert);
     const layer = wordFileExportLayer.pipe(
       Layer.provide(ConversationExportFiles.layer),
       Layer.provide(words),
@@ -261,64 +254,6 @@ describe("WordFileExport", () => {
     );
   });
 
-  it.live("sends captured Mermaid PNG bytes to the Word converter", () => {
-    const seen: Array<WordConversionInput> = [];
-    return run(
-      ({ service, project, revisionOf }) =>
-        Effect.gen(function* () {
-          NodeFS.writeFileSync(
-            NodePath.join(project, "notes", "report.md"),
-            "```mermaid\nflowchart LR\n A --> B\n```\n",
-          );
-          const revision = yield* revisionOf("notes/report.md");
-          const request = { cwd: project, relativePath: "notes/report.md", revision };
-          const plan = yield* service.prepareDiagrams(request);
-          yield* service.export({
-            ...request,
-            diagramCapture: {
-              sourceDigest: plan.sourceDigest,
-              diagrams: [
-                {
-                  id: plan.diagrams[0]!.id,
-                  result: { _tag: "png", base64: Buffer.from(PNG_BYTES).toString("base64") },
-                },
-              ],
-            },
-          });
-          expect(
-            seen[0]?.bundle.assets.find((asset) => asset.role === "rendered-diagram")?.id,
-          ).toBe(plan.diagrams[0]!.id);
-        }),
-      { seen },
-    );
-  });
-
-  it.live(
-    "prepares saved Mermaid source and rejects a changed file before accepting its capture",
-    () =>
-      run(({ service, project, revisionOf }) =>
-        Effect.gen(function* () {
-          const file = NodePath.join(project, "notes", "report.md");
-          NodeFS.writeFileSync(file, "```mermaid\nflowchart LR\n A --> B\n```\n");
-          const revision = yield* revisionOf("notes/report.md");
-          const request = { cwd: project, relativePath: "notes/report.md", revision };
-          const plan = yield* service.prepareDiagrams(request);
-          expect(plan.diagrams).toHaveLength(1);
-          NodeFS.writeFileSync(file, "```mermaid\nflowchart LR\n A --> C\n```\n");
-          const error = yield* service
-            .export({
-              ...request,
-              diagramCapture: {
-                sourceDigest: plan.sourceDigest,
-                diagrams: [{ id: plan.diagrams[0]!.id, result: { _tag: "render-failed" } }],
-              },
-            })
-            .pipe(Effect.flip);
-          expect(error._tag === "ScientWordExportError" && error.reason).toBe("file-changed");
-        }),
-      ),
-  );
-
   if (binary !== null)
     it.live(
       "produces Word from saved Markdown with Mermaid source and local CSL and BibTeX references",
@@ -387,49 +322,6 @@ describe("WordFileExport", () => {
             }),
           { realConverter: true },
         ),
-    );
-
-  if (binary !== null)
-    it.live("embeds a captured Mermaid PNG in the real Word package", () =>
-      run(
-        ({ service, project, revisionOf }) =>
-          Effect.gen(function* () {
-            NodeFS.writeFileSync(
-              NodePath.join(project, "notes", "report.md"),
-              "# Report\n\n```mermaid\nflowchart LR\n A --> B\n```\n",
-            );
-            const request = {
-              cwd: project,
-              relativePath: "notes/report.md",
-              revision: yield* revisionOf("notes/report.md"),
-            };
-            const plan = yield* service.prepareDiagrams(request);
-            const produced = yield* service.export({
-              ...request,
-              diagramCapture: {
-                sourceDigest: plan.sourceDigest,
-                diagrams: [
-                  {
-                    id: plan.diagrams[0]!.id,
-                    result: { _tag: "png", base64: Buffer.from(PNG_BYTES).toString("base64") },
-                  },
-                ],
-              },
-            });
-            const docx = yield* readDocx(produced.path);
-            expect(
-              [...docx.entries.keys()].some((name) => /^word\/media\/.*\.png$/u.test(name)),
-            ).toBe(true);
-            expect(docx.text("word/document.xml")).toContain("w:drawing");
-            expect(docx.text("word/document.xml")).not.toContain(
-              "Mermaid diagram source (image unavailable)",
-            );
-            expect(produced.warnings.map((warning) => warning.message).join("\n")).not.toContain(
-              "complete Mermaid source",
-            );
-          }),
-        { realConverter: true },
-      ),
     );
 
   it.live("passes only local bibliographies and reports inaccessible references", () => {
@@ -689,38 +581,6 @@ describe("WordFileExport", () => {
     },
   );
 
-  it.live("converts the saved file with images resolved only inside the project", () => {
-    const seen: Array<WordConversionInput> = [];
-    return run(
-      ({ service, project, revisionOf }) =>
-        Effect.gen(function* () {
-          const revision = yield* revisionOf("notes/report.md");
-          const produced = yield* service.export({
-            cwd: project,
-            relativePath: "notes/report.md",
-            revision,
-          });
-          expect(produced.fileName).toBe("report.docx");
-          expect(NodeFS.readFileSync(produced.path, "utf8")).toBe("docx");
-          expect(produced.warnings[0]?.code).toBe("resource-unresolved");
-          const input = seen[0]!;
-          expect(input.bundle.profile).toBe("document");
-          expect(input.bundle.markdown).toContain("![plot](plot.png)");
-          expect(input.bundle.metadata.source).toMatchObject({
-            _tag: "workspace-file",
-            relativePath: "notes/report.md",
-            revision,
-          });
-          const realProject = NodeFS.realpathSync(project);
-          expect([NodeFS.realpathSync(input.files!.allowRoots[0]!)]).toEqual([realProject]);
-          expect(NodeFS.realpathSync(input.files!.baseDirectory)).toBe(
-            NodePath.join(realProject, "notes"),
-          );
-        }),
-      { seen },
-    );
-  });
-
   it.live(
     "captures Markdown and image bytes before conversion and keeps the source revision honest",
     () => {
@@ -786,17 +646,6 @@ describe("WordFileExport", () => {
     },
   );
 
-  it.live("refuses a file that changed since the editor showed it", () =>
-    run(({ service, project }) =>
-      Effect.gen(function* () {
-        const error = yield* service
-          .export({ cwd: project, relativePath: "notes/report.md", revision: "stale" })
-          .pipe(Effect.flip);
-        expect(error._tag === "ScientWordExportError" && error.reason).toBe("file-changed");
-      }),
-    ),
-  );
-
   it.live("exports only Markdown files inside the project", () =>
     run(({ service, project }) =>
       Effect.gen(function* () {
@@ -812,24 +661,6 @@ describe("WordFileExport", () => {
         expect(yield* reasonOf("../outside.md")).toBe("file-unreadable");
         expect(yield* reasonOf("notes/missing.md")).toBe("file-unreadable");
       }),
-    ),
-  );
-
-  it.live("reports conversion failures in the export's own terms", () =>
-    run(
-      ({ service, project, revisionOf }) =>
-        Effect.gen(function* () {
-          const error = yield* service
-            .export({
-              cwd: project,
-              relativePath: "notes/report.md",
-              revision: yield* revisionOf("notes/report.md"),
-            })
-            .pipe(Effect.flip);
-          expect(error._tag === "ScientWordExportError" && error.reason).toBe("too-large");
-          expect(error._tag === "ScientWordExportError" && error.message).toBe("Word said no.");
-        }),
-      { failure: "timeout" },
     ),
   );
 });

@@ -1,9 +1,4 @@
-import {
-  render as _fixtureRender,
-  type Screen,
-  fakeTimers as _fixtureFakeTimers,
-  act,
-} from "../../../test/render";
+import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -79,9 +74,7 @@ vi.mock("./useProviderLifecycleController", () => ({
   useStartProviderRuntimeAction: () => testState.startRuntimeAction,
 }));
 
-import { ENVIRONMENT_CONTACT_GRACE_MS } from "./environmentUpdateWatch";
 import {
-  connectedProviderEnvironments,
   managedRuntimeProviderMachines,
   managedRuntimeRunOutcomes,
   managedRuntimeRunsOn,
@@ -209,22 +202,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("useManagedRuntimeUpdates", () => {
-  it("offers one runtime per connected machine and driver", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(_fixture.current!.targets).toEqual([
-      {
-        environmentId: lab,
-        environmentLabel: "lab",
-        instanceId: "codex",
-        driver: "codex",
-        availableVersion: "0.157.1",
-      },
-    ]);
-  });
-
   it("hands off a staged runtime, then reports its later failure", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -336,29 +313,6 @@ describe("useManagedRuntimeUpdates", () => {
     expect(runs).toMatchObject([{ outcome: { status: "failed" } }]);
   });
 
-  it("waits out a short disconnection and fails one that lasts", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    let runs: Runs = [];
-    await act(async () => {
-      void _fixture.current!.update(_fixture.current!.targets).then((result) => {
-        runs = result;
-      });
-    });
-    await act(async () => publish({ connection: { phase: "reconnecting" }, serverConfig: null }));
-    await act(async () => vi.advanceTimersByTime(ENVIRONMENT_CONTACT_GRACE_MS - 1));
-    await act(async () => publish(connected([codex({ operation: { status: "installing" } })])));
-    await act(async () => vi.advanceTimersByTime(ENVIRONMENT_CONTACT_GRACE_MS));
-    expect(runs).toEqual([]);
-
-    await act(async () => publish({ connection: { phase: "offline" }, serverConfig: null }));
-    await act(async () => vi.advanceTimersByTime(ENVIRONMENT_CONTACT_GRACE_MS));
-    expect(runs).toMatchObject([{ outcome: { status: "failed" } }]);
-  });
-
   it("settles a failed start without following it", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -463,32 +417,6 @@ describe("managed runtime pass helpers", () => {
     ).toMatchObject([
       { environmentId: lab, label: "lab", providers: ["Codex", expect.any(String)] },
     ]);
-  });
-
-  it("reads only connected machines", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(
-      connectedProviderEnvironments(
-        [
-          {
-            environmentId: lab,
-            label: "lab",
-            connection: { phase: "connected" },
-            serverConfig: {},
-          },
-          {
-            environmentId: EnvironmentId.make("away"),
-            label: "away",
-            connection: { phase: "offline" },
-            serverConfig: {},
-          },
-        ],
-        new Map(),
-      ),
-    ).toEqual([{ environmentId: lab, label: "lab", providers: [] }]);
   });
 });
 

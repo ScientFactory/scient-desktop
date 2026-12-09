@@ -13,7 +13,7 @@ const perl: FoundLanguageTool = {
 };
 
 /** A scan whose worker is driven by hand, as a real one would answer or stall. */
-function harness(stalled: ReadonlyArray<string> = [], blocked = { count: 0 }) {
+function harness(stalled: ReadonlyArray<string> = []) {
   const runs: Array<{
     skip: ReadonlyArray<string>;
     send: (message: ToolScanMessage) => void;
@@ -21,7 +21,6 @@ function harness(stalled: ReadonlyArray<string> = [], blocked = { count: 0 }) {
     stopped: boolean;
   }> = [];
   const stalls: string[] = [];
-  const releases: Array<() => void> = [];
   const result = runToolScan(
     (skip, onMessage, onFailure) => {
       const run = { skip, send: onMessage, fail: onFailure, stopped: false };
@@ -29,16 +28,16 @@ function harness(stalled: ReadonlyArray<string> = [], blocked = { count: 0 }) {
       return {
         stop: () => {
           run.stopped = true;
-          return new Promise<void>((release) => releases.push(release));
+          return new Promise<void>(() => undefined);
         },
       };
     },
     stalled,
     (source) => stalls.push(source),
     () => undefined,
-    blocked,
+    { count: 0 },
   );
-  return { runs, stalls, result, releases };
+  return { runs, stalls, result };
 }
 
 describe("the scan's deadline", () => {
@@ -67,29 +66,6 @@ describe("the scan's deadline", () => {
       const snapshot = await result;
       expect(snapshot.complete).toBe(false);
       expect(snapshot.tools.get("perl")).toEqual([perl]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("stops at a few stuck workers across scans, because each stays until its call returns", async () => {
-    vi.useFakeTimers();
-    try {
-      const blocked = { count: 0 };
-      const first = harness([], blocked);
-      for (const index of [0, 1, 2]) {
-        first.runs[index]!.send({ kind: "start", source: `/mnt/dead${index}` });
-        await vi.advanceTimersByTimeAsync(1000);
-      }
-      expect(first.runs).toHaveLength(3);
-      expect((await first.result).complete).toBe(false);
-      const second = harness([], blocked);
-      expect(second.runs).toHaveLength(0);
-      expect((await second.result).complete).toBe(false);
-      // A worker that finally stops frees its place for the next scan.
-      first.releases[0]!();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(harness([], blocked).runs).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

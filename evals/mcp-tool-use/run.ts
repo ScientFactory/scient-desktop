@@ -64,7 +64,6 @@ import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.t
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
-  FEEDBACK_SUBJECT_MESSAGE,
   FeedbackInput,
   FeedbackNotRequestedError,
   resolveFeedbackSubject,
@@ -124,8 +123,13 @@ import {
   type SourcesLibrary,
 } from "./scientSources.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient's Accounts tools, listed for a case whose world has `accounts`.
+// SCIENT-FORK:START — Scient's Accounts tools, full catalog, and tool-fact loading sets.
 import { ScientAccountsToolkit } from "../../apps/server/src/scient/accounts/agent/tools.ts";
+import { SCIENT_CATALOG_TOOLS } from "../../apps/server/src/mcp/ScientToolCatalog.ts";
+import {
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS,
+  SCIENT_CORE_TOOLS,
+} from "../../apps/server/src/mcp/ScientToolFacts.ts";
 // SCIENT-FORK:END
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
@@ -485,6 +489,8 @@ const text = (value: string): Block => ({ type: "text", text: value });
 const reminder = (value: string) => text(`<system-reminder>\n${value}\n</system-reminder>`);
 const valueText = (value: unknown) =>
   typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+// Claude Code marks a failed command or file call as an error.
+const FAILED_OUTPUT = /^(Exit code [1-9]|<tool_use_error>)/;
 const toolResult = (id: string, content: unknown): Block => ({
   type: "tool_result",
   tool_use_id: id,
@@ -589,14 +595,17 @@ const enabledWhen = (predicate: () => boolean) =>
       .map((tool) => `${T3_PREFIX}${tool.name}`),
   );
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
-const alwaysLoaded = new Set(
-  t3SourceTools
-    .filter((tool) => {
-      const meta = Context.getOrUndefined(tool.annotations, Tool.Meta);
-      return meta !== undefined && meta["anthropic/alwaysLoad"] === true;
-    })
-    .map((tool) => `${T3_PREFIX}${tool.name}`),
+// SCIENT-FORK:START — Scient applies anthropic/alwaysLoad at registration time from ScientToolFacts.
+const alwaysLoaded = new Set(SCIENT_CORE_TOOLS.map((name) => `${T3_PREFIX}${name}`));
+const codexDirectOnly = new Set(
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS.map((name) => `${T3_PREFIX}${name}`),
 );
+const scientCatalogTools: ReadonlyArray<ApiTool> = SCIENT_CATALOG_TOOLS.map((tool) => ({
+  name: `${T3_PREFIX}${tool.name}`,
+  description: Tool.getDescription(tool) ?? "",
+  input_schema: advertisedJsonSchema(tool),
+}));
+// SCIENT-FORK:END
 // Refs whose request_secret takes `value` save a secret the user already pasted, with no card.
 export const savesPastedSecrets = t3Tools.some(
   (tool) =>
@@ -767,13 +776,33 @@ const scientEvalCapabilities = (
 
 const t3ContextReport = (model: Model) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
-  const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
-  const schemas = JSON.stringify(t3Tools).length;
+  // SCIENT-FORK:START — every Scient toolkit; turn 1 carries only up-front schemas, and Claude also lists deferred names.
+  const codex = isCodex(model);
+  const upFrontNames = codex ? codexDirectOnly : alwaysLoaded;
+  const upFront = scientCatalogTools.filter((tool) => upFrontNames.has(tool.name));
+  const systemText = (
+    codex
+      ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES))
+      : t3SystemAppend(model)
+  ).length;
+  const deferredNames = codex
+    ? 0
+    : scientCatalogTools
+        .filter((tool) => !upFrontNames.has(tool.name))
+        .map((tool) => tool.name)
+        .join("\n").length;
+  const turnOne = systemText + JSON.stringify(upFront).length + deferredNames;
+  const descriptions = scientCatalogTools.reduce(
+    (sum, tool) => sum + valueText(tool.description).length,
+    0,
+  );
   return [
-    `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES)) : t3SystemAppend(model)).length)}`,
+    `- T3 context: system text ${size(systemText)}`,
+    `model-visible turn 1 ${size(turnOne)} with ${upFront.length} tools up front`,
     `tool descriptions ${size(descriptions)}`,
-    `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
+    `full tool schemas ${size(JSON.stringify(scientCatalogTools).length)} across ${scientCatalogTools.length} tools.`,
   ].join(", ");
+  // SCIENT-FORK:END
 };
 
 const stringProperty = (description: string) => ({ type: "string", description });
@@ -995,9 +1024,11 @@ const buildCodexBase = (
       platform: cwd.startsWith("/Users/") ? "darwin" : "linux",
       date: /<current_date>(.*?)<\/current_date>/.exec(joined)?.[1],
     },
-    nativeTools,
+    // SCIENT-FORK:START — Codex exposes SCIENT_CODEX_DIRECT_ONLY_TOOLS up front on `scient-direct`.
+    nativeTools: [...nativeTools, ...t3.filter((tool) => codexDirectOnly.has(tool.name))],
     t3,
-    deferred: [...t3],
+    deferred: t3.filter((tool) => !codexDirectOnly.has(tool.name)),
+    // SCIENT-FORK:END
     codex: { ...template, input, reasoning: { ...template.reasoning, effort } },
   };
 };
@@ -1368,7 +1399,8 @@ export const buildMessages = (sample: Sample) => {
           ? capabilities(sample, result)
           : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
-      push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
+      const failed = sample.priorErrors.has(prior) || FAILED_OUTPUT.test(valueText(replayed));
+      push("user", failed ? { ...answer, is_error: true } : answer);
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
@@ -2475,7 +2507,6 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       report.subject,
       t3SourceTools.map((tool) => tool.name),
     );
-    if (subject === undefined) return failed(FEEDBACK_SUBJECT_MESSAGE);
     // T3 shows a requested report to the user in a card and answers at once.
     if (report.userRequested) {
       return toolResult(call.id, {
@@ -2545,10 +2576,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     });
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
   const output = yield* simulate(sample, config, { tool: name, input });
-  // Claude Code marks a failed command or file call as an error.
-  return /^(Exit code [1-9]|<tool_use_error>)/.test(output)
-    ? failed(output)
-    : toolResult(call.id, output);
+  return FAILED_OUTPUT.test(output) ? failed(output) : toolResult(call.id, output);
 });
 
 const BOUND = /^([<>]=)(-?\d+(?:\.\d+)?)$/;

@@ -8,6 +8,7 @@ import {
   isRuntimeModeAbove,
   OrchestratorMcpFailure,
   type ProjectId,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   type RuntimeMode,
   ThreadId,
@@ -19,6 +20,7 @@ import {
   threadLinkCandidates,
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
+import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
@@ -27,18 +29,13 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { requireInvocationPolicy } from "./InvocationPolicy.ts";
-// SCIENT-FORK:START — upstream liveness predicate, moved to a dependency-free module.
-import { isLiveCallerShell } from "./liveCallerShell.ts";
-// SCIENT-FORK:END
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
 const launchHash = /^[0-9a-f]{64}$/;
 
-const suggestedThreadId = (threadId: ThreadId) => {
-  if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
-  if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
+const encodedDelegatedTaskId = (threadId: ThreadId) => {
+  if (!threadId.startsWith(delegatedTaskPrefix)) return null;
   const rest = threadId.slice(delegatedTaskPrefix.length);
   // encodeURIComponent throws on lone surrogates, which a JSON string can carry.
   if (!rest.isWellFormed()) return null;
@@ -46,11 +43,36 @@ const suggestedThreadId = (threadId: ThreadId) => {
   return encoded === rest ? null : ThreadId.make(`${delegatedTaskPrefix}${encoded}`);
 };
 
+// Reads only: a copied id with raw colons names the stored encoded id; a partly encoded one stays ambiguous.
+export const readableDelegatedTaskId = (threadId: ThreadId) => {
+  const rest = threadId.slice(delegatedTaskPrefix.length);
+  return rest.includes(":") && !rest.includes("%") ? encodedDelegatedTaskId(threadId) : null;
+};
+
+const suggestedThreadId = (threadId: ThreadId) => {
+  if (launchHash.test(threadId)) return ThreadId.make(`mcp:launch:${threadId}`);
+  if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
+  return encodedDelegatedTaskId(threadId);
+};
+
+// Attached-thread context ids are the thread id behind a `thread_` kind prefix.
+const attachedThreadContextPrefix = "thread_";
+
 // A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
 const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
-    const suggested = suggestedThreadId(threadId);
-    return suggested === null ? [] : [suggested];
+    const ids = [threadId];
+    if (
+      threadId.startsWith(attachedThreadContextPrefix) &&
+      threadId.length > attachedThreadContextPrefix.length
+    ) {
+      ids.push(ThreadId.make(threadId.slice(attachedThreadContextPrefix.length)));
+    }
+    return ids.flatMap((id) => {
+      const suggested = suggestedThreadId(id);
+      const candidates = suggested === null ? [] : [suggested];
+      return id === threadId ? candidates : [id, ...candidates];
+    });
   }
   const link = parseThreadLinkHref(threadId);
   const refs =
@@ -61,7 +83,7 @@ const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) =>
 };
 
 /**
- * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, and thread links.
+ * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, `thread_` attached-thread context ids, and thread links.
  * The id is never rewritten, so permission checks keyed on it still hold; the miss
  * only names a live thread the caller could read by its full id. Ids from another
  * machine miss here too. The link hint is static: listing links probes peers.
@@ -71,16 +93,11 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   scope: McpInvocationContext.McpInvocationScope,
   threadId: ThreadId,
   message: string,
-  // SCIENT-FORK:START — never name a thread outside the caller's read authority.
-  canReadShell: (shell: OrchestrationV2ThreadShell) => boolean = () => true,
-  // SCIENT-FORK:END
 ) {
   let suggested: ThreadId | null = null;
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
-    // SCIENT-FORK:START — never name a thread outside the caller's read authority.
-    if (shell !== null && shell.deletedAt === null && canReadShell(shell)) {
-      // SCIENT-FORK:END
+    if (shell !== null && shell.deletedAt === null) {
       suggested = candidate;
       break;
     }
@@ -183,9 +200,21 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   } satisfies Caller;
 });
 
+// A peer link's approved access, not the caller's own modes, refused a target running above it.
+const refusedByLinkAccess = (
+  client: McpInvocationContext.McpClientCaller | undefined,
+  target: Pick<OrchestrationV2ThreadShell, "runtimeMode">,
+) =>
+  client?.linked === true &&
+  client.access !== "read-only" &&
+  isRuntimeModeAbove(target.runtimeMode, client.access) &&
+  (client.narrowedTo === undefined ||
+    isRuntimeModeAbove(client.narrowedTo.runtimeMode, client.access));
+
 export const assertTargetWithinLimits = (
   limits: CallerLimits,
   target: Pick<OrchestrationV2ThreadShell, "id" | "runtimeMode" | "interactionMode">,
+  client?: McpInvocationContext.McpClientCaller,
 ) =>
   resolveRuntimeMode(limits.runtimeMode, target.runtimeMode).pipe(
     Effect.andThen(resolveInteractionMode(limits.interactionMode, target.interactionMode)),
@@ -194,14 +223,26 @@ export const assertTargetWithinLimits = (
       (error) =>
         new OrchestratorMcpFailure({
           code: error.code,
-          message: `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
+          message: refusedByLinkAccess(client, target)
+            ? `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above the environment link's approved ${limits.runtimeMode} access, not the caller's own mode. Link the environments again with broader access to allow this. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`
+            : `Thread "${target.id}" runs in ${target.runtimeMode}/${target.interactionMode}, above this caller's ${limits.runtimeMode}/${limits.interactionMode} limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
         }),
     ),
   );
 
-// SCIENT-FORK:START — upstream callers import the liveness predicate from here.
-export { isLiveCallerShell };
-// SCIENT-FORK:END
+/** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
+export const isLiveCallerShell = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
+  > | null,
+  providerInstanceId: ProviderInstanceId | undefined,
+) =>
+  shell !== null &&
+  shell.archivedAt === null &&
+  shell.providerInstanceId === providerInstanceId &&
+  (shell.activeRunId !== null ||
+    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
@@ -215,16 +256,6 @@ export function assertLiveCaller({ caller, scope }: Caller) {
         }),
       );
 }
-export const readMutationCaller = Effect.fn("mcp.readMutationCaller")(function* () {
-  const context = yield* readCaller();
-  yield* assertLiveCaller(context);
-  const threadScope = yield* McpInvocationContext.requireThreadScope(
-    context.scope,
-    "Scient thread mutation",
-  );
-  const policy = yield* requireInvocationPolicy(threadScope);
-  return { ...context, policy };
-});
 
 export const assertFullAccess = (context: Caller, message: string) =>
   context.limits.runtimeMode === "full-access" && context.limits.interactionMode === "default"
@@ -276,34 +307,19 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
           }),
         );
 
-/** Thread credentials stay within the calling project; an omitted id means the caller. */
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
 >(threadId?: ThreadId, fields: ReadonlyArray<K> = [], filter?: ProjectionRecordFilter) {
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (
-    shell !== null &&
-    context.caller !== undefined &&
-    shell.projectId !== context.caller.projectId
-  ) {
-    return yield* new OrchestratorMcpFailure({
-      code: "thread_not_found",
-      message: "The thread was not found.",
-    });
-  }
   if (shell === null || shell.deletedAt !== null) {
-    // SCIENT-FORK:START — thread credentials stay within the calling project.
     return yield* threadNotFound(
       context.threads,
       context.scope,
       targetId,
       "The thread was not found.",
-      (candidate) =>
-        context.caller === undefined || candidate.projectId === context.caller.projectId,
     );
-    // SCIENT-FORK:END
   }
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {

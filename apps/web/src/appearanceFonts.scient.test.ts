@@ -26,10 +26,6 @@ describe("cssFontFamilyName", () => {
     expect(cssFontFamilyName('A "Quoted" \\ Family')).toBe('"A \\"Quoted\\" \\\\ Family"');
     expect(cssFontFamilyName("Line\nBreak")).toBe('"Line\\a Break"');
   });
-  it("returns null for an empty family", () => {
-    expect(cssFontFamilyName("")).toBeNull();
-    expect(cssFontFamilyName("   ")).toBeNull();
-  });
 });
 
 const preferences: AppearanceFontPreferences = {

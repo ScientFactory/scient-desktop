@@ -10,7 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   type AgentFeedbackMode,
@@ -371,7 +371,7 @@ export function advanceOpenCodePromptAdmission(
   return "release";
 }
 
-export function cancelOpenCodePromptAdmission(
+function cancelOpenCodePromptAdmission(
   admission: Pick<ActiveOpenCodeTurn, "admissionGeneration" | "admissionPending">,
   nextGeneration: number,
 ): void {
@@ -379,26 +379,26 @@ export function cancelOpenCodePromptAdmission(
   admission.admissionPending = false;
 }
 
-export const reconcileOpenCodePromptAdmissionStatus = Effect.fn(
-  "reconcileOpenCodePromptAdmissionStatus",
-)(function* (
-  admission: Pick<ActiveOpenCodeTurn, "admissionGeneration" | "admissionPending">,
-  generation: number,
-  readStatus: Effect.Effect<"busy" | "idle" | "unknown">,
-) {
-  if (admission.admissionGeneration !== generation || !admission.admissionPending) {
-    return "stale" as const;
-  }
-  const status = yield* readStatus.pipe(
-    Effect.timeoutOption("10 seconds"),
-    Effect.map(Option.getOrElse(() => "unknown" as const)),
-  );
-  if (admission.admissionGeneration !== generation || !admission.admissionPending) {
-    return "stale" as const;
-  }
-  if (status !== "unknown") admission.admissionPending = false;
-  return status;
-});
+const reconcileOpenCodePromptAdmissionStatus = Effect.fn("reconcileOpenCodePromptAdmissionStatus")(
+  function* (
+    admission: Pick<ActiveOpenCodeTurn, "admissionGeneration" | "admissionPending">,
+    generation: number,
+    readStatus: Effect.Effect<"busy" | "idle" | "unknown">,
+  ) {
+    if (admission.admissionGeneration !== generation || !admission.admissionPending) {
+      return "stale" as const;
+    }
+    const status = yield* readStatus.pipe(
+      Effect.timeoutOption("10 seconds"),
+      Effect.map(Option.getOrElse(() => "unknown" as const)),
+    );
+    if (admission.admissionGeneration !== generation || !admission.admissionPending) {
+      return "stale" as const;
+    }
+    if (status !== "unknown") admission.admissionPending = false;
+    return status;
+  },
+);
 
 interface OpenCodeSubagentContext {
   readonly nativeItemId: string;
@@ -826,25 +826,55 @@ function permissionRuleEquals(
 }
 
 /**
+ * Separates the parent rules T3 writes into a child from the child's own rules, so a restarted
+ * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
+ * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
+ */
+const OPENCODE_CHILD_RULES_MARKER = {
+  permission: "t3code/child-rules",
+  pattern: "*",
+  action: "ask",
+} as const;
+
+/** The denies T3 writes for any policy below full access; in a child they came from its parent. */
+const OPENCODE_POLICY_DENIES: PermissionRuleset = [
+  { permission: "*", pattern: "*", action: "deny" },
+  ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
+    permission,
+    pattern: "*",
+    action: "deny" as const,
+  })),
+  { permission: "read", pattern: "*.env", action: "deny" },
+  { permission: "read", pattern: "*.env.*", action: "deny" },
+];
+
+/**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
- * `previousParentRules` are the parent rules already written into `childRules`.
+ * `previousParentRules` are the parent rules already written into `childRules` by a T3 that wrote no marker.
+ * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
   parentRules: PermissionRuleset,
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
 ): PermissionRuleset {
+  const marker = childRules.findLastIndex((rule) =>
+    permissionRuleEquals(rule, OPENCODE_CHILD_RULES_MARKER),
+  );
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
     ),
-    ...previousParentRules,
+    ...(marker === -1 ? previousParentRules : []),
   ];
-  const childSpecificRules = childRules.filter(
-    (childRule) =>
-      !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
-  );
-  return [...parentRules, ...childSpecificRules];
+  const childSpecificRules = childRules
+    .slice(marker + 1)
+    .filter(
+      (childRule) =>
+        childRule.action === "deny" &&
+        !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
+    );
+  return [...parentRules, OPENCODE_CHILD_RULES_MARKER, ...childSpecificRules];
 }
 
 /** Boundaries are exclusive: use the next user message, or omit at head to retain the selected turn. */
@@ -1171,7 +1201,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         // SCIENT-FORK:START — select host copy without changing MCP availability gating.
         const orchestrationSystemPrompt = (
           options.orchestrationSystemPrompt ?? t3OrchestrationSystemPrompt
-        )(hasT3Mcp, mcpSession?.capabilities?.has("device") === true);
+        )(
+          hasT3Mcp,
+          mcpSession?.capabilities?.has("device") === true,
+          mcpSession?.capabilities?.has("preview") === true,
+        );
         // SCIENT-FORK:END
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
@@ -1768,18 +1802,23 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
                 const nativeChildSession = unwrapData("session.get", childSessionResponse);
                 const parentRules = yield* parentPermissionRules(state, childPolicy);
+                const knownChild = threads.get(childSessionId);
+                const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
+                const resumingUnknownChild =
+                  resumedChild === undefined && recordString(input, "task_id") === childSessionId;
+                // A child written before the marker existed holds parent rules no longer known.
                 const childPermission = openCodeChildPermissionRules(
                   parentRules,
                   nativeChildSession.permission ?? [],
+                  resumedChild?.inheritedPermission ??
+                    (resumingUnknownChild ? OPENCODE_POLICY_DENIES : []),
                 );
                 // SCIENT-FORK: the child runs only under rules OpenCode reads back.
                 yield* writeConfirmedChildPermissionRules(childSessionId, childPermission);
                 // A Task call with task_id resumes the child, whose earlier turns already hold ordinals.
-                const knownChild = threads.get(childSessionId);
-                const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
                 const nextChildTurnOrdinal =
                   resumedChild === undefined
-                    ? recordString(input, "task_id") === childSessionId
+                    ? resumingUnknownChild
                       ? null
                       : 1
                     : resumedChild.nextChildTurnOrdinal;
@@ -3624,12 +3663,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             client.session.get({ sessionID: sessionId }, { signal }),
           )).data;
           const effectivePermission = confirmed?.permission;
+          // OpenCode appends an update to the stored rules and the last matching rule wins, so
+          // the written rules hold when they end the stored list and open with a `*` rule that
+          // shadows everything before them.
+          const shadowsEarlierRules =
+            permission[0]?.permission === "*" && permission[0]?.pattern === "*";
+          const offset =
+            effectivePermission === undefined ? -1 : effectivePermission.length - permission.length;
           if (
             confirmed?.id !== sessionId ||
             effectivePermission === undefined ||
-            effectivePermission.length !== permission.length ||
+            offset < 0 ||
+            (offset > 0 && !shadowsEarlierRules) ||
             !permission.every((rule, index) => {
-              const effective = effectivePermission[index];
+              const effective = effectivePermission[offset + index];
               return effective !== undefined && permissionRuleEquals(rule, effective);
             })
           ) {
@@ -3741,15 +3788,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
           if (turnInput.resume) return [];
-          const text = (yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
-            attachments: turnInput.message.attachments,
-            resolveAttachmentPath: host.resolveAttachmentPath,
-            resolveExtractedTextPath: host.resolveExtractedTextPath,
-            // SCIENT-FORK:START — preserve the complete context admitted by the host.
-            preserveOverflow: host.preserveAttachmentContext === true,
-            // SCIENT-FORK:END
-          })).trim();
+          const text = trimMessageText(
+            yield* providerMessageTextWithAttachmentPaths({
+              text: turnInput.message.text,
+              attachments: turnInput.message.attachments,
+              resolveAttachmentPath: host.resolveAttachmentPath,
+              resolveExtractedTextPath: host.resolveExtractedTextPath,
+              // SCIENT-FORK:START — preserve the complete context admitted by the host.
+              preserveOverflow: host.preserveAttachmentContext === true,
+              // SCIENT-FORK:END
+            }),
+          );
           const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
@@ -4448,15 +4497,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
                 );
               }
-              const text = (yield* providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                resolveAttachmentPath: host.resolveAttachmentPath,
-                resolveExtractedTextPath: host.resolveExtractedTextPath,
-                // SCIENT-FORK:START — preserve the complete context admitted by the host.
-                preserveOverflow: host.preserveAttachmentContext === true,
-                // SCIENT-FORK:END
-              })).trim();
+              const text = trimMessageText(
+                yield* providerMessageTextWithAttachmentPaths({
+                  text: steerInput.message.text,
+                  attachments: steerInput.message.attachments,
+                  resolveAttachmentPath: host.resolveAttachmentPath,
+                  resolveExtractedTextPath: host.resolveExtractedTextPath,
+                  // SCIENT-FORK:START — preserve the complete context admitted by the host.
+                  preserveOverflow: host.preserveAttachmentContext === true,
+                  // SCIENT-FORK:END
+                }),
+              );
               if (state.activeTurn !== turn || turn.interrupted || turn.finalized) {
                 return yield* protocolError(
                   `OpenCode turn ${steerInput.providerTurnId} is not active`,

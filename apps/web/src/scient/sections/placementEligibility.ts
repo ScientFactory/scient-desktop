@@ -1,11 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { hasUnreadCompletedAnswer } from "@t3tools/shared/orchestrationV2ThreadShell";
 
-import {
-  resolveSidebarThreadStatus,
-  resolveThreadLastVisitedAt,
-} from "../../components/Sidebar.logic";
+import { resolveThreadLastVisitedAt } from "../../components/Sidebar.logic";
 
 /** Whether a thread belongs above inactive ones; it reads visits as the sidebar rows do. */
 export function placementEligible(
@@ -31,7 +29,7 @@ export function placementEligible(
       !Number.isFinite(Date.parse(visitedAt)) ||
       Date.parse(wokeAt) > Date.parse(visitedAt));
   return (
-    resolveSidebarThreadStatus(thread) !== "ready" ||
+    resolveThreadListStatus(thread) !== "ready" ||
     hasUnreadCompletedAnswer(thread, visitedAt) ||
     woke
   );

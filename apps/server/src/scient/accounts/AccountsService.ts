@@ -146,7 +146,6 @@ import type {
   ProfileOperation,
   ProfileStoreDoneInput,
   SessionCookie,
-  AccountChange,
   AccountKeyUse,
   TextGeneratorConfig,
   AccountPrivateUse,
@@ -213,6 +212,11 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
+import type { ConnectedCodeRead, ConnectedCodeReader } from "./signIn/connectedCodeSources.ts";
+import type { CodeLook } from "./signIn/codeSourcesHelper.ts";
+
+/** A found code's id or `BACKUP_CODE_ID`, or the digits of a text the person's phone read. */
+export type HandoffCodeChoice = string | Redacted.Redacted<string>;
 
 /**
  * Who uses a bound account key. A plugin key may have no site (local servers); then the
@@ -377,13 +381,19 @@ export interface AccountsServiceShape {
   /** The second step each row's last sign-in met, as Scient saw it, by account ID. */
   readonly signInFactors: Effect.Effect<Readonly<Record<string, SignInFactor>>>;
   readonly noteSignInFactor: (accountId: AccountId, factor: SignInFactor) => Effect.Effect<void>;
+  /** Senders whose sign-in code any of these registrable sites accepted. */
+  readonly codeSenders: (sites: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>;
+  /** These registrable sites accepted a code from `sender`; kept across restarts. */
+  readonly noteCodeSender: (sites: ReadonlyArray<string>, sender: string) => Effect.Effect<void>;
   /**
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
-   * the write, so two writers never lose each other's change.
+   * the write, so two writers never lose each other's change. A stored pin that can't be read is
+   * `undefined` here and stays unless replaced, or `dropUnreadable` (its task is known gone).
    */
   readonly updateTaskPin: (
     scheduledTaskId: string,
     update: (current: TaskPin | undefined) => TaskPin | undefined,
+    options?: { readonly dropUnreadable?: boolean },
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Runs `effect` as the only pin or trigger edit of this task: pinning reads the task's trigger
@@ -445,10 +455,13 @@ export interface AccountsServiceShape {
       readonly use?: Parameters<AccountsServiceShape["authorizeUse"]>[2];
     },
   ) => Effect.Effect<boolean, E | AccountsError>;
-  /** The person chose one of a hand-off's codes; its sign-in takes it on its next look. */
+  /**
+   * The person chose one of a hand-off's codes (its id), or their phone read one from a text
+   * (`Redacted`); its sign-in takes it on its next look.
+   */
   readonly insertHandoffCode: (
     handoffId: string,
-    codeId: string,
+    choice: HandoffCodeChoice,
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Scient's own code claims a hand-off before it goes in: false when the person's Insert came
@@ -456,7 +469,7 @@ export interface AccountsServiceShape {
    */
   readonly claimHandoffCode: (handoffId: string) => Effect.Effect<boolean>;
   /** The code the person chose for a hand-off, taken once. */
-  readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<string | undefined>;
+  readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<HandoffCodeChoice | undefined>;
   /** The person asks a waiting sign-in to type the saved password, through its own guarded path. */
   /** The person's Use saved, for the card revision they clicked; a stale one is refused. */
   readonly useSavedInHandoff: (
@@ -520,11 +533,6 @@ export interface AccountsServiceShape {
     version: string,
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
-  /** Records an agent's change for the person, with its chat. */
-  readonly recordChange: (
-    entry: Omit<AccountChange, "at" | "threadId" | "projectId">,
-    by: AccountChangeBy,
-  ) => Effect.Effect<void>;
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
@@ -606,7 +614,11 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<void, AccountsError>;
   /** Remembers the profile the user chose for a conversation (and its page's site) or project. */
   readonly chooseProfile: (input: BrowserProfileChoiceInput) => Effect.Effect<void, AccountsError>;
-  readonly setCodeSources: (sources: AccountCodeSources) => Effect.Effect<void, AccountsError>;
+  /**
+   * Sets the code sources given; a field left out keeps its value. True when the server is a Mac,
+   * where the Messages switch applies; elsewhere only mailboxes and WhatsApp change.
+   */
+  readonly setCodeSources: (sources: AccountCodeSources) => Effect.Effect<boolean, AccountsError>;
   /**
    * Asks a new reader whether Messages or Mail opens, and shows the answer on every client's row.
    * Writes nothing, so it never turns reading back on. Fails on a server that isn't a Mac.
@@ -624,10 +636,18 @@ export interface AccountsServiceShape {
     },
     AccountsError
   >;
-  /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
+  /** Some code source's switch is on now: this Mac's, a mailbox's or WhatsApp's. Cheap. */
   readonly codeSourcesOn: Effect.Effect<boolean>;
-  /** Advances with every change to the codes switch, in this process. */
+  /** Codes from this Mac are on now: the server is a Mac and the switch isn't off. Cheap. */
+  readonly macCodesOn: Effect.Effect<boolean>;
+  /** Whether one source's switch is on now: a mailbox's or WhatsApp's id, or this Mac's (none). */
+  readonly codeSourceOn: (sourceId: string | undefined) => Effect.Effect<boolean>;
+  /** Advances with every change to any code source switch, in this process. */
   readonly codeSourcesVersion: Effect.Effect<number>;
+  /** A mailbox's or WhatsApp's owner offers its sources; read only once the person turns one on. */
+  readonly registerCodeReader: (reader: ConnectedCodeReader) => Effect.Effect<void>;
+  /** The codes in the mailboxes and WhatsApp switched on now, for one look, by source that answered. */
+  readonly readConnectedCodes: (look: CodeLook) => Effect.Effect<ReadonlyArray<ConnectedCodeRead>>;
   /**
    * A row's sign-in was copied into Main: Main's row for it gains its sites and username, or a
    * passwordless one is made, saying "Copied from …" until Main is seen signed in.
@@ -797,7 +817,10 @@ export interface AccountsServiceShape {
     tab?: AccountFilledTab,
     /** Recorded in Activity under this client's name: a fill not for this computer's desktop. */
     recordAs?: string,
-    /** The client would submit it by itself: granted (`submit`) only within the site's budget. */
+    /**
+     * The client would submit it by itself: granted (`submit`) only when Scient may sign in to the
+     * login by itself (`automaticSignInBlocks`), within the site's budget.
+     */
     autoSubmit?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
@@ -806,6 +829,14 @@ export interface AccountsServiceShape {
    * a caller that saw a lockout, rate-limit or CAPTCHA page doesn't.
    */
   readonly takeFallback: (key: string) => Effect.Effect<boolean>;
+  /**
+   * The hour a login's site shares across every sign-in by itself (`automaticSignInBlocks`'
+   * `siteBudget`): a failed or limited one on its registrable domains, or a submit by itself
+   * there not proven signed in.
+   */
+  readonly signInBudget: (
+    accountId: AccountId,
+  ) => Effect.Effect<"site-failed" | "site-busy" | undefined>;
   /** An opaque version of the saved password, which changes whenever a new one is saved. */
   readonly passwordVersion: (accountId: AccountId) => Effect.Effect<string | undefined>;
   /** What `authorize` would decide now, this conversation's grants included, without asking. */
@@ -877,7 +908,8 @@ export interface AccountsServiceShape {
 
   /**
    * One use's outcome with a key: refused (a provider's 401/403) or worked. The key is marked
-   * refused only when two uses refuse its current value; a success clears the mark.
+   * refused only when two uses refuse its current value; its value's first success, or one after
+   * the mark, marks it working.
    */
   readonly reportKeyUse?: (
     accountId: AccountId,

@@ -1,6 +1,7 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
@@ -130,7 +131,7 @@ export function HtmlRenderFrame(props: {
                   />
                 }
                 label={<T>Open in panel</T>}
-                side="left"
+                side="inline-start"
               >
                 <PanelRightIcon className="size-3.5" />
               </SharedTooltipTrigger>
@@ -147,8 +148,11 @@ export function HtmlRenderFrame(props: {
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
                         : await refresh().catch(() => null);
-                    if (url !== null) setExpandedSrc(url);
-                    else
+                    if (url !== null) {
+                      const fullscreenUrl = new URL(url, window.location.href);
+                      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+                      setExpandedSrc(fullscreenUrl.href);
+                    } else
                       toastManager.add({
                         type: "error",
                         title: gt`Page unavailable`,
@@ -162,7 +166,7 @@ export function HtmlRenderFrame(props: {
                   <T>Open full screen</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>

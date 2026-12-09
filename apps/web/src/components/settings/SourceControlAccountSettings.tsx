@@ -40,7 +40,7 @@ function RedactedLogin(props: {
   return props.onToggle ? (
     <button
       type="button"
-      className="min-w-0 cursor-pointer rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="min-w-0 cursor-pointer rounded-sm text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       aria-label={
         props.revealed
           ? gt`Toggle source control account visibility: ${{ account: props.account }}`

@@ -36,7 +36,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
 import { addConnector, startConnectorSignIn } from "./extensionsState";
 import { GitHubConnect, type SourceControlLogin } from "./GitHubConnect";
-import { ActionError, commandFailureMessage, SignInBlockedNotice } from "./ExtensionsFeedback";
+import {
+  ActionError,
+  commandFailureMessage,
+  commandFailureMove,
+  commandFailureRetryable,
+  SignInBlockedNotice,
+} from "./ExtensionsFeedback";
 import {
   entryAddTarget,
   entryNeedsToken,
@@ -271,6 +277,8 @@ function RemoteConnectorDialog({
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  /** A typed address the server moved from, on its own origin: offered, never applied by itself. */
+  const [movedTo, setMovedTo] = useState<string | null>(null);
   const slow = useStillConnecting(submitting);
   const [needsSignIn, setNeedsSignIn] = useState<ConnectorSummary | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -341,12 +349,19 @@ function RemoteConnectorDialog({
     setAttempted(false);
     setSubmitting(true);
     setServerError(null);
+    setMovedTo(null);
     const result = await add({ environmentId, input });
     setSubmitting(false);
     if (result._tag === "Failure") {
       const message = commandFailureMessage(result);
       if (message === null) return;
-      setServerError(sentSecret ? gt`${{ message }} Enter the key again to retry.` : message);
+      setMovedTo(entry ? null : commandFailureMove(result));
+      // Only where sending the key again could help.
+      setServerError(
+        sentSecret && commandFailureRetryable(result)
+          ? gt`${{ message }} Enter the key again to retry.`
+          : message,
+      );
       return;
     }
     if (result.value.nextStep === "sign-in-required") {
@@ -741,9 +756,27 @@ function RemoteConnectorDialog({
                   </div>
                 ) : null}
                 {serverError ? (
-                  <p role="alert" className="text-sm text-destructive-foreground">
+                  <p role="alert" className="text-sm break-words text-destructive-foreground">
                     {serverError}
                   </p>
+                ) : null}
+                {movedTo !== null ? (
+                  <div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        const typed = draft.url.trim();
+                        // The person's own query stays; the server's answer never carries one.
+                        const query = URL.canParse(typed) ? new URL(typed).search : "";
+                        patch({ url: `${movedTo}${query}` });
+                        setMovedTo(null);
+                        setServerError(null);
+                      }}
+                    >
+                      <T>Use this address</T>
+                    </Button>
+                  </div>
                 ) : null}
                 {slow ? (
                   <p role="status" className="text-xs text-muted-foreground">

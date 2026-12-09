@@ -675,13 +675,13 @@ export function acquireRunner(paths, dependencies = {}) {
   return { acquired: true, state };
 }
 
-export function resolveOwnedDevelopmentApp(paths, { inspectCommand } = {}) {
+function ownedElectronBinaryPath(paths) {
   const environment =
     paths.role === "stable"
       ? { SCIENT_DEV_APP_ROLE: "stable" }
       : { SCIENT_DEV_APP_LABEL: resolveDevelopmentAppLabel(paths.root) };
   const displayName = resolveDevelopmentAppDisplayName(environment, paths.root);
-  const electronBinaryPath = NodePath.join(
+  return NodePath.join(
     paths.root,
     "apps",
     "desktop",
@@ -691,111 +691,61 @@ export function resolveOwnedDevelopmentApp(paths, { inspectCommand } = {}) {
     "MacOS",
     "Electron",
   );
+}
+
+function ownedBackendCommandPrefix(paths) {
+  return `${ownedElectronBinaryPath(paths)} ${NodePath.join(paths.root, "apps", "server", "dist", "bin.mjs")}`;
+}
+
+export function resolveOwnedDevelopmentApp(paths, { inspectCommand } = {}) {
   return readOwnedDevelopmentAppProcess({
     pidFilePath: paths.appPidPath,
-    electronBinaryPath,
+    electronBinaryPath: ownedElectronBinaryPath(paths),
     ...(inspectCommand ? { inspectCommand } : {}),
   });
 }
 
-function resolveOwnedDevelopmentAppCommandPrefix(paths) {
-  const environment =
-    paths.role === "stable"
-      ? { SCIENT_DEV_APP_ROLE: "stable" }
-      : { SCIENT_DEV_APP_LABEL: resolveDevelopmentAppLabel(paths.root) };
-  const displayName = resolveDevelopmentAppDisplayName(environment, paths.root);
-  const electronBinaryPath = NodePath.join(
-    paths.root,
-    "apps",
-    "desktop",
-    ".electron-runtime",
-    `${displayName}.app`,
-    "Contents",
-    "MacOS",
-    "Electron",
-  );
-  return `${electronBinaryPath} --t3code-dev-root=${NodePath.join(paths.root, "apps", "desktop")}`;
-}
-
 export function resolveOwnedDevelopmentApps(paths, { inspectAllProcesses } = {}) {
   return findOwnedDevelopmentProcesses({
-    commandPrefix: resolveOwnedDevelopmentAppCommandPrefix(paths),
+    commandPrefix: `${ownedElectronBinaryPath(paths)} --t3code-dev-root=${NodePath.join(paths.root, "apps", "desktop")}`,
     ...(inspectAllProcesses ? { inspectAllProcesses } : {}),
   });
 }
 
 export function resolveOwnedDevelopmentBackend(paths, { inspectCommand } = {}) {
-  const environment =
-    paths.role === "stable"
-      ? { SCIENT_DEV_APP_ROLE: "stable" }
-      : { SCIENT_DEV_APP_LABEL: resolveDevelopmentAppLabel(paths.root) };
-  const displayName = resolveDevelopmentAppDisplayName(environment, paths.root);
-  const commandPrefix = `${NodePath.join(
-    paths.root,
-    "apps",
-    "desktop",
-    ".electron-runtime",
-    `${displayName}.app`,
-    "Contents",
-    "MacOS",
-    "Electron",
-  )} ${NodePath.join(paths.root, "apps", "server", "dist", "bin.mjs")}`;
   return readOwnedDevelopmentAppProcess({
     pidFilePath: paths.backendPidPath,
-    electronBinaryPath: commandPrefix,
+    electronBinaryPath: ownedBackendCommandPrefix(paths),
     ...(inspectCommand ? { inspectCommand } : {}),
   });
 }
 
-function resolveOwnedDevelopmentBackendCommandPrefix(paths) {
-  const environment =
-    paths.role === "stable"
-      ? { SCIENT_DEV_APP_ROLE: "stable" }
-      : { SCIENT_DEV_APP_LABEL: resolveDevelopmentAppLabel(paths.root) };
-  const displayName = resolveDevelopmentAppDisplayName(environment, paths.root);
-  return `${NodePath.join(
-    paths.root,
-    "apps",
-    "desktop",
-    ".electron-runtime",
-    `${displayName}.app`,
-    "Contents",
-    "MacOS",
-    "Electron",
-  )} ${NodePath.join(paths.root, "apps", "server", "dist", "bin.mjs")}`;
-}
-
 export function resolveOwnedDevelopmentBackends(paths, { inspectAllProcesses } = {}) {
   return findOwnedDevelopmentProcesses({
-    commandPrefix: resolveOwnedDevelopmentBackendCommandPrefix(paths),
+    commandPrefix: ownedBackendCommandPrefix(paths),
     ...(inspectAllProcesses ? { inspectAllProcesses } : {}),
   });
 }
 
-function signalOwnedDevelopmentApp(paths, signal, killProcess = process.kill) {
-  const owned = resolveOwnedDevelopmentApp(paths);
+// Signals one resolved owned process; a process that is already gone clears its pid file.
+function signalOwnedProcess(owned, pidFilePath, signal, killProcess = process.kill) {
   if (!owned) return null;
   try {
     killProcess(owned.pid, signal);
   } catch (error) {
     if (error?.code !== "ESRCH") throw error;
-    removeDevelopmentLaunchFiles(paths.appPidPath);
+    removeDevelopmentLaunchFiles(pidFilePath);
     return null;
   }
   return owned;
 }
 
-function signalOwnedDevelopmentBackend(paths, signal, killProcess = process.kill) {
-  const owned = resolveOwnedDevelopmentBackend(paths);
-  if (!owned) return null;
-  try {
-    killProcess(owned.pid, signal);
-  } catch (error) {
-    if (error?.code !== "ESRCH") throw error;
-    removeDevelopmentLaunchFiles(paths.backendPidPath);
-    return null;
-  }
-  return owned;
+function signalOwnedDevelopmentApp(paths, signal) {
+  return signalOwnedProcess(resolveOwnedDevelopmentApp(paths), paths.appPidPath, signal);
+}
+
+function signalOwnedDevelopmentBackend(paths, signal) {
+  return signalOwnedProcess(resolveOwnedDevelopmentBackend(paths), paths.backendPidPath, signal);
 }
 
 function signalOwnedDevelopmentProcesses(processes, signal, killProcess = process.kill) {
@@ -823,12 +773,14 @@ async function waitForStopped(
 ) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
-    const runnerAlive = runnerPid ? matchesRunner(runnerPid, paths.root) : false;
-    const appAlive = resolveOwnedApp(paths) !== null;
-    const backendAlive = resolveOwnedBackend(paths) !== null;
-    const appsAlive = resolveOwnedApps(paths).length > 0;
-    const backendsAlive = resolveOwnedBackends(paths).length > 0;
-    if (!runnerAlive && !appAlive && !backendAlive && !appsAlive && !backendsAlive) return true;
+    // Stops at the first live process: each check spawns ps or lsof, and one is enough to wait.
+    const anyAlive =
+      (runnerPid ? matchesRunner(runnerPid, paths.root) : false) ||
+      resolveOwnedApp(paths) !== null ||
+      resolveOwnedBackend(paths) !== null ||
+      resolveOwnedApps(paths).length > 0 ||
+      resolveOwnedBackends(paths).length > 0;
+    if (!anyAlive) return true;
     await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
   }
   return false;
@@ -1120,7 +1072,7 @@ export function statusApp({
     return;
   }
   writeLine(
-    `${appName} is running for ${paths.root} (runner PID ${String(state.pid)}${ownedApp ? `, app PID ${String(ownedApp.pid)}` : ""}${ownedBackend ? `, backend PID ${String(ownedBackend.pid)}` : ""}).`,
+    `${appName} is running for ${paths.root} (runner PID ${String(state.pid)}, app PID ${String(ownedApp.pid)}, backend PID ${String(ownedBackend.pid)}).`,
   );
 }
 
@@ -1222,22 +1174,8 @@ export async function stopApp({
     writeLine(`${appName} is still starting for ${paths.root}; try again shortly.`);
     return;
   }
-  if (ownedApp) {
-    try {
-      killProcess(ownedApp.pid, "SIGTERM");
-    } catch (error) {
-      if (error?.code !== "ESRCH") throw error;
-      removeDevelopmentLaunchFiles(paths.appPidPath);
-    }
-  }
-  if (ownedBackend) {
-    try {
-      killProcess(ownedBackend.pid, "SIGTERM");
-    } catch (error) {
-      if (error?.code !== "ESRCH") throw error;
-      removeDevelopmentLaunchFiles(paths.backendPidPath);
-    }
-  }
+  signalOwnedProcess(ownedApp, paths.appPidPath, "SIGTERM", killProcess);
+  signalOwnedProcess(ownedBackend, paths.backendPidPath, "SIGTERM", killProcess);
   signalOwnedDevelopmentProcesses(ownedApps, "SIGTERM", killProcess);
   signalOwnedDevelopmentProcesses(ownedBackends, "SIGTERM", killProcess);
   if (!state) {

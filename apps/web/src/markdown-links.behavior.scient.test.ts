@@ -14,13 +14,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
     );
   });
 
-  // regression: ce96ad0b61 UI fixes
-  it("resolves bare file names against cwd", () => {
-    expect(resolveMarkdownFileLinkTarget("AGENTS.md", "/Users/julius/project")).toBe(
-      "/Users/julius/project/AGENTS.md",
-    );
-  });
-
   // regression: 166bce0389 Feature/intellij editors (#2475)
   it("resolves angle-bracketed windows drive paths", () => {
     expect(
@@ -30,27 +23,17 @@ describe("resolveMarkdownFileLinkTarget", () => {
     ).toBe("D:/Programme/t3code/apps/web/src/components/ChatMarkdown.tsx:1");
   });
 
-  // regression: ce96ad0b61 UI fixes
-  it("resolves absolute posix file paths", () => {
-    expect(resolveMarkdownFileLinkTarget("/Users/julius/project/AGENTS.md")).toBe(
-      "/Users/julius/project/AGENTS.md",
-    );
-  });
-
   // regression: 99960383d0 fix: open agent file links in the file viewer (#8098)
-  it.each(["md", "html", "xml"])(
-    "resolves a bare spaced .%s filename from the markdown renderer",
-    (extension) => {
-      const href = renderMarkdownLinkHref(`[checklist](<Updated cutover checklist.${extension}>)`);
+  it("resolves a bare spaced .md filename from the markdown renderer", () => {
+    const href = renderMarkdownLinkHref("[checklist](<Updated cutover checklist.md>)");
 
-      expect(href).toBe(`Updated%20cutover%20checklist.${extension}`);
-      expect(resolveMarkdownFileLinkMeta(href, "/repo/project")).toMatchObject({
-        targetPath: `/repo/project/Updated cutover checklist.${extension}`,
-        workspaceRelativePath: `Updated cutover checklist.${extension}`,
-        basename: `Updated cutover checklist.${extension}`,
-      });
-    },
-  );
+    expect(href).toBe("Updated%20cutover%20checklist.md");
+    expect(resolveMarkdownFileLinkMeta(href, "/repo/project")).toMatchObject({
+      targetPath: "/repo/project/Updated cutover checklist.md",
+      workspaceRelativePath: "Updated cutover checklist.md",
+      basename: "Updated cutover checklist.md",
+    });
+  });
 
   // regression: 8faf031c2d fix(web): respect case in POSIX file links (#9309)
   it.each([

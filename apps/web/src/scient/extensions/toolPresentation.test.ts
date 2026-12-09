@@ -1,22 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import semanticScholar from "./semanticScholar.fixture.json";
-import {
-  toolDescription,
-  toolDisplayName,
-  toolMakesChanges,
-  toolSummary,
-} from "./toolPresentation";
+import { toolDescription, toolMakesChanges, toolSummary } from "./toolPresentation";
 
 describe("tool presentation", () => {
-  it.each([
-    [{ name: "ignored_id", title: "  Find a paper  " }, "Find a paper"],
-    [{ name: "get_paper_batch" }, "Get paper batch"],
-    [{ name: "getPDFById" }, "Get PDF by ID"],
-    [{ name: "parse-url-JSON", title: " " }, "Parse URL JSON"],
-  ])("humanizes %j without losing acronyms", (tool, expected) => {
-    expect(toolDisplayName(tool)).toBe(expected);
-  });
-
   it("cuts prose before arguments, returns and examples and bounds a long first sentence", () => {
     expect(toolSummary(semanticScholar.description)).toBe("Get details about a paper by its id.");
     expect(toolSummary("Fetch results Parameters: query: text")).toBe("Fetch results");

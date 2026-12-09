@@ -7,8 +7,9 @@ import * as Schema from "effect/Schema";
 
 import type { FailureOwner } from "@scientfactory/analytics";
 import type { ServerProvider } from "@t3tools/contracts";
+import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
-import { browserSite } from "./BrowserSite.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { toolFailureAttribution } from "./FailureAttribution.ts";
 import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 
@@ -66,7 +67,7 @@ export interface ToolFailureFacts {
   tag?: string;
   failureClass?: string;
   /** Why the call ended with no result, when the caller explains it rather than Scient. */
-  unresulted?: "invalid_params" | "interrupted" | undefined;
+  unresulted?: "invalid_params" | "cancelled" | undefined;
   /** A browser call's site, action and unfinished stage: closed values reported with its failure. */
   browser?: BrowserCallFacts;
 }
@@ -85,7 +86,7 @@ const isInvalidParams = Schema.is(McpSchema.InvalidParams);
  * when its arguments are refused (InvalidParams, which the agent sees) or it is cancelled.
  */
 export function unresultedToolFailure(cause: Cause.Cause<unknown>): ToolFailureFacts["unresulted"] {
-  if (Cause.hasInterruptsOnly(cause)) return "interrupted";
+  if (Cause.hasInterruptsOnly(cause)) return "cancelled";
   const error = Cause.findErrorOption(cause);
   return Option.isSome(error) && isInvalidParams(error.value) ? "invalid_params" : undefined;
 }
@@ -325,6 +326,8 @@ export interface BrowserCall {
   readonly failed: boolean;
   readonly errorCode?: string | undefined;
   readonly site?: string | undefined;
+  /** A `preview_act` call's action, such as click or type. */
+  readonly action?: string | undefined;
   /** The browser's own error for a page that did not load, such as -105 for an unknown host. */
   readonly loadErrorCode?: number | undefined;
   /** The page needs another account or sign-in. */
@@ -347,23 +350,16 @@ export class BrowserToolCallLedger {
   record(threadId: string, call: BrowserCall, tabId?: string): void {
     let entries = this.calls.get(threadId);
     if (entries === undefined) {
-      if (this.calls.size >= MAX_TRACKED_THREADS) {
-        const oldest = this.calls.keys().next().value;
-        if (oldest !== undefined) this.calls.delete(oldest);
-      }
       entries = [];
-      this.calls.set(threadId, entries);
+      rememberBounded(this.calls, threadId, entries, MAX_TRACKED_THREADS);
     }
     if (entries.length >= MAX_CALLS_PER_THREAD) entries.shift();
     entries.push(call);
     if (call.site === undefined) return;
     for (const key of [threadId, ...(tabId === undefined ? [] : [`${threadId}\u0000${tabId}`])]) {
+      // Deleting first moves a known key to the newest end.
       this.sites.delete(key);
-      if (this.sites.size >= MAX_TRACKED_THREADS * 2) {
-        const oldest = this.sites.keys().next().value;
-        if (oldest !== undefined) this.sites.delete(oldest);
-      }
-      this.sites.set(key, call.site);
+      rememberBounded(this.sites, key, call.site, MAX_TRACKED_THREADS * 2);
     }
   }
 
@@ -415,36 +411,58 @@ const SUMMARY_TOOLS: Readonly<Record<string, string>> = {
 };
 // Two lists of long host names must still fit the 16 KB event limit.
 const MAX_SUMMARY_VALUES = 16;
+/**
+ * Upper edges of the fixed call-time buckets in milliseconds; a last bucket holds slower calls.
+ * Each tool group's `<group>MsBuckets` counts its calls in each bucket, in this order.
+ */
+const BROWSER_CALL_MS_BUCKETS = [250, 1_000, 3_000, 10_000, 30_000, 60_000] as const;
 
 const percentile = (sorted: ReadonlyArray<number>, share: number) =>
   sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)] ?? 0;
 
-/** Most frequent first, at most MAX_SUMMARY_VALUES. */
-const byFrequency = <A extends string | number>(values: ReadonlyArray<A>): Array<A> => {
+/** Each value with its count, most frequent first, at most MAX_SUMMARY_VALUES. */
+const topCounts = <A extends string | number>(
+  values: ReadonlyArray<A>,
+): Array<readonly [A, number]> => {
   const counts = new Map<A, number>();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return [...counts.entries()]
     .toSorted((left, right) => right[1] - left[1])
-    .slice(0, MAX_SUMMARY_VALUES)
-    .map(([value]) => value);
+    .slice(0, MAX_SUMMARY_VALUES);
 };
 
+const byFrequency = <A extends string | number>(values: ReadonlyArray<A>): Array<A> =>
+  topCounts(values).map(([value]) => value);
+
 /**
- * What a turn's browser work looked like: how many calls of each kind, how long they took, which
- * failed and whether the agent got past them, and which sites it worked on.
+ * What a turn's browser work looked like: how many calls of each kind, how long they took (with
+ * fixed time buckets per kind), which failed and whether the agent got past them, and which sites
+ * and `preview_act` actions it worked on, with calls and failures for each.
  */
 export function browserTurnSummary(
   entries: ReadonlyArray<BrowserCall>,
 ): Readonly<Record<string, number | boolean | ReadonlyArray<string | number>>> {
   const durations = entries.map((entry) => entry.durationMs).toSorted((a, b) => a - b);
   const groups: Record<string, number> = {};
+  const buckets: Record<string, Array<number>> = {};
   let recoveredFailures = 0;
   let streak = 0;
   let longestFailureStreak = 0;
+  // A failure counts as recovered when the same tool succeeds later in the turn.
+  const lastSuccess = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    if (!entry.failed) lastSuccess.set(entry.tool, index);
+  });
   entries.forEach((entry, index) => {
     const group = SUMMARY_TOOLS[entry.tool] ?? "other";
     groups[`${group}Calls`] = (groups[`${group}Calls`] ?? 0) + 1;
     groups[`${group}Ms`] = (groups[`${group}Ms`] ?? 0) + entry.durationMs;
+    const counts = (buckets[`${group}MsBuckets`] ??= Array.from(
+      { length: BROWSER_CALL_MS_BUCKETS.length + 1 },
+      () => 0,
+    ));
+    const bucket = BROWSER_CALL_MS_BUCKETS.findIndex((edge) => entry.durationMs < edge);
+    counts[bucket === -1 ? BROWSER_CALL_MS_BUCKETS.length : bucket]! += 1;
     if (!entry.failed) {
       streak = 0;
       return;
@@ -452,11 +470,14 @@ export function browserTurnSummary(
     groups[`${group}Failures`] = (groups[`${group}Failures`] ?? 0) + 1;
     streak += 1;
     longestFailureStreak = Math.max(longestFailureStreak, streak);
-    if (entries.slice(index + 1).some((later) => later.tool === entry.tool && !later.failed))
-      recoveredFailures += 1;
+    if ((lastSuccess.get(entry.tool) ?? -1) > index) recoveredFailures += 1;
   });
   const failures = entries.filter((entry) => entry.failed);
-  const sites = byFrequency(entries.flatMap((entry) => (entry.site ? [entry.site] : [])));
+  // `siteCalls` and `siteFailures` follow `sites`; `actActionCalls` and `actActionFailures`
+  // follow `actActions`. A turn's successes on a site are its calls there minus its failures.
+  const siteTotals = topCounts(entries.flatMap((entry) => (entry.site ? [entry.site] : [])));
+  const acts = entries.filter((entry) => entry.tool === "preview_act" && entry.action);
+  const actionTotals = topCounts(acts.map((entry) => entry.action!));
   const failedSites = byFrequency(failures.flatMap((entry) => (entry.site ? [entry.site] : [])));
   const errorCodes = byFrequency(failures.flatMap((entry) => entry.errorCode ?? []));
   const loadErrorCodes = byFrequency(entries.flatMap((entry) => entry.loadErrorCode ?? []));
@@ -471,8 +492,26 @@ export function browserTurnSummary(
     p95Ms: percentile(durations, 0.95),
     maxMs: durations.at(-1) ?? 0,
     ...groups,
+    ...buckets,
     siteCount: new Set(entries.flatMap((entry) => entry.site ?? [])).size,
-    ...(sites.length === 0 ? {} : { sites }),
+    ...(siteTotals.length === 0
+      ? {}
+      : {
+          sites: siteTotals.map(([site]) => site),
+          siteCalls: siteTotals.map(([, calls]) => calls),
+          siteFailures: siteTotals.map(
+            ([site]) => failures.filter((entry) => entry.site === site).length,
+          ),
+        }),
+    ...(actionTotals.length === 0
+      ? {}
+      : {
+          actActions: actionTotals.map(([action]) => action),
+          actActionCalls: actionTotals.map(([, calls]) => calls),
+          actActionFailures: actionTotals.map(
+            ([action]) => acts.filter((entry) => entry.failed && entry.action === action).length,
+          ),
+        }),
     ...(failedSites.length === 0 ? {} : { failedSites }),
     ...(errorCodes.length === 0 ? {} : { errorCodes }),
     loadErrors: entries.filter((entry) => entry.loadErrorCode !== undefined).length,
@@ -537,6 +576,7 @@ export function recordBrowserCall(
       failed: outcome.outcome !== "ok",
       errorCode: outcome.errorCode,
       site,
+      action,
       ...(typeof loadErrorCode === "number" && Number.isInteger(loadErrorCode)
         ? { loadErrorCode }
         : {}),

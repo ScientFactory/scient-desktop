@@ -9,6 +9,7 @@ import {
   ScientMarkdownImageTooLargeError,
   type ScientMarkdownImageUploadResult,
 } from "@t3tools/contracts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -51,19 +52,14 @@ const AVIF: SupportedImage = {
   acceptedExtensions: new Set(["avif"]),
 };
 
-function bytesEqual(bytes: Uint8Array, offset: number, expected: ReadonlyArray<number>): boolean {
-  return expected.every((byte, index) => bytes[offset + index] === byte);
-}
-
 function asciiAt(bytes: Uint8Array, offset: number, length: number): string {
   return String.fromCharCode(...bytes.subarray(offset, offset + length));
 }
 
 export function inspectMarkdownImage(bytes: Uint8Array): SupportedImage | null {
-  if (bytesEqual(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return PNG;
-  if (bytesEqual(bytes, 0, [0xff, 0xd8, 0xff])) return JPEG;
-  if (asciiAt(bytes, 0, 6) === "GIF87a" || asciiAt(bytes, 0, 6) === "GIF89a") return GIF;
-  if (asciiAt(bytes, 0, 4) === "RIFF" && asciiAt(bytes, 8, 4) === "WEBP") return WEBP;
+  const mediaType = imageMimeTypeFromBytes(bytes);
+  const common = [PNG, JPEG, GIF, WEBP].find((image) => image.mediaType === mediaType);
+  if (common) return common;
   if (asciiAt(bytes, 4, 4) === "ftyp") {
     const brands = asciiAt(bytes, 8, Math.min(bytes.length - 8, 32));
     if (brands.includes("avif") || brands.includes("avis")) return AVIF;

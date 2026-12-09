@@ -17,6 +17,7 @@ import {
 } from "@scientfactory/analysis";
 import {
   ExecutionOutputChunk,
+  executionOutputContentParts,
   type ExecutionOutputChunk as OutputChunk,
 } from "@scientfactory/execution";
 import * as Context from "effect/Context";
@@ -49,6 +50,13 @@ const MAXIMUM_ARTIFACTS_PER_RUN = 50;
 const MAXIMUM_REPRESENTATIONS_PER_ARTIFACT = 8;
 const MAXIMUM_ARTIFACT_FILE_BYTES = 128 * 1024 * 1024;
 const MAXIMUM_ARTIFACT_RUN_BYTES = 512 * 1024 * 1024;
+
+/** The hash a run receipt stores for its output: SHA-256 of the canonical output content. */
+export function canonicalOutputHash(chunks: ReadonlyArray<OutputChunk>): string {
+  const hash = NodeCrypto.createHash("sha256");
+  for (const part of executionOutputContentParts(chunks)) hash.update(part, "utf8");
+  return `sha256:${hash.digest("hex")}`;
+}
 
 export async function sha256File(filePath: string): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
@@ -90,10 +98,10 @@ export class LocalAnalysisStore extends Context.Service<
     readonly persistRun: (
       run: AnalysisRunSnapshotType,
     ) => Effect.Effect<void, LocalAnalysisStoreError>;
-    readonly appendOutput: (
+    readonly appendOutputs: (
       projectId: string,
       runId: string,
-      chunk: OutputChunk,
+      chunks: ReadonlyArray<OutputChunk>,
     ) => Effect.Effect<void, LocalAnalysisStoreError>;
     readonly prepareArtifactStaging: (
       projectId: string,
@@ -294,18 +302,20 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const appendOutput = (projectId: string, runId: string, chunk: OutputChunk) =>
+  /** Appends a batch of chunks with one directory check and one write. */
+  const appendOutputs = (projectId: string, runId: string, chunks: ReadonlyArray<OutputChunk>) =>
     writeLock.withPermits(1)(
       Effect.gen(function* () {
+        if (chunks.length === 0) return;
         const outputPath = path.join(runDirectory(projectId, runId), "output.ndjson");
         yield* fs
           .makeDirectory(path.dirname(outputPath), { recursive: true })
           .pipe(mapStoreError("make-output-directory", outputPath));
-        const encodedChunk = yield* encodeOutput(chunk).pipe(
-          mapStoreError("encode-output", outputPath),
+        const encodedChunks = yield* Effect.forEach(chunks, (chunk) =>
+          encodeOutput(chunk).pipe(mapStoreError("encode-output", outputPath)),
         );
         yield* Effect.tryPromise({
-          try: () => NodeFSP.appendFile(outputPath, `${encodedChunk}\n`, "utf8"),
+          try: () => NodeFSP.appendFile(outputPath, `${encodedChunks.join("\n")}\n`, "utf8"),
           catch: (cause) => storeError("append-output", outputPath, cause),
         });
       }),
@@ -668,7 +678,7 @@ const make = Effect.gen(function* () {
   return LocalAnalysisStore.of({
     readRuntimeExecutablePath,
     persistRun,
-    appendOutput,
+    appendOutputs,
     prepareArtifactStaging,
     publishArtifacts,
     discardArtifactStaging,

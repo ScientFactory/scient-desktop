@@ -12,8 +12,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
@@ -37,7 +35,6 @@ const harness = Effect.gen(function* () {
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFile(stale, new Uint8Array(bytes.length));
   const requests: HttpClientRequest.HttpClientRequest[] = [];
-  const bodyStarted = yield* Deferred.make<void>();
   const transportFailure = (request: HttpClientRequest.HttpClientRequest) =>
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
@@ -51,9 +48,7 @@ const harness = Effect.gen(function* () {
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
-      const body = Stream.unwrap(
-        Deferred.succeed(bodyStarted, undefined).pipe(Effect.as(bodies.current(request))),
-      );
+      const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
       const resumed = from > 0;
       return Object.defineProperty(
@@ -74,6 +69,7 @@ const harness = Effect.gen(function* () {
       );
     }),
   );
+  // SCIENT-FORK:START — Scient's store keeps transfers in the layer's scope, so the test scope owns it.
   const openStore = Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       SpeechModelStore.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, client))),
@@ -81,6 +77,7 @@ const harness = Effect.gen(function* () {
     );
     return yield* SpeechModelStore.SpeechModelStore.pipe(Effect.provide(context));
   });
+  // SCIENT-FORK:END
   const store = yield* openStore;
   return {
     model,
@@ -89,7 +86,6 @@ const harness = Effect.gen(function* () {
     fs,
     requests,
     bodies,
-    bodyStarted,
     transportFailure,
     store,
     openStore,
@@ -140,6 +136,22 @@ it.effect("resumes an interrupted transfer, replaces a corrupt same-size file, a
   }).pipe(Effect.provide(dependencies)),
 );
 
+it.effect("fetches a file from its own URL and keeps a repository subfolder out of the store", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.bodies.current = () => Stream.succeed(bytes);
+    const archive = {
+      ...h.model,
+      filename: "runtime/library.tar.gz",
+      url: "https://example.test/library.tar.gz",
+    };
+    const installed = yield* h.store.download(archive);
+    expect(h.requests.map((request) => request.url)).toEqual([archive.url]);
+    expect(installed).toBe(`${h.directory}/library.tar.gz`);
+    expect(yield* h.store.installedPath(archive)).toBe(installed);
+  }).pipe(Effect.provide(dependencies)),
+);
+
 it.effect("rejects a same-size download whose SHA-256 differs from the catalog", () =>
   Effect.gen(function* () {
     const h = yield* harness;
@@ -148,28 +160,6 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
     expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "verification" } });
     expect(yield* h.fs.readDirectory(h.directory)).toEqual(["model.gguf"]);
     expect(yield* h.store.installedPath(h.model)).toBeUndefined();
-  }).pipe(Effect.provide(dependencies)),
-);
-
-it.effect("resumes bytes a failed download already received on the next download", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    h.bodies.current = (request) =>
-      request.headers["range"]
-        ? Stream.fail(h.transportFailure(request))
-        : Stream.concat(
-            Stream.succeed(bytes.subarray(0, SPLIT)),
-            Stream.fail(h.transportFailure(request)),
-          );
-    const failed = yield* Effect.result(h.store.download(h.model));
-    expect(failed._tag).toBe("Failure");
-
-    h.bodies.current = (request) =>
-      Stream.succeed(request.headers["range"] ? bytes.subarray(SPLIT) : bytes);
-    const firstRetry = h.requests.length;
-    const installed = yield* h.store.download(h.model);
-    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
-    expect(h.requests[firstRetry]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
   }).pipe(Effect.provide(dependencies)),
 );
 
@@ -206,37 +196,37 @@ it.effect(
     }).pipe(Effect.provide(dependencies)),
 );
 
-it.effect("keeps retrying while each dropped connection still delivers bytes", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    h.bodies.current = (request) => {
-      const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
-      return Stream.concat(
-        Stream.succeed(bytes.subarray(from, from + 8)),
-        from + 8 >= bytes.length ? Stream.empty : Stream.fail(h.transportFailure(request)),
-      );
-    };
-    expect([...(yield* h.fs.readFile(yield* h.store.download(h.model)))]).toEqual([...bytes]);
-    expect(h.requests).toHaveLength(bytes.length / 8);
-  }).pipe(Effect.provide(dependencies)),
-);
-
 it.effect("links a verified model file from another folder and never deletes it", () =>
   Effect.gen(function* () {
     const h = yield* harness;
     const path = yield* Path.Path;
     const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-other-app-" });
-    const nested = path.join(elsewhere, "hub", "snapshots");
+    const spaced = path.join(elsewhere, "models ");
+    const nested = path.join(spaced, "hub", "snapshots");
     yield* h.fs.makeDirectory(nested, { recursive: true });
     const impostor = path.join(elsewhere, "same-size.gguf");
     const existing = path.join(nested, "renamed-by-the-other-app.gguf");
     yield* h.fs.writeFile(impostor, new Uint8Array(bytes.length));
     yield* h.fs.writeFile(existing, bytes);
+    // A second file from the same repository, such as a voice beside its model.
+    const voiceBytes = bytes.subarray(0, 32);
+    const voice = {
+      ...h.model,
+      filename: "voice.safetensors",
+      size: voiceBytes.length,
+      sha256: Hex.encode(
+        yield* (yield* Digest.Digest).digest(Digest.sha256, voiceBytes).pipe(Effect.orDie),
+      ),
+    };
+    yield* h.fs.writeFile(path.join(nested, "voice.safetensors"), voiceBytes);
 
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(yield* h.store.link([h.model], elsewhere)).toEqual([h.model.id]);
+    expect(new Set(yield* h.store.link([h.model, voice], spaced))).toEqual(
+      new Set([h.model, voice]),
+    );
+    expect(yield* h.store.installedPath(voice)).toBeDefined();
     expect(yield* h.store.linkedFrom(h.model)).toBe(existing);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
     expect(h.requests).toHaveLength(0);
@@ -256,86 +246,3 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
-
-it.effect("installs from a Hugging Face cache copy instead of downloading", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const path = yield* Path.Path;
-    const home = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-home-" });
-    const snapshot = path.join(
-      home,
-      ".cache/huggingface/hub/models--fixture--speech-model/snapshots",
-      h.model.revision,
-    );
-    yield* h.fs.makeDirectory(snapshot, { recursive: true });
-    const cached = path.join(snapshot, h.model.filename);
-    yield* h.fs.writeFile(cached, bytes);
-    const store = yield* h.openStore.pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-
-    expect(yield* store.download(h.model)).toBe(h.stale);
-    expect(yield* store.linkedFrom(h.model)).toBe(cached);
-    expect(h.requests).toHaveLength(0);
-  }).pipe(Effect.scoped, Effect.provide(dependencies)),
-);
-
-// SCIENT-FORK:START — Uses the store fixture's controlled transfer stream.
-it.effect("shares an artifact transfer when its first waiter cancels", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const release = yield* Deferred.make<void>();
-    h.bodies.current = () =>
-      Stream.concat(
-        Stream.fromEffect(Deferred.await(release)).pipe(Stream.drain),
-        Stream.succeed(bytes),
-      );
-    const firstProgress: number[] = [];
-    const joinedProgress: number[] = [];
-    let verified = false;
-    const first = yield* h.store
-      .download(h.model, { onProgress: (size) => firstProgress.push(size) })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(h.bodyStarted);
-    const second = yield* h.store
-      .download(h.model, {
-        onProgress: (size) => joinedProgress.push(size),
-        onVerificationStart: () => {
-          verified = true;
-        },
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    expect(joinedProgress).toEqual(firstProgress);
-    expect(joinedProgress.length).toBeGreaterThan(0);
-    yield* Fiber.interrupt(first);
-    yield* Deferred.succeed(release, undefined);
-    expect(yield* Fiber.join(second)).toBe(h.stale);
-    expect(h.requests).toHaveLength(1);
-    expect(joinedProgress.at(-1)).toBe(bytes.length);
-    expect(verified).toBe(true);
-    expect(firstProgress.at(-1)).toBe(0);
-  }).pipe(Effect.provide(dependencies)),
-);
-
-it.effect("starts a fresh transfer while the last canceled transfer is cleaning up", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const cleaning = yield* Deferred.make<void>();
-    const cleaned = yield* Deferred.make<void>();
-    h.bodies.current = () =>
-      Stream.never.pipe(
-        Stream.ensuring(
-          Deferred.succeed(cleaning, undefined).pipe(Effect.andThen(Deferred.await(cleaned))),
-        ),
-      );
-    const first = yield* h.store.download(h.model).pipe(Effect.forkChild);
-    yield* Deferred.await(h.bodyStarted);
-    const cancel = yield* Fiber.interrupt(first).pipe(Effect.forkChild);
-    yield* Deferred.await(cleaning);
-    h.bodies.current = () => Stream.succeed(bytes);
-    yield* Effect.gen(function* () {
-      expect(yield* h.store.download(h.model)).toBe(h.stale);
-      expect(h.requests).toHaveLength(2);
-    }).pipe(Effect.ensuring(Deferred.succeed(cleaned, undefined)));
-    yield* Fiber.join(cancel);
-  }).pipe(Effect.provide(dependencies)),
-);
-// SCIENT-FORK:END

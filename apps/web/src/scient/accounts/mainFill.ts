@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -29,6 +28,7 @@ import { useBrowserShortcuts } from "~/scient/browser/browserShortcuts";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 
 import { accountsState } from "./accountsState";
+import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { activeProfiles } from "./activeProfiles";
 import { loadSourceProfiles, matchExistingProfile, signedOutOfGoogle } from "./accountsView";
 import { beginAccountBrowserObservation } from "../analytics/accountBrowserAnalytics";
@@ -155,15 +155,10 @@ async function recordCopies(
     const sites = website(row)?.sites ?? [];
     if (!landed.some((unit) => sites.every((site) => unit.sites.some((u) => siteUnder(site, u)))))
       continue;
-    await runAtomCommand(
-      registry,
-      accountsState.mainFilled,
-      {
-        environmentId,
-        input: { accountId: row.accountId, profileName: profileName(fromProfile) },
-      },
-      { reportFailure: false },
-    );
+    await runQuietly(registry, accountsState.mainFilled, environmentId, {
+      accountId: row.accountId,
+      profileName: profileName(fromProfile),
+    });
   }
 }
 
@@ -398,17 +393,11 @@ export async function withdrawFromMain(
 }
 
 /** The take-back command as a withdrawal sees it: persisted only on a Success. */
-export const takeBackVia =
+const takeBackVia =
   (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
   async (sites: ReadonlyArray<string>) =>
-    (
-      await runAtomCommand(
-        registry,
-        accountsState.mainWithdrawn,
-        { environmentId, input: { sites } },
-        { reportFailure: false },
-      )
-    )._tag === "Success";
+    (await runQuietly(registry, accountsState.mainWithdrawn, environmentId, { sites }))._tag ===
+    "Success";
 
 /** Main's row changes once its copies are withdrawn; a profile allowed again keeps the rest. */
 export const settleVia =
@@ -424,21 +413,11 @@ export const settleVia =
     const { remove, signedOut } = withdrawnRows(current, units);
     for (const accountId of remove) {
       if (!live()) return;
-      await runAtomCommand(
-        registry,
-        accountsState.remove,
-        { environmentId, input: { accountId } },
-        { reportFailure: false },
-      );
+      await runQuietly(registry, accountsState.remove, environmentId, { accountId });
     }
     for (const accountId of signedOut) {
       if (!live()) return;
-      await runAtomCommand(
-        registry,
-        accountsState.sessionEnded,
-        { environmentId, input: { accountId } },
-        { reportFailure: false },
-      );
+      await runQuietly(registry, accountsState.sessionEnded, environmentId, { accountId });
     }
   };
 
@@ -468,15 +447,9 @@ export function watchMainFill(registry: AtomRegistry.AtomRegistry, environmentId
           (await fillFromProfile(registry, environmentId, snapshot, profileId)) !== null,
         done: async (profileIds) =>
           (
-            await runAtomCommand(
-              registry,
-              accountsState.mainBackfilled,
-              {
-                environmentId,
-                input: { profileIds: profileIds.map((id) => BrowserProfileId.make(id)) },
-              },
-              { reportFailure: false },
-            )
+            await runQuietly(registry, accountsState.mainBackfilled, environmentId, {
+              profileIds: profileIds.map((id) => BrowserProfileId.make(id)),
+            })
           )._tag === "Success",
         makeMainDefault: () =>
           persistClientSettingsUpdate((current) => ({
@@ -507,17 +480,8 @@ export function watchMainFill(registry: AtomRegistry.AtomRegistry, environmentId
             return false;
           }),
         done: async (profiles) =>
-          (
-            await runAtomCommand(
-              registry,
-              accountsState.mainFolded,
-              {
-                environmentId,
-                input: { profiles },
-              },
-              { reportFailure: false },
-            )
-          )._tag === "Success",
+          (await runQuietly(registry, accountsState.mainFolded, environmentId, { profiles }))
+            ._tag === "Success",
       });
     },
     withdraw: (profileId, live) =>
@@ -545,12 +509,7 @@ export function watchMainFill(registry: AtomRegistry.AtomRegistry, environmentId
 }
 
 const readSnapshot = async (environmentId: EnvironmentId) => {
-  const read = await runAtomCommand(
-    appAtomRegistry,
-    accountsState.readSnapshot,
-    { environmentId, input: { omitExternalIdentities: true } },
-    { reportFailure: false },
-  ).catch((cause: unknown) => {
+  const read = await readSnapshotQuietly(appAtomRegistry, environmentId).catch((cause: unknown) => {
     warn("Couldn't read Accounts to fill Main", cause);
     return null;
   });
@@ -612,19 +571,11 @@ const resendImported = async (
   operationId?: string,
 ) => {
   if (environmentId !== readPrimaryEnvironmentId()) return;
-  await runAtomCommand(
-    appAtomRegistry,
-    accountsState.profileResend,
-    {
-      environmentId,
-      input: {
-        profileId: BrowserProfileId.make(profileId),
-        why: "import",
-        ...(operationId === undefined ? {} : { operationId }),
-      },
-    },
-    { reportFailure: false },
-  ).catch((cause: unknown) => warn("Couldn't mark an import to send again", cause));
+  await runQuietly(appAtomRegistry, accountsState.profileResend, environmentId, {
+    profileId: BrowserProfileId.make(profileId),
+    why: "import",
+    ...(operationId === undefined ? {} : { operationId }),
+  }).catch((cause: unknown) => warn("Couldn't mark an import to send again", cause));
 };
 
 /** Trigger 1, an import or Refresh into another profile: then its sign-ins fill Main. */
@@ -877,15 +828,10 @@ export async function retireIntoMain(
   environmentId: EnvironmentId,
   profile: BrowserProfile,
 ) {
-  const retired = await runAtomCommand(
-    registry,
-    accountsState.retireProfile,
-    {
-      environmentId,
-      input: { profileId: BrowserProfileId.make(profile.id), name: profile.name },
-    },
-    { reportFailure: false },
-  );
+  const retired = await runQuietly(registry, accountsState.retireProfile, environmentId, {
+    profileId: BrowserProfileId.make(profile.id),
+    name: profile.name,
+  });
   if (retired._tag !== "Success") return false;
   useBrowserShortcuts.getState().mergeProfile(profile.id, DEFAULT_BROWSER_PROFILE_ID);
   return true;

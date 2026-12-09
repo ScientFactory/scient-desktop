@@ -6,20 +6,72 @@
  */
 import {
   isProviderAvailable,
+  type ProviderConnectionAccount,
   type ProviderConnectionOperation,
   type ProviderInstanceId,
   type ProviderRuntimeSummary,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
 import type * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
+/**
+ * A sign-in a live request proved no longer works: the provider's own, or, with `accounts`, only
+ * those model accounts of a provider that holds several.
+ */
+export interface ProviderAuthenticationFailure {
+  readonly message: string;
+  /** Epoch milliseconds; a sign-in saved outside Scient counts only when it is newer. */
+  readonly failedAt: number;
+  readonly accounts?: ReadonlySet<string>;
+}
+
+/** What a refresh after an account change may clear of a proven failure. */
+export interface AccountChange {
+  /** The model account that signed in or out; only its own failure is cleared. */
+  readonly account?: string;
+  /** A sign-in saved outside Scient: clear only when the fresh check finds the provider signed in. */
+  readonly onlyIfAuthenticated?: boolean;
+  /** When that sign-in was saved: a failure recorded at or after it stays. */
+  readonly changedAt?: number;
+}
+
+/** The entries of `ids`, with every entry that shares one's stored sign-in (`sameAccountAs`). */
+function accountsSharingSignIn(
+  accounts: ReadonlyArray<ProviderConnectionAccount>,
+  ids: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const signIn = (account: ProviderConnectionAccount) => account.sameAccountAs ?? account.id;
+  const signIns = new Set(accounts.filter(({ id }) => ids.has(id)).map(signIn));
+  return new Set([
+    ...ids,
+    ...accounts.filter((account) => signIns.has(signIn(account))).map(({ id }) => id),
+  ]);
+}
+
+/**
+ * The failure left once `account` signed in again: its entries leave the failure, and a failure
+ * with no account left is over. A failure of the provider's own sign-in is unchanged.
+ */
+export function withoutAccountFailure(
+  failure: ProviderAuthenticationFailure,
+  account: string,
+  accounts: ReadonlyArray<ProviderConnectionAccount>,
+): ProviderAuthenticationFailure | undefined {
+  if (failure.accounts === undefined) return failure;
+  const signedIn = accountsSharingSignIn(accounts, new Set([account]));
+  const remaining = new Set([...failure.accounts].filter((id) => !signedIn.has(id)));
+  if (remaining.size === failure.accounts.size) return failure;
+  return remaining.size === 0 ? undefined : { ...failure, accounts: remaining };
+}
+
 /** One instance's transient states, as read for an overlay. */
 export interface ScientProviderTransientStates {
   readonly connectionOperation: ProviderConnectionOperation | undefined;
-  readonly authenticationFailure: { readonly message: string } | undefined;
+  readonly authenticationFailure: ProviderAuthenticationFailure | undefined;
   readonly managedRuntime: ProviderRuntimeSummary | undefined;
 }
 
@@ -28,7 +80,7 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
     ReadonlyMap<ProviderInstanceId, ProviderConnectionOperation>
   >(new Map());
   const authenticationFailuresRef = yield* Ref.make<
-    ReadonlyMap<ProviderInstanceId, { readonly message: string }>
+    ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
   >(new Map());
   const managedRuntimeStatesRef = yield* Ref.make<
     ReadonlyMap<ProviderInstanceId, ProviderRuntimeSummary>
@@ -48,27 +100,15 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
   const prune = Effect.fn("ScientProviderTransientState.prune")(function* (
     knownInstanceIds: ReadonlySet<ProviderInstanceId>,
   ) {
-    yield* Ref.update(connectionOperationStatesRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
-    yield* Ref.update(authenticationFailuresRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
-    yield* Ref.update(managedRuntimeStatesRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
+    const keepKnown = <V>(ref: Ref.Ref<ReadonlyMap<ProviderInstanceId, V>>) =>
+      Ref.update(
+        ref,
+        (previous) =>
+          new Map([...previous].filter(([instanceId]) => knownInstanceIds.has(instanceId))),
+      );
+    yield* keepKnown(connectionOperationStatesRef);
+    yield* keepKnown(authenticationFailuresRef);
+    yield* keepKnown(managedRuntimeStatesRef);
   });
 
   /** The setters ProviderRegistry serves; each re-applies the overlay to its instance. */
@@ -84,6 +124,16 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   }) => {
     const { providersRef, instanceRegistry, applyProviderTransientState, upsertProviders } = deps;
+    /** Re-applies the overlay to the instance's published snapshot, when there is one. */
+    const reapply = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+      const existingProviders = yield* Ref.get(providersRef);
+      const matchingProvider = existingProviders.find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      if (!matchingProvider) return existingProviders;
+      const nextProvider = yield* applyProviderTransientState(matchingProvider);
+      return yield* upsertProviders([nextProvider], { persist: false });
+    });
     const setProviderConnectionOperation = Effect.fn("setProviderConnectionOperation")(
       function* (input: {
         readonly instanceId: ProviderInstanceId;
@@ -98,35 +148,49 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
           }
           return next;
         });
-
-        const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
-        );
-        if (!matchingProvider) {
-          return existingProviders;
-        }
-
-        const nextProvider = yield* applyProviderTransientState(matchingProvider);
-        return yield* upsertProviders([nextProvider], {
-          persist: false,
-        });
+        return yield* reapply(input.instanceId);
       },
     );
 
     const setProviderAuthenticationFailure = Effect.fn("setProviderAuthenticationFailure")(
-      function* (input: { readonly instanceId: ProviderInstanceId; readonly message: string }) {
+      function* (input: {
+        readonly instanceId: ProviderInstanceId;
+        readonly message: string;
+        readonly account?: string;
+      }) {
         const existingProviders = yield* Ref.get(providersRef);
         const matchingProvider = existingProviders.find(
           (candidate) => candidate.instanceId === input.instanceId,
         );
+        const failedAt = yield* Clock.currentTimeMillis;
+        // SCIENT-FORK:START — one model account's failure leaves the provider's other accounts usable.
+        // A provider that signs in per account lists its accounts and no provider-wide methods.
+        const account = input.account;
+        if (account !== undefined) {
+          if (!matchingProvider?.connection?.accounts?.some(({ id }) => id === account))
+            return existingProviders;
+          yield* Ref.update(authenticationFailuresRef, (previous) => {
+            const current = previous.get(input.instanceId);
+            // A failure of the provider's own sign-in already covers every account.
+            if (current !== undefined && current.accounts === undefined) return previous;
+            const next = new Map(previous);
+            next.set(input.instanceId, {
+              message: input.message,
+              failedAt,
+              accounts: new Set([...(current?.accounts ?? []), account]),
+            });
+            return next;
+          });
+          return yield* reapply(input.instanceId);
+        }
+        // SCIENT-FORK:END
         if (!matchingProvider || (matchingProvider.connection?.methods.length ?? 0) === 0) {
           return existingProviders;
         }
 
         yield* Ref.update(authenticationFailuresRef, (previous) => {
           const next = new Map(previous);
-          next.set(input.instanceId, { message: input.message });
+          next.set(input.instanceId, { message: input.message, failedAt });
           return next;
         });
 
@@ -168,13 +232,7 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
           }
           return next;
         });
-        const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
-        );
-        if (!matchingProvider) return existingProviders;
-        const nextProvider = yield* applyProviderTransientState(matchingProvider);
-        return yield* upsertProviders([nextProvider], { persist: false });
+        return yield* reapply(input.instanceId);
       },
     );
 
@@ -223,6 +281,23 @@ export function overlayScientProviderTransientState(
           runtime: managedRuntime,
         },
       };
+  // SCIENT-FORK:START — a failed model account reads as signed out, so its model offers Reconnect.
+  const failedAccounts = authenticationFailure?.accounts;
+  if (failedAccounts !== undefined) {
+    const accounts = providerWithRuntime.connection.accounts;
+    if (accounts === undefined) return providerWithRuntime;
+    const signedOut = accountsSharingSignIn(accounts, failedAccounts);
+    return {
+      ...providerWithRuntime,
+      connection: {
+        ...providerWithRuntime.connection,
+        accounts: accounts.map((account) =>
+          signedOut.has(account.id) ? { ...account, connected: false } : account,
+        ),
+      },
+    };
+  }
+  // SCIENT-FORK:END
   const canPresentAuthenticationFailure =
     providerWithRuntime.connection.methods.length > 0 &&
     isProviderAvailable(providerWithRuntime) &&
@@ -239,6 +314,7 @@ export function overlayScientProviderTransientState(
     auth: {
       ...providerWithRuntime.auth,
       status: "unauthenticated",
+      rejected: true,
     },
     connection: {
       ...providerWithRuntime.connection,

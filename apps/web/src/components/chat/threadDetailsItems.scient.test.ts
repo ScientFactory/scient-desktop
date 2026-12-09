@@ -18,11 +18,12 @@ import {
 } from "../../hooks/useSettings";
 import {
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
   saveThreadDetailsItem,
+  setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
+const context = THREAD_DETAILS_ITEMS.find((item) => item.id === "context")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 const usageLimits = THREAD_DETAILS_ITEMS.find((item) => item.id === "usageLimits")!;
 
@@ -48,9 +49,6 @@ function desktopWindow(current: ClientSettings, saved: ClientSettings) {
 
 describe("Usage limits in thread details", () => {
   it.each([
-    { legacy: false, items: {}, visible: true },
-    // Choices saved under the retired "usage" id no longer hide it, so it turns on once for everyone.
-    { legacy: false, items: { usage: false }, visible: true },
     { legacy: true, items: { usage: false }, visible: true },
     { legacy: false, items: { usage: false, usageLimits: false }, visible: false },
   ])("is shown unless turned off under its current id: %o", (row) => {
@@ -59,20 +57,6 @@ describe("Usage limits in thread details", () => {
       threadDetailsUsageEnabled: row.legacy,
     });
     expect(visibility.usageLimits).toBe(row.visible);
-  });
-
-  it("leaves Context window off when #1143's contextWindow choice is still saved", () => {
-    const visibility = resolveThreadDetailsVisibility({
-      threadDetailsItems: { contextWindow: true },
-      threadDetailsUsageEnabled: false,
-    });
-    expect(visibility.context).toBe(false);
-  });
-
-  it("Reset to default shows Usage limits and hides Context window", () => {
-    const saved = { threadDetailsItems: { usageLimits: false }, threadDetailsUsageEnabled: true };
-    const visibility = resolveThreadDetailsVisibility({ ...saved, ...RESET_THREAD_DETAILS_ITEMS });
-    expect(visibility).toMatchObject({ usageLimits: true, context: false });
   });
 
   it("stays off when another window hides a different item before hearing about it", async () => {
@@ -101,5 +85,16 @@ describe("Usage limits in thread details", () => {
     expect(persistence.setClientSettings.mock.lastCall?.[0].threadDetailsItems).toEqual({
       usage: false,
     });
+  });
+});
+
+describe("thread details item choices", () => {
+  it("stores only choices that differ from the default", () => {
+    const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
+    expect(setThreadDetailsItem(legacyOn, context, false)).toEqual({ context: false });
+    expect(setThreadDetailsItem(legacyOn, context, true)).toEqual({});
+
+    const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
+    expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
   });
 });

@@ -4,6 +4,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import {
   activeProviderRuntimeUpdateOperation,
   canManageProviderLifecycle,
+  composerNamesProviderToReconnect,
   hasActiveProviderRuntimeOperation,
   isActiveProviderConnectionOperation,
   isActiveProviderRuntimeOperation,
@@ -14,10 +15,7 @@ import {
   isUserFacingRuntimeFailure,
   needsManagedRuntimeRecovery,
   preferredProviderConnectionMethod,
-  providerAccountIdentity,
   providerConnectionPresentation,
-  providerLifecycleFailureMessage,
-  providerRuntimeComputerLabel,
   runtimeDownloadPercent,
   shouldShowProviderLifecycleSetupInComposer,
 } from "./providerConnectionPresentation";
@@ -303,42 +301,6 @@ describe("providerConnectionPresentation", () => {
     expect(isActiveProviderRuntimeOperation({ ...runtime, status: "cancelled" })).toBe(false);
   });
 
-  it("normalizes shared failure and host labels without owning provider copy", () => {
-    expect(providerLifecycleFailureMessage({ message: "Provider detail" }, "Fallback")).toBe(
-      "Provider detail",
-    );
-    expect(providerLifecycleFailureMessage({ message: "  " }, "Fallback")).toBe("Fallback");
-    expect(
-      providerRuntimeComputerLabel({
-        ...provider,
-        connection: {
-          ...provider.connection!,
-          runtime: {
-            source: "missing",
-            supportTier: "fully_assisted",
-            target: "darwin-arm64",
-            actions: ["install"],
-            managedVersion: null,
-            previousManagedVersion: null,
-            operation: null,
-            message: "Missing",
-          },
-        },
-      }),
-    ).toBe("this Mac");
-    expect(
-      providerAccountIdentity({
-        ...provider,
-        auth: {
-          status: "authenticated",
-          required: true,
-          email: "  person@example.com  ",
-          label: "Subscription",
-        },
-      }),
-    ).toBe("person@example.com");
-  });
-
   it("routes a broken managed executable to repair instead of account sign-in", () => {
     const managedRuntime = {
       source: "scient_managed" as const,
@@ -431,30 +393,24 @@ describe("providerConnectionPresentation", () => {
       }),
     ).toBe("claude_subscription");
   });
+});
 
-  it("selects Droid's advertised ACP device-pairing method", () => {
-    expect(
-      preferredProviderConnectionMethod({
-        ...provider,
-        driver: ProviderDriverKind.make("droid"),
-        connection: {
-          ...provider.connection!,
-          methods: ["droid_device_pairing"],
-        },
-      }),
-    ).toBe("droid_device_pairing");
-  });
+describe("composerNamesProviderToReconnect", () => {
+  const connected: ServerProvider = {
+    ...provider,
+    status: "ready",
+    auth: { status: "authenticated", required: true },
+  };
 
-  it("selects Cursor browser sign in when the driver advertises it", () => {
+  it("names a signed-out provider a new chat chose, but not one Scient picked on its own", () => {
     expect(
-      preferredProviderConnectionMethod({
-        ...provider,
-        driver: ProviderDriverKind.make("cursor"),
-        connection: {
-          ...provider.connection!,
-          methods: ["cursor_browser"],
-        },
-      }),
-    ).toBe("cursor_browser");
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: true }),
+    ).toBe(true);
+    expect(
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: false }),
+    ).toBe(false);
+    expect(
+      composerNamesProviderToReconnect(connected, { lockedToProvider: true, requested: true }),
+    ).toBe(false);
   });
 });

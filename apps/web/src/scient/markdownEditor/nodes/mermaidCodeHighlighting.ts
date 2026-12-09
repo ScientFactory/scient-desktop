@@ -39,7 +39,7 @@ function readableLightTheme(theme: PierreTheme): ThemeRegistrationAny {
 // The app's shared highlighter has no Mermaid lexer, so Mermaid sources get a
 // small Shiki instance of their own, loaded only when one is edited.
 let mermaidHighlighter: Promise<HighlighterCore> | undefined;
-export function getMermaidHighlighter(): Promise<HighlighterCore> {
+function getMermaidHighlighter(): Promise<HighlighterCore> {
   mermaidHighlighter ??= createHighlighterCore({
     // Pierre's themes are TextMate themes typed as deeply readonly.
     themes: [

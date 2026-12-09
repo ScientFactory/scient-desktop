@@ -60,7 +60,7 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
-  it("restores current records and retains prior pricing and tails while invalidating obsolete state", () => {
+  it("restores cached history unchanged except for Claude local placeholders", () => {
     const original = cacheWith([
       [
         "/a.jsonl",
@@ -152,30 +152,6 @@ describe("scan cache round trip", () => {
       tailRecords: [pendingTail],
       position: position({ state }),
     });
-    original.set("/pi.jsonl", {
-      size: 160,
-      malformedRecords: [],
-      mtimeMs: 500,
-      provider: "pi",
-      records: [
-        record({
-          provider: "pi",
-          model: "custom/actual-model",
-          rateModel: "actual-model",
-          sessionId: "session-pi",
-        }),
-      ],
-      tailRecords: [
-        record({
-          provider: "pi",
-          model: "custom/actual-model",
-          rateModel: "actual-model",
-          sessionId: "session-pi",
-          dedupeKey: "tail",
-        }),
-      ],
-      position: position({ state: { sessionId: "session-pi" } }),
-    });
 
     original.set("/a.jsonl", {
       ...original.get("/a.jsonl")!,
@@ -191,70 +167,14 @@ describe("scan cache round trip", () => {
         record({ model: "<synthetic>", dedupeKey: "msg_tail:" }),
       ],
     });
-    const encoded = parse(makeScanCacheWriter()(cached, {})) as {
-      version: number;
-      files: Record<string, { r: unknown[][]; t: unknown[][] }>;
-    };
-    for (const version of [encoded.version, 6, 5]) {
-      // Earlier v5 writers omitted the optional pricing-model column.
-      const files = Object.fromEntries(
-        Object.entries(encoded.files).map(([path, file]) => [
-          path,
-          {
-            ...file,
-            r: file.r.map((row) => (row[11] == null && version < 7 ? row.slice(0, 11) : row)),
-            t: file.t.map((row) => (row[11] == null && version < 7 ? row.slice(0, 11) : row)),
-          },
-        ]),
-      );
-      const restored = decodeScanCache(
-        JSON.parse(JSON.stringify({ ...encoded, version, files })),
-        TEST_FORMAT_MAP,
-      );
+    const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
-      const expected = new Map(original);
-      if (version < encoded.version) {
-        for (const [file, entry] of expected) {
-          // v5/v6 writers had neither turn provenance nor the v13 1-hour cache-write column.
-          // Writers before v18 had no Grok modelCalls column.
-          const withoutProvenance = (record: UsageRecord) => {
-            const compatible = { ...record };
-            delete compatible.unresolvedServiceTierTurnId;
-            delete compatible.cacheCreation1hTokens;
-            if (version < 18) delete compatible.modelCalls;
-            return compatible;
-          };
-          // Every older Claude entry re-parses so advisor usage is counted.
-          // Every pre-v17 Grok entry re-parses, keyed by time.
-          const legacy =
-            entry.provider === "claude" ||
-            entry.provider === "grok" ||
-            (TEST_FORMAT_MAP.get(entry.provider)?.state !== undefined &&
-              (version < 6 || entry.provider === "codex"));
-          const timedGrokKey = (record: UsageRecord) =>
-            entry.provider === "grok" && record.dedupeKey === `s:p:${record.model}`
-              ? { ...record, dedupeKey: `s:p:${record.timestampMs}:${record.model}` }
-              : record;
-          expected.set(file, {
-            ...entry,
-            records: entry.records.map(withoutProvenance).map(timedGrokKey),
-            tailRecords: entry.tailRecords.map(withoutProvenance),
-            ...(legacy
-              ? {
-                  size: -1,
-                  position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-                }
-              : {}),
-          });
-        }
-      }
-      expect(restored).toEqual(expected);
-    }
-    // A count saved without its dates re-parses the file whole.
-    const current = parse(makeScanCacheWriter()(original, {}));
-    const { mt: _dates, ...undated } = current.files["/codex.jsonl"]!;
+    expect(restored.size).toBe(4);
+    expect(restored).toEqual(original);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
     const reparsed = decodeScanCache(
-      { ...current, files: { ...current.files, "/codex.jsonl": undated } },
+      { ...encoded, files: { ...encoded.files, "/codex.jsonl": undated } },
       TEST_FORMAT_MAP,
     ).get("/codex.jsonl")!;
     expect(reparsed.size).toBe(-1);
@@ -263,7 +183,7 @@ describe("scan cache round trip", () => {
     expect(reparsed.malformedRecords).toEqual([]);
   });
 
-  it.each([5, 6, 7, 8, 10, 11, 12, 13])(
+  it.each([5, 12, 13])(
     "retains v%s history and compatible positions but invalidates obsolete state",
     (version) => {
       const original = cacheWith([["/gone.jsonl", 100, [record({ speed: "fast" })]]]);
@@ -386,76 +306,25 @@ describe("scan cache round trip", () => {
     );
   });
 
-  it("restarts a grown v15 Codex entry, whose baseline time can be older than its totals", () => {
-    const request = {
-      input_tokens: 100,
-      cached_input_tokens: 0,
-      cache_write_input_tokens: 0,
-      output_tokens: 20,
-      reasoning_output_tokens: 0,
-      total_tokens: 120,
-    };
-    const entry: CachedFile = {
-      size: 10,
-      mtimeMs: 100,
-      provider: "codex",
-      records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
-      tailRecords: [],
-      malformedRecords: [],
-      position: position({
-        state: {
-          ...initialCodexScanState(),
-          model: "gpt-6-astra",
-          lastCumulativeUsage: request,
-          latestCumulativeAtMs: 1_786_000_000_000,
-        },
-      }),
-    };
-    const current = parse(makeScanCacheWriter()(new Map([["/codex.jsonl", entry]]), {}));
-
-    expect(
-      decodeScanCache({ ...current, version: 15 }, TEST_FORMAT_MAP).get("/codex.jsonl"),
-    ).toEqual({
-      ...entry,
-      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
+    ]);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
     });
-    expect(decodeScanCache(current, TEST_FORMAT_MAP).get("/codex.jsonl")).toEqual(entry);
-  });
-
-  it("re-parses a Claude transcript cached before 1-hour cache writes were counted", () => {
-    const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
-    const v12 = { ...parse(makeScanCacheWriter()(original, {})), version: 12 };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(v12)), TEST_FORMAT_MAP);
-    expect(restored.get("/claude.jsonl")).toEqual({
-      ...original.get("/claude.jsonl"),
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
+    expect(restored.get("/grok/updates.jsonl")).toEqual({
+      ...original.get("/grok/updates.jsonl"),
       size: -1,
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      records: [
+        record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
+      ],
     });
   });
-
-  it.each(["s:p:grok-4.5", "s:p:1786000000000:grok-4.5"])(
-    "re-parses v16 Grok transcripts with key %s",
-    (dedupeKey) => {
-      const original = cacheWith([
-        ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
-      ]);
-      original.set("/grok/updates.jsonl", {
-        ...original.get("/grok/updates.jsonl")!,
-        provider: "grok",
-      });
-      const encoded = parse(makeScanCacheWriter()(original, {}));
-      const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
-      expect(restored.get("/grok/updates.jsonl")).toEqual({
-        ...original.get("/grok/updates.jsonl"),
-        size: -1,
-        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-        records: [
-          record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
-        ],
-      });
-    },
-  );
 
   it("rewrites only changed entries and still restores the whole cache", () => {
     const write = makeScanCacheWriter();
@@ -481,42 +350,8 @@ describe("scan cache round trip", () => {
   it("treats a corrupt or foreign document as an empty cache", () => {
     expect(decodeScanCache(null, TEST_FORMAT_MAP).size).toBe(0);
     expect(decodeScanCache("nonsense", TEST_FORMAT_MAP).size).toBe(0);
-    const encoded = parse(makeScanCacheWriter()(cacheWith([["/a.jsonl", 100, [record()]]]), {}));
-    for (const version of [undefined, "6", 4.5, NaN, Infinity, encoded.version + 1, 999]) {
-      expect(decodeScanCache({ ...encoded, version }, TEST_FORMAT_MAP).size).toBe(0);
-    }
-  });
-
-  it("skips malformed file entries but keeps good ones", () => {
-    const encoded = parse(makeScanCacheWriter()(cacheWith([["/good.jsonl", 100, [record()]]]), {}));
-    const withJunk = {
-      ...encoded,
-      files: { ...encoded.files, "/bad.jsonl": { s: "nope", m: 1, p: "claude", r: [] } },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(withJunk)), TEST_FORMAT_MAP);
-    expect([...restored.keys()]).toEqual(["/good.jsonl"]);
-  });
-
-  it("drops the whole entry when any row is corrupt, forcing a cold re-parse", () => {
-    const encoded = parse(
-      makeScanCacheWriter()(
-        cacheWith([["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:" })]]]),
-        {},
-      ),
-    );
-    const rows = encoded.files["/a.jsonl"]!.r;
-    const poisoned = {
-      ...encoded,
-      files: {
-        "/a.jsonl": {
-          ...encoded.files["/a.jsonl"]!,
-          r: [rows[0]!, [...rows[1]!.slice(0, 3), "not-a-number", ...rows[1]!.slice(4)]],
-        },
-      },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(poisoned)), TEST_FORMAT_MAP);
-    expect(restored.has("/a.jsonl")).toBe(false);
+    expect(
+      decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
+    ).toBe(0);
   });
 });

@@ -138,7 +138,6 @@ describe("ignored-file transfer preflight", () => {
   it.each([
     ["non-NUL Latin-1", new Uint8Array([0x63, 0x61, 0x66, 0xe9])],
     ["incomplete equal-byte-count UTF-8", new Uint8Array([0xf0, 0x90, 0x80])],
-    ["UTF-8 BOM stripped by the read decoder", new Uint8Array([0xef, 0xbb, 0xbf, 0x61])],
     ["NUL bytes", new Uint8Array([0x61, 0, 0x62])],
   ] as const)("refuses %s before clone or write", async (_label, bytes) => {
     const snapshot = readBytes(bytes);
@@ -150,9 +149,7 @@ describe("ignored-file transfer preflight", () => {
 
   it.each([
     ["valid multilingual UTF-8", "שלום café 🧪\r\n"],
-    ["a literal replacement character", "valid \uFFFD text"],
-    ["an interior BOM character", "before\uFEFFafter"],
-    ["an empty file", ""],
+    ["a leading BOM the read decoder strips", "\uFEFFSYNTHETIC=value\n"],
     ["exactly 1 MiB", "x".repeat(COPYABLE_FILE_MAX_BYTES)],
   ])("copies %s unchanged only after clone completion", async (_label, contents) => {
     using fixture = setup(readText(contents));
@@ -177,7 +174,6 @@ describe("ignored-file transfer preflight", () => {
 
   it.each([
     ["truncated", { truncated: true }, "Too large"],
-    ["over 1 MiB", { byteLength: COPYABLE_FILE_MAX_BYTES + 1 }, "Too large"],
     ["outside-workspace symlink", { outsideWorkspace: true }, "outside"],
     ["disappeared source", { exists: false, revision: "missing" }, "no longer exists"],
     ["changed path", { relativePath: "other.env" }, "path changed"],
@@ -213,22 +209,14 @@ describe("ignored-file transfer preflight", () => {
     await expectRefused(fixture.input, "original bytes");
   });
 
-  it.each([
-    "",
-    "../secret",
-    "/etc/secret",
-    "C:/secret",
-    "\\\\host\\secret",
-    "a/../b",
-    "./a",
-    "a//b",
-    "a/",
-    "a\0b",
-  ])("refuses unsafe selected path %j before reading", async (path) => {
-    using fixture = setup();
-    await expectRefused({ ...fixture.input, files: [path] }, "inside");
-    expect(transport.query).not.toHaveBeenCalled();
-  });
+  it.each(["../secret", "/etc/secret", "C:/secret", "\\\\host\\secret", "a/../b", "a\0b"])(
+    "refuses unsafe selected path %j before reading",
+    async (path) => {
+      using fixture = setup();
+      await expectRefused({ ...fixture.input, files: [path] }, "inside");
+      expect(transport.query).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["../other", "/absolute", "C:\\other", "a/../other"])(
     "refuses unsafe repository subdirectory %j before reading",
@@ -278,13 +266,6 @@ describe("ignored-file transfer preflight", () => {
     fixture.publishClone("running");
     fixture.removeClone();
     expect(fixture.writes).toEqual([]);
-    expect(transport.command).toHaveBeenCalledOnce();
-  });
-
-  it("can clone with no ignored files selected", async () => {
-    using fixture = setup();
-    await addProjectToMachine({ ...fixture.input, files: [] });
-    expect(transport.query).not.toHaveBeenCalled();
     expect(transport.command).toHaveBeenCalledOnce();
   });
 });

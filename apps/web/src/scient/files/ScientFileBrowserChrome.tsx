@@ -196,7 +196,7 @@ export function ScientFileTreeSurface(props: {
           {treeSnapshot.failures[0] ? (
             <button
               type="button"
-              className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-left scient-reading-micro leading-4 text-warning-foreground transition-colors hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-start scient-reading-micro leading-4 text-warning-foreground transition-colors hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() =>
                 props.onRetryDirectory(treeSnapshot.failures[0]?.relativeDirectory ?? "")
               }

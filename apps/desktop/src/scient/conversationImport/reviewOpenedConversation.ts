@@ -7,6 +7,7 @@ import { conversationFileReviewHtml } from "./conversationFileReviewHtml.ts";
 import {
   readLocalConversationPreview,
   isLocalConversationPreviewError,
+  matchesIdentity,
 } from "./localConversationPreview.ts";
 
 /** A local-only window. No normal application preload, persistent session, or server connection. */
@@ -101,13 +102,7 @@ export async function reviewOpenedConversation(
       void NodeFSP.lstat(path, { bigint: true })
         .then(async (stat) => {
           if (window.isDestroyed()) return;
-          if (
-            !stat.isFile() ||
-            stat.dev.toString() !== identity!.dev ||
-            stat.ino.toString() !== identity!.ino ||
-            stat.size.toString() !== identity!.size ||
-            stat.mtimeNs.toString() !== identity!.mtimeNs
-          ) {
+          if (!stat.isFile() || !matchesIdentity(stat, identity!)) {
             ready = false;
             await display(
               conversationFileReviewHtml(

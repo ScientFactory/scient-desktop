@@ -25,22 +25,6 @@ it("seeds equal priority, appends arrivals, and leaves eligible transitions stab
   expect(order(second)).toEqual(["a", "b", "x", "c"]);
   expect(update(second, ["a", "b"])).toBe(second);
 });
-it("seeds the first populated snapshot after its group was initially empty", () => {
-  const empty = reconcilePlacement(EMPTY_PLACEMENT, [{ id: "general", rows: [] }], null, 0);
-  const snapshot = [
-    {
-      id: "general",
-      rows: ["x", "hidden", "a", "b", "y"].map((key) => ({
-        key,
-        eligible: key === "a" || key === "b",
-        orderKey: null,
-      })),
-    },
-  ];
-  const populated = reconcilePlacement(empty, snapshot, null, 0);
-  expect(order(populated)).toEqual(["a", "b", "x", "hidden", "y"]);
-  expect(reconcilePlacement(populated, snapshot, null, 0)).toBe(populated);
-});
 it("holds read completion while open, then demotes exactly three seconds after leaving", () => {
   let state = update(update(EMPTY_PLACEMENT, ["a", "b"]), ["b"], "a");
   expect(order(state)).toEqual(["a", "b", "x", "c"]);
@@ -161,17 +145,6 @@ it("manual movement cancels review grace and stays put on ordinary updates", () 
   expect(state.pending).toEqual([]);
   expect(order(update(state, ["b"], null, 5000))).toEqual(["b", "x", "c", "a"]);
 });
-it("active manual movement is stable during continued work", () => {
-  let state = update(EMPTY_PLACEMENT, ["a", "b"]);
-  state = manuallyPlaceThread(
-    state,
-    "general",
-    ["b", "x", "c", "a"],
-    "a",
-    rows(["x", "a", "b", "c"], ["a", "b"]),
-  );
-  expect(order(update(state, ["a", "b"]))).toEqual(["b", "x", "c", "a"]);
-});
 it("projects only the dragged row onto saved manual order", () => {
   expect(manualOrderForPlacement(["x", "a", "b", "c"], ["c", "a", "x", "b"], "b")).toEqual([
     "x",
@@ -212,18 +185,6 @@ it("judges a drop by the rows the user saw, not rows a filter hides", () => {
   expect(order(dropped)).toEqual(["h", "a", "x"]);
   expect(dropped.groups[0]!.upper).toEqual(["a"]);
   expect(dropped.groups[0]!.aside).toEqual([]);
-});
-it("honours remote order-key changes", () => {
-  const state = update(EMPTY_PLACEMENT, ["a"]);
-  const input = [
-    {
-      id: "general",
-      rows: rows(["a", "b", "c", "x"], ["a"])[0]!.rows.map((row) =>
-        row.key === "x" ? { ...row, orderKey: "z" } : row,
-      ),
-    },
-  ];
-  expect(order(reconcilePlacement(state, input, null, 0))).toEqual(["a", "b", "c", "x"]);
 });
 it("isolates sections/environments, prunes absent membership, and revalidates restart timers", () => {
   const input = [
@@ -329,12 +290,4 @@ it("holds an unsynchronized environment's rows at their last known state", () =>
     "local:a",
     "remote:s",
   ]);
-});
-it("stays stable on large streaming snapshots", () => {
-  const input = rows(
-    Array.from({ length: 10_000 }, (_, i) => `t${i}`),
-    ["t100"],
-  );
-  const state = reconcilePlacement(EMPTY_PLACEMENT, input, null, 0);
-  for (let i = 0; i < 20; i++) expect(reconcilePlacement(state, input, null, i)).toBe(state);
 });

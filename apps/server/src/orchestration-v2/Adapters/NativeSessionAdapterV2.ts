@@ -241,6 +241,10 @@ export type NativeSessionUpdate =
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
   | { readonly type: "continuation-started" }
+  /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
+  | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
+  /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
+  | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
       readonly status: "completed" | "failed" | "cancelled";
@@ -616,6 +620,21 @@ export function makeNativeSessionAdapterV2(
           providerSession = { ...providerSession, status, updatedAt: yield* DateTime.now };
           yield* publish({ type: "provider_session.updated", driver, providerSession });
         });
+        /** Records the turn's new state, then publishes it. */
+        const publishTurn = (
+          publish: typeof emit,
+          running: NonNullable<typeof active>,
+          patch: Partial<OrchestrationV2ProviderTurn>,
+        ) => {
+          running.turn = { ...running.turn, ...patch };
+          turns.set(running.turn.id, running.turn);
+          return publish({
+            type: "provider_turn.updated",
+            driver,
+            threadId: running.input.threadId,
+            providerTurn: running.turn,
+          });
+        };
         const settleRequest = Effect.fn("NativeSessionAdapterV2.settleRequest")(function* (
           pending: {
             request: OrchestrationV2RuntimeRequest;
@@ -817,8 +836,7 @@ export function makeNativeSessionAdapterV2(
               },
             });
           }
-          running.turn = {
-            ...running.turn,
+          yield* publishTurn(emit, running, {
             status,
             completedAt,
             // SCIENT-FORK: the requests the native agent reported during the turn.
@@ -831,13 +849,6 @@ export function makeNativeSessionAdapterV2(
                     running.usedSubagents === true,
                   ),
                 }),
-          };
-          turns.set(running.turn.id, running.turn);
-          yield* emit({
-            type: "provider_turn.updated",
-            driver,
-            threadId: running.input.threadId,
-            providerTurn: running.turn,
           });
           thread = {
             ...thread,
@@ -897,6 +908,24 @@ export function makeNativeSessionAdapterV2(
           eventPermit.withPermit(
             Effect.gen(function* () {
               if (budget.closed) return;
+              // SCIENT-FORK: for the session manager to mark the account; never run history.
+              if (update.type === "account-signed-out")
+                return yield* emitBatch(
+                  [
+                    {
+                      type: "authentication.invalidated",
+                      driver,
+                      message: update.message,
+                      account: update.account,
+                    },
+                  ],
+                  true,
+                );
+              if (update.type === "account-signed-in")
+                return yield* emitBatch(
+                  [{ type: "authentication.verified", driver, account: update.account }],
+                  true,
+                );
               // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
               if (update.type === "continuation-started") nativeTurnOpen = true;
               else if (update.type === "terminal") nativeTurnOpen = false;
@@ -986,17 +1015,7 @@ export function makeNativeSessionAdapterV2(
                 }
                 if (update.type === "turn-entry") {
                   if (active === undefined) return;
-                  active.turn = {
-                    ...active.turn,
-                    nativeTurnRef: ref(update.entryId),
-                  };
-                  turns.set(active.turn.id, active.turn);
-                  yield* emit({
-                    type: "provider_turn.updated",
-                    driver,
-                    threadId: active.input.threadId,
-                    providerTurn: active.turn,
-                  });
+                  yield* publishTurn(emit, active, { nativeTurnRef: ref(update.entryId) });
                   return;
                 }
                 if (update.type === "model") {
@@ -1179,20 +1198,12 @@ export function makeNativeSessionAdapterV2(
                     );
                   }
                   if (active && update.tokenUsage) {
-                    active.turn = {
-                      ...active.turn,
+                    yield* publishTurn(emit, active, {
                       tokenUsage: {
                         ...active.turn.tokenUsage,
                         ...update.tokenUsage,
                         updatedAt: DateTime.formatIso(now),
                       },
-                    };
-                    turns.set(active.turn.id, active.turn);
-                    yield* emit({
-                      type: "provider_turn.updated",
-                      driver,
-                      threadId: active.input.threadId,
-                      providerTurn: active.turn,
                     });
                   }
                   // SCIENT-FORK:START — warming stopped, often long after the run's subscribers left:
@@ -1290,14 +1301,7 @@ export function makeNativeSessionAdapterV2(
                     update.type === "subagent" ||
                     update.type === "question")
                 ) {
-                  running.turn = { ...running.turn, nativeAcceptance: "unknown" };
-                  turns.set(running.turn.id, running.turn);
-                  yield* emit({
-                    type: "provider_turn.updated",
-                    driver,
-                    threadId: running.input.threadId,
-                    providerTurn: running.turn,
-                  });
+                  yield* publishTurn(emit, running, { nativeAcceptance: "unknown" });
                 }
                 if (update.type === "terminal") {
                   yield* finish(update);

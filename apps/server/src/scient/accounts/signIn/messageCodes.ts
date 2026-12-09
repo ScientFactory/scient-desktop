@@ -2,16 +2,11 @@
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import { codeInText, originBoundCode } from "@t3tools/shared/scientSignInCode";
 import { siteHost, siteOf } from "@t3tools/shared/scientSiteMatch";
 
 /** Messages stores dates as nanoseconds since 2001. */
 const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
-
-const CODE_WORDS = /code|otp|passcode|password|verif|one.?time|קוד|סיסמ|אימות/iu;
-// Not part of a date, price or phone number, though Google writes its codes as G-123456.
-const CODE = /(?<![\d/.:,]|(?<!\bG)-)\d{4,8}(?![\d/.:,-]*\d)/u;
-// Named as the code just before it ("Your code is 2026", "קוד: 2026"): a year-like code counts.
-const SAYS_CODE = /(?:code|otp|passcode|קוד|סיסמ)\S*[\s:]*(?:is[\s:]*)?$/iu;
 
 const GENERIC_NAMES = new Set([
   "account",
@@ -102,7 +97,7 @@ export function namedCodeInText(
   shared = false,
   /** Where the code is read, when the service is named only by `text` (a mail's subject). */
   codeText = text,
-): { readonly code: string; readonly shared: boolean } | undefined {
+): { readonly code: string; readonly shared: boolean; readonly ambiguous?: true } | undefined {
   const from = (sender ?? "").toLowerCase();
   if (shared) {
     const host = from.includes("@") ? from.split("@")[1]! : undefined;
@@ -112,32 +107,14 @@ export function namedCodeInText(
         ? word.includes(".") && (host === word || host.endsWith(`.${word}`))
         : !word.includes(".") && from === word,
     );
-    const code = bySender ? anyCodeInText(codeText) : undefined;
-    return code === undefined ? undefined : { code, shared: true };
+    const found = bySender ? codeInText(codeText) : undefined;
+    return found && { ...found, shared: true };
   }
   const lowered = `${from} ${text}`.toLowerCase();
   const words = new Set(lowered.split(/[^\p{L}\p{N}]+/u));
   const named = service.some((word) => words.has(word));
-  const code = named ? anyCodeInText(codeText) : undefined;
-  return code === undefined ? undefined : { code, shared: false };
-}
-
-/**
- * A sign-in code in a message, whoever it names: only ever offered to the person, never typed.
- * A message holding two different codes gives none: which is which can't be told.
- */
-function anyCodeInText(text: string) {
-  if (!CODE_WORDS.test(text)) return undefined;
-  // Every candidate of any length counts: 123456 beside 4821 is two codes, so none (round 6d).
-  // A year (1900–2099) is no code, unless the message says it is: "Your code is 2026" (6e).
-  const codes = new Set(
-    [...text.matchAll(new RegExp(CODE.source, "gu"))].flatMap((found) => {
-      const year = /^(?:19|20)\d{2}$/u.test(found[0]);
-      const said = SAYS_CODE.test(text.slice(Math.max(0, found.index - 24), found.index));
-      return !year || said ? [found[0]] : [];
-    }),
-  );
-  return codes.size === 1 ? [...codes][0] : undefined;
+  const found = named ? codeInText(codeText) : undefined;
+  return found && { ...found, shared: false };
 }
 
 /** Recent messages keep their text only inside an archived attributed string. */
@@ -176,15 +153,19 @@ export function messagesReadable(database = messagesDatabase()) {
   }
 }
 
-/** A code found in Messages or Mail, by the message it came in. Digits never leave the server. */
+/** A code found in a message or mail, by the message it came in. Digits never leave the server. */
 export interface CodeCandidate {
   /** The message: one message gives one code, and is used once. */
   readonly key: string;
   readonly code: string;
-  readonly source: "messages" | "mail";
+  readonly source: "messages" | "mail" | "whatsapp";
+  /** The switch it is read under: `mailbox:<connector>`, `whatsapp`; absent for this Mac's. */
+  readonly sourceId?: string;
   readonly at: number;
   /** Who sent it: a text's handle or a mail's From address, lowercased. */
   readonly sender: string;
+  /** The sender as the person knows it, where `sender` is no name (a WhatsApp chat's). */
+  readonly senderName?: string;
   /** Whether it was sent to this login; undefined where the recipient can't be known (texts). */
   readonly toAccount: boolean | undefined;
   /**
@@ -192,6 +173,12 @@ export interface CodeCandidate {
    * sender other services share ("shared"): offered with the others. Neither is typed by Scient.
    */
   readonly named?: false | "shared";
+  /** The host a text binds its code to (`originBoundCode`): never another site's code. */
+  readonly bound?: string;
+  /** Bound to a frame inside another site's page (a card's 3-D Secure box): never offered to a sign-in. */
+  readonly embedded?: true;
+  /** The number a code word names among others (`codeInText`): offered, never typed by Scient. */
+  readonly ambiguous?: true;
 }
 
 /** Every code received since `sinceMs` that names the service, newest first. Throws without access. */
@@ -219,7 +206,10 @@ export function readMessageCodes(
         row.text ?? (row.attributedBody ? attributedText(row.attributedBody) : undefined);
       const named =
         text === undefined ? undefined : namedCodeInText(text, service, row.sender, shared);
-      const code = named?.code ?? (text === undefined ? undefined : anyCodeInText(text));
+      const bound = text === undefined ? undefined : originBoundCode(text);
+      // The same text `named` read, so the same code and the same doubt.
+      const found = text === undefined ? undefined : codeInText(text);
+      const code = bound?.code ?? found?.code;
       return code === undefined
         ? []
         : [
@@ -230,6 +220,9 @@ export function readMessageCodes(
               at: row.dateMs + APPLE_EPOCH_MS,
               sender: (row.sender ?? "").toLowerCase(),
               toAccount: undefined,
+              ...(bound ? { bound: bound.host } : {}),
+              ...(bound?.embedded ? { embedded: true as const } : {}),
+              ...(bound === undefined && found?.ambiguous ? { ambiguous: true as const } : {}),
               ...(named === undefined
                 ? { named: false as const }
                 : named.shared

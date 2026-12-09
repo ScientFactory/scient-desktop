@@ -1,31 +1,32 @@
-import { EnvironmentId, type DesktopPreviewTabState } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import {
-  noteGoogleSignInBlocked,
-  noteTabState,
-  useGoogleSignInBlocked,
-} from "./googleSignInBlocked";
+import { noteGoogleSignInBlocked } from "./googleSignInBlocked";
 
+const recorded = vi.hoisted(() => [] as unknown[]);
 vi.mock("../analytics/accountBrowserAnalytics", () => ({
-  recordAccountBrowserEvent: () => undefined,
+  recordAccountBrowserEvent: (_environmentId: string, name: string, fields: unknown) =>
+    void recorded.push([name, fields]),
 }));
 
-const PAGE = "https://www.overleaf.com/login";
-const at = (url: string) =>
-  ({ navStatus: { kind: "Success", url, title: "" } }) as unknown as DesktopPreviewTabState;
-
-it("drops a stopped sign-in once its tab leaves the page, so coming back doesn't revive it", () => {
-  noteGoogleSignInBlocked(EnvironmentId.make("synthetic"), {
-    tabId: "tab_1",
-    page: "transit",
-    context: "popup",
-    restartUrl: "https://www.overleaf.com/",
-    pageUrl: PAGE,
-  });
-  noteTabState("tab_1", at(PAGE));
-  expect(useGoogleSignInBlocked.getState().byTabId.tab_1?.pageUrl).toBe(PAGE);
-  noteTabState("tab_1", at("https://example.com/"));
-  noteTabState("tab_1", at(PAGE));
-  expect(useGoogleSignInBlocked.getState().byTabId.tab_1).toBeUndefined();
+it("reports the blocked page's host, never its address", () => {
+  const environmentId = EnvironmentId.make("synthetic");
+  for (const [pageUrl, site] of [
+    ["https://person:secret@App.Example.org:8443/sso?next=/private#x", "app.example.org"],
+    ["http://203.0.113.9/login", "ip"],
+    ["http://localhost:5173/dev", "local"],
+    ["file:///Users/person/page.html", "file"],
+  ] as const) {
+    recorded.length = 0;
+    noteGoogleSignInBlocked(environmentId, {
+      tabId: "tab",
+      page: "credentials",
+      context: "popup",
+      restartUrl: null,
+      pageUrl,
+    });
+    expect(recorded).toEqual([
+      ["accounts.google_signin.blocked", { variant: "credentials", context: "popup", site }],
+    ]);
+  }
 });

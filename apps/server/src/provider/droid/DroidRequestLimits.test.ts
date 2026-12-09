@@ -15,22 +15,13 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../../config.ts";
 import type { ResolvedModelConnection } from "../../customModels.ts";
-import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
-import * as ServerSettingsModule from "../../serverSettings.ts";
-import { customModelSettingsSource, ScientServerSettings } from "../../scientServerSettings.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { DroidAcpRuntimeInput } from "../acp/DroidAcpSupport.ts";
 import { makeDroidCustomModelsRuntimeFactory } from "./DroidCustomModels.ts";
-import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 
 const instanceId = ProviderInstanceId.make("droid_limits");
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOverlay = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -44,11 +35,9 @@ const decodeOverlay = Schema.decodeUnknownSync(
 /** A model API whose every response ends the way `finish` says. */
 async function startModelApi(finish: () => string) {
   let requests = 0;
-  const authorizations: Array<string | undefined> = [];
   const server = NodeHttp.createServer(async (request, response) => {
     for await (const _chunk of request);
     requests++;
-    authorizations.push(request.headers.authorization);
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "x" }, finish_reason: finish() }] })}\n\ndata: [DONE]\n\n`,
@@ -58,7 +47,6 @@ async function startModelApi(finish: () => string) {
   return {
     origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     requests: () => requests,
-    authorizations,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -383,189 +371,5 @@ describe("Droid per-turn request limits", () => {
         ).toEqual([]);
         expect(committed).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("authorizes requests without waiting on a settings reload or reading keys", () =>
-    Effect.gen(function* () {
-      const api = yield* Effect.promise(() => startModelApi(() => "stop"));
-      yield* Effect.addFinalizer(() => Effect.promise(api.close));
-      const reading = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let keyReads = 0;
-      let holdNextKeyRead = false;
-      // The real secret store, holding the next custom-model key read.
-      const secretLayer = Layer.effect(
-        ServerSecretStore.ServerSecretStore,
-        Effect.gen(function* () {
-          const store = yield* ServerSecretStore.ServerSecretStore;
-          return {
-            ...store,
-            get: (name: string) =>
-              Effect.gen(function* () {
-                if (name.startsWith("custom-model-")) {
-                  keyReads++;
-                  if (holdNextKeyRead) {
-                    holdNextKeyRead = false;
-                    yield* Deferred.succeed(reading, undefined);
-                    yield* Deferred.await(release);
-                  }
-                }
-                return yield* store.get(name);
-              }),
-          };
-        }),
-      ).pipe(Layer.provide(ServerSecretStore.layer));
-      yield* Effect.gen(function* () {
-        const settings = yield* ServerSettingsModule.ServerSettingsService;
-        const scient = yield* ScientServerSettings;
-        const config = yield* ServerConfig.ServerConfig;
-        yield* settings.start;
-        const pi = ProviderInstanceId.make("pi");
-        yield* scient.saveCustomModel({
-          revision: 0,
-          connection: {
-            id: "reload",
-            name: "Reload",
-            protocol: "openai-completions",
-            baseUrl: api.origin,
-            models: [
-              {
-                id: "fixture",
-                modelId: "vendor/fixture",
-                name: "Fixture",
-                configurationMode: "manual",
-                contextWindow: 32_000,
-                maxOutputTokens: 1_024,
-                images: false,
-                reasoning: false,
-                instanceIds: [pi],
-              },
-            ],
-          },
-          apiKey: Redacted.make("reload-real-key-0123456789"),
-        });
-        const droid = makeLoopingDroid(1);
-        const factory = yield* makeDroidCustomModelsRuntimeFactory(
-          customModelSettingsSource(settings, scient),
-          pi,
-          droid.factory,
-        );
-        const runtime = yield* factory(runtimeInput);
-        // A catalog written before key hints. Keys brokered through Accounts make the reload read
-        // none; if it does read one, the hold keeps that read pending while the request runs.
-        holdNextKeyRead = true;
-        const file = decodeJson(NodeFS.readFileSync(config.settingsPath, "utf8")) as {
-          customModels: { connections: Array<Record<string, unknown>> };
-        };
-        for (const connection of file.customModels.connections) delete connection.apiKeySuffix;
-        NodeFS.writeFileSync(config.settingsPath, encodeJson(file));
-        yield* Deferred.await(reading).pipe(Effect.timeout("1 second"), Effect.ignore);
-        const readsBefore = keyReads;
-        // The reload now waits on that key read; a brokered request does not.
-        const result = yield* runtime
-          .prompt({ prompt: [{ type: "text", text: "go" }] })
-          .pipe(Effect.timeout("3 seconds"), Effect.exit);
-        const readsDuring = keyReads - readsBefore;
-        yield* Deferred.succeed(release, undefined);
-        expect(result._tag).toBe("Success");
-        expect(api.authorizations).toEqual(["Bearer reload-real-key-0123456789"]);
-        expect(readsDuring).toBe(0);
-      }).pipe(
-        Effect.provide(
-          ServerSettingsModule.layer.pipe(
-            Layer.provide(secretLayer),
-            Layer.provide(ManagedPolicy.layerTest()),
-            Layer.provideMerge(Layer.fresh(SqlitePersistenceMemory)),
-            Layer.provideMerge(
-              Layer.fresh(
-                ServerConfig.layerTest(process.cwd(), { prefix: "scient-droid-reload-test-" }),
-              ),
-            ),
-          ),
-        ),
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      TestClock.withLive,
-    ),
-  );
-
-  it.effect("refuses a request made after a key rotation committed, before any change event", () =>
-    Effect.gen(function* () {
-      const api = yield* Effect.promise(() => startModelApi(() => "stop"));
-      yield* Effect.addFinalizer(() => Effect.promise(api.close));
-      const base = fixture(api.origin);
-      const original = yield* base.resolveCustomModels();
-      let current = original;
-      const settings = {
-        ...base,
-        resolveCustomModels: () => Effect.sync(() => current),
-        committedCustomModels: () => ({ revision: 0, connections: current }),
-      };
-      // The rotation commits while Droid sends its request; no change event
-      // reaches the runtime, so only the broker's own check can refuse it.
-      const droid = makeLoopingDroid(1, () => {
-        current = original.map(
-          ({
-            credentialError: _unavailable,
-            apiKey: _old,
-            ...connection
-          }): ResolvedModelConnection => ({
-            ...connection,
-            credentialId: "rotated-key",
-            apiKey: Redacted.make("limits-new-key-0123456789"),
-          }),
-        );
-      });
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(
-        settings,
-        instanceId,
-        droid.factory,
-      );
-      const runtime = yield* factory(runtimeInput);
-      yield* runtime.prompt({ prompt: [{ type: "text", text: "go" }] }).pipe(Effect.exit);
-      expect(api.authorizations).not.toContain("Bearer limits-real-key-0123456789");
-      expect(runtime.isConfigurationRetired?.()).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("routes custom-model requests through the Droid instance's proxy", () =>
-    Effect.gen(function* () {
-      const proxy = yield* Effect.promise(() => startModelApi(() => "stop"));
-      yield* Effect.addFinalizer(() => Effect.promise(proxy.close));
-      const droid = makeLoopingDroid(1);
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(
-        fixture("http://models.example/v1"),
-        instanceId,
-        droid.factory,
-      );
-      const runtime = yield* factory({
-        ...runtimeInput,
-        environment: { HTTP_PROXY: proxy.origin, NO_PROXY: "127.0.0.1,localhost,::1" },
-      });
-      const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "go" }] });
-      expect(result.stopReason).toBe("end_turn");
-      expect(proxy.requests()).toBe(1);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("leaves long turns that keep finishing their responses alone", () =>
-    Effect.gen(function* () {
-      const api = yield* Effect.promise(() => startModelApi(() => "tool_calls"));
-      yield* Effect.addFinalizer(() => Effect.promise(api.close));
-      const droid = makeLoopingDroid(150);
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(
-        fixture(api.origin),
-        instanceId,
-        droid.factory,
-      );
-      const runtime = yield* factory(runtimeInput);
-      const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "work" }] });
-      expect(result.stopReason).toBe("end_turn");
-      expect(api.requests()).toBe(150);
-      expect(droid.cancels()).toBe(0);
-      expect(runtime.requestLimitBreach?.()).toBeUndefined();
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

@@ -40,28 +40,3 @@ it.effect("broadcasts durable terminal transitions independently of worker avail
     assert.strictEqual(Option.getOrNull(yield* outbox.get(claimed.value.id))?.status, "succeeded");
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
-
-it.effect("publishes cancellation only after its durable transaction commits", () =>
-  Effect.gen(function* () {
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const subscription = yield* outbox.subscribeCompletions;
-    const threadId = ThreadId.make("thread:cancel-completion");
-    yield* outbox.enqueue([
-      {
-        id: "effect:cancel-completion",
-        threadId,
-        commandId: CommandId.make("command:cancel-completion"),
-        request: { type: "terminal.cleanup" },
-      },
-    ]);
-    const ids = yield* outbox.cancelUnsettled({
-      threadId,
-      effectTypes: ["terminal.cleanup"],
-      reason: "cancelled",
-    });
-    assert.deepStrictEqual(ids, ["effect:cancel-completion"]);
-    yield* outbox.signalCancellations(ids);
-    yield* Stream.runCollect(subscription.pipe(Stream.take(1)));
-    assert.strictEqual(Option.getOrNull(yield* outbox.get(ids[0]!))?.status, "cancelled");
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
-);

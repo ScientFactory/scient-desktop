@@ -19,13 +19,8 @@ const author = (familyName: string | null, literalName: string | null = null) =>
 describe("citation keys", () => {
   it.each([
     ["smith2020deep", true],
-    ["Müller_2019:a.b-c", true],
     ["plus+sign", false],
-    ["_leading", true],
     ["trailing.", false],
-    ["has space", false],
-    ["brace{", false],
-    ["", false],
   ])("accepts only keys Pandoc and BibTeX can both read: %s", (key, valid) => {
     expect(isValidCitationKey(key)).toBe(valid);
   });

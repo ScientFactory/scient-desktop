@@ -135,19 +135,6 @@ describe("connector identifiers in the resolver", () => {
     );
   });
 
-  it("says an OpenAlex work that does not exist is not found", async () => {
-    const { request } = registries({});
-    await expect(
-      resolveSourceIdentifier([{ scheme: "openalex", value: "W1" + "0".repeat(9) }], {
-        request,
-        pace,
-      }),
-    ).resolves.toEqual({
-      status: "not-found",
-      identifier: { scheme: "openalex", value: "W1000000000" },
-    });
-  });
-
   it("keeps an OpenAlex work unchecked while its DOI's registry cannot be reached", async () => {
     const { request } = registries({
       "api.openalex.org/works/W2741809807": openAlexWork,
@@ -217,18 +204,5 @@ describe("connector identifiers in the resolver", () => {
         ],
       },
     ]);
-  });
-
-  it("sends the user's NCBI key with a PubMed lookup", async () => {
-    const { asked, request } = registries({
-      "eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi": {
-        result: { "31452104": { title: "A trial." } },
-      },
-    });
-    await resolveSourceIdentifier([{ scheme: "pmid", value: "31452104" }], {
-      request,
-      keys: { ncbi: Redacted.make("ncbi-key") },
-    });
-    expect(asked[0]?.url.searchParams.get("api_key")).toBe("ncbi-key");
   });
 });

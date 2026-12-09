@@ -22,6 +22,8 @@ export type AgentSkillCatalogStatus = "pending" | "complete" | "incomplete";
 export interface AgentSkillScope {
   readonly releases: ReadonlyMap<string, SkillRelease>;
   readonly skills: ReadonlyArray<AgentSkillDescriptor>;
+  /** Lowercased skill names explicitly turned off for this turn's scope. */
+  readonly disabledSkillNames?: ReadonlySet<string>;
   /** Discovery freshness only; exact releases and skills above remain the authority. */
   readonly catalog?: {
     readonly status: AgentSkillCatalogStatus;

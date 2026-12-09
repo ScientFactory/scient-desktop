@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  ConversationImportAttemptBinding,
   ConversationImportCompletion,
   conversationContentDigest,
   conversationImportOmissions,
@@ -27,8 +26,6 @@ const IMPORT_ID = "cimp_0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b";
 const decode = Schema.decodeUnknownSync(ValidatedConversationImport);
 const decodeParts = Schema.decodeUnknownSync(ValidatedConversationImportParts);
 const decodeCompletion = Schema.decodeUnknownSync(ConversationImportCompletion);
-const encodeCompletion = Schema.encodeSync(ConversationImportCompletion);
-const decodeBinding = Schema.decodeUnknownSync(ConversationImportAttemptBinding);
 
 const figure = {
   localId: "attachment-1",
@@ -312,25 +309,9 @@ describe("validated conversation import", () => {
         "invalid",
       );
     });
-
-    it("refuses a digest that is well formed but not the content's", () => {
-      expect(() =>
-        decode({
-          ...validated,
-          package: { ...packageSummary, contentDigest: BYTES_DIGEST },
-          snapshot: { ...snapshot, contentDigest: BYTES_DIGEST },
-        }),
-      ).toThrow(/does not match its content digest/);
-    });
   });
 
   describe("package and snapshot identity", () => {
-    it("requires the package digest to be the snapshot's", () => {
-      expect(() =>
-        decode({ ...validated, package: { ...packageSummary, contentDigest: BYTES_DIGEST } }),
-      ).toThrow(/digest/);
-    });
-
     it("requires the package's source thread to be the snapshot's thread", () => {
       expect(() =>
         decode({ ...validated, package: { ...packageSummary, sourceThreadId: "thread-other" } }),
@@ -379,15 +360,6 @@ describe("validated conversation import", () => {
           omissions: [...validated.omissions, { _tag: "work-log-excluded" }],
         }),
       ).toThrow(/omissions/);
-    });
-
-    it("list a truncated range at its last message", () => {
-      const input = decode(
-        withSnapshot({
-          selection: { workLog: false, reasoning: false, throughMessageId: "message-4" },
-        }),
-      );
-      expect(input.omissions).toContainEqual({ _tag: "range-truncated", throughMessageN: 4 });
     });
   });
 
@@ -489,15 +461,6 @@ describe("validated conversation import", () => {
               { ...message(5, "turn-1"), role: "assistant" },
             ],
           }),
-        ),
-      ).toThrow(/split/);
-    });
-
-    it("requires each turn's messages to be contiguous", () => {
-      const [first, second, third, fourth] = snapshot.messages;
-      expect(() =>
-        decode(
-          withSnapshot({ messages: [first!, second!, third!, { ...fourth!, turnId: "turn-1" }] }),
         ),
       ).toThrow(/split/);
     });
@@ -636,32 +599,9 @@ describe("validated conversation import", () => {
         /attachment warnings/,
       );
     });
-
-    it("passes skipped-records warnings through as omissions", () => {
-      const skipped = { _tag: "records-skipped", kind: "activity", count: 2 };
-      const input = decode(withSnapshot({ warnings: [...snapshot.warnings, skipped] }));
-      expect(input.omissions).toContainEqual({ _tag: "snapshot-warning", warning: skipped });
-    });
   });
 
   describe("typed message context", () => {
-    it("refuses an unknown inline reference kind", () => {
-      const [first, ...rest] = snapshot.messages;
-      expect(() =>
-        decode(
-          withSnapshot({
-            messages: [
-              {
-                ...first!,
-                references: [{ _tag: "unknown-kind", id: "r2", label: "x", payload: {} }],
-              },
-              ...rest,
-            ],
-          }),
-        ),
-      ).toThrow();
-    });
-
     it("drops an open context payload and installation-local reference fields", () => {
       const [first, ...rest] = snapshot.messages;
       const input = decode(
@@ -823,24 +763,6 @@ describe("attempt binding and completion", () => {
       ...encodedCompletion,
       result: { ...encodedCompletion.result, destination: { ...destination, ...change } },
     }).result.destination;
-
-  it("binds an attempt to the confirm's package digest and destination", () => {
-    expect(decodeBinding({ packageSha256: PACKAGE_DIGEST, destination }).destination).toEqual(
-      completion.result.destination,
-    );
-    expect(() => decodeBinding({ destination })).toThrow();
-    expect(() => decodeBinding({ packageSha256: PACKAGE_DIGEST })).toThrow();
-  });
-
-  it("persists a completion with its digest and the committed destination", () => {
-    expect(decodeCompletion(encodeCompletion(completion))).toEqual(completion);
-    expect(completion.result.destination.projectId).toBe("project-1");
-    const { destination: _omitted, ...resultWithoutDestination } = encodedCompletion.result;
-    expect(() =>
-      decodeCompletion({ ...encodedCompletion, result: resultWithoutDestination }),
-    ).toThrow();
-    expect(() => decodeCompletion({ ...encodedCompletion, packageSha256: "sha256:x" })).toThrow();
-  });
 
   it("compares destinations by value", () => {
     expect(

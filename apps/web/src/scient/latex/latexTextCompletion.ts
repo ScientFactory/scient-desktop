@@ -128,15 +128,14 @@ export function installLatexTextareaCompletion(
   const key = (event: KeyboardEvent) => completion.key(event);
   const refresh = () => completion.refresh();
   const blur = () => completion.hide();
-  field.addEventListener("keydown", key, true);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  field.addEventListener("keydown", key, { capture: true, signal });
   for (const name of ["input", "select", "keyup", "focus", "compositionend"])
-    field.addEventListener(name, refresh);
-  field.addEventListener("blur", blur);
+    field.addEventListener(name, refresh, { signal });
+  field.addEventListener("blur", blur, { signal });
   return () => {
     completion.dispose();
-    field.removeEventListener("keydown", key, true);
-    for (const name of ["input", "select", "keyup", "focus", "compositionend"])
-      field.removeEventListener(name, refresh);
-    field.removeEventListener("blur", blur);
+    listeners.abort();
   };
 }

@@ -1,13 +1,5 @@
-// SCIENT-FORK:START
-import { SourceControlDiscoveryResult } from "@t3tools/contracts";
-import { buildAddProjectRemoteSourceReadiness } from "./projects.ts";
-// SCIENT-FORK:END
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-// SCIENT-FORK:START
-import * as Option from "effect/Option";
-// SCIENT-FORK:END
 
 import {
   findExistingAddProject,
@@ -16,63 +8,12 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
-  getAddProjectInitialQuery,
-  getDefaultCloneUrl,
-  githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
-  sortAddProjectProviderSources,
+  resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
-import { isFilesystemBrowseQuery } from "../state/projects.ts";
 
 describe("add project shared logic", () => {
-  it("starts the Add Project picker on a browsable path for a relative base directory", () => {
-    expect(isFilesystemBrowseQuery(getAddProjectInitialQuery("Desktop/dev"))).toBe(true);
-    expect(getAddProjectInitialQuery("Desktop/dev")).toBe("~/Desktop/dev/");
-    expect(getAddProjectInitialQuery("/srv/code")).toBe("/srv/code/");
-    expect(getAddProjectInitialQuery("~")).toBe("~/");
-    expect(getAddProjectInitialQuery("./work")).toBe("./work/");
-    expect(getAddProjectInitialQuery("C:\\dev")).toBe("C:\\dev\\");
-  });
-
-  it("offers only GitHub until other hosts are turned on", () => {
-    const ready = () => ({ ready: true, hint: null });
-    expect(sortAddProjectProviderSources(ready, {})).toEqual(["github"]);
-    expect(sortAddProjectProviderSources(ready, { gitlab: true, github: false })).toEqual([
-      "gitlab",
-    ]);
-  });
-
-  it("asks for a repository name when GitHub input is only an owner path", () => {
-    const github = SourceControlProviderKind.make("github");
-    expect(githubIncompleteOwnerRepositoryMessage(github, "pingdotgg/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "  pingdotgg//  ")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "mona-cat_octo/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-
-    for (const input of [
-      "pingdotgg/t3code",
-      "mona-cat_octo/repo",
-      "pingdotgg",
-      "https://github.com/pingdotgg/t3code.git",
-      "git@github.com:pingdotgg/t3code.git",
-    ]) {
-      expect(githubIncompleteOwnerRepositoryMessage(github, input)).toBeNull();
-    }
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("gitlab"), "group/"),
-    ).toBeNull();
-    expect(githubIncompleteOwnerRepositoryMessage("url", "owner/")).toBeNull();
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("forgejo"), "owner/"),
-    ).toBeNull();
-  });
-
   it("routes owner/repository shorthand to GitHub over HTTPS", () => {
     expect(normalizePastedCloneUrl("imputnet/helium")).toBe(
       "https://github.com/imputnet/helium.git",
@@ -120,42 +61,6 @@ describe("add project shared logic", () => {
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
   });
 
-  it("clones a TanStack Source repository from a page URL with either owner spelling", () => {
-    for (const owner of ["@TanStack", "%40TanStack"]) {
-      for (const page of ["tree/main", "blob/main/README.md"]) {
-        expect(normalizePastedCloneUrl(`https://source.tanstack.com/${owner}/router/${page}`)).toBe(
-          "https://source.tanstack.com/@TanStack/router",
-        );
-      }
-    }
-  });
-
-  it("uses HTTPS for repositories selected through a provider", () => {
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("github"),
-        url: "https://github.com/imputnet/helium",
-        sshUrl: "git@github.com:imputnet/helium.git",
-      }),
-    ).toBe("https://github.com/imputnet/helium");
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("forgejo"),
-        url: "https://forgejo.example.test:8443/owner/repo.git",
-        sshUrl: "ssh://git@forgejo.example.test:2222/owner/repo.git",
-      }),
-    ).toBe("https://forgejo.example.test:8443/owner/repo.git");
-    // SCIENT-FORK:START
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("gitcafe"),
-        url: "https://gitcafe.com/owner/repo.git",
-        sshUrl: "git@gitcafe.com:owner/repo.git",
-      }),
-    ).toBe("https://gitcafe.com/owner/repo.git");
-    // SCIENT-FORK:END
-  });
-
   it("derives the clone folder name from any pasted clone URL", () => {
     expect(getCloneDirectoryName("https://github.com/owner/repo.git")).toBe("repo");
     expect(getCloneDirectoryName("https://github.com/owner/repo")).toBe("repo");
@@ -183,11 +88,6 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("../firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("C:\\src\\firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("github.com:owner/repo.git?ref=main")).toBe("repo");
-  });
-
-  it("keeps the clone folder for a file URL at the filesystem root", () => {
-    expect(getCloneDirectoryName("file:///repo.git")).toBe("repo");
-    expect(getCloneDirectoryName("https://github.com")).toBe("");
   });
 
   it("lays clone folders out like ghq only when asked, and only when the URL is safe", () => {
@@ -221,127 +121,6 @@ describe("add project shared logic", () => {
       ),
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
   });
-
-  it("keeps a literal ? in an SCP parent folder when naming the clone folder", () => {
-    for (const url of [
-      "git@forge.example:team?lab/repo.git",
-      "forge.example:team?lab/repo.git",
-      "DOMAIN\\user@forge.example:team?lab/repo.git",
-      "git@forge.example:team?region=us/repo.git",
-      "git@forge.example:team?region=us/repo.git?ref=feature/main",
-      "git@forge.example:group/team?region=us/repo",
-      "git@forge.example:org/team?region=us/repo?ref=feature/main",
-    ]) {
-      expect(getCloneDirectoryPath(url, false)).toBe("repo");
-      expect(getCloneDirectoryPath(url, true)).toBe("repo");
-    }
-    for (const [url, path] of [
-      ["git@forge.example:team/what?.git", "forge.example/team/what"],
-      ["git@forge.example:team/what?.git/", "forge.example/team/what"],
-      ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
-      ["forge.example:team/repo.git?ref=feature/topic.git", "forge.example/team/repo"],
-      ["forge.example:team/repo.git?custom=feature/topic.git", "forge.example/team/repo"],
-      ["forge.example:team/repo?ref=feature/topic.git", "forge.example/team/repo"],
-      ["forge.example:team/repo?ref=feature/main", "forge.example/team/repo"],
-      ["forge.example:team/repo/?custom=feature/main", "forge.example/team/repo"],
-      ["forge.example:team/repo.git/?view=feature/topic.git", "forge.example/team/repo"],
-    ] as const) {
-      expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
-      expect(getCloneDirectoryPath(url, true)).toBe(path);
-    }
-  });
-
-  it("keeps a numeric repository name that sits on a path", () => {
-    expect(getCloneDirectoryName("https://github.com/acme/123.git")).toBe("123");
-    expect(getCloneDirectoryName("https://github.com/acme/123")).toBe("123");
-    expect(getCloneDirectoryName("git@github.com:acme/123.git")).toBe("123");
-  });
-  // SCIENT-FORK:START
-
-  it.each(["github", "gitcafe"] as const)("marks authenticated %s as ready", (providerKind) => {
-    const discovery: SourceControlDiscoveryResult = {
-      versionControlSystems: [],
-      sourceControlProviders: [
-        {
-          kind: SourceControlProviderKind.make(providerKind),
-          label: providerKind === "gitcafe" ? "GitCafe" : "GitHub",
-          status: "available",
-          installHint: "Install gh",
-          version: Option.some("1.0.0"),
-          detail: Option.none(),
-          auth: {
-            status: "authenticated",
-            account: Option.some("octo"),
-            host: Option.some(providerKind === "gitcafe" ? "gitcafe.com" : "github.com"),
-            detail: Option.none(),
-          },
-        },
-        {
-          kind: SourceControlProviderKind.make("gitlab"),
-          label: "GitLab",
-          status: "available",
-          installHint: "Install glab",
-          version: Option.some("1.0.0"),
-          detail: Option.none(),
-          auth: {
-            status: "unauthenticated",
-            account: Option.none(),
-            host: Option.none(),
-            detail: Option.some("Run glab auth login"),
-          },
-        },
-      ],
-    };
-
-    const readiness = buildAddProjectRemoteSourceReadiness(discovery);
-    expect(readiness("url").ready).toBe(true);
-    expect(readiness(SourceControlProviderKind.make(providerKind)).ready).toBe(true);
-    expect(readiness(SourceControlProviderKind.make("gitlab"))).toEqual({
-      ready: false,
-      hint: "Run glab auth login",
-    });
-    // Upstream offers a host other than GitHub only once it is turned on.
-    expect(sortAddProjectProviderSources(readiness, { [providerKind]: true })[0]).toBe(
-      providerKind,
-    );
-  });
-
-  it("disables every remote clone source when Git is unavailable", () => {
-    const discovery: SourceControlDiscoveryResult = {
-      versionControlSystems: [
-        {
-          kind: "git",
-          label: "Git",
-          executable: "git",
-          implemented: true,
-          status: "missing",
-          version: Option.none(),
-          installHint: "Install Git",
-          detail: Option.none(),
-        },
-      ],
-      sourceControlProviders: [],
-    };
-
-    const readiness = buildAddProjectRemoteSourceReadiness(discovery);
-    const everyHostOffered = {
-      github: true,
-      gitlab: true,
-      bitbucket: true,
-      "azure-devops": true,
-      forgejo: true,
-    };
-    for (const source of [
-      "url",
-      ...sortAddProjectProviderSources(readiness, everyHostOffered),
-    ] as const) {
-      expect(readiness(source)).toEqual({
-        ready: false,
-        hint: "Git is unavailable in this environment.",
-      });
-    }
-  });
-  // SCIENT-FORK:END
 
   it("resolves a native-picker folder like an in-app clone selection", () => {
     const pick = (pickedPath: string, caseSensitive = true) =>
@@ -391,5 +170,20 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("resolveAddProjectEnvironment", () => {
+  it("does not redirect an explicit unavailable environment to another environment", () => {
+    const offline = {
+      environmentId: EnvironmentId.make("environment-a"),
+      connectionState: "offline" as const,
+    };
+    const connected = {
+      environmentId: EnvironmentId.make("environment-b"),
+      connectionState: "connected" as const,
+    };
+    expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
+    expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
   });
 });

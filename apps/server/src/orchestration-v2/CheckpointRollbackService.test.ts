@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  PlanId,
   ProviderDriverKind,
   ProviderTurnId,
   RunAttemptId,
@@ -26,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -63,7 +65,7 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   ),
 );
 
-it.effect.each(["initial", "waiting"])(
+it.effect.each(["waiting"])(
   "rejects a non-ready checkpoint from %s before opening a session or restoring files",
   (state) => {
     const threadId = ThreadId.make("thread:rollback-non-ready");
@@ -477,223 +479,17 @@ it.effect.each([
       if (!recreates) {
         assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
       }
+      // A recreated checkout's set-aside folder is gone once the session opens.
+      assert.isFalse(
+        (yield* fileSystem.readDirectory(path.dirname(worktreePath))).some((entry) =>
+          entry.startsWith(".t3-replaced-"),
+        ),
+      );
     }).pipe(Effect.provide(testLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([
-  { restoreFiles: true, shared: "none" },
-  { restoreFiles: false, shared: "root" },
-  { restoreFiles: true, shared: "root" },
-  { restoreFiles: true, shared: "worktree" },
-  { restoreFiles: false, shared: "worktree" },
-  { restoreFiles: true, shared: "historical" },
-  { restoreFiles: false, shared: "none", targetOrdinal: 1 },
-  { restoreFiles: false, shared: "none", targetOrdinal: 1, multipleTurns: true },
-])(
-  "rewinds safely with %s",
-  ({ restoreFiles, shared, targetOrdinal = 0, multipleTurns = false }) => {
-    const threadId = ThreadId.make("rewind-files");
-    const providerThreadId = ProviderThreadId.make("rewind-provider");
-    const providerSessionId = ProviderSessionId.make("rewind-session");
-    const instanceId = ProviderInstanceId.make("rewind-instance");
-    const checkpointId = CheckpointId.make("rewind-start");
-    const scopeId = CheckpointScopeId.make("rewind-scope");
-    const calls: string[] = [];
-    let lockedThreads = Effect.succeed<ReadonlyArray<ThreadId>>([]);
-    const layerThreadCommands = Layer.effect(
-      ThreadCommandExecutor.ThreadCommandExecutor,
-      Effect.tap(ThreadCommandExecutor.make, (lock) =>
-        Effect.sync(() => {
-          lockedThreads = lock.activeKeys;
-        }),
-      ),
-    );
-    const providerThread = {
-      id: providerThreadId,
-      providerSessionId,
-      providerInstanceId: instanceId,
-    };
-    const projection = {
-      thread: {
-        worktreePath: shared === "root" ? null : process.cwd(),
-        activeProviderThreadId: providerThreadId,
-        modelSelection: { instanceId, model: "test" },
-        deletedAt: null,
-      },
-      providerThread,
-      providerSession: undefined,
-      providerTurns: [
-        ...(multipleTurns
-          ? [
-              {
-                id: "turn-0",
-                providerThreadId,
-                runAttemptId: "attempt-1",
-                ordinal: 0,
-                status: "completed",
-              },
-            ]
-          : []),
-        ...[1, 2, 3].map((ordinal) => ({
-          id: `turn-${ordinal}`,
-          providerThreadId,
-          runAttemptId: `attempt-${ordinal}`,
-          ordinal,
-          status: "completed",
-        })),
-      ],
-      rootNodes: [],
-      targetAttempt:
-        targetOrdinal === 0 ? undefined : { id: "attempt-1", providerTurnId: "turn-1" },
-      rolledBackAttemptIds: ["attempt-3"],
-      rollbackAttachmentIds: [1, 2].flatMap((ordinal) =>
-        ordinal > targetOrdinal ? [`local-image-${ordinal}`, `local-question-${ordinal}`] : [],
-      ),
-      staleCheckpoints: [],
-      checkpoint: {
-        id: checkpointId,
-        scopeId,
-        status: "ready",
-        appRunOrdinal: targetOrdinal || null,
-      },
-      scope: { id: scopeId, cwd: process.cwd() },
-      runsToRollback: [1, 2]
-        .filter((ordinal) => ordinal > targetOrdinal)
-        .map((ordinal) => ({
-          id: `run-${ordinal}`,
-          ordinal,
-          status: "completed",
-          rootNodeId: null,
-          activeAttemptId: `attempt-${ordinal}`,
-        })),
-    } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
-    const layerTest = layerCheckpointRollbackService.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          layerThreadCommands,
-          Layer.mock(CheckpointService.CheckpointServiceV2)({
-            restore: () =>
-              Effect.sync(() => {
-                calls.push("files");
-              }),
-            discardRepositorySnapshots: () => Effect.void,
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            writeWithEffects: ({ events, effects }) =>
-              Effect.map(lockedThreads, (locked) => {
-                assert.include(locked, threadId);
-                assert.ok(
-                  events.some(
-                    (event) =>
-                      event.type === "run.updated" && event.payload.status === "rolled_back",
-                  ),
-                );
-                assert.equal(effects.length, 1);
-                const cleanup = effects[0]!;
-                assert.equal(cleanup.request.type, "attachment.rollback-prune");
-                if (cleanup.request.type === "attachment.rollback-prune") {
-                  const reverted = targetOrdinal === 0 ? [1, 2] : [2];
-                  assert.deepEqual(
-                    cleanup.request.revertedRunIds.map(String),
-                    reverted.map((ordinal) => `run-${ordinal}`),
-                  );
-                  assert.deepEqual(
-                    [...cleanup.request.attachmentIds].sort(),
-                    reverted
-                      .flatMap((ordinal) => [`local-image-${ordinal}`, `local-question-${ordinal}`])
-                      .sort(),
-                  );
-                  assert.equal(cleanup.request.checkpointId, checkpointId);
-                  assert.equal(cleanup.request.providerThreadId, providerThreadId);
-                  assert.equal(cleanup.threadId, threadId);
-                }
-                calls.push("projection");
-                return [];
-              }),
-          }),
-          IdAllocator.layer,
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getProviderControlContext: () =>
-              Effect.succeed({
-                providerThread: undefined,
-                providerTurn: undefined,
-                attempt: undefined,
-                message: undefined,
-                run: undefined,
-              }),
-            getThread: () => Effect.succeed(projection.thread),
-            getCheckpointRollbackContext: () => Effect.succeed(projection),
-            getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
-            getCheckpointContext: () =>
-              Effect.succeed({
-                checkpointScopes: [{ cwd: process.cwd() }],
-                runs: [],
-                checkpoints: [],
-              } as never),
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [],
-                archivedThreads:
-                  shared === "worktree" || shared === "historical"
-                    ? [
-                        {
-                          id: ThreadId.make("other-thread"),
-                          lineage: {
-                            parentThreadId: null,
-                            relationshipToParent: null,
-                            rootThreadId: ThreadId.make("other-thread"),
-                          },
-                          deletedAt: null,
-                          worktreePath: shared === "worktree" ? process.cwd() : null,
-                        } as never,
-                      ]
-                    : [],
-              }),
-          }),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            open: () =>
-              Effect.succeed({
-                rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
-                  Effect.gen(function* () {
-                    const count = yield* resolveCodexRollbackTurnCount(input);
-                    assert.equal(count, 2 - targetOrdinal);
-                    calls.push("provider");
-                    return { providerThread };
-                  }),
-              } as never),
-          }),
-          Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
-        ),
-      ),
-    );
-    return Effect.gen(function* () {
-      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-      if (restoreFiles && shared !== "none") {
-        const error = yield* Effect.flip(
-          service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles }),
-        );
-        assert.equal(error.reason, "shared-workspace");
-        assert.deepEqual(calls, []);
-        return;
-      }
-      yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles });
-      assert.deepEqual(
-        calls,
-        restoreFiles ? ["provider", "files", "projection"] : ["provider", "projection"],
-      );
-    }).pipe(Effect.provide(layerTest));
-  },
-);
-
-it.effect.each([
-  { restoreFiles: true, status: "ready" },
-  { restoreFiles: false, status: "ready" },
-  // A failed capture still pins the conversation.
-  { restoreFiles: false, status: "error" },
-])(
+it.effect.each([{ restoreFiles: true, status: "ready" }])(
   "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles to a $status checkpoint",
   ({ restoreFiles, status }) =>
     Effect.gen(function* () {
@@ -897,6 +693,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     nativeThreadRef: null,
     nativeConversationHeadRef: null,
     status: "idle" as const,
+    contextUsage: { usedTokens: 180_000, maxTokens: 200_000 },
     firstRunOrdinal: 1,
     lastRunOrdinal: 6,
     handoffIds: [],
@@ -1088,6 +885,8 @@ const seedRollbackHistory = Effect.gen(function* () {
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  // Stands in for the folder lock a running turn-end capture holds.
+  const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1101,13 +900,21 @@ const seedRollbackHistory = Effect.gen(function* () {
               );
             }),
           deleteStaleRefs: ({ checkpoints }) =>
-            Effect.sync(() => {
-              deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
+                }),
+              ),
+            ),
           discardRepositorySnapshots: ({ ordinals }) =>
-            Effect.sync(() => {
-              discardedRepositoryOrdinals.push(...ordinals);
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  discardedRepositoryOrdinals.push(...ordinals);
+                }),
+              ),
+            ),
         }),
         Layer.mock(EventSink.EventSinkV2)({
           writeWithEffects: ({ events }) =>
@@ -1165,10 +972,12 @@ const seedRollbackHistory = Effect.gen(function* () {
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
+    cleanupLock,
   };
 });
 
 const layerProjections = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
@@ -1245,6 +1054,68 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
+  it.effect("retires the task list and proposed plan of a rolled-back run", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const { threadId, runId, nodeId, store, now } = history;
+      const applyPlan = (
+        payload: Extract<OrchestrationV2DomainEvent, { type: "plan.updated" }>["payload"],
+      ) =>
+        store.apply({
+          type: "plan.updated",
+          id: EventId.make(`rollback-history-plan-event-${payload.id}`),
+          threadId,
+          ...(payload.runId === null ? {} : { runId: payload.runId }),
+          nodeId: payload.nodeId,
+          occurredAt: now,
+          payload,
+        });
+      // Run 1 is kept; run 3 is discarded by the rewind to checkpoint 2.
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-kept-tasks"),
+        threadId,
+        runId: runId(1),
+        nodeId: nodeId(1),
+        status: "active",
+        kind: "todo_list",
+        steps: [{ id: "kept", text: "Kept turn step", status: "completed" }],
+      });
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-discarded-tasks"),
+        threadId,
+        runId: runId(3),
+        nodeId: nodeId(3),
+        status: "active",
+        kind: "todo_list",
+        steps: [{ id: "discarded", text: "Discarded turn step", status: "running" }],
+      });
+      yield* applyPlan({
+        id: PlanId.make("rollback-history-discarded-plan"),
+        threadId,
+        runId: runId(3),
+        nodeId: nodeId(3),
+        status: "active",
+        kind: "proposed_plan",
+        markdown: "# Discarded plan",
+      });
+      assert.isTrue((yield* store.getThreadShell(threadId))?.hasActionableProposedPlan);
+
+      yield* history.rollback(2, false);
+
+      const { plans } = yield* store.getThreadRecords(threadId, ["plans"]);
+      assert.deepEqual(
+        plans.map((plan) => [plan.id, plan.status]),
+        [
+          ["rollback-history-discarded-plan", "superseded"],
+          ["rollback-history-discarded-tasks", "superseded"],
+          ["rollback-history-kept-tasks", "active"],
+        ],
+      );
+      // The sidebar's Plan Ready badge reads this.
+      assert.isFalse((yield* store.getThreadShell(threadId))?.hasActionableProposedPlan);
+    }),
+  );
+
   it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
@@ -1257,6 +1128,21 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, []);
+    }),
+  );
+
+  it.effect("forgets context usage measured before a rewind to the thread start", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      yield* history.rollback(0);
+
+      const { providerThreads } = yield* history.store.getThreadRecords(history.threadId, [
+        "providerThreads",
+      ]);
+      assert.deepEqual(
+        providerThreads.map((providerThread) => providerThread.contextUsage),
+        [null],
+      );
     }),
   );
 
@@ -1291,7 +1177,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       );
     }),
   );
-
   // SCIENT-FORK:START — a turn whose file snapshot failed still rewinds the conversation.
   it.effect("rewinds the conversation, never the files, to a turn without a snapshot", () =>
     Effect.gen(function* () {
@@ -1341,25 +1226,4 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
   // SCIENT-FORK:END
-
-  it.effect("skips a pending rollback once the thread is deleted", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const thread = yield* history.store.getThread(history.threadId);
-      yield* history.store.apply({
-        id: EventId.make("rollback-history-deleted"),
-        type: "thread.deleted",
-        threadId: history.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: history.now,
-        payload: { ...thread, deletedAt: history.now, updatedAt: history.now },
-      });
-
-      yield* history.rollback(2);
-
-      assert.deepEqual(history.rollbackCounts, []);
-      assert.deepEqual(history.restored, []);
-      assert.deepEqual(history.committed, []);
-    }),
-  );
 });

@@ -1,3 +1,4 @@
+import { loadHeicDecoder } from "../../lib/heicDecoder";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const MAX_PIXELS = 32_000_000;
@@ -173,7 +174,6 @@ async function decode(
   heif: boolean,
   output: "png" | "bitmap" = "png",
 ): Promise<{ readonly blob: Blob } | { readonly bitmap: ImageBitmap }> {
-  if (bytes.byteLength > 50 * 1024 * 1024) throw new PreviewError({ code: "file-too-large" });
   if (heif) {
     // SCIENT-FORK:START — bitmap attachment decoding preserves the 64 MP / unbounded-edge cap from imageCompression.ts.
     validateHeif(
@@ -182,8 +182,7 @@ async function decode(
       output === "bitmap" ? Number.POSITIVE_INFINITY : 16384,
     );
     // SCIENT-FORK:END
-    // Desktop CSP forbids the JavaScript evaluation used by heic-to/next.
-    const { heicTo } = await import("heic-to/csp");
+    const { heicTo } = await loadHeicDecoder();
     const bitmap = await heicTo({ blob: new Blob([bytes]), type: "bitmap" });
     if (output === "bitmap") {
       return { bitmap };

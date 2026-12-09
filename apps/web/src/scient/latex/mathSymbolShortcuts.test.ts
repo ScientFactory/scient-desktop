@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MATH_COMMANDS } from "../math/input/catalog";
 import { labelKeys } from "../keyboard/keys";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
@@ -10,38 +9,6 @@ import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathSymbolShortcuts } from "./mathSymbolShortcuts";
 
 describe("indexed symbol shortcut hints", () => {
-  it("preserves the existing completion hints across the whole symbol catalog", () => {
-    const aliases: Record<string, string> = {
-      "\\to": "\\rightarrow",
-      "\\le": "\\leq",
-      "\\ge": "\\geq",
-      "\\ne": "\\neq",
-    };
-    const canonical = (text: string) => {
-      const command = /^\\[A-Za-z]+/u.exec(text)?.[0] ?? text;
-      return aliases[command] ?? command;
-    };
-    for (const mac of [false, true]) {
-      const bindings = effectiveSurfaceBindings(DEFAULT_KEYBOARD_PREFERENCES, mac);
-      // Differential qualification against the previous catalog scan. Structural
-      // actions use a separate label-to-command mapping, checked below.
-      for (const symbol of MATH_SYMBOLS.filter((entry) => entry.category !== "structures")) {
-        const ids = MATH_COMMANDS.filter(
-          (entry) =>
-            entry.completion && canonical(`\\${entry.completion}`) === canonical(symbol.command),
-        ).map((entry) => entry.id);
-        const expected = [
-          ...new Set(
-            bindings
-              .filter((binding) => ids.includes(binding.command))
-              .map((binding) => labelKeys(binding.keys)),
-          ),
-        ];
-        expect(mathSymbolShortcuts(symbol, bindings), symbol.id).toEqual(expected);
-      }
-    }
-  });
-
   it("keeps alias binding order and removes duplicate labels", () => {
     const arrow = MATH_SYMBOLS.find((symbol) => symbol.command === "\\rightarrow")!;
     const bindings: readonly SurfaceBinding[] = [

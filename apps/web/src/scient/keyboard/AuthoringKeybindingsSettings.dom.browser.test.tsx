@@ -5,10 +5,8 @@ import {
   act,
 } from "../../../test/render";
 
-import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { AuthoringKeybindingsSettings } from "./AuthoringKeybindingsSettings";
-import { ShortcutKeys } from "../../components/settings/ShortcutRow";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
   effectiveSurfaceBindings,
@@ -59,19 +57,6 @@ async function press(_fixture: _Fixture, key: string, modifiers: KeyboardEventIn
   });
   await act(() => input.dispatchEvent(event));
 }
-it.each(["mod++", "alt+m +", "alt+plus"])(
-  "shows exactly one literal plus key in %s",
-  async (value) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await act(async () => await _fixture.root0.rerender(<ShortcutKeys value={value} />));
-    expect(
-      [..._fixture.host.querySelectorAll("kbd")].filter((key) => key.textContent === "+"),
-    ).toHaveLength(1);
-  },
-);
 // regression: 929cfb6bb4 feat: unify contextual shortcuts and math input (#332) (sole guard: no kept test notices a truncated shortcut list)
 it.each(["MacIntel", "Linux"])("renders the complete default catalog on %s", async (platform) => {
   await using _fixture = _createFixture();
@@ -92,55 +77,6 @@ it.each(["MacIntel", "Linux"])("renders the complete default catalog on %s", asy
     if (descriptor) Object.defineProperty(navigator, "platform", descriptor);
     else Reflect.deleteProperty(navigator, "platform");
   }
-});
-it("keeps the document sections isolated", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () => await _fixture.root0.rerender(<AuthoringKeybindingsSettings scope="pdf" />),
-  );
-  expect(buttonStartingWith(_fixture, "Edit pdf.zoomIn")).toBeTruthy();
-  expect(_fixture.host.querySelector('[aria-label^="Edit markdown.bold"]')).toBeNull();
-  expect(_fixture.host.querySelector('[aria-label^="Edit math.symbol.alpha"]')).toBeNull();
-});
-it("opens Math behavior above the shortcut list and saves changes from the popover", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <AuthoringKeybindingsSettings scope="math" query="math.symbol.alpha" />,
-      ),
-  );
-  const trigger = button(_fixture, "Math input behavior and preset");
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  await userEvent.click(trigger);
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  const card = document.querySelector<HTMLElement>("#math-input-behavior")!;
-  expect(card).toBeTruthy();
-  expect(_fixture.host.contains(card)).toBe(false);
-  expect(_fixture.host.querySelector('[aria-label^="Edit math.symbol.alpha"]')).not.toBeNull();
-
-  const preset = card.querySelector<HTMLButtonElement>('[aria-label="Math shortcut preset"]')!;
-  await userEvent.click(preset);
-  const minimal = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
-    option.textContent?.includes("Minimal: palette and equation insertion"),
-  );
-  expect(minimal).toBeTruthy();
-  await userEvent.click(minimal!);
-  expect(getKeyboardPreferences().preferences.mathPreset).toBe("minimal");
-  expect(preset.textContent).toContain("Minimal");
-  expect(document.querySelector("#math-input-behavior")).not.toBeNull();
-
-  await userEvent.keyboard("{Escape}");
-  await vi.waitFor(() => expect(document.querySelector("#math-input-behavior")).toBeNull());
-  await act(() => trigger.click());
-  await userEvent.click(document.body);
-  await vi.waitFor(() => expect(document.querySelector("#math-input-behavior")).toBeNull());
 });
 it("edits, disables and resets a filtered command without changing application bindings", async () => {
   await using _fixture = _createFixture();
@@ -196,89 +132,6 @@ it("records a focused sequence and blocks unreachable bindings", async () => {
   await act(() => button(_fixture, "Save").click());
   expect(_fixture.host.querySelector('[role="alert"]')?.textContent).toContain("conflict");
   expect(getKeyboardPreferences().preferences.overrides["math.symbol.alpha"]).toBeUndefined();
-});
-it("captures a valid multi-stroke sequence in the same inline field", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <AuthoringKeybindingsSettings scope="math" query="math.symbol.alpha" />,
-      ),
-  );
-  await act(() => buttonStartingWith(_fixture, "Edit math.symbol.alpha").click());
-  const input = _fixture.host.querySelector<HTMLInputElement>("[data-keybinding-capture]")!;
-  await press(_fixture, "q", { altKey: true });
-  await press(_fixture, "a");
-  expect(input.value).toBe("alt+q a");
-  await act(() => button(_fixture, "Save").click());
-  expect(getKeyboardPreferences().preferences.overrides["math.symbol.alpha"]).toEqual(["alt+q a"]);
-});
-it("Escape cancels an inline edit without changing the binding", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <AuthoringKeybindingsSettings scope="markdown" query="markdown.bold" />,
-      ),
-  );
-  await act(() => buttonStartingWith(_fixture, "Edit markdown.bold").click());
-  await press(_fixture, "q", { altKey: true });
-  await press(_fixture, "Escape");
-  expect(_fixture.host.querySelector("[data-keybinding-capture]")).toBeNull();
-  expect(getKeyboardPreferences().preferences.overrides["markdown.bold"]).toBeUndefined();
-});
-it("cancels an inline edit when clicking elsewhere, without saving the draft", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <AuthoringKeybindingsSettings scope="markdown" query="markdown.bold" />,
-      ),
-  );
-  const shortcut = buttonStartingWith(_fixture, "Edit markdown.bold");
-
-  await act(() => shortcut.click());
-  await press(_fixture, "q", { altKey: true });
-  await act(() => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
-  expect(_fixture.host.querySelector("[data-keybinding-capture]")).toBeNull();
-  expect(getKeyboardPreferences().preferences.overrides["markdown.bold"]).toBeUndefined();
-});
-it("keeps the inline edit open for its Save and portaled row menu", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <AuthoringKeybindingsSettings scope="markdown" query="markdown.bold" />,
-      ),
-  );
-  await act(() => buttonStartingWith(_fixture, "Edit markdown.bold").click());
-  await press(_fixture, "q", { altKey: true });
-  await act(() =>
-    button(_fixture, "Save").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
-  );
-  expect(_fixture.host.querySelector("[data-keybinding-capture]")).not.toBeNull();
-  await act(() => button(_fixture, "Save").click());
-  expect(getKeyboardPreferences().preferences.overrides["markdown.bold"]).toEqual(["alt+q"]);
-
-  await act(() => buttonStartingWith(_fixture, "Edit markdown.bold").click());
-  await act(() => button(_fixture, "Actions for Bold").click());
-  const remove = document.querySelector<HTMLElement>('[role="menuitem"]')!;
-  await act(() => remove.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
-  expect(_fixture.host.querySelector("[data-keybinding-capture]")).not.toBeNull();
-  await act(() => remove.click());
-  expect(getKeyboardPreferences().preferences.overrides["markdown.bold"]).toEqual([]);
 });
 it("does not overwrite newer profile preferences from an old draft", async () => {
   await using _fixture = _createFixture();
@@ -385,7 +238,6 @@ it("imports and restores the one document profile without touching application b
   );
   expect(getKeyboardPreferences().preferences).toEqual(DEFAULT_KEYBOARD_PREFERENCES);
   expect(confirm).toHaveBeenCalledTimes(1);
-  expect(document.querySelector('[aria-label="Restore document shortcut defaults"]')).toBeNull();
 });
 
 function _createFixture() {

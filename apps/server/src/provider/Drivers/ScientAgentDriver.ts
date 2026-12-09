@@ -242,7 +242,11 @@ export const ScientAgentDriver: ScientProviderDriver<
     // client that predates the account method still decodes this provider.
     const stamp = (
       snapshot: ServerProviderDraft & Pick<OmpProviderStatus, "accounts" | "checkFailure">,
-      capabilities = { runsApps: false, codexPlugins: false },
+      capabilities: ScientAgentCapabilities = {
+        runsApps: false,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      },
     ): ServerProvider => {
       const { accounts, checkFailure, ...draft } = snapshot;
       return {
@@ -253,6 +257,7 @@ export const ScientAgentDriver: ScientProviderDriver<
         }),
         usesClaudePlugins: supportsScientClaudePlugins(draft.version),
         usesCodexPlugins: capabilities.codexPlugins,
+        usesCodexRemotePlugins: capabilities.codexRemotePlugins,
         pluginHomes: {
           claude: claudeHome,
           ...(capabilities.codexPlugins ? { codex: codexHome } : {}),

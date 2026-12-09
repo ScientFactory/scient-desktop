@@ -966,7 +966,7 @@ export function saveScientSourceSearch(input: {
   });
 }
 
-export function deleteScientSourceSearch(input: {
+function deleteScientSourceSearch(input: {
   readonly root: ScientSourceStoreLocation;
   readonly searchId: string;
   readonly actor: ScientSourceActor;
@@ -1491,6 +1491,21 @@ export async function bulkUpdateScientSources(input: {
       });
     }
   };
+  /** `writeAhead` of a pending collection entry; `intent.entry` holds it unless the save fails. */
+  const writeCollectionAhead = (
+    entry: BulkReceiptCollection,
+    intent: { entry: BulkReceiptCollection | null },
+  ): Promise<void> =>
+    writeAhead(
+      () => {
+        receiptCollections.push(entry);
+        intent.entry = entry;
+      },
+      () => {
+        replaceEntry(receiptCollections, entry);
+        intent.entry = null;
+      },
+    );
   const finish = async (settle: () => void): Promise<string | undefined> => {
     settle();
     try {
@@ -1618,16 +1633,7 @@ export async function bulkUpdateScientSources(input: {
               updatedAt: planned.collection.updatedAt,
               pending: true,
             };
-            await writeAhead(
-              () => {
-                receiptCollections.push(entry);
-                intent.entry = entry;
-              },
-              () => {
-                replaceEntry(receiptCollections, entry);
-                intent.entry = null;
-              },
-            );
+            await writeCollectionAhead(entry, intent);
           },
         });
         const unknown =
@@ -1696,16 +1702,7 @@ export async function bulkUpdateScientSources(input: {
               madeAs: scientSourceCollectionMadeAs(planned.collection),
               pending: true,
             };
-            await writeAhead(
-              () => {
-                receiptCollections.push(entry);
-                intent.entry = entry;
-              },
-              () => {
-                replaceEntry(receiptCollections, entry);
-                intent.entry = null;
-              },
-            );
+            await writeCollectionAhead(entry, intent);
           },
         });
         if (!result.collection) return "The parent collection could not be used.";

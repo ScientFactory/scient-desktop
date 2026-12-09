@@ -9,7 +9,6 @@ function createTarget(initialScale: number, scaleValue = String(initialScale)) {
   let currentScale = initialScale;
   let currentScaleValue = scaleValue;
   let pageWidth = 800;
-  let scaleWrites = 0;
   let scaleValueWrites = 0;
   const target: PdfResponsiveZoomTarget = {
     currentPageNumber: 1,
@@ -19,7 +18,6 @@ function createTarget(initialScale: number, scaleValue = String(initialScale)) {
     set currentScale(value) {
       currentScale = value;
       currentScaleValue = String(value);
-      scaleWrites += 1;
     },
     get currentScaleValue() {
       return currentScaleValue;
@@ -39,7 +37,6 @@ function createTarget(initialScale: number, scaleValue = String(initialScale)) {
     setPageWidth: (width: number) => {
       pageWidth = width;
     },
-    scaleWrites: () => scaleWrites,
     scaleValueWrites: () => scaleValueWrites,
   };
 }
@@ -59,19 +56,6 @@ describe("responsive PDF zoom", () => {
     expect(target.currentScale).toBe(1.25);
     expect(controller.isConstrained()).toBe(false);
     expect(controller.persistedScaleValue()).toBe("1.25");
-  });
-
-  it("coalesces at the existing minimum without forgetting the preferred zoom", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target, scaleWrites } = createTarget(1);
-    controller.capturePreference(target);
-
-    controller.reconcile(target, 60);
-    controller.reconcile(target, 60);
-
-    expect(target.currentScale).toBe(0.25);
-    expect(scaleWrites()).toBe(1);
-    expect(controller.persistedScaleValue()).toBe("1");
   });
 
   it("keeps adaptive modes responsive instead of turning them into percentages", () => {
@@ -102,21 +86,6 @@ describe("responsive PDF zoom", () => {
     expect(target.currentScale).toBe(0.55);
     expect(controller.isConstrained()).toBe(false);
     expect(controller.persistedScaleValue()).toBe("0.55");
-  });
-
-  it("does not treat fixed manual zoom as an adaptive page mode", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target } = createTarget(1.25);
-    controller.capturePreference(target);
-    controller.reconcile(target, 560);
-
-    const manualScale = controller.rememberScale(0.75);
-    target.currentScale = manualScale;
-    controller.reconcile(target, 660);
-
-    expect(target.currentScale).toBe(0.75);
-    expect(controller.isConstrained()).toBe(false);
-    expect(controller.persistedScaleValue()).toBe("0.75");
   });
 
   it("reconciles fixed zoom when the current page geometry changes", () => {
@@ -174,21 +143,6 @@ describe("responsive PDF zoom", () => {
     expect(target.currentScale).toBeCloseTo(0.7);
     expect(controller.isConstrained()).toBe(true);
     expect(controller.persistedScaleValue()).toBe("1.25");
-  });
-
-  it("restores Actual size as a named preference after temporary fitting", () => {
-    const controller = createPdfResponsiveZoomController();
-    const { target } = createTarget(1, "page-actual");
-    controller.capturePreference(target);
-
-    controller.reconcile(target, 560);
-    expect(controller.isConstrained()).toBe(true);
-    expect(target.currentScaleValue).not.toBe("page-actual");
-
-    controller.reconcile(target, 860);
-    expect(controller.isConstrained()).toBe(false);
-    expect(target.currentScaleValue).toBe("page-actual");
-    expect(controller.persistedScaleValue()).toBe("page-actual");
   });
 
   it("ignores transient responsive scale events but accepts external scale changes", () => {

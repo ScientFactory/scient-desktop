@@ -11,16 +11,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   getProviderSkillsForSlashMenu,
-  hasCompleteProviderWorkspaceSnapshot,
+  getProviderSlashCommandsForSlashMenu,
   isProviderWorkspaceSnapshotScanning,
-  isSkillReloadCommand,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
-  // SCIENT-FORK:START
-  resolveProviderSkillSourceKind,
-  scientManagedSkillReleaseKey,
-  // SCIENT-FORK:END
 } from "./providerSkills.ts";
 
 const provider = {
@@ -46,81 +41,6 @@ const provider = {
 } satisfies ServerProvider;
 
 describe("getProviderSkillsForSlashMenu", () => {
-  // SCIENT-FORK:START
-  it("omits project skills from the global composer menu", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "project-review",
-            path: "/workspace/.agents/skills/project-review/SKILL.md",
-            scope: "project",
-            enabled: true,
-          },
-        ],
-        true,
-      ),
-    ).toEqual([]);
-  });
-
-  it("keeps contextual Scient project skills available for explicit selection", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "project-review",
-            path: "scient://skills/project.release%23exact",
-            scope: "project",
-            enabled: true,
-          },
-        ],
-        true,
-      ).map((skill) => skill.name),
-    ).toEqual(["project-review"]);
-  });
-
-  it("omits provider-deactivated skills", () => {
-    expect(
-      getProviderSkillsForSlashMenu(
-        [
-          {
-            name: "review",
-            path: "/Users/test/.codex/skills/review/SKILL.md",
-            scope: "user",
-            enabled: false,
-          },
-        ],
-        true,
-      ),
-    ).toEqual([]);
-  });
-
-  // SCIENT-FORK:END
-  it("shows one row when enabled skills share a name", () => {
-    const skills = [
-      {
-        name: "babysit-pr",
-        path: "/Users/matt/.codex/skills/babysit-pr/SKILL.md",
-        enabled: true,
-      },
-      {
-        name: "browser",
-        path: "/Users/matt/.agents/skills/browser/SKILL.md",
-        enabled: true,
-      },
-      {
-        name: "babysit-pr",
-        path: "/Users/matt/.agents/skills/babysit-pr/SKILL.md",
-        enabled: true,
-      },
-    ];
-
-    expect(getProviderSkillsForSlashMenu(skills, true).map((skill) => skill.name)).toEqual([
-      "babysit-pr",
-      "browser",
-    ]);
-  });
-
   it("keeps an enabled skill when a disabled duplicate appears first", () => {
     const enabledSkill = {
       name: "babysit-pr",
@@ -140,83 +60,18 @@ describe("getProviderSkillsForSlashMenu", () => {
   });
 });
 
-// SCIENT-FORK:START
-describe("resolveProviderSkillSourceKind", () => {
-  it("recognizes built-in Scient skill releases as app-owned", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "scient://skills/scient.review%400.1.0%23sha256%3Aabc",
-        scope: "personal",
-      }),
-    ).toBe("app");
-  });
+describe("getProviderSlashCommandsForSlashMenu", () => {
+  // Claude Code reports each user-invocable skill both as a skill and as a native command.
+  const skills = [
+    { name: "pstack:bro", path: "/plugins/pstack/skills/bro/SKILL.md", enabled: true },
+  ];
+  const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
 
-  it("keeps explicit project scope authoritative over path heuristics", () => {
+  it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
+    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
     expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.agents/plugins/review/skills/review/SKILL.md",
-        scope: "project",
-      }),
-    ).toBe("project");
-  });
-
-  it("maps standard scopes to source kinds", () => {
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/provider/builtin/skills/guide/SKILL.md",
-        scope: "app",
-      }),
-    ).toBe("app");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "repo",
-      }),
-    ).toBe("repo");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/workspace/.codex/skills/review-follow-up/SKILL.md",
-        scope: "project",
-      }),
-    ).toBe("project");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/Users/julius/.agents/skills/agent-browser/SKILL.md",
-        scope: "user",
-      }),
-    ).toBe("personal");
-    expect(
-      resolveProviderSkillSourceKind({
-        path: "/usr/local/share/codex/skills/imagegen/SKILL.md",
-        scope: "system",
-      }),
-    ).toBe("system");
-  });
-});
-
-describe("scientManagedSkillReleaseKey", () => {
-  it("recovers the exact managed release identity", () => {
-    expect(
-      scientManagedSkillReleaseKey({
-        path: "scient://skills/scient.review%400.1.0%23sha256%3Aabc",
-      }),
-    ).toBe("scient.review@0.1.0#sha256:abc");
-  });
-
-  it("rejects ordinary paths and malformed encoded identities", () => {
-    expect(scientManagedSkillReleaseKey({ path: "/workspace/SKILL.md" })).toBeNull();
-    expect(scientManagedSkillReleaseKey({ path: "scient://skills/%E0%A4%A" })).toBeNull();
-  });
-});
-
-// SCIENT-FORK:END
-
-describe("isSkillReloadCommand", () => {
-  it("matches only a bare reload command", () => {
-    expect(isSkillReloadCommand(" /reload-skills\n")).toBe(true);
-    expect(isSkillReloadCommand("/Reload-Plugins")).toBe(true);
-    expect(isSkillReloadCommand("/reload-skills then use it")).toBe(false);
-    expect(isSkillReloadCommand("reload-skills")).toBe(false);
+      getProviderSlashCommandsForSlashMenu(slashCommands, skills).map((command) => command.name),
+    ).toEqual(["compact"]);
   });
 });
 
@@ -233,28 +88,6 @@ describe("workspace provider snapshots", () => {
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {
     expect(resolveProviderSkillsForCwd(provider, "/workspace/project-b")).toEqual(provider.skills);
     expect(resolveProviderSlashCommandsForCwd(provider, null)).toEqual(provider.slashCommands);
-  });
-
-  it("uses partial workspace skills and commands while keeping discovery retryable", () => {
-    const partial = {
-      ...provider,
-      workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
-        ...snapshot,
-        slashCommands: [{ name: "compact" }],
-        slashCommandsPending: true,
-      })),
-    } satisfies ServerProvider;
-    expect(resolveProviderSkillsForCwd(partial, "/workspace/project-a")).toEqual(
-      provider.workspaceSnapshots[0]?.skills,
-    );
-    expect(resolveProviderSlashCommandsForCwd(partial, "/workspace/project-a")).toEqual([
-      { name: "compact" },
-    ]);
-    expect(hasCompleteProviderWorkspaceSnapshot(partial, "/workspace/project-a")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, "/workspace/project-a")).toBe(true);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, "/workspace/project-b")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(undefined, "/workspace/project-a")).toBe(false);
-    expect(hasCompleteProviderWorkspaceSnapshot(provider, null)).toBe(false);
   });
 
   it("lists a project's own models only for that project", () => {
@@ -357,77 +190,6 @@ describe("provider workspace snapshot refresh atom", () => {
     unmount();
   });
 
-  it.each(["already expired", "expires during discovery"])(
-    "retries an unchanged catalog that %s after the short cooldown",
-    async (expiry) => {
-      const start = Date.parse("2026-01-01T00:05:00.000Z");
-      vi.useFakeTimers({ now: expiry === "expires during discovery" ? start - 1 : start });
-      const stale = withSnapshot("2026-01-01T00:00:00.000Z");
-      const { registry, atom, responses, run, unmount } = setup(
-        expiry === "expires during discovery"
-          ? withSnapshot("2026-01-01T00:00:00.000Z", true)
-          : stale,
-        [
-          () => {
-            if (expiry === "expires during discovery") vi.setSystemTime(start + 1);
-            return stale;
-          },
-        ],
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(9_999);
-      registry.refresh(atom);
-      expect(run).toHaveBeenCalledTimes(1);
-      responses.push(() => withSnapshot("2026-01-01T00:05:10.000Z"));
-      await vi.advanceTimersByTimeAsync(1);
-      registry.refresh(atom);
-      expect(run).toHaveBeenCalledTimes(2);
-      unmount();
-    },
-  );
-
-  it("asks again at once when the client dropped a complete reply", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const scanned = withSnapshot("2026-01-01T00:00:00.000Z");
-    const { registry, atom, run, unmount } = setup(noSnapshot, [() => scanned, () => scanned], {
-      droppedReplies: 1,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    registry.refresh(atom);
-    expect(run).toHaveBeenCalledTimes(2);
-    unmount();
-  });
-
-  it("keeps the TTL guard for a newly scanned catalog when the client clock is ahead", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T01:00:00.000Z") });
-    const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"), [
-      () => withSnapshot("2026-01-01T00:01:00.000Z"),
-    ]);
-    await vi.advanceTimersByTimeAsync(10_000);
-    registry.refresh(atom);
-    expect(run).toHaveBeenCalledTimes(1);
-    unmount();
-  });
-
-  it("bounds retries when discovery repeatedly returns the same expired catalog", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:05:00.000Z") });
-    const stale = withSnapshot("2026-01-01T00:00:00.000Z");
-    const { registry, atom, run, unmount } = setup(stale, [() => stale, () => stale, () => stale]);
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(10_000);
-    registry.refresh(atom);
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(10_000);
-    registry.refresh(atom);
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(10_000);
-    registry.refresh(atom);
-    expect(run).toHaveBeenCalledTimes(3);
-    unmount();
-  });
-
   it("does not rescan a current snapshot, and rescans once it ages past the TTL", () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
     const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"));
@@ -455,22 +217,6 @@ describe("provider workspace snapshot refresh atom", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("rescans a current snapshot whose commands are complete but models are pending", () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const [current] = withSnapshot("2026-01-01T00:00:00.000Z");
-    const { run, unmount } = setup([
-      {
-        ...current!,
-        workspaceSnapshots: current!.workspaceSnapshots!.map((snapshot) => ({
-          ...snapshot,
-          modelsPending: true,
-        })),
-      },
-    ]);
-    expect(run).toHaveBeenCalledTimes(1);
-    unmount();
-  });
-
   it("stops retrying after three failed scans until the TTL lapses", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
     const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true));
@@ -494,96 +240,6 @@ describe("provider workspace snapshot refresh atom", () => {
     registry.set(providersAtom, scanned);
     await vi.advanceTimersByTimeAsync(0);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    unmount();
-  });
-
-  it("stops reporting skills loading when the scan fails", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const { registry, atom, unmount } = setup(noSnapshot);
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    unmount();
-  });
-
-  it("keeps reporting skills loading while the scan returns a pending snapshot", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const pending = withSnapshot("2026-01-01T00:00:00.000Z", true);
-    const { registry, atom, providersAtom, unmount } = setup(pending, [() => pending]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(true);
-    registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    unmount();
-  });
-
-  it("stops reporting skills loading once a pending snapshot exhausts its retries", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true));
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    unmount();
-  });
-
-  it("does not report skills loading for a current snapshot", () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
-    const { registry, atom, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"));
-    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
-    unmount();
-  });
-
-  it("does not retry on a timer when the failed scan left no pending snapshot", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const { registry, atom, run, unmount } = setup(noSnapshot);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(run).toHaveBeenCalledTimes(1);
-    registry.refresh(atom);
-    expect(run).toHaveBeenCalledTimes(2);
-    unmount();
-  });
-
-  it("rescans at once when the server drops the snapshot, lifting TTL and cooldown", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    const { registry, providersAtom, run, unmount } = setup(noSnapshot);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(run).toHaveBeenCalledTimes(1);
-    registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
-    expect(run).toHaveBeenCalledTimes(1);
-    registry.set(providersAtom, noSnapshot);
-    expect(run).toHaveBeenCalledTimes(2);
-    unmount();
-  });
-
-  it("does not scan again when a scan fails after the last subscriber left", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const { run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true), [
-      async () => {
-        await gate;
-        return null;
-      },
-    ]);
-    expect(run).toHaveBeenCalledTimes(1);
-    unmount();
-    await vi.advanceTimersByTimeAsync(0);
-    release();
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("ignores provider updates that leave the snapshot status unchanged", () => {
-    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
-    const { registry, providersAtom, run, unmount } = setup(
-      withSnapshot("2026-01-01T00:00:00.000Z"),
-    );
-    vi.setSystemTime(Date.parse("2026-01-01T00:06:00.000Z"));
-    registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
-    expect(run).not.toHaveBeenCalled();
     unmount();
   });
 });

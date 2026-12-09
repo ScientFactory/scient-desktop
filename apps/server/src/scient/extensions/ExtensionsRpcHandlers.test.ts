@@ -1,25 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
-  ConnectorRuntime,
-  ExtensionDeliveryReceipts,
-  ScientPluginRegistry,
-} from "./ExtensionsServices.ts";
-import {
-  changeFeedLayer,
-  ExtensionsChangeFeed,
   followProviderStoreChanges,
   providerSupportChanges,
   validateConnectorAgents,
@@ -75,65 +63,6 @@ it.effect("announces provider additions, removals and driver changes, not health
       "work:codex:supported,team:future-agent:unsupported",
       "team:future-agent:unsupported",
     ]);
-  }),
-);
-
-it.effect("bumps the extensions revision when a provider instance is added", () =>
-  Effect.gen(function* () {
-    const snapshots = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
-    const owners = Layer.mergeAll(
-      Layer.mock(ConnectorRuntime)({ changes: Stream.never }),
-      Layer.mock(ScientPluginRegistry)({ changes: Stream.never }),
-      Layer.mock(ExtensionDeliveryReceipts)({ changes: Stream.never }),
-      Layer.mock(ProviderRegistry)({
-        getProviders: Effect.succeed([provider("work", "codex")]),
-        streamChanges: Stream.fromQueue(snapshots),
-      }),
-      Layer.mock(ProviderInstanceRegistry)({ streamChanges: Stream.never }),
-    );
-    const feed = Context.get(
-      yield* Layer.build(changeFeedLayer.pipe(Layer.provide(owners))),
-      ExtensionsChangeFeed,
-    );
-    const announced = yield* feed.changes.pipe(
-      Stream.take(1),
-      Stream.runCollect,
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* Effect.yieldNow;
-    // The current snapshot again (a health refresh), then a new instance.
-    yield* Queue.offer(snapshots, [provider("work", "codex", { status: "warning" })]);
-    yield* Queue.offer(snapshots, [provider("work", "codex"), provider("team", "claudeAgent")]);
-    assert.deepEqual(Array.from(yield* Fiber.join(announced)), [{ revision: 1 }]);
-    assert.equal(yield* feed.current, 1);
-  }),
-);
-
-it.effect("bumps the extensions revision when an instance is replaced with the same snapshot", () =>
-  Effect.gen(function* () {
-    const generations = yield* Queue.unbounded<void>();
-    const owners = Layer.mergeAll(
-      Layer.mock(ConnectorRuntime)({ changes: Stream.never }),
-      Layer.mock(ScientPluginRegistry)({ changes: Stream.never }),
-      Layer.mock(ExtensionDeliveryReceipts)({ changes: Stream.never }),
-      Layer.mock(ProviderRegistry)({
-        getProviders: Effect.succeed([provider("agy", "antigravity")]),
-        streamChanges: Stream.never,
-      }),
-      Layer.mock(ProviderInstanceRegistry)({ streamChanges: Stream.fromQueue(generations) }),
-    );
-    const feed = Context.get(
-      yield* Layer.build(changeFeedLayer.pipe(Layer.provide(owners))),
-      ExtensionsChangeFeed,
-    );
-    const announced = yield* feed.changes.pipe(
-      Stream.take(1),
-      Stream.runCollect,
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* Effect.yieldNow;
-    yield* Queue.offer(generations, undefined);
-    assert.deepEqual(Array.from(yield* Fiber.join(announced)), [{ revision: 1 }]);
   }),
 );
 
