@@ -1024,6 +1024,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               candidate.sender
                 ? { from: (candidate.senderName ?? candidate.sender).slice(0, 120) }
                 : {}),
+              ...(candidate.ambiguous ? { ambiguous: true as const } : {}),
             }));
             // What the site said to the last password tried here, so the card says it, not the step.
             const refused =

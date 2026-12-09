@@ -1142,7 +1142,9 @@ A reader returns every message that names the service (`namedCodeInText`) since 
 for a phone's clock, for offering only); mail only from the site's registrable domain. A message's
 code (`codeInText`) is its one 4–8 digit number that is no date, price, phone number or unnamed year; among
 several, the one a code word names ("code is 200653. Ref 4471"), marked `ambiguous`, which is only
-offered; with none or several named, the message gives no code. `chooseCode` inserts one with no
+offered: its hand-off code carries `ambiguous: true` (never its digits), and the web card and Needs
+you say beside its Insert that the message has more than one number (the browser toolbar, as its
+tooltip). With none or several named, the message gives no code. `chooseCode` inserts one with no
 click only when it is certain: the one distinct unused code, not `ambiguous`, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted

@@ -432,7 +432,7 @@ it.effect("two codes wait for the person's Insert, and only the chosen one goes 
   }),
 );
 
-it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client still reads", () =>
+it.effect("an offered code says how it was found, in a form an older client still reads", () =>
   Effect.gen(function* () {
     const chat: CodeCandidate = {
       ...candidate("333333"),
@@ -441,6 +441,7 @@ it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client sti
       sender: "15550001111@s.whatsapp.net",
       senderName: "Example",
     };
+    const guessed: CodeCandidate = { ...candidate("444444"), ambiguous: true };
     let shown: AccountHandoff | undefined;
     let handoffs: Map<string, AccountHandoff> | undefined;
     const { typed } = yield* run(
@@ -450,7 +451,7 @@ it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client sti
           look: () =>
             Effect.sync(() => {
               shown ??= handoffs && [...handoffs.values()].find(({ codes }) => codes?.length);
-              return { automatic: undefined, offered: [chat] };
+              return { automatic: undefined, offered: [chat, guessed] };
             }),
           used: () => Effect.void,
         },
@@ -462,8 +463,13 @@ it.effect("a WhatsApp code is offered as WhatsApp, in a form an older client sti
         handoffs = kit.handoffs;
       },
     );
-    // Named or not, a chat's code says who sent it: the chat's name, not its number.
-    expect(shown?.codes).toMatchObject([{ source: "messages", app: "whatsapp", from: "Example" }]);
+    // Named or not, a chat's code says who sent it: the chat's name, not its number. A number
+    // picked among a message's others says so, never its digits.
+    expect(shown?.codes).toEqual([
+      expect.objectContaining({ source: "messages", app: "whatsapp", from: "Example" }),
+      { codeId: expect.any(String), source: "messages", at: expect.any(String), ambiguous: true },
+    ]);
+    expect(shown?.codes?.[0]).not.toHaveProperty("ambiguous");
     // Offered only: nothing went in without the person's Insert.
     expect(typed).toEqual([]);
   }),

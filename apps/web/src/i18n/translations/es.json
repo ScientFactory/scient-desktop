@@ -21135,6 +21135,7 @@
   "96f98a662a15e44a": ["Insert · ", ["source"], ", ", ["when"]],
   "af549c13fbcbae49": "Use a backup code",
   "03893e6a9e395173": "Insert authenticator code",
+  "0d1c24ce09652271": "No es seguro: ese mensaje tiene más de un número. Compruébalo antes de insertarlo.",
   "d13328dad1f7c2cb": ["Usar las claves de tu ", ["agent"], " anterior"],
   "56355a171c6fba4f": ["Se conservaron en Cuentas al quitarlo: ", ["keys"]],
   "ffcfc3d5389fdadb": "Abrir chat",

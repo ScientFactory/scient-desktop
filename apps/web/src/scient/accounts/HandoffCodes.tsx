@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { useGT, useMessages } from "gt-react";
 import {
   ACCOUNTS_PROTOCOL_2,
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { Button } from "~/components/ui/button";
 import { InputGroupAddon } from "~/components/ui/input-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
@@ -16,21 +18,25 @@ import { useAccountCommand, useAccounts } from "./useAccounts";
  * One click per code Scient found but couldn't be sure of, one for the saved authenticator key's
  * code where the box may take it, and one for the login's next backup code, which is never used
  * without it. The click sends an id; the server types the digits, which never reach this device.
+ * A code picked among its message's numbers says so (in the toolbar, as its Insert's tooltip).
  */
 export function HandoffCodeButtons({
   environmentId,
   handoff,
   canWrite,
+  inToolbar = false,
 }: {
   environmentId: EnvironmentId;
   handoff: AccountHandoff;
   canWrite: boolean;
+  inToolbar?: boolean;
 }) {
   const insert = useAccountCommand(accountsState.insertHandoffCode, environmentId);
   const gt = useGT();
   const messages = useMessages();
   const protocol = useAccounts(environmentId).data?.accountsProtocol ?? 0;
   const codes = protocol >= ACCOUNTS_PROTOCOL_2 ? (handoff.codes ?? []) : [];
+  const unsure = gt`Not sure: that message has more than one number. Check it before inserting.`;
   const found = codes.map((code) => {
     // Named by its sender when the code doesn't name the service itself; a chat by both.
     const source =
@@ -39,9 +45,8 @@ export function HandoffCodeButtons({
           ? `${code.from} · WhatsApp`
           : "WhatsApp"
         : (code.from ?? (code.source === "mail" ? gt`Mail` : gt`Messages`));
-    return (
+    const button = (
       <Button
-        key={code.codeId}
         size="xs"
         variant={codes.length === 1 ? "default" : "outline"}
         disabled={!canWrite}
@@ -51,6 +56,18 @@ export function HandoffCodeButtons({
           ? gt`Insert code from ${{ source }}`
           : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, undefined, messages) }}`}
       </Button>
+    );
+    if (!code.ambiguous) return <Fragment key={code.codeId}>{button}</Fragment>;
+    return inToolbar ? (
+      <Tooltip key={code.codeId}>
+        <TooltipTrigger render={button} />
+        <TooltipPopup>{unsure}</TooltipPopup>
+      </Tooltip>
+    ) : (
+      <Fragment key={code.codeId}>
+        {button}
+        <span className="text-xs text-muted-foreground">{unsure}</span>
+      </Fragment>
     );
   });
   const key = handoff.savedKey ? (
@@ -97,7 +114,12 @@ export function BrowserCodeInsert({
   );
   return handoff ? (
     <InputGroupAddon align="inline-end">
-      <HandoffCodeButtons environmentId={environmentId} handoff={handoff} canWrite={canWrite} />
+      <HandoffCodeButtons
+        environmentId={environmentId}
+        handoff={handoff}
+        canWrite={canWrite}
+        inToolbar
+      />
     </InputGroupAddon>
   ) : null;
 }
