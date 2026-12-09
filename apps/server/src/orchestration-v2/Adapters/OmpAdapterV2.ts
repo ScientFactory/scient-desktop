@@ -58,6 +58,7 @@ import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
 import { OmpToolRows } from "../../provider/omp/OmpToolRows.ts";
 import { OmpSessionTree, branchBefore } from "../../provider/omp/OmpSessionTree.ts";
 import { OmpWaitRows } from "../../provider/omp/OmpWaitRows.ts";
+import { ompBackgroundJobs } from "../../provider/omp/OmpAwaitedJobs.ts";
 import { makeOmpLiveVoice } from "../../provider/omp/OmpLiveVoice.ts";
 // SCIENT-FORK: idle compaction times itself to the one-hour prompt cache.
 import { withOmpPromptCacheExpiry } from "../../provider/omp/OmpPromptCache.ts";
@@ -1247,7 +1248,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 { discard: true },
               );
             case "background-work":
-              return onUpdate({ type: "background", pending: update.pending });
+              return onUpdate({
+                type: "background",
+                pending: update.pending,
+                ...(update.jobs ? { jobs: ompBackgroundJobs(update.jobs) } : {}),
+              });
             case "session-info":
               return update.sessionFile
                 ? Effect.gen(function* () {
