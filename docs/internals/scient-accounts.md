@@ -1017,8 +1017,11 @@ one identity there. It runs the engine with `codeOnly` on that tab as a resume o
 submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
 the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
 the site and asking nothing; the code is then cleared while its box still holds it, a box gone
-from the document counts as cleared (`gone`) unless a box still in it holds the digits, and a box
-that is still there but won't clear, hidden or disabled, goes to `keepPrivateUntil`, as anywhere).
+from the document counts as cleared (`gone`) unless the document still shows the digits, in a box
+or as text, open shadow roots included, and a box that is still there but won't clear, hidden or
+disabled, goes to `keepPrivateUntil`, as anywhere). The saved key's code typed on the person's
+Insert authenticator code goes in `typedCodes` too, an unanswered send included, so it is cleared
+and held the same way.
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
 since Scient first read the page), and only while the one rule for automatic sign-ins, caller

@@ -1295,8 +1295,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           },
           target,
         );
-        // Only once it is in.
+        // Only once it is in. In the person's own tab the key's code is held private like any other.
         if (field.field === "otp") {
+          if (options.codeOnly) typedCodes.push(filled.at(-1)!);
           options.onSavedCode?.();
           options.onCodeBox?.(
             codeBoxId(page, field.selector),

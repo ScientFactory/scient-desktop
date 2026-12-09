@@ -86,6 +86,7 @@ const run = (
     readonly document?: number;
     readonly otpBox?: string;
     readonly otpField?: string;
+    readonly otpContainer?: string;
     readonly submitInstance?: string;
     readonly signedIn?: boolean;
     readonly username?: string | null;
@@ -1648,9 +1649,11 @@ it.effect("in the person's own tab the saved key's code is offered, and typed on
     const plain = yield* offering({});
     expect(plain.shown?.savedKey).toBe(true);
     expect(plain.read).toBe(1);
-    expect(plain.typed).toHaveLength(1);
+    // Typed, then past the step cleared like any code Scient typed in the person's tab.
+    expect(plain.typed).toHaveLength(2);
     expect(plain.typed[0]).toMatch(/^\d{6}$/);
     expect(plain.typedInputs[0]).toMatchObject({ mode: "explicit" });
+    expect(plain.typedInputs[1]).toMatchObject({ text: "", expected: plain.typed[0], gone: true });
     expect(plain.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
     // The saved key's code teaches no sender.
     expect("sourcedCodeTaken" in plain.result).toBe(false);
@@ -1660,5 +1663,86 @@ it.effect("in the person's own tab the saved key's code is offered, and typed on
     expect(texted.shown?.savedKey).toBeUndefined();
     expect(texted.read).toBe(0);
     expect(texted.typed).toEqual([]);
+  }),
+);
+
+it.effect("in the person's own tab the saved key's code is held private until it clears", () =>
+  Effect.gen(function* () {
+    const tapped = (trouble: Parameters<typeof run>[6], past = true) =>
+      Effect.gen(function* () {
+        let looks = 0;
+        let tap: (() => void) | undefined;
+        let kit: ReturnType<typeof fakeAccounts> | undefined;
+        const ran = yield* run(
+          {
+            codeOnly: true,
+            userRun: true,
+            personTab: true,
+            person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+            resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.sync(() => {
+                  if (looks++ === 2) tap?.();
+                  return { automatic: undefined, offered: [] };
+                }),
+            },
+            offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
+          },
+          "never",
+          undefined,
+          scope,
+          (fake) => {
+            kit = fake;
+            tap = () => fake.chosen.set([...fake.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+          },
+          // The box as the accounts world reads it, so the key is sent from there.
+          (_typed, _detecting, submits) =>
+            past && submits > 0
+              ? { otp: null, signedIn: false }
+              : {
+                  otpOnly: true,
+                  otpContext: true,
+                  otpBox: "5:1",
+                  otpField: "5",
+                  otpContainer: "1",
+                  document: 2,
+                },
+          trouble,
+        );
+        const privateTab = () =>
+          [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+        return { ...ran, kit: kit!, privateTab };
+      });
+    // regression: past the step a box that won't clear left the key's code readable, the tab
+    // released with no hand-off.
+    const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+    const stuck = yield* tapped(trouble);
+    expect(stuck.typed).toHaveLength(1);
+    expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect("message" in stuck.result && stuck.result.message).toContain("stays with the user");
+    expect(stuck.privateTab()).toBe(true);
+    expect([...stuck.kit.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+    trouble.clearFails = 0;
+    yield* TestClock.adjust("2 seconds");
+    expect(stuck.privateTab()).toBe(false);
+    expect(stuck.kit.handoffs.size).toBe(0);
+    // A send the site never answered: the box is still cleared, and held while it won't be.
+    const silent = yield* tapped({ sendPending: "silent" }, false);
+    expect(silent.result).toMatchObject({
+      pending: { submissions: [{ fields: ["otp"], unanswered: true }] },
+    });
+    expect(silent.typed).toHaveLength(2);
+    expect(silent.typedInputs[1]).toMatchObject({ text: "", expected: silent.typed[0] });
+    expect(silent.privateTab()).toBe(false);
+    const silentStuck = yield* tapped(
+      { sendPending: "in flight", clearFails: Number.POSITIVE_INFINITY, closeFails: true },
+      false,
+    );
+    expect("message" in silentStuck.result && silentStuck.result.message).toContain(
+      "stays with the user",
+    );
+    expect(silentStuck.privateTab()).toBe(true);
   }),
 );
