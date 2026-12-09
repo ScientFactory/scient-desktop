@@ -16,6 +16,11 @@ import * as Redacted from "effect/Redacted";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { SECRET_REDACTED, providerSettingsSecretFields } from "../../settingsSecrets.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
+import {
+  capturedCredentialAnalytics,
+  keyCredential,
+  keyRefusedReason,
+} from "./accountCredentialAnalytics.ts";
 import { reachesEveryProject } from "./keyLinks.ts";
 import type { RemovedAgent } from "./removedAgentKeys.ts";
 
@@ -63,6 +68,7 @@ export const makeKeptAgentKeys = Effect.fn("KeptAgentKeys.make")(function* (
   accounts: AccountsServiceShape,
 ) {
   const settings = yield* ServerSettingsService;
+  const credentials = yield* capturedCredentialAnalytics;
 
   const keep = Effect.fn("KeptAgentKeys.keep")(function* (removed: ReadonlyArray<RemovedAgent>) {
     // An agent with no keys is removed without opening Accounts.
@@ -110,23 +116,40 @@ export const makeKeptAgentKeys = Effect.fn("KeptAgentKeys.make")(function* (
     const instance = current.providerInstances[instanceId];
     if (!instance) return yield* failure("not-found", "This agent no longer exists.");
     const agent = keptAgentOf(instance);
+    // A built-in agent's kind is public; a custom one's name is the person's.
+    const owner =
+      PROVIDER_DISPLAY_NAMES[instance.driver as ProviderDriverKind] === undefined
+        ? undefined
+        : instance.driver;
     const snapshot = yield* accounts.snapshot;
     let environment = instance.environment ?? [];
     const fields: Record<string, string> = {};
     const links: Array<{ readonly variable: string; readonly accountId: AccountId }> = [];
+    const delivered: Array<{ readonly accountId: AccountId; readonly delivery: "env" | "file" }> =
+      [];
     for (const accountId of input.accountIds) {
       const account = snapshot.accounts.find((item) => item.accountId === accountId);
+      const refuse = (reason: "not-found" | "invalid-input" | "denied", message: string) => {
+        const error = failure(reason, message);
+        return credentials((analytics) =>
+          analytics.record("credential.key", keyCredential(accountId, account, { owner }), {
+            action: "refused",
+            reason: keyRefusedReason(error),
+          }),
+        ).pipe(Effect.andThen(Effect.fail(error)));
+      };
       const from = account?.details.kind === "api-key" ? account.details.keptFrom : undefined;
       if (from?.agent !== agent)
-        return yield* failure("invalid-input", "This key wasn't kept from this kind of agent.");
+        return yield* refuse("invalid-input", "This key wasn't kept from this kind of agent.");
       // The agent serves every project, so the key must still reach every project, as a followed
       // variable's does.
       if (!reachesEveryProject(yield* accounts.snapshot, accountId))
-        return yield* failure("denied", "This key isn't for agents in every project.");
+        return yield* refuse("denied", "This key isn't for agents in every project.");
       const { token } = yield* accounts.resolveSecrets(accountId, ["token"]);
-      if (!token) return yield* failure("not-found", "This account has no key to use.");
+      if (!token) return yield* refuse("not-found", "This account has no key to use.");
       if (from.setting.startsWith(FIELD)) {
         fields[from.setting.slice(FIELD.length)] = Redacted.value(token);
+        delivered.push({ accountId, delivery: "file" });
         continue;
       }
       environment = [
@@ -134,6 +157,7 @@ export const makeKeptAgentKeys = Effect.fn("KeptAgentKeys.make")(function* (
         { name: from.setting, value: Redacted.value(token), sensitive: true },
       ];
       links.push({ variable: from.setting, accountId });
+      delivered.push({ accountId, delivery: "env" });
     }
     yield* settings
       .updateProviderInstance({
@@ -153,6 +177,23 @@ export const makeKeptAgentKeys = Effect.fn("KeptAgentKeys.make")(function* (
     // A variable then follows its account, so removing the agent again keeps nothing twice.
     for (const link of links)
       yield* accounts.setKeyLink({ instanceId, variable: link.variable }, link.accountId);
+    // A setting goes in the agent's settings file; a variable reaches it through its environment.
+    yield* credentials((analytics) =>
+      Effect.forEach(
+        delivered,
+        ({ accountId, delivery }) =>
+          analytics.record(
+            "credential.key",
+            keyCredential(
+              accountId,
+              snapshot.accounts.find((item) => item.accountId === accountId),
+              { owner },
+            ),
+            { action: "delivered", delivery },
+          ),
+        { discard: true },
+      ),
+    );
   });
 });
 

@@ -5524,6 +5524,10 @@ export const layerWsRpc = (
         WsAccountsRpcGroup.toLayer(
           makeAccountsRpcHandlers({
             accounts,
+            analytics,
+            ...(typeof clientAnalyticsProps.surface === "string"
+              ? { surface: clientAnalyticsProps.surface }
+              : {}),
             pageSealKey:
               config.desktopPageSealSecret === undefined
                 ? undefined

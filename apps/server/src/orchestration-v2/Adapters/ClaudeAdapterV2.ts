@@ -5645,6 +5645,18 @@ const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(fun
   return yield* Effect.raceFirst(Deferred.await(answers), cancellation);
 });
 
+/** A sign-in Claude says it can no longer renew, and whether it was revoked or ran out. */
+function claudeReauthenticationCause(
+  errors: ReadonlyArray<string>,
+): "revoked" | "expired" | undefined {
+  for (const error of errors) {
+    const normalized = error.toLowerCase();
+    if (normalized.includes("oauth access token has been revoked")) return "revoked";
+    if (normalized.includes("oauth session expired and could not be refreshed")) return "expired";
+  }
+  return undefined;
+}
+
 function requiresClaudeReauthentication(message: SDKMessage): message is SDKResultMessage {
   if (
     message.type !== "result" ||
@@ -5652,13 +5664,7 @@ function requiresClaudeReauthentication(message: SDKMessage): message is SDKResu
     parentToolUseIdFromSdkMessage(message) !== null
   )
     return false;
-  return message.errors.some((error) => {
-    const normalized = error.toLowerCase();
-    return (
-      normalized.includes("oauth access token has been revoked") ||
-      normalized.includes("oauth session expired and could not be refreshed")
-    );
-  });
+  return claudeReauthenticationCause(message.errors) !== undefined;
 }
 
 /** Exclude CLI-internal "[ede_diagnostic] ..." telemetry from error banners. */
@@ -5930,9 +5936,22 @@ const GENERIC_CLAUDE_RESULT_CODES: ReadonlySet<string | null> = new Set([
   "error_during_execution",
 ]);
 
+/** What each closed assistant error says about the account, for the errors that are about it. */
+const CLAUDE_ASSISTANT_AUTH_FAILURES: Partial<
+  Record<SDKAssistantMessageError, NonNullable<OrchestrationV2ProviderFailure["authFailure"]>>
+> = {
+  authentication_failed: "invalid",
+  cloud_credential_error: "invalid",
+  oauth_org_not_allowed: "wrong_account",
+  account_on_hold: "policy",
+  verification_required: "policy",
+  billing_error: "plan",
+};
+
 /**
  * A generic result failure with no API status is named by the SDK's closed error on
- * the latest assistant message, which says how it failed (sign-in, plan, model).
+ * the latest assistant message, which says how it failed (sign-in, plan, model). An API
+ * failure keeps its status code, and the error still says what it meant for the account.
  */
 function withClaudeAssistantErrorCode(
   failure: OrchestrationV2ProviderFailure | null,
@@ -5943,13 +5962,24 @@ function withClaudeAssistantErrorCode(
     failure === null ||
     failure.class !== "provider_error" ||
     assistantError === undefined ||
-    assistantError === "unknown" ||
-    !GENERIC_CLAUDE_RESULT_CODES.has(failure.code) ||
-    (message.subtype === "success" && message.api_error_status != null)
+    assistantError === "unknown"
   ) {
     return failure;
   }
-  return { ...failure, code: `assistant_${assistantError}` };
+  const apiStatus = message.subtype === "success" ? message.api_error_status : null;
+  const generic = GENERIC_CLAUDE_RESULT_CODES.has(failure.code);
+  if (!generic && apiStatus == null) return failure;
+  // The CLI also labels a 403 authentication_failed: the account signed in but has no access.
+  const authFailure =
+    failure.authFailure ??
+    (assistantError === "authentication_failed" && apiStatus === 403
+      ? "policy"
+      : CLAUDE_ASSISTANT_AUTH_FAILURES[assistantError]);
+  return {
+    ...failure,
+    ...(generic && apiStatus == null ? { code: `assistant_${assistantError}` } : {}),
+    ...(authFailure === undefined ? {} : { authFailure }),
+  };
 }
 
 /** Only a result the API answered went to an endpoint; a local setup failure never left. */
@@ -6012,11 +6042,15 @@ function providerFailureFromResult(
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
-    return makeProviderFailure({
-      message: listedError ?? structuredError ?? message.errors.join("\n"),
-      code: message.subtype,
-      class: failureClass,
-    });
+    const authFailure = claudeReauthenticationCause(message.errors);
+    return {
+      ...makeProviderFailure({
+        message: listedError ?? structuredError ?? message.errors.join("\n"),
+        code: message.subtype,
+        class: failureClass,
+      }),
+      ...(authFailure === undefined ? {} : { authFailure }),
+    };
   }
   if (!message.is_error && structuredError === undefined) {
     return null;

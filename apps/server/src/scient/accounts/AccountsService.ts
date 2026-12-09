@@ -908,7 +908,8 @@ export interface AccountsServiceShape {
 
   /**
    * One use's outcome with a key: refused (a provider's 401/403) or worked. The key is marked
-   * refused only when two uses refuse its current value; a success clears the mark.
+   * refused only when two uses refuse its current value; its value's first success, or one after
+   * the mark, marks it working.
    */
   readonly reportKeyUse?: (
     accountId: AccountId,

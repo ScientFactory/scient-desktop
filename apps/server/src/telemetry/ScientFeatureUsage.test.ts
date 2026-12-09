@@ -51,10 +51,10 @@ describe("Scient feature usage", () => {
     expect(
       featureUsage(WS_METHODS.computeStartSession, { languageId: "/Users/someone/python" }),
     ).toEqual({ feature: "compute.session.start" });
-    expect(featureUsage(WS_METHODS.accountsPaperForSource, { sourceId: "private" })).toEqual({
-      feature: "papers.get",
-      variant: "source",
-    });
+    // Accounts actions record their own outcome once they end, never at the request too.
+    expect(featureUsage(WS_METHODS.accountsPaperForSource, { sourceId: "private" })).toBe(
+      undefined,
+    );
     expect(
       featureUsage(WS_METHODS.providerPluginsAct, {
         instanceId: "codex",
@@ -64,9 +64,6 @@ describe("Scient feature usage", () => {
       feature: "providers.plugin.action",
       variant: "install",
       providerInstance: "codex",
-    });
-    expect(featureUsage(WS_METHODS.accountsUniversitySignIn, { universityId: "private" })).toEqual({
-      feature: "university.sign_in",
     });
     // Reads, refreshes and subscriptions are not features someone chose.
     expect(featureUsage(WS_METHODS.computeListSessions, { projectId: "p" })).toBe(undefined);

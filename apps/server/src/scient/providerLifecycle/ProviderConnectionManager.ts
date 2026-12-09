@@ -36,6 +36,7 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import { ProviderLifecycleCoordinator } from "./ProviderLifecycleCoordinator.ts";
 import { observeAnalyticsEffect } from "../../telemetry/OperationAnalytics.ts";
+import { recordProviderSignOut } from "../../telemetry/ProviderCredentialAnalytics.ts";
 import { EXTERNAL_PROVIDER_AUTH_TYPES } from "./ClaudeApiEndpoint.ts";
 
 export interface ProviderConnectionManagerShape {
@@ -1106,6 +1107,8 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
           message: result.failure.message,
         });
       }
+      // An account-scoped removal leaves the instance's own sign-in in place.
+      if (account === undefined) yield* recordProviderSignOut(input.instanceId, target.provider);
       yield* providerRegistry.setProviderConnectionOperation({
         instanceId: input.instanceId,
         operation: null,

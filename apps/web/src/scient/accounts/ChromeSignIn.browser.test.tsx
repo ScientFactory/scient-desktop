@@ -250,3 +250,28 @@ it("focuses Done when the person comes back to Scient, so Enter finishes the win
   expect(f.endChromeSignIn).toHaveBeenCalledWith(true, attemptId);
   await finish(f, { outcome: "nothing", browser: "Edge" });
 });
+
+it("names the site a window signed in to by its host only, and Google's as google.com", async () => {
+  for (const [url, purpose, site] of [
+    [
+      "https://person:secret@Portal.Example.org:8443/login?next=/me#x",
+      "site",
+      "portal.example.org",
+    ],
+    [undefined, undefined, "google.com"],
+  ] as const) {
+    using f = setup();
+    await using _screen = await render(
+      <Harness profile={work} {...(url === undefined ? {} : { url, purpose: "site" as const })} />,
+    );
+    await page.getByRole("button", { name: "Start" }).click();
+    const { observed } = await finish(f, { outcome: "cancelled", browser: "Edge" });
+    expect(observed).toEqual({
+      variant: "cancelled",
+      browser: "edge",
+      purpose: purpose ?? "google",
+      google: "none",
+      site,
+    });
+  }
+});

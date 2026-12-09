@@ -16,7 +16,9 @@ import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
+import { signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
+import { recordRenewal } from "./agent/guardedSignIn.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
@@ -187,6 +189,8 @@ export const accountRenewalLayer = Layer.effectDiscard(
     const misses = new Map<AccountId, number>();
     /** The last turn went to a row a pinned task waits on: the next gives a due renewal its turn. */
     let pinWaitedLast = false;
+    /** Rows whose signed-out spell already reported that the setting stopped their renewal. */
+    const blocked = new Set<AccountId>();
     const turn = Effect.gen(function* () {
       const accounts = yield* AccountsService;
       // Unattended: never opens a store whose key would ask the person. Closed, the turn waits for
@@ -195,6 +199,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         yield* accounts.changes.pipe(Stream.take(1), Stream.runDrain, Effect.timeoutOption(TURN));
       const snapshot = yield* accounts.snapshot;
       const now = yield* Clock.currentTimeMillis;
+      const renewAutomatically = yield* accounts.renewAutomatically;
       const pins = yield* accounts.taskPins;
       const pinWaits = pins.some((pin) => pin.waiting !== undefined)
         ? pinWaitsOf(pins, (yield* (yield* ScheduledTaskService).list()).tasks)
@@ -206,7 +211,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         deferred: new Set(yield* accounts.deferredRenewals),
         personActive: yield* personActive,
         factors: yield* accounts.signInFactors,
-        renewAutomatically: yield* accounts.renewAutomatically,
+        renewAutomatically,
         pinWaits,
         pinWaitedLast,
       });
@@ -214,6 +219,22 @@ export const accountRenewalLayer = Layer.effectDiscard(
         if (yield* signedOutHere(account)) continue;
         pinWaitedLast = pinWait === true;
         const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
+        // Found signed out with a password it would have typed: the person's setting stopped it,
+        // once per signed-out spell. Nothing was sent, so it is no attempt.
+        if (
+          !renewAutomatically &&
+          seen === "signed-out" &&
+          account.secrets.password !== undefined &&
+          !signedOutOnPurpose(account.signIn)
+        ) {
+          if (!blocked.has(account.accountId))
+            yield* recordRenewal(
+              account,
+              { trigger: "background", outcome: "blocked_by_policy" },
+              false,
+            );
+          blocked.add(account.accountId);
+        } else if (seen !== undefined && seen !== "unknown") blocked.delete(account.accountId);
         const looked = seen !== undefined;
         const after = (yield* accounts.snapshot).accounts.find(
           (row) => row.accountId === account.accountId,

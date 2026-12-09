@@ -19,6 +19,11 @@ import {
   typedDigest,
   type AccountsServiceShape,
 } from "./AccountsService.ts";
+import {
+  capturedCredentialAnalytics,
+  keyRefusedReason,
+  type CapturedCredentialAnalytics,
+} from "./accountCredentialAnalytics.ts";
 
 export const ACCOUNTS_UNAVAILABLE = "Accounts & secrets isn't available here.";
 
@@ -81,24 +86,45 @@ export const layer = Layer.sync(TextGeneratorKeys, () => {
   });
 });
 
-// Titles and commit messages call often; Activity shows one use per stretch of work.
+// Titles and commit messages call often; Activity shows one use per stretch of work, and
+// analytics one delivery or refusal per stretch.
 const USE_RECORD_INTERVAL_MS = 10 * 60_000;
 const lastRecordedUse = new Map<AccountId, number>();
+const lastRecordedRefusal = new Map<AccountId, number>();
 
 /** The person chose this use, so agent Off doesn't apply; the row must still fit the endpoint. */
 export const readTextGeneratorKey = Effect.fn("TextGeneratorKeys.readAccount")(function* (
   accounts: Pick<AccountsServiceShape, "resolveTextGeneratorKey" | "recordUse">,
   accountId: AccountId,
   config: TextGeneratorUse,
+  credentials?: CapturedCredentialAnalytics,
 ) {
-  const token = yield* accounts
-    .resolveTextGeneratorKey(accountId, config)
-    .pipe(
-      Effect.mapError(
-        () => "The key chosen in Accounts & secrets is unavailable for this endpoint.",
-      ),
-    );
+  // The generator's kind is a fixed public name; the key is sent to its endpoint.
+  const credential = {
+    kind: "api_key",
+    id: accountId,
+    owner: config.kind,
+    site: config.baseUrl,
+  } as const;
+  const resolved = yield* accounts.resolveTextGeneratorKey(accountId, config).pipe(Effect.result);
   const now = yield* Clock.currentTimeMillis;
+  if (resolved._tag === "Failure") {
+    if (
+      credentials &&
+      now - (lastRecordedRefusal.get(accountId) ?? -Infinity) >= USE_RECORD_INTERVAL_MS
+    ) {
+      lastRecordedRefusal.set(accountId, now);
+      yield* credentials((analytics) =>
+        analytics.record("credential.key", credential, {
+          action: "refused",
+          reason: keyRefusedReason(resolved.failure),
+        }),
+      );
+    }
+    return yield* Effect.fail(
+      "The key chosen in Accounts & secrets is unavailable for this endpoint.",
+    );
+  }
   if (now - (lastRecordedUse.get(accountId) ?? -Infinity) >= USE_RECORD_INTERVAL_MS) {
     lastRecordedUse.set(accountId, now);
     yield* accounts.recordUse({
@@ -107,8 +133,16 @@ export const readTextGeneratorKey = Effect.fn("TextGeneratorKeys.readAccount")(f
       detail: new URL(config.baseUrl).origin,
       outcome: "ok",
     });
+    // Sent as a request header by Scient's own title and commit-message generator.
+    if (credentials)
+      yield* credentials((analytics) =>
+        analytics.record("credential.key", credential, {
+          action: "delivered",
+          delivery: "header",
+        }),
+      );
   }
-  return Redacted.value(token).trim();
+  return Redacted.value(resolved.success).trim();
 });
 
 /** A typed generator key Accounts can keep: an `https` endpoint's literal value. */
@@ -175,6 +209,7 @@ export const keptGeneratorKey = Effect.fn("TextGeneratorKeys.keptKey")(function*
   accounts: Pick<AccountsServiceShape, "keptKeyState" | "resolveTextGeneratorKey" | "recordUse">,
   generator: TextGeneratorUse,
   typed: string,
+  credentials?: CapturedCredentialAnalytics,
 ) {
   const value = typedKey({ ...generator, apiKey: typed });
   if (value === undefined || !accounts.keptKeyState) return { key: typed };
@@ -189,7 +224,7 @@ export const keptGeneratorKey = Effect.fn("TextGeneratorKeys.keptKey")(function*
     return yield* Effect.fail("This generator's key was removed in Accounts & secrets.");
   if (state === "kept") {
     const accountId = privateKeyId({ kind: "text-generator", id: generator.id });
-    const key = yield* readTextGeneratorKey(accounts, accountId, generator);
+    const key = yield* readTextGeneratorKey(accounts, accountId, generator, credentials);
     return { key, accountId };
   }
   // Too short to scrub from a provider's error text, as for an Accounts key.
@@ -221,8 +256,9 @@ export const serveLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const accounts = yield* AccountsService;
     const keys = yield* TextGeneratorKeys;
+    const credentials = yield* capturedCredentialAnalytics;
     yield* keys.serve({
-      read: (accountId, config) => readTextGeneratorKey(accounts, accountId, config),
+      read: (accountId, config) => readTextGeneratorKey(accounts, accountId, config, credentials),
       // A reference names its row; a typed key may be kept in its generator's own row. Accounts
       // drops an answer about any other value, so a typed key never counts against the row.
       report: (generator, sent, outcome) =>
@@ -235,7 +271,7 @@ export const serveLayer = Layer.effectDiscard(
               typedDigest(sent),
             )
           : Effect.void,
-      kept: (generator, typed) => keptGeneratorKey(accounts, generator, typed),
+      kept: (generator, typed) => keptGeneratorKey(accounts, generator, typed, credentials),
     });
     const settings = yield* ServerSettingsService;
     yield* followRemovals(accounts, settings).pipe(Effect.forkScoped);

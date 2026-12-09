@@ -2090,6 +2090,10 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
       source: Schema.Literals(["claude-settings", "environment"]),
     }),
   ),
+  // What the failure means for the account, where the adapter knows it exactly.
+  authFailure: Schema.optional(
+    Schema.Literals(["expired", "revoked", "wrong_account", "plan", "policy", "invalid"]),
+  ),
   // SCIENT-FORK:END
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;

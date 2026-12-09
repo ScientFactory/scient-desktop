@@ -163,3 +163,109 @@ describe("Provider lifecycle analytics", () => {
     });
   });
 });
+
+type SignInOperation = NonNullable<NonNullable<ServerProvider["connection"]>["operation"]>;
+
+function signingIn(
+  auth: ServerProvider["auth"]["status"],
+  operation: Pick<SignInOperation, "operationId" | "status"> | null,
+): ServerProvider {
+  const base = provider();
+  return {
+    ...base,
+    auth: { status: auth },
+    connection: {
+      ...base.connection!,
+      operation:
+        operation === null
+          ? null
+          : {
+              ...operation,
+              method: "droid_device_pairing",
+              startedAt: "2026-08-31T00:00:00.000Z",
+              finishedAt: operation.status === "connected" ? "2026-08-31T00:01:00.000Z" : null,
+              message: "private provider text",
+            },
+    },
+  };
+}
+
+describe("Provider sign-in attempts", () => {
+  it("pairs each start with exactly one outcome and says whether an account signed in before", () => {
+    const mapper = createProviderLifecycleAnalyticsMapper();
+    mapper.observe([signingIn("unauthenticated", null)]);
+    const first = { operationId: "private-first", status: "starting" } as const;
+    const [started] = mapper.observe([signingIn("unauthenticated", first)]);
+    const [completed] = mapper.observe([
+      signingIn("authenticated", { ...first, status: "connected" }),
+    ]);
+    expect(mapper.observe([signingIn("authenticated", { ...first, status: "connected" })])).toEqual(
+      [],
+    );
+    expect(started).toMatchObject({
+      name: "provider.lifecycle.started",
+      properties: { action: "sign-in", signInKind: "first" },
+    });
+    expect(completed).toMatchObject({
+      name: "provider.lifecycle.completed",
+      properties: { action: "sign-in", signInKind: "first" },
+    });
+    expect(started!.properties.attemptRef).toMatch(/^[0-9a-f]{16}$/u);
+    expect(completed!.properties.attemptRef).toBe(started!.properties.attemptRef);
+    expect(JSON.stringify([started, completed])).not.toContain("private");
+
+    // Signed out since, the instance had an account: signing in again reconnects it.
+    mapper.observe([signingIn("unauthenticated", null)]);
+    const [again] = mapper.observe([
+      signingIn("unauthenticated", { operationId: "private-second", status: "starting" }),
+    ]);
+    expect(again).toMatchObject({ properties: { signInKind: "reconnect" } });
+    expect(again!.properties.attemptRef).not.toBe(started!.properties.attemptRef);
+  });
+
+  it("counts a sign-in after a restart as a reconnect when an earlier run saw the account", () => {
+    const restarted = createProviderLifecycleAnalyticsMapper();
+    const before = new Set([String(signingIn("unauthenticated", null).instanceId)]);
+    restarted.observe([signingIn("unauthenticated", null)], before);
+    const [started] = restarted.observe(
+      [signingIn("unauthenticated", { operationId: "private-after-restart", status: "starting" })],
+      before,
+    );
+    expect(started).toMatchObject({
+      name: "provider.lifecycle.started",
+      properties: { action: "sign-in", signInKind: "reconnect" },
+    });
+  });
+
+  it("ends a started sign-in that disappears before its outcome as cancelled, once", () => {
+    const mapper = createProviderLifecycleAnalyticsMapper();
+    mapper.observe([signingIn("authenticated", null)]);
+    const [started] = mapper.observe([
+      signingIn("authenticated", { operationId: "private-dropped", status: "waiting_for_browser" }),
+    ]);
+    const [replacedBy, ...rest] = mapper.observe([
+      signingIn("authenticated", { operationId: "private-next", status: "starting" }),
+    ]);
+    expect(replacedBy).toMatchObject({
+      name: "provider.lifecycle.cancelled",
+      properties: {
+        action: "sign-in",
+        stage: "waiting_for_browser",
+        signInKind: "reconnect",
+        attemptRef: started!.properties.attemptRef,
+      },
+    });
+    expect(rest).toMatchObject([{ name: "provider.lifecycle.started" }]);
+    // The dropped attempt's late outcome is not counted; only the attempt it replaces ends.
+    expect(
+      mapper.observe([
+        signingIn("authenticated", { operationId: "private-dropped", status: "connected" }),
+      ]),
+    ).toMatchObject([
+      {
+        name: "provider.lifecycle.cancelled",
+        properties: { attemptRef: rest[0]!.properties.attemptRef },
+      },
+    ]);
+  });
+});

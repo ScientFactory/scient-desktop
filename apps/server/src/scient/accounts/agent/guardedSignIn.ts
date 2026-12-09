@@ -53,7 +53,13 @@ import {
   type AccountUseScope,
 } from "../AccountsService.ts";
 import { checkAccountNow } from "../checkAccounts.ts";
-import { MANAGED_DEVICE_MESSAGE, MANAGED_DEVICE_STEP } from "../signIn/decision.ts";
+import {
+  MANAGED_DEVICE_MESSAGE,
+  MANAGED_DEVICE_STEP,
+  SIGN_IN_LOOPED,
+  SIGN_IN_PAGE_BLANK,
+  SIGN_IN_PAGE_BROKEN,
+} from "../signIn/decision.ts";
 import {
   CODE_COMING,
   codeBoxes,
@@ -63,15 +69,29 @@ import {
   scientsCode,
 } from "../signInCodes.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
-import { signIn, type SignInOptions } from "../signIn/engine.ts";
+import { PROMPT_MOVED, signIn, type SignInOptions } from "../signIn/engine.ts";
 import { closeLeftovers, withSignInService } from "../signInTabs.ts";
 import { authorize } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
 import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
 import { signInCodes } from "./signInCodes.ts";
-import { notePage, type Pending, type Typed } from "./signInAttempts.ts";
+import { noteAttempt, notePage, type Pending, type Typed } from "./signInAttempts.ts";
 import { needsYou, personTimeLeft } from "./cardAllowance.ts";
+import {
+  accountCredential,
+  renewalOutcome,
+  renewalTrigger,
+  renewalTwoFactor,
+  signInSignal,
+  withAccountSignal,
+  withNeedEnded,
+  type AttemptCause,
+} from "../../../telemetry/AccountCredentialAnalytics.ts";
+import {
+  withCredentialAnalytics,
+  type CredentialEvents,
+} from "../../../telemetry/CredentialAnalytics.ts";
 
 const decodeDetection = Schema.decodeUnknownEffect(SignInDetection);
 const isAccountsError = Schema.is(AccountsError);
@@ -548,7 +568,71 @@ export function guardedSignIn(request: SignInRequest) {
   return run(request);
 }
 
-const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
+/** One `credential.renewal`; a stop before anything was sent (`sent: false`) is not an attempt. */
+export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* (
+  account: AccountSummary,
+  fields: Omit<CredentialEvents["credential.renewal"], "attemptsLastHour">,
+  sent = true,
+) {
+  const credential = accountCredential(account);
+  if (credential === undefined) return;
+  const attempts = yield* (yield* AccountsService).signInAttempts;
+  const attemptsLastHour = noteAttempt(
+    attempts,
+    account.accountId,
+    yield* Clock.currentTimeMillis,
+    sent,
+  );
+  yield* withCredentialAnalytics((credentials) =>
+    credentials.record("credential.renewal", credential, { ...fields, attemptsLastHour }),
+  );
+});
+
+/** Why an attempt stopped, when its message says more than its outcome. */
+const attemptCause = (
+  message: string | undefined,
+  switchedOff: string,
+): AttemptCause | undefined => {
+  if (message === switchedOff) return "blocked_by_policy";
+  if (message === PROMPT_MOVED || message === SIGN_IN_LOOPED) return "site_changed";
+  if (message === SIGN_IN_PAGE_BROKEN || message === SIGN_IN_PAGE_BLANK) return "unreachable";
+  return undefined;
+};
+
+/** Refusals the one rule names that are renewal outcomes: the site's limit, the person's setting. */
+const REFUSED: Partial<
+  Record<AutomaticSignInBlock, CredentialEvents["credential.renewal"]["outcome"]>
+> = { limited: "limited", "renewal-off": "blocked_by_policy" };
+
+/**
+ * Each attempt, a fallback's included, names its caller to the row's analytics. A refusal before
+ * anything was sent is read from its closed `block`, and is no attempt.
+ */
+const attempt = (
+  request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
+  accountId: AccountId,
+  fallback = false,
+): Effect.Effect<SignInAttempt, AccountsError, Needs> =>
+  attemptOnce(request, accountId, fallback).pipe(
+    Effect.tap((result) =>
+      Effect.gen(function* () {
+        const outcome = result.block === undefined ? undefined : REFUSED[result.block];
+        if (outcome === undefined) return;
+        const account = (yield* (yield* AccountsService).snapshot).accounts.find(
+          (row) => row.accountId === accountId,
+        );
+        if (account !== undefined)
+          yield* recordRenewal(
+            account,
+            { trigger: renewalTrigger(request.caller), outcome },
+            false,
+          );
+      }),
+    ),
+    withAccountSignal(accountId, signInSignal(request.caller)),
+  );
+
+const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
   accountId: AccountId,
   /** This attempt is the login's one fallback: another copy's password, after a refusal. */
@@ -829,10 +913,35 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const boxes = codeBoxes();
   /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
   let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
+  let sawCodeBox = false;
+  /** When the run first met a code step, and the last code that went in: its source and arrival. */
+  let codeStepAt: number | undefined;
+  let delivered:
+    | { readonly source: "messages" | "whatsapp" | "mail" | "code"; readonly at: number }
+    | undefined;
+  const arrived = Clock.currentTimeMillis.pipe(
+    Effect.map((at) => void (delivered = { source: "code", at })),
+  );
   const options: SignInOptions = {
-    askCode: codes.askCode,
+    askCode: (asked) => codes.askCode(asked).pipe(Effect.tap(() => arrived)),
     // During a limit the person's sign-in is by hand: no code goes in without them.
-    ...(limiting ? {} : { codes: codes.codes }),
+    ...(limiting
+      ? {}
+      : {
+          codes: {
+            ...codes.codes,
+            used: (candidate) =>
+              codes.codes
+                .used(candidate)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.sync(
+                      () => void (delivered = { source: candidate.source, at: candidate.at }),
+                    ),
+                  ),
+                ),
+          },
+        }),
     // The login's one fallback, shared with another copy's password and a paper's other route.
     fallback: () => accounts.takeFallback(key),
     attemptId,
@@ -852,7 +961,13 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : {}),
     ...(request.code === undefined || limiting ? {} : { agentCode: request.code }),
     // Offered on the hand-off; used only on the person's tap, whoever started the sign-in.
-    ...(limiting ? {} : { backupCode: accounts.takeBackupCode(account.accountId) }),
+    ...(limiting
+      ? {}
+      : {
+          backupCode: accounts
+            .takeBackupCode(account.accountId)
+            .pipe(Effect.tap((code) => (code === undefined ? Effect.void : arrived))),
+        }),
     ...(caller.kind === "person" && caller.reason
       ? { reason: caller.reason }
       : handOver
@@ -936,17 +1051,20 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       typed.scientTyped.set(origin, [...passwords, Redacted.make(password)]);
     },
     onSavedCode: () => void (typedKey = true),
-    onCodeBox: boxes.note,
+    onCodeBox: (box, by) => {
+      sawCodeBox = true;
+      boxes.note(box, by);
+    },
     ...(offAtStart && caller.kind === "person" ? { handsOff: true } : {}),
-    onCodeStep: (kind) =>
-      Effect.suspend(() => {
-        if (kind === "sent") metCode = true;
-        if (!byItself(caller) || announced || noticed) return Effect.succeed(true);
-        noticed = true;
-        // Before Scient tries the code it can find, and as the site sends it. Not kept for the
-        // phone, nothing more is sent.
-        return tellPhone(scientsCode(account.name));
-      }),
+    onCodeStep: Effect.fn("AccountsAgent.onCodeStep")(function* (kind: "sent" | "ambiguous") {
+      codeStepAt ??= yield* Clock.currentTimeMillis;
+      if (kind === "sent") metCode = true;
+      if (!byItself(caller) || announced || noticed) return true;
+      noticed = true;
+      // Before Scient tries the code it can find, and as the site sends it. Not kept for the
+      // phone, nothing more is sent.
+      return yield* tellPhone(scientsCode(account.name));
+    }),
     personRefused: () => typedIn.get(attemptId)?.refusedBack === true,
   };
   const target = { type: "account", accountId: account.accountId } as const;
@@ -1107,6 +1225,31 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       noticeId,
       result.outcome === "signed-in" ? "signed-in" : "not-signed-in",
     );
+  const factor = "pending" in result ? result.pending?.factor : undefined;
+  // An agent's own code arrived with its call; when, nothing says.
+  const codeSource =
+    delivered?.source ??
+    (request.code !== undefined && sawCodeBox && !limiting ? ("code" as const) : undefined);
+  const twoFactor = renewalTwoFactor({
+    delivered: codeSource,
+    typedKey,
+    factor,
+    metCode,
+    sawCodeBox,
+    signedIn: result.outcome === "signed-in",
+  });
+  yield* recordRenewal(account, {
+    trigger: renewalTrigger(caller),
+    outcome: renewalOutcome(
+      result.outcome,
+      factor,
+      attemptCause("message" in result ? result.message : undefined, switchedOff),
+    ),
+    ...(twoFactor === undefined ? {} : { twoFactor }),
+    ...(delivered === undefined || codeStepAt === undefined
+      ? {}
+      : { codeWaitMs: Math.max(0, delivered.at - codeStepAt) }),
+  });
   if (!("tabId" in result)) return result;
   const other =
     !fallback && result.outcome === "password-rejected" && permitted && !handOver && !resume
@@ -1204,9 +1347,11 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       }),
     );
   const needId = `sign-in:${account.accountId}`;
-  if (result.outcome === "signed-in") yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+  if (result.outcome === "signed-in")
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
+  // The attempt it announced ended without needing the person: Scient withdraws the entry.
   else if ((announced || noticed) && result.outcome !== "needs-user")
-    yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "expired"), Effect.ignore);
   else if (result.outcome === "needs-user" && nobodyToAsk(caller)) {
     // A managed-device policy is the person's own browser's to pass; Sign in here can't.
     const managed = "message" in result && result.message === MANAGED_DEVICE_MESSAGE;

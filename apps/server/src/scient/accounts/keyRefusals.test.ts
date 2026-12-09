@@ -62,3 +62,31 @@ it.effect("shows refusals on their uses and marks the key only after a second us
     expect(later.accounts[0]?.signIn?.state).not.toBe("failed");
   }),
 );
+
+it.effect(
+  "marks a key working at its value's first success, and writes nothing for later ones",
+  () =>
+    Effect.gen(function* () {
+      const { service, operations } = yield* makeHarness();
+      const save = (value: string, id?: AccountId) =>
+        service.save({
+          ...(id ? { accountId: id } : {}),
+          name: "OpenRouter",
+          details: { kind: "api-key", sites: ["openrouter.ai"], auth: { type: "bearer" } },
+          secrets: { token: { type: "scient", value } },
+        });
+      const { accountId: id } = yield* save("first-value");
+      const use = { kind: "connector", id: "con_a" } as const;
+      expect((yield* service.snapshot).accounts[0]?.signIn).toBeUndefined();
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      const first = (yield* service.snapshot).accounts[0]?.signIn;
+      expect(first?.state).toBe("signed-in");
+      const writes = operations.length;
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      expect(operations.length).toBe(writes);
+      // A new value is untried again, and an answer about the old one says nothing of it.
+      yield* save("second-value", id);
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      expect((yield* service.snapshot).accounts[0]?.signIn).toBeUndefined();
+    }),
+);

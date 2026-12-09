@@ -144,6 +144,12 @@ import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { useRemoveWithUndo } from "./removeWithUndo";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
+import { accountRepairPrompt, connectorRepairPrompt, startedOutcome } from "./credentialRepair";
+import {
+  observeCredentialRepair,
+  recordCredentialRepair,
+  type CredentialRepairPrompt,
+} from "../analytics/accountBrowserAnalytics";
 import { useWebsiteSessions } from "./useWebsiteSessions";
 import { m } from "~/i18n/messages";
 
@@ -228,7 +234,14 @@ function AccountRow({
     interrupted,
     snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
   );
-  const signIn = useSignIn(environmentId);
+  const signInAsPerson = useSignIn(environmentId);
+  const signIn = (accountId: AccountId) => {
+    const prompt = accountRepairPrompt(account, "accounts");
+    const start = () => signInAsPerson(accountId);
+    return prompt
+      ? observeCredentialRepair(environmentId, prompt, "reconnect", start, startedOutcome)
+      : start();
+  };
   const signInAnyRow = (snapshot?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_1;
   const neverAsk = useAccountCommand(accountsState.neverAsk, environmentId);
   // "Don't ask for this site" was chosen for this login's site: one press asks again.
@@ -584,6 +597,8 @@ function ManagedAccountRow({
     state?: string | undefined;
     /** It needs the person: the row offers Reconnect. */
     repair?: boolean;
+    /** What the Reconnect row reports when it is opened. */
+    repairPrompt?: CredentialRepairPrompt | undefined;
     href: "/settings/extensions/installed" | "/settings/synced-folders" | "/settings/voice";
   };
   environmentId: EnvironmentId;
@@ -625,12 +640,17 @@ function ManagedAccountRow({
   );
   const className =
     "cursor-pointer flex min-h-15 items-center gap-3 rounded-lg px-4 py-2 text-foreground hover:bg-accent/40";
+  const repairPrompt = row.repair ? row.repairPrompt : undefined;
+  const onClick = repairPrompt
+    ? () => recordCredentialRepair(environmentId, repairPrompt, "opened")
+    : undefined;
   if (row.connectorId)
     return (
       <Link
         to="/settings/extensions/item/connector/$connectorId"
         params={{ connectorId: row.connectorId }}
         className={className}
+        onClick={onClick}
       >
         {content}
       </Link>
@@ -640,6 +660,7 @@ function ManagedAccountRow({
       to="/settings/extensions/store/$instanceId"
       params={{ instanceId: row.instanceId }}
       className={className}
+      onClick={onClick}
     >
       {content}
     </Link>
@@ -1744,6 +1765,11 @@ function AccountsContent({
               ? messages(msg("Checking…"))
               : undefined,
       repair: connection === "needs-sign-in" || connection === "failed",
+      // An agent's own connector may carry a name the person chose: only its kind is sent.
+      repairPrompt: {
+        surface: "accounts",
+        credentialKind: "connector",
+      } satisfies CredentialRepairPrompt,
     })),
     ...(inventory.data?.connectors.filter(holdsCredential).map((connector) => ({
       kind: "extension" as const,
@@ -1758,6 +1784,7 @@ function AccountsContent({
             ? messages(msg("Key missing"))
             : undefined,
       repair: connector.status !== "connected",
+      repairPrompt: connectorRepairPrompt(connector, "accounts"),
       href: "/settings/extensions/installed" as const,
     })) ?? []),
     ...(overleaf.saved

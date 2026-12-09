@@ -283,6 +283,7 @@ export function startThreadNotifications(
           children: accountNotice?.action?.label ?? m(msg("Open thread")),
           onClick: () => {
             accountNotice?.action?.run?.();
+            accountNotice?.opened?.();
             // SCIENT-FORK:END
             toastManager.close(toastId);
             if (revealThreadPopout(threadRef)) return;
@@ -324,8 +325,10 @@ export function startThreadNotifications(
       });
       trackNotification(environmentId, thread, notification, noticeTag);
       notification.addEventListener("click", () => {
-        // SCIENT-FORK: an account notice may act before opening its chat.
+        // SCIENT-FORK:START — an account notice may act before opening its chat.
         accountNotice?.action?.run?.();
+        accountNotice?.opened?.();
+        // SCIENT-FORK:END
         notification.close();
         if (revealThreadPopout(threadRef)) return;
         window.focus();
@@ -352,6 +355,7 @@ export function startThreadNotifications(
     // toast; a system notification, without buttons, opens Accounts to choose there.
     const press = (button: AccountNotice["action"]) => {
       button?.run?.();
+      notice.opened?.();
       if (!button?.stay) openAccounts();
     };
     const focused = document.visibilityState === "visible" && document.hasFocus();

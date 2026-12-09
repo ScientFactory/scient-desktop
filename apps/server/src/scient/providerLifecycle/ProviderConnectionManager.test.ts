@@ -39,6 +39,7 @@ import {
   ProviderSessionManagerV2,
   type ProviderSessionManagerV2Shape,
 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import { ProviderSignOuts } from "../../telemetry/ProviderCredentialAnalytics.ts";
 import {
   layer as ProviderConnectionManagerLayer,
   make,
@@ -975,7 +976,12 @@ describe("ProviderConnectionManager", () => {
           Ref.update(order, (events) => [...events, `refresh:${instanceId}`]),
       });
 
-      yield* manager.disconnect({ instanceId: CODEX_INSTANCE });
+      // A person's sign-out is marked, so its signed-out status is not counted a break.
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: CODEX_INSTANCE })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      assert.deepEqual([...signOuts.keys()], [CODEX_INSTANCE]);
       assert.deepEqual(yield* Ref.get(order), [
         `close:${CODEX_INSTANCE}`,
         "logout",
@@ -1495,7 +1501,12 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         ]),
       });
 
-      yield* manager.disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" });
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      // The instance's own sign-in stays.
+      assert.strictEqual(signOuts.size, 0);
       assert.deepStrictEqual(yield* Ref.get(signedOut), ["openai-codex"]);
       assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
 
