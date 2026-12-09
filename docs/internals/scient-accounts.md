@@ -1792,12 +1792,22 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 - **Report.** `providerSignInFailure` derives a closed reason (`sign-in-failed`,
   `sign-in-failed-after-sign-in`, `sign-in-expired`, `account-signed-out`) and attaches
   `<driver>/<reason>` as the feedback error code under the existing `turn-error` source, so the
-  deployed feedback worker accepts it. A provider that was never signed in (`signed-out`) shows no
-  Report. A dedicated source can follow once `infra/scient-feedback` is redeployed with it.
-  `ProviderSignInReportButton` shows in the banner, the generic connection dialog, Codex's and
-  Claude's sign-in failure in the assisted dialog (`reportsSignInFailure`, management only: in the
-  composer the banner reports it), and Scient Agent's failed account sign-in, which passes
-  `accountOperation` explicitly.
+  deployed feedback worker accepts it. A dedicated source can follow once `infra/scient-feedback`
+  is redeployed with it. `sign-in-expired` reads only `auth.rejected`, which the server sets where
+  a provider refused a sign-in it had accepted: the transient overlay (every
+  `authentication.invalidated`: Codex, Claude), Droid's account rejection, Antigravity's
+  `onAuthRequired` (ACP `-32000`, not `onSignedOut`) and Cursor's catalog 401. Snapshot `status`
+  can't say it: Claude, Droid, Grok and Antigravity report a plain sign-out as `warning` too, and
+  Cursor reports its 401 as `error`, like a missing key. Without `rejected` an unauthenticated
+  provider is `signed-out` and shows no Report.
+- **Where Report shows.** The banner (failed sign-in operations), the generic connection dialog,
+  Scient Agent's failed account sign-in and signed-out model account, and every assisted setup's
+  sign-in step through `ProviderSignInStatusBody` (Codex, Claude, Antigravity, Cursor, Grok,
+  Droid). That step shows a refused sign-in's message with Report on both surfaces, since the
+  banner hides for a provider awaiting sign-in; a failed operation gets Report there only in the
+  dialog (`reportsSignInFailure`), as the composer's banner already has one. Muse's own sign-in
+  flow (`providerAuthState`, `phase: "failed"`) reports as `muse/sign-in-failed` on both surfaces.
+  Pi and Oh My Pi have no Scient sign-in. Grok, Pi and Muse report no refused sign-in.
 
 ### Assisted adding
 
