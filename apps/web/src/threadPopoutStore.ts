@@ -190,12 +190,14 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<void
   try {
     openedPopouts += 1;
     const name = `t3-thread-popout:${openedPopouts}`;
-    await window.desktopBridge?.allowThreadPopout(name);
     // SCIENT-FORK:START — loaded with the first pop-out, so pages without a chat do not download
     // it, and before the pop-out renders: a suspended chat mounts in a time-sliced retry, where
-    // tiptap destroys the composer's editor before its effects run.
+    // tiptap destroys the composer's editor before its effects run. Loaded before the window is
+    // allowed, so a failed load leaves no open ticket.
     const { default: PopoutChatView } = await import("./components/ChatView");
+    if (cancelled) return;
     // SCIENT-FORK:END
+    await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return;
