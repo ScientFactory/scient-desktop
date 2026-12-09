@@ -267,7 +267,9 @@ any of your devices, phone included; agents never see a code Scient found.
 The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
 one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
 in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
-started typing in the box. Scient types nothing else there and leaves the page where it is. While
+started typing in the box, the login keeps one session, you signed out of it on purpose or
+**Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
+there and leaves the page where it is. While
 it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
 gift card box is not a sign-in code, and Scient leaves it alone.
 When the login has a saved two-factor key and the page asks for an authenticator's code,

@@ -17,7 +17,7 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
-import { answerTabCode, codeAccepted, tabCodeLogin } from "./tabCodes.ts";
+import { answerTabCode, codeAccepted, heldUnderOneRule, tabCodeLogin } from "./tabCodes.ts";
 
 const profileId = BrowserProfileId.make("default");
 const threadId = ThreadId.make("thread-fixture");
@@ -179,3 +179,49 @@ it("a found code's sender is learned once the site took it, signed in or past th
   expect(codeAccepted({ outcome: "needs-user" })).toBe(false);
   expect(codeAccepted({ outcome: "failed" })).toBe(false);
 });
+
+it.effect("a certain code goes in by itself only where the one rule lets Scient sign in", () =>
+  Effect.gen(function* () {
+    const code = {
+      key: "msg-fixture",
+      code: "123456",
+      source: "messages" as const,
+      at: 0,
+      sender: "+15550100",
+      toAccount: undefined,
+    };
+    const sources = {
+      enabled: Effect.succeed(true),
+      look: () => Effect.succeed({ automatic: code, offered: [code] }),
+      used: () => Effect.void,
+    };
+    const typedAlone = (row: Partial<AccountSummary>, renew = true) => {
+      const kit = fakeAccounts({
+        accounts: [{ ...login("acc_fixture1", "fixture-user"), ...row }],
+      });
+      const accounts = { ...kit.service, renewAutomatically: Effect.succeed(renew) };
+      return heldUnderOneRule(sources, accounts, AccountId.make("acc_fixture1"))
+        .look({ since: 0, requestedAt: undefined })
+        .pipe(
+          Effect.map((found) => ({ alone: found.automatic !== undefined, offered: found.offered })),
+        );
+    };
+    expect(yield* typedAlone({})).toEqual({ alone: true, offered: [code] });
+    // The person's choices: still offered for their click, never typed by itself.
+    expect(yield* typedAlone({}, false)).toEqual({ alone: false, offered: [code] });
+    expect(
+      (yield* typedAlone({
+        details: { kind: "website", sites: ["example.com"], username: "u", oneSession: true },
+      })).alone,
+    ).toBe(false);
+    expect(
+      (yield* typedAlone({
+        signIn: { state: "signed-out", by: "action", at: "1970-01-01T00:00:00.000Z" },
+      })).alone,
+    ).toBe(false);
+    // The site's answer doesn't: the person's own submit just began this sign-in.
+    expect(
+      (yield* typedAlone({ signIn: { state: "failed", at: "1970-01-01T00:00:00.000Z" } })).alone,
+    ).toBe(true);
+  }),
+);

@@ -1021,7 +1021,11 @@ from the document counts as cleared (`gone`) unless a box still in it holds the 
 that is still there but won't clear, hidden or disabled, goes to `keepPrivateUntil`, as anywhere).
 A code Scient found goes in by itself there
 only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
-since Scient first read the page); otherwise it is offered for Insert. The tab is a `person`
+since Scient first read the page), and only while the one rule for automatic sign-ins, caller
+`tab`, names none of the person's choices (`one-session`, `signed-out`, `renewal-off`; asked when
+the code is found, `heldUnderOneRule`); the site's answer and the hour don't hold it, as for a
+resumed step, since the person's submit began it. Otherwise it is offered for Insert, and their
+click types it. The tab is a `person`
 attempt while it waits (ten minutes), so no agent reads it; one watch per tab
 (`AccountAgentService.watchTabCode`). An attempt kept at a
 code in another tab is a rival even on the same login. A sender is learned there when the tab ends

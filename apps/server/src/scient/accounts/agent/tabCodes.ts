@@ -6,9 +6,15 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   type AccountSummary,
   type AccountTabCodeInput,
+  type AutomaticSignInBlock,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
-import { attemptKeys, signInsForTab } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
+  signInsForTab,
+} from "@t3tools/shared/scientAccountSignIn";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,7 +24,7 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { siteLimiting } from "../AccountDecisions.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
-import { signIn } from "../signIn/engine.ts";
+import { signIn, type SignInOptions } from "../signIn/engine.ts";
 import { previewInvoker } from "./broker.ts";
 import { signInCodes } from "./signInCodes.ts";
 
@@ -26,6 +32,54 @@ import { signInCodes } from "./signInCodes.ts";
 const TAB_CODE_WAIT = { waitMs: 10 * 60_000, lookGapMs: 2_000, learnOrigins: false };
 
 const decodeDetection = Schema.decodeUnknownOption(SignInDetection);
+
+/**
+ * The person's choices in the one rule for automatic sign-ins: one session, signed out on purpose,
+ * renewal off. A resumed step skips the site's answer and the hour; their submit began this one.
+ */
+const PERSON_CHOICES: ReadonlySet<AutomaticSignInBlock> = new Set([
+  "one-session",
+  "signed-out",
+  "renewal-off",
+]);
+
+/**
+ * `codes` whose certain code goes in by itself only while the one rule (`automaticSignInBlocks`,
+ * caller `tab`) allows it, asked when one is found; otherwise it stays offered for the person's
+ * click, which always types it.
+ */
+export const heldUnderOneRule = (
+  codes: NonNullable<SignInOptions["codes"]>,
+  accounts: AccountsService["Service"],
+  accountId: AccountSummary["accountId"],
+): NonNullable<SignInOptions["codes"]> => {
+  const mayType = Effect.gen(function* () {
+    const { accounts: rows } = yield* accounts.snapshot;
+    const row = rows.find((candidate) => candidate.accountId === accountId);
+    if (!row) return false;
+    return automaticSignInBlocks({
+      account: row,
+      ...loginSignIn(rows, row),
+      renewAutomatically: yield* accounts.renewAutomatically,
+      caller: "tab",
+      nowMs: yield* Clock.currentTimeMillis,
+    }).every((block) => !PERSON_CHOICES.has(block));
+  });
+  return {
+    ...codes,
+    look: (look) =>
+      codes.look(look).pipe(
+        Effect.filterOrElse(
+          (found) => found.automatic === undefined,
+          (found) =>
+            mayType.pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.map((may) => (may ? found : { ...found, automatic: undefined })),
+            ),
+        ),
+      ),
+  };
+};
 
 /**
  * The login a code box in the person's own tab belongs to, or nothing: a tab Scient signs in on
@@ -122,7 +176,7 @@ export const answerTabCode = Effect.fn("AccountsAgent.answerTabCode")(function* 
     ...(limiting
       ? {}
       : {
-          codes: codes.codes,
+          codes: heldUnderOneRule(codes.codes, accounts, account.accountId),
           backupCode: accounts.takeBackupCode(account.accountId),
           // Offered at a box that may take it, and read only once the person taps it.
           ...(account.secrets.totp === undefined
