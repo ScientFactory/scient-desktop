@@ -740,9 +740,11 @@ export const layer = Layer.effect(
                 found === undefined ? Effect.void : answerTabCode(input, found),
               ),
               Effect.ignore,
+              // Clear the reservation before answering "not admitted", so a request that follows
+              // at once starts its own handler instead of seeing a reservation about to go.
               Effect.ensuring(
-                Deferred.succeed(admitted, false).pipe(
-                  Effect.andThen(Effect.sync(() => void watching.delete(tab))),
+                Effect.sync(() => void watching.delete(tab)).pipe(
+                  Effect.andThen(Deferred.succeed(admitted, false)),
                 ),
               ),
               Effect.provideService(AccountsService, accounts),
