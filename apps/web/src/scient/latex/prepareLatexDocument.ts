@@ -13,7 +13,7 @@ import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVis
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface PreparationOptions {
   readonly selected?: MarkdownPersistenceLease;

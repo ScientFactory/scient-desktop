@@ -769,6 +769,72 @@ describe("MessagesTimeline messages", () => {
     expect(maxNestedCommits).toBeLessThan(20);
   });
 
+  // SCIENT-FORK:START — the minimap right to left; needs this file's timeline helpers.
+  // Right to left the minimap sits in the gutter at the lane's start, on the right: its rail, its
+  // marks' growth and its turn buttons mirror the left-to-right layout.
+  it("mirrors the minimap in a right-to-left interface", async () => {
+    setup();
+    const pageSize = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _pageSize = {
+      [Symbol.asyncDispose]: () => page.viewport(pageSize.width, pageSize.height),
+    };
+    const entries = Array.from({ length: 6 }, (_, index) => [
+      message(`Question ${index}`, {}, `user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+    ]).flat();
+    const measure = async (dir: "ltr" | "rtl", laneInsetEnd: string) => {
+      document.documentElement.dir = dir;
+      using _direction = {
+        [Symbol.dispose]: () => document.documentElement.removeAttribute("dir"),
+      };
+      const props = baseProps();
+      await using screen = await renderElement(
+        <div
+          data-chat-canvas
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            height: 800,
+            width: 1024,
+            ["--chat-lane-inset-end" as string]: laneInsetEnd,
+          }}
+        >
+          <MessagesTimeline {...props} timelineEntries={entries} />
+        </div>,
+      );
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull(),
+      );
+      const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const fromStart = (rect: DOMRect) =>
+        dir === "ltr" ? rect.left - viewport.left : viewport.right - rect.right;
+      const rail = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
+      const strip = screen.container.querySelector<HTMLElement>("[data-minimap-strip]")!;
+      const previous = screen.buttons(/^Previous turn$/)[0]!.getBoundingClientRect();
+      return {
+        railStart: Math.round(fromStart(rail)),
+        railWidth: Math.round(rail.width),
+        stripGrowsFromStart:
+          getComputedStyle(strip).transformOrigin.split(" ")[0] ===
+          (dir === "ltr" ? "0px" : `${strip.offsetWidth}px`),
+        previousCentreFromRailStart: Math.round(
+          dir === "ltr"
+            ? previous.left + previous.width / 2 - rail.left
+            : rail.right - (previous.left + previous.width / 2),
+        ),
+      };
+    };
+    // A centred lane leaves a wide start gutter; a lane pushed toward its end, as with the details
+    // card open, a narrow one.
+    for (const laneInsetEnd of ["0px", "276px"]) {
+      const leftToRight = await measure("ltr", laneInsetEnd);
+      expect(await measure("rtl", laneInsetEnd)).toEqual(leftToRight);
+      expect(leftToRight.stripGrowsFromStart).toBe(true);
+    }
+  });
+  // SCIENT-FORK:END
+
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
     setup();
     // NVDA's browse mode keeps the first DOM order it reads, so a timer that sorts rows later is too late.

@@ -1119,7 +1119,7 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className="flex min-h-0 w-full flex-col border-e md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
@@ -1139,7 +1139,7 @@ export function WorkflowInbox({
                 }}
               />
               {filter.text === "" ? (
-                <Kbd className="absolute top-1/2 right-1.5 -translate-y-1/2">/</Kbd>
+                <Kbd className="absolute top-1/2 end-1.5 -translate-y-1/2">/</Kbd>
               ) : null}
             </div>
             {allRuns ? (
@@ -1513,10 +1513,10 @@ function InboxRowItem({
       aria-setsize={count}
       data-inbox-row={row.key}
       className={cn(
-        "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
+        "group flex h-8 cursor-pointer items-center gap-2 border-s-2 pe-3 ps-2.5 text-sm",
         current
-          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
-          : "border-l-transparent hover:bg-accent/50",
+          ? "border-s-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+          : "border-s-transparent hover:bg-accent/50",
         answered !== null && "text-muted-foreground",
       )}
       onClick={onPick}
@@ -1571,7 +1571,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
   return (
     <span
       data-row-age
-      className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+      className="w-16 shrink-0 text-end text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
       {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>
@@ -1767,7 +1767,7 @@ function InboxPreview({
                     aria-pressed={isArmed}
                     onClick={() => onSubmit(choice)}
                     className={cn(
-                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed
                         ? "border-primary bg-primary/8 ring-1 ring-primary"
                         : "hover:border-foreground/25 hover:bg-accent/50",

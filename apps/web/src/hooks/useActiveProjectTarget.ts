@@ -1,5 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 
 import { useProjects } from "~/state/entities";
 
@@ -15,6 +17,7 @@ export interface ActiveProjectTarget {
 export function useActiveProjectTarget(): ActiveProjectTarget | null {
   const { activeDraftThread, activeThread } = useHandleNewThread();
   const projects = useProjects();
+  const messages = useMessages();
   const thread = activeThread ?? activeDraftThread;
   const threadId = activeThread?.id ?? activeDraftThread?.threadId;
   const project = thread
@@ -30,7 +33,7 @@ export function useActiveProjectTarget(): ActiveProjectTarget | null {
   return {
     environmentId: project.environmentId,
     cwd,
-    projectName: project.title,
+    projectName: projectDisplayTitle(project, messages),
     threadRef: scopeThreadRef(thread.environmentId, threadId),
   };
 }

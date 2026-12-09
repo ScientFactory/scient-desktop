@@ -77,6 +77,27 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
+  // SCIENT-FORK:START — the scratch project's stored English title follows the interface language.
+  it.each<[{ title: string; isScratch: true; hasCustomTitle?: boolean }, string]>([
+    [{ title: "No project", isScratch: true }, "Translated"],
+    [{ title: "Thesis", isScratch: true, hasCustomTitle: true }, "Thesis"],
+  ])("names a thread's project in the interface language unless renamed (%o)", (project, shown) => {
+    const translate = (() => "Translated") as unknown as Parameters<
+      typeof buildThreadActionItems
+    >[1];
+    const [item] = buildThreadActionItems(
+      {
+        threads: [makeThread()],
+        projectByKey: new Map([[`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, project]]),
+        icon: null,
+        runThread: async (_thread) => undefined,
+      },
+      translate,
+    );
+    expect(item?.description).toBe(shown);
+  });
+  // SCIENT-FORK:END
+
   it("orders groups by their best match, so a strong thread is not under a weak action", () => {
     const action = (value: string, title: string) => ({
       kind: "action" as const,

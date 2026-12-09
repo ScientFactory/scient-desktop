@@ -111,14 +111,14 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
       {/* The folded corner that makes it read as a page. */}
       <span
         aria-hidden
-        className="pointer-events-none absolute top-0 right-0 size-0 border-t-[14px] border-l-[14px] border-t-background border-l-border/70"
+        className="pointer-events-none absolute top-0 end-0 size-0 border-t-[14px] border-s-[14px] border-t-background border-s-border/70"
       />
       <Tooltip>
         <TooltipTrigger
           render={
             <button
               type="button"
-              className="flex min-h-0 flex-1 cursor-pointer flex-col rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="flex min-h-0 flex-1 cursor-pointer flex-col rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               onClick={(event) => activateSource(event, record, row)}
             >
               <span className="flex h-4 min-w-0 shrink-0 items-center gap-1.5 pe-3 text-[11px] text-muted-foreground">

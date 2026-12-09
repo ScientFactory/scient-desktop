@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import {
   latexSourceArgument as arg,
   latexSourceCommands,

@@ -69,9 +69,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
         className="size-4"
         iconClassName="size-4"
         indicatorBackground="var(--popover)"
-        badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
+        badgeClassName="end-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
-      <div className="min-w-0 flex-1 text-left">
+      <div className="min-w-0 flex-1 text-start">
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1 whitespace-normal break-words text-sm font-normal leading-snug">
             {getDisplayModelName(model)}
@@ -156,6 +156,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
   }
 
   return (
-    <SharedTooltipTrigger render={row} label={props.disabledReason} side="left" align="center" />
+    <SharedTooltipTrigger
+      render={row}
+      label={props.disabledReason}
+      side="inline-start"
+      align="center"
+    />
   );
 });

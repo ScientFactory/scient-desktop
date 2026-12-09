@@ -387,7 +387,7 @@ export function SidebarOtherUpdates({
             className={cn(
               "relative grid shrink-0 cursor-pointer place-items-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
               placement === "rail" ? "size-6" : "size-5",
-              placement === "pill" && "mr-1.5",
+              placement === "pill" && "me-1.5",
               placement === "rail" && circle === "idle" ? RAIL_IDLE_TONE : CIRCLE_TONES[circle],
             )}
             data-other-updates={circle}
@@ -460,7 +460,7 @@ export function SidebarOtherUpdates({
   );
 
   return placement === "footer" ? (
-    <SidebarMenuItem className="ml-auto shrink-0">{control}</SidebarMenuItem>
+    <SidebarMenuItem className="ms-auto shrink-0">{control}</SidebarMenuItem>
   ) : (
     control
   );

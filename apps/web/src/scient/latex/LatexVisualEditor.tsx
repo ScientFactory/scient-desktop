@@ -1,5 +1,5 @@
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
@@ -3947,7 +3947,11 @@ function LatexRichPreviewView({
           inline
         >
           {panels.length > 1 && (
-            <DockMenu icon={undefined} label={gt`Panel`} commandScope="latex">
+            <DockMenu
+              icon={undefined}
+              label={gt({ context: "LaTeX object" })`Panel`}
+              commandScope="latex"
+            >
               <MenuRadioGroup value={String(activePanel)}>
                 {panels.map((_panel, index) => (
                   <DockCommandRadioItem
@@ -6332,17 +6336,20 @@ function LatexVisualEditorReady(
     },
     documentPath: props.relativePath ?? null,
   });
-  const citationSuggestions = useLatexCitationSuggestions({
-    environmentId: props.environmentId ?? null,
-    root: props.cwd ?? null,
-    bibliography: () => ({
-      paths: bibliographyPaths(
-        readSetupSource(),
-        props.rootRelativePath ?? props.relativePath ?? "",
-      ),
-      wholeDocument: true,
-    }),
-  });
+  const citationSuggestions = useLatexCitationSuggestions(
+    {
+      environmentId: props.environmentId ?? null,
+      root: props.cwd ?? null,
+      bibliography: () => ({
+        paths: bibliographyPaths(
+          readSetupSource(),
+          props.rootRelativePath ?? props.relativePath ?? "",
+        ),
+        wholeDocument: true,
+      }),
+    },
+    m,
+  );
   const commandContext = {
     source: mathSetupSource,
     referenceSource: readSetupSource,

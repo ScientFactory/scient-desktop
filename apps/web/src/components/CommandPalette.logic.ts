@@ -17,6 +17,9 @@ import {
   filterSearchableThreads,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
+// SCIENT-FORK:START
+import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+// SCIENT-FORK:END
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -596,7 +599,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   input: {
     threads: ReadonlyArray<TThread>;
     activeThread?: Pick<Thread, "environmentId" | "id">;
-    projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
+    // SCIENT-FORK: the scratch fields let the scratch project's title follow the interface language.
+    projectByKey: ReadonlyMap<string, Pick<Project, "title" | "isScratch" | "hasCustomTitle">>;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
@@ -615,7 +619,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    const projectTitle = project?.title;
+    // SCIENT-FORK: the scratch project's stored English title follows the interface language.
+    const projectTitle = project ? projectDisplayTitle(project, resolve) : undefined;
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 

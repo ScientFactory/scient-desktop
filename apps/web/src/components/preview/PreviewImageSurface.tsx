@@ -2,6 +2,7 @@
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 
+import { useDirection } from "@base-ui/react/direction-provider";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -47,6 +48,9 @@ export function PreviewImageSurface({
   readonly crossOrigin?: "anonymous" | null | undefined;
 }) {
   const gt = useGT();
+  // The viewport zooms around the pointer with a left-to-right scroll offset, so it scrolls left to
+  // right in any interface direction; the labels over it keep the interface direction.
+  const interfaceDirection = useDirection();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const zoomFrameRef = useRef<number | null>(null);
   const zoomHintTimerRef = useRef<number | null>(null);
@@ -175,6 +179,7 @@ export function PreviewImageSurface({
   return (
     <div
       ref={viewportRef}
+      dir="ltr"
       className={cn(
         "pointer-events-auto relative overflow-auto overscroll-contain bg-background",
         className,
@@ -220,17 +225,24 @@ export function PreviewImageSurface({
         ) : null}
       </div>
       {!imageState.displayed ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
+        <div
+          dir={interfaceDirection}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground"
+        >
           {imageState.failed ? gt`Unable to load figure` : gt`Loading figure…`}
         </div>
       ) : null}
       {statusLabel ? (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-border/70 bg-popover/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm">
+        <div
+          dir={interfaceDirection}
+          className="pointer-events-none absolute start-3 top-3 rounded-md border border-border/70 bg-popover/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm"
+        >
           {statusLabel}
         </div>
       ) : null}
       <div
         aria-hidden="true"
+        dir={interfaceDirection}
         className={cn(
           "pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-border/70 bg-popover/95 px-2.5 py-1 text-[11px] text-muted-foreground shadow-sm transition-opacity duration-200",
           showZoomHint ? "opacity-100" : "opacity-0",

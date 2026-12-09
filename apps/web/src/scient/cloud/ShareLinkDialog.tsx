@@ -840,7 +840,7 @@ function RedactionList({
       <ul className="flex flex-col gap-0.5">
         {build.redactions.map((redaction) => (
           <li key={redaction.id} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1 truncate" data-own-direction="ltr">
               {redaction.label}
               {redaction.count > 1 ? ` ×${redaction.count}` : ""}
               <span className="text-muted-foreground"> → {redaction.replacement}</span>

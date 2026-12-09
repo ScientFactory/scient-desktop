@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { m } from "~/i18n/messages";
+import { m, type MessageResolver } from "~/i18n/messages";
 import { analysisEnvironment } from "~/state/analysis";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -20,8 +20,11 @@ export interface ComputeBatchCancelInput {
   readonly waitForExit?: boolean;
 }
 
-/** Tab-close cancellation stays available without mounting result renderers. */
-export function useCancelComputeBatchRun() {
+/**
+ * Tab-close cancellation stays available without mounting result renderers. Compute's own
+ * surfaces pass the English resolver; a chat closing their tabs reports in the app language.
+ */
+export function useCancelComputeBatchRun(resolve: MessageResolver = m) {
   const cancelRun = useAtomCommand(analysisEnvironment.cancelRun, { reportFailure: false });
   return async ({
     environmentId,
@@ -47,9 +50,11 @@ export function useCancelComputeBatchRun() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Unable to stop batch run")),
+          title: resolve(msg("Unable to stop batch run")),
           description:
-            error instanceof Error ? error.message : m(msg("Shutdown could not be confirmed.")),
+            error instanceof Error
+              ? error.message
+              : resolve(msg("Shutdown could not be confirmed.")),
         }),
       );
     }

@@ -5,6 +5,7 @@
 @import "./scient/presentation/scient-content-scrollbar.css";
 @import "./scient/presentation/scient-trace.css";
 @import "./scient/presentation/scient-reasoning-trace.css";
+@import "./scient/bidi/scient-interface-direction.css";
 
 /* SCIENT-FORK:START — tests, fixtures and docs never render in the app, so their
    class names must not reach production CSS. CI skips desktop packaging for
@@ -26,6 +27,11 @@
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
+/* The window's own buttons stand at the end edge of the reading direction (see scient-interface-direction.css). */
+@custom-variant window-controls-end (&:is(:root:not([dir="rtl"])[data-window-controls-side="right"] *, :root[dir="rtl"][data-window-controls-side="left"] *));
+/* SCIENT-FORK: Tailwind's default `rtl:`/`ltr:` also match every descendant of a `[dir]` element, so `rtl:` fired inside a `dir="ltr"` surface under `<html dir="rtl">`; `:dir()` follows the nearest `dir`. */
+@custom-variant rtl (&:where(:dir(rtl)));
+@custom-variant ltr (&:where(:dir(ltr)));
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
@@ -149,11 +155,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
   /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
-  --workspace-controls-left-inset: calc(
+  --workspace-controls-start-inset: calc(
     var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
   );
-  --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  /* Least distance from each physical edge: the start edge centers the sidebar toggle, the end edge
+     keeps a plain margin. scient-interface-direction.css swaps them right to left. */
+  --workspace-controls-left-min: var(--workspace-controls-start-inset);
+  --workspace-controls-right-min: 0.75rem;
+  /* Width the window's own buttons take on each physical edge, gap included; 0 on an edge without them. */
+  --workspace-native-controls-left: 0px;
+  --workspace-native-controls-right: 0px;
+  --workspace-native-controls-gap: 0.75rem;
+  --workspace-controls-left: max(
+    var(--workspace-native-controls-left),
+    calc(env(safe-area-inset-left) + var(--workspace-controls-left-min))
+  );
+  --workspace-controls-right: max(
+    var(--workspace-native-controls-right),
+    calc(env(safe-area-inset-right) + var(--workspace-controls-right-min))
+  );
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --workspace-topbar-content-padding: calc(var(--workspace-topbar-height) + 1.5rem);
@@ -192,12 +212,26 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
-  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+}
+
+/* The overlay's free area tells how much each edge's buttons take; an edge without buttons adds no gap. */
+:root.electron-macos {
+  /* macOS's free area already ends a margin past the buttons. */
+  --workspace-native-controls-gap: 0px;
+}
+
+:root[data-window-controls-side] {
+  --workspace-native-controls-left: calc(
+    env(titlebar-area-x, 0px) +
+      clamp(0px, env(titlebar-area-x, 0px) * 1000, var(--workspace-native-controls-gap))
   );
-  --workspace-native-controls-inset: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+  --workspace-native-controls-right: calc(
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) +
+      clamp(
+        0px,
+        (100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)) * 1000,
+        var(--workspace-native-controls-gap)
+      )
   );
 }
 
@@ -1117,17 +1151,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --settings-slider-fill-position: calc(
       var(--settings-slider-progress) + var(--settings-slider-fill-offset)
     );
+    /* The fill grows from the reading start, where the thumb's minimum sits. */
+    --settings-slider-fill-direction: to right;
     appearance: none;
     height: 1.5rem;
     background: transparent;
     cursor: pointer;
   }
 
+  .settings-slider:dir(rtl) {
+    --settings-slider-fill-direction: to left;
+  }
+
   .settings-slider::-webkit-slider-runnable-track {
     height: 0.375rem;
     border-radius: 9999px;
     background: linear-gradient(
-      to right,
+      var(--settings-slider-fill-direction),
       var(--primary) 0 var(--settings-slider-fill-position),
       color-mix(in srgb, var(--contrast-muted-foreground) 22%, transparent)
         var(--settings-slider-fill-position) 100%

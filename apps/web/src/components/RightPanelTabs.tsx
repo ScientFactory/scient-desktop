@@ -52,6 +52,9 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+// SCIENT-FORK:START — tab sorting reads the interface direction.
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import {
   Bot,
   CircleDotIcon,
@@ -162,6 +165,9 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+// SCIENT-FORK:START
+import { horizontalScrollRoom } from "~/scient/bidi/horizontalScrollRoom";
+// SCIENT-FORK:END
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -747,7 +753,7 @@ function RightPanelEmptyState(props: {
                         <button
                           type="button"
                           className={cn(
-                            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
                             (isHighlighted(action) || documentsMenuOpen) && "bg-accent/60",
                           )}
                         />
@@ -768,7 +774,7 @@ function RightPanelEmptyState(props: {
                     onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                     onFocus={"onPreload" in action ? action.onPreload : undefined}
                     className={cn(
-                      "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                      "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
                       isHighlighted(action) && "bg-accent/60",
                     )}
                   >
@@ -776,7 +782,7 @@ function RightPanelEmptyState(props: {
                     <span
                       className={cn(
                         "min-w-0 flex-1 truncate",
-                        action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+                        action.label === "Browser" && props.browserProfiles.length > 1 && "pe-7",
                       )}
                     >
                       {messages(action.label)}
@@ -795,7 +801,7 @@ function RightPanelEmptyState(props: {
                       render={
                         <Button
                           aria-label={gt`Open browser in a profile`}
-                          className="absolute top-1/2 right-8 -translate-y-1/2"
+                          className="absolute top-1/2 end-8 -translate-y-1/2"
                           size="icon-xs"
                           variant="ghost-muted"
                         />
@@ -824,7 +830,7 @@ function RightPanelEmptyState(props: {
                   <div
                     tabIndex={0}
                     aria-disabled="true"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
+                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm opacity-50"
                   >
                     {actionIcon(action, "size-4")}
                     <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
@@ -1068,7 +1074,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
       {state === null ? null : (
         <span
           className={cn(
-            "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+            "absolute -top-0.5 -end-0.5 size-1.5 rounded-full",
             state === "running" ? "bg-muted-foreground" : "bg-info",
           )}
           aria-hidden
@@ -1244,11 +1250,15 @@ function SortableTabList(props: {
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
+  // SCIENT-FORK:START — dnd-kit's sorting reads its items from left to right; right to left the
+  // first tab is the rightmost, so it gets the tabs in reverse.
+  const sortableIds = useDirection() === "rtl" ? surfaceIds.toReversed() : surfaceIds;
   const { onMove, selectedIds } = props;
   const strategy = tabSortingStrategy(
-    surfaceIds.findIndex((id) => id === selectedIds[0]),
+    sortableIds.findIndex((id) => selectedIds.includes(id)),
     selectedIds.length,
   );
+  // SCIENT-FORK:END
   // SCIENT-FORK:START
   const dragOut = useTabDragOut(props.surfaces, props.onOpenInNewWindow);
   // SCIENT-FORK:END
@@ -1277,7 +1287,8 @@ function SortableTabList(props: {
       }}
       // SCIENT-FORK:END
     >
-      <SortableContext items={surfaceIds} strategy={strategy}>
+      {/* SCIENT-FORK: sortableIds, see above */}
+      <SortableContext items={sortableIds} strategy={strategy}>
         {props.children}
       </SortableContext>
     </DndContext>
@@ -1413,7 +1424,7 @@ function RightPanelTab(
       </span>
       {props.attention ? (
         <TriangleAlert
-          className="ml-1 size-3 shrink-0 text-warning dark:text-warning"
+          className="ms-1 size-3 shrink-0 text-warning dark:text-warning"
           aria-hidden
         />
       ) : null}
@@ -1466,7 +1477,7 @@ function RightPanelTab(
         />
         {props.pending ? (
           <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+            className="absolute -end-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
             aria-hidden
           />
         ) : null}
@@ -1546,7 +1557,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pe-2 ps-1.5 text-xs",
         // SCIENT-FORK:START — Scient's tab look (scient/rightPanel/tabStrip)
         SCIENT_PANEL_TAB_CLASS,
         // SCIENT-FORK:END
@@ -1639,10 +1650,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const updateTabScrollState = (viewport: HTMLDivElement, availableWidth: number) => {
     // The arrows take up space in the strip only while the tabs overflow.
     const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollRight =
-      hasOverflow &&
-      viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:START — right to left, scrollLeft starts at 0 and goes negative.
+    const room = horizontalScrollRoom(viewport);
+    const canScrollLeft = hasOverflow && room.left > TAB_SCROLL_EDGE_TOLERANCE;
+    const canScrollRight = hasOverflow && room.right > TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:END
     setTabScrollState((current) => {
       if (
         current.hasOverflow === hasOverflow &&
@@ -2023,7 +2035,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
 
       const previousScrollLeft = viewport.scrollLeft;
-      viewport.scrollLeft += delta;
+      // SCIENT-FORK:START — the wheel moves toward the strip's end, which is left right to left.
+      viewport.scrollLeft += viewport.matches(":dir(rtl)") ? -delta : delta;
+      // SCIENT-FORK:END
       if (viewport.scrollLeft === previousScrollLeft) return;
       event.preventDefault();
       update();
@@ -2081,16 +2095,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     >
       <div
         className={cn(
-          "scient-reading-ui flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          "scient-reading-ui flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 ps-2",
+          // SCIENT-FORK: the controls' room counts from the window's end edge, past its buttons.
+          props.mode === "inline" && !props.layoutControls
+            ? "pe-(--workspace-panel-controls-room)"
+            : "pe-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar &&
             (props.layoutControls
-              ? "wco:pr-(--workspace-native-controls-inset)"
-              : "wco:pr-(--workspace-native-controls-inset-wide)"),
+              ? "window-controls-end:pe-(--workspace-native-controls-inset)"
+              : "window-controls-end:pe-(--workspace-native-controls-inset-wide)"),
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
           // SCIENT-FORK:START — a grey tab strip; the open tab rests on its lower edge
-          props.onAddNewTab && "bg-sidebar pl-0",
+          props.onAddNewTab && "bg-sidebar ps-0",
           // SCIENT-FORK:END
         )}
         // SCIENT-FORK:START
@@ -2348,6 +2365,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             <div
               className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
               role="group"
+              // SCIENT-FORK:START — "left" and "right" buttons keep their physical order and arrows.
+              dir="ltr"
+              // SCIENT-FORK:END
               data-panel-tabs-scroll=""
               aria-label={gt`Scroll panel tabs`}
             >
@@ -2403,7 +2423,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[var(--workspace-controls-top)] end-[var(--workspace-controls-end)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>

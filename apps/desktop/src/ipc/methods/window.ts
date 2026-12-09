@@ -247,21 +247,6 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
-export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
-  result: Schema.Boolean,
-  // SCIENT-FORK:START — each app window reports its own fullscreen state.
-  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const senderWindow = yield* appWindowForSender(electronWindow, event?.sender?.id);
-    const window = Option.isSome(senderWindow)
-      ? senderWindow
-      : yield* electronWindow.currentMainOrFirst;
-    // SCIENT-FORK:END
-    return Option.isSome(window) && window.value.isFullScreen();
-  }),
-});
-
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),

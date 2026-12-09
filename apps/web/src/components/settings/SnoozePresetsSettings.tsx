@@ -20,6 +20,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { reconcileSnoozeDraft, sortSnoozeRows } from "./SnoozePresetsSettings.logic";
 import { formatShortTimestamp } from "../../timestampFormat";
+import { ownDirectionProps } from "../../scient/bidi/interfaceDirection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -307,11 +308,13 @@ function SnoozePresetList(props: {
             className="flex flex-wrap items-center gap-2"
           >
             <SnoozePresetFields preset={preset} onChange={(next) => props.onChange(index, next)} />
-            <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <div className="ms-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
               {preview.tone === "menu" ? (
                 <span className="truncate">
                   <span className="text-foreground">{preview.label}</span>
-                  <span className="ps-2 tabular-nums">{preview.when}</span>
+                  <span {...ownDirectionProps(preview.when)} className="ps-2 tabular-nums">
+                    {preview.when}
+                  </span>
                 </span>
               ) : (
                 <span className="truncate">{preview.text}</span>

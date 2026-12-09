@@ -184,7 +184,7 @@ export function UniversityPicker({
         <button
           key={university.entityId}
           type="button"
-          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+          className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
           onClick={() => void choose(university)}
         >
           <UniversityIcon site={university.domain} />

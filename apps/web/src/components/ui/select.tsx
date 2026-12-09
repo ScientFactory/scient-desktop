@@ -9,6 +9,8 @@ import { useContext } from "react";
 import { cn } from "~/lib/utils";
 import { OverlayScrollScope } from "./overlay-scroll-scope";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+// SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 import { usePortalContainer } from "./portal-container";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
@@ -23,7 +25,7 @@ function Select<Value, Multiple extends boolean | undefined = false>(
 }
 
 const selectTriggerVariants = cva(
-  "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 border rounded-[var(--control-radius)] text-left text-base outline-none transition-[color,box-shadow,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
+  "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 border rounded-[var(--control-radius)] text-start text-base outline-none transition-[color,box-shadow,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
   {
     defaultVariants: {
       size: "default",
@@ -97,7 +99,7 @@ function SelectButton({
       ...mergeProps<"button">(defaultProps, props),
       children: (
         <>
-          <span className="min-w-0 flex-1 truncate text-left">{children}</span>
+          <span className="min-w-0 flex-1 truncate text-start">{children}</span>
           <ChevronDownIcon aria-hidden className="-me-1 size-3.5 shrink-0 opacity-70" />
         </>
       ),
@@ -170,7 +172,11 @@ function SelectPopup({
   // SCIENT-FORK: an explicit portalContainer wins over the pop-out window's container.
   const inheritedContainer = usePortalContainer();
   return (
-    <SelectPrimitive.Portal container={portalContainer ?? inheritedContainer}>
+    <SelectPrimitive.Portal
+      container={portalContainer ?? inheritedContainer}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}

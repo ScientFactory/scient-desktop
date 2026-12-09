@@ -141,7 +141,7 @@ export function ScientMarkdownPersistenceNotice({
               </span>{" "}
               <span className="text-muted-foreground">{description}</span>
             </p>
-            <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1.5">
               {issue === "input" ? (
                 onReturnToRich ? (
                   <Button size="xs" onClick={onReturnToRich}>
@@ -221,12 +221,12 @@ export function ScientMarkdownPersistenceNotice({
             </div>
           </div>
           {reviewError ? (
-            <p className="px-3 pb-2 pl-9 text-warning-foreground" role="alert">
+            <p className="px-3 pb-2 ps-9 text-warning-foreground" role="alert">
               {reviewError}
             </p>
           ) : null}
           {detailsOpen && details.length > 0 ? (
-            <div className="flex flex-col items-start gap-1.5 px-3 pb-2 pl-9">
+            <div className="flex flex-col items-start gap-1.5 px-3 pb-2 ps-9">
               <pre
                 className="w-full overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 font-mono text-muted-foreground"
                 data-persistence-reason={reason !== null || undefined}

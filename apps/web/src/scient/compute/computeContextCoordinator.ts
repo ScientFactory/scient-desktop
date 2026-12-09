@@ -13,7 +13,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import {
   getComputeContext,
@@ -61,6 +61,8 @@ export function mergeComputeSessionRecords(
 
 export interface ComputeContextCloseInput {
   readonly contextId: ComputeContextId;
+  /** Resolves this module's messages in the language of the surface that asked: English in Compute. */
+  readonly resolve: MessageResolver;
   readonly cancelBatchRun?: (input: {
     readonly environmentId: EnvironmentId;
     readonly cwd: string;
@@ -88,14 +90,17 @@ export interface ComputeContextCloseResult {
   readonly error: string | null;
 }
 
-function thrownError(error: unknown): string {
-  return error instanceof Error ? error.message : m(msg("Unable to stop the compute context."));
+function thrownError(error: unknown, resolve: MessageResolver): string {
+  return error instanceof Error
+    ? error.message
+    : resolve(msg("Unable to stop the compute context."));
 }
 
-function resultError(result: {
-  readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
-}): string {
-  return thrownError(squashAtomCommandFailure(result));
+function resultError(
+  result: { readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"] },
+  resolve: MessageResolver,
+): string {
+  return thrownError(squashAtomCommandFailure(result), resolve);
 }
 
 function isTerminalForSession(
@@ -230,7 +235,7 @@ async function stopOwnedComputeContext(
         },
       });
     } catch (error) {
-      return closeFailed(input.contextId, thrownError(error));
+      return closeFailed(input.contextId, thrownError(error, input.resolve));
     }
     if (stopped._tag === "Success" && isTerminalForSession(stopped.value, sessionId)) {
       return confirmTerminal(stopped.value);
@@ -248,7 +253,7 @@ async function stopOwnedComputeContext(
         input: { cwd: binding.cwd, sessionId },
       });
     } catch (error) {
-      return closeFailed(input.contextId, thrownError(error));
+      return closeFailed(input.contextId, thrownError(error, input.resolve));
     }
     if (current._tag === "Success" && isTerminalForSession(current.value, sessionId)) {
       return confirmTerminal(current.value);
@@ -258,9 +263,9 @@ async function stopOwnedComputeContext(
         input.contextId,
         current._tag === "Success"
           ? stopped._tag === "Failure"
-            ? resultError(stopped)
+            ? resultError(stopped, input.resolve)
             : "Stop did not return a terminal compute session."
-          : resultError(current),
+          : resultError(current, input.resolve),
       );
     }
     if (current.value.sessionId !== sessionId) {
@@ -271,7 +276,7 @@ async function stopOwnedComputeContext(
       const rejection = stopped._tag === "Failure" ? squashAtomCommandFailure(stopped) : null;
       useComputeContextStore.getState().markCloseFailed({
         contextId: input.contextId,
-        error: m(msg("Session replacement was not admitted.")),
+        error: input.resolve(msg("Session replacement was not admitted.")),
       });
       if (
         typeof rejection === "object" &&
@@ -289,8 +294,8 @@ async function stopOwnedComputeContext(
         contextId: input.contextId,
         error:
           stopped._tag === "Failure"
-            ? resultError(stopped)
-            : m(msg("Session replacement was not admitted.")),
+            ? resultError(stopped, input.resolve)
+            : input.resolve(msg("Session replacement was not admitted.")),
       };
     }
     if (current.value.generation === expectedGeneration || attempt === 1) {
@@ -298,7 +303,7 @@ async function stopOwnedComputeContext(
         input.contextId,
         stopped._tag === "Success"
           ? "Stop returned a non-terminal compute session."
-          : resultError(stopped),
+          : resultError(stopped, input.resolve),
       );
     }
     expectedGeneration = current.value.generation;
@@ -356,7 +361,7 @@ export async function replaceComputeContextSession(
   )
     return {
       kind: "failed",
-      error: m(msg("The owned session changed. Choose the current result again.")),
+      error: input.resolve(msg("The owned session changed. Choose the current result again.")),
     };
 
   const pending = { cancelled: false };
@@ -379,7 +384,10 @@ export async function replaceComputeContextSession(
     }
     const closed = await stopOwnedComputeContext(input, true);
     if (!closed.closed)
-      return { kind: "failed", error: closed.error ?? m(msg("Shutdown was not confirmed.")) };
+      return {
+        kind: "failed",
+        error: closed.error ?? input.resolve(msg("Shutdown was not confirmed.")),
+      };
     const stopped = getComputeContext(input.contextId);
     if (
       pending.cancelled ||
@@ -415,7 +423,7 @@ export async function replaceComputeContextSession(
         });
         return {
           kind: "failed",
-          error: m(
+          error: input.resolve(
             msg(
               "Compute capacity reached. Stop an unused session, then try again. No code was run.",
             ),
@@ -425,7 +433,7 @@ export async function replaceComputeContextSession(
       await cleanup();
       return isAtomCommandInterrupted(started)
         ? { kind: "cancelled" }
-        : { kind: "failed", error: resultError(started) };
+        : { kind: "failed", error: resultError(started, input.resolve) };
     }
     if (pending.cancelled) {
       await cleanup();
@@ -440,7 +448,7 @@ export async function replaceComputeContextSession(
       await cleanup();
       return {
         kind: "failed",
-        error: m(msg("The requested runtime was not started. No code was run.")),
+        error: input.resolve(msg("The requested runtime was not started. No code was run.")),
       };
     }
     if (
@@ -458,7 +466,10 @@ export async function replaceComputeContextSession(
     if (reserved) await cleanup();
     return {
       kind: "failed",
-      error: error instanceof Error ? error.message : m(msg("Unable to start a new session.")),
+      error:
+        error instanceof Error
+          ? error.message
+          : input.resolve(msg("Unable to start a new session.")),
     };
   } finally {
     replacements.delete(input.contextId);

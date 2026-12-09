@@ -1,4 +1,5 @@
 import { scientRecordingsSurface } from "~/scient/rightPanel/surfaces";
+import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerCitations } from "./chat/useComposerCitations";
 // SCIENT-FORK:START — consented update restarts: save barriers and restart receipts.
 import { DesktopWorkspaceReadiness } from "./desktop/DesktopWorkspaceReadiness";
@@ -1651,6 +1652,8 @@ function ChatViewContent(props: ChatViewProps) {
       : null;
   // SCIENT-FORK:END
   const activeProject = useProject(activeProjectRef);
+  // SCIENT-FORK: the scratch project's stored English title follows the interface language.
+  const activeProjectName = activeProject ? projectDisplayTitle(activeProject, messages) : null;
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
@@ -4685,7 +4688,7 @@ function ChatViewContent(props: ChatViewProps) {
         issuesSupported={serverConfig?.environment.capabilities.issues === true}
         files={{
           projectId: activeProject?.id,
-          projectName: activeProject?.title ?? null,
+          projectName: activeProjectName,
           workspaceRoot: activeWorkspaceRoot,
           availableEditors,
           pendingSurfaceIds: pendingFileSurfaceIds,
@@ -4695,7 +4698,7 @@ function ChatViewContent(props: ChatViewProps) {
           // SCIENT-FORK:START — citations, presentation requests, in-place renames and sources.
           scientPanelProps: (surface) =>
             scientFilePanelProps(surface, {
-              projectName: activeProject?.title ?? null,
+              projectName: activeProjectName,
               workspaceRoot: activeWorkspaceRoot,
               onCiteFile: (citation, anchor, destination) => {
                 if (destination === "side-chat") {
@@ -4823,22 +4826,22 @@ function ChatViewContent(props: ChatViewProps) {
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
             className={cn(
-              "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-inline-start] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isElectron
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
                     reserveTitleBarControlInset &&
                       !inlineRightPanelOwnsTitleBar &&
-                      "wco:pr-(--workspace-native-controls-inset)",
+                      "window-controls-end:pe-(--workspace-native-controls-inset)",
                   )
-                : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
+                : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center ps-(--workspace-gutter-start) pe-(--workspace-gutter-end)",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden
-                className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+                className="pointer-events-none fixed top-[var(--workspace-controls-top)] end-[var(--workspace-controls-end)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
@@ -5107,7 +5110,7 @@ function ChatViewContent(props: ChatViewProps) {
                     {unreadBelowCount > 0 && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-info/20 bg-background/90 bg-linear-to-b from-info/5 to-info/5 px-1 text-3xs leading-none font-semibold text-info-foreground tabular-nums backdrop-blur-sm"
+                        className="pointer-events-none absolute -top-1 -end-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-info/20 bg-background/90 bg-linear-to-b from-info/5 to-info/5 px-1 text-3xs leading-none font-semibold text-info-foreground tabular-nums backdrop-blur-sm"
                       >
                         {unreadBelowCount > 99 ? "99+" : unreadBelowCount}
                       </span>
@@ -5329,7 +5332,7 @@ function ChatViewContent(props: ChatViewProps) {
                                 }
                                 activeThreadModelSelection={activeThread?.modelSelection}
                                 activeProjectId={activeProject?.id ?? null}
-                                projectName={activeProject?.title}
+                                projectName={activeProjectName ?? undefined}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}
                                 resolvedTheme={resolvedTheme}
@@ -5654,7 +5657,7 @@ function ChatViewContent(props: ChatViewProps) {
           maximized={rightPanelMaximized}
           layoutControls={
             rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
+              <div className="me-px flex items-center gap-1">
                 <RightPanelMaximizeControl
                   maximized={rightPanelMaximized}
                   onToggle={toggleRightPanelMaximizedStable}
@@ -5737,7 +5740,7 @@ function ChatViewContent(props: ChatViewProps) {
               surface={renderedRightPanelSurface}
               environmentId={activeThreadRef.environmentId}
               cwd={activeWorkspaceRoot}
-              projectName={activeProject?.title ?? null}
+              projectName={activeProjectName}
               workspaceMutationId={workspaceMutationId}
               onOpenFile={openFileSurfaceStable}
               onOpenFileSource={openFileSourceSurface}

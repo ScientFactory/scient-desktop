@@ -70,6 +70,7 @@ export function CustomMathActionDialog({
             </span>
             <Textarea
               value={latex}
+              dir="ltr"
               onChange={(event) => setLatex(event.target.value)}
               required
               rows={4}

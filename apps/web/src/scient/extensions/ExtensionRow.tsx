@@ -15,6 +15,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useOptionalExtensionsEnvironment } from "./ExtensionsPage";
 import { extensionsBrandIcon, extensionsProviderStoreEntry } from "./extensionsState";
 import { WorksWithAgents } from "./WorksWith";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 /** How rows lay out: two columns of cards, or one table like claude.ai's Connectors page. */
 const RowLayout = createContext<"grid" | "table">("grid");
@@ -382,7 +383,14 @@ export function ExtensionRow({
                   </span>
                 ) : null}
               </div>
-              {tagline ? <p className="truncate text-xs text-muted-foreground">{tagline}</p> : null}
+              {tagline ? (
+                <p
+                  {...ownDirectionProps(tagline)}
+                  className="truncate text-xs text-muted-foreground"
+                >
+                  {tagline}
+                </p>
+              ) : null}
             </div>
           </div>
           <span className="hidden truncate text-sm text-muted-foreground @min-[720px]/extensions:block">
@@ -414,7 +422,11 @@ export function ExtensionRow({
               </span>
             ) : null}
           </div>
-          {tagline ? <p className="truncate text-xs text-muted-foreground">{tagline}</p> : null}
+          {tagline ? (
+            <p {...ownDirectionProps(tagline)} className="truncate text-xs text-muted-foreground">
+              {tagline}
+            </p>
+          ) : null}
         </div>
         {trailing ? <div className="relative z-10 shrink-0">{trailing}</div> : null}
       </div>

@@ -3,6 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import { BIDI_CONTROL, withoutBidiControls } from "./textDirection.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -220,7 +221,7 @@ function foldWords(text: string): string {
 }
 
 function foldQueryWords(query: string): string {
-  return foldWords(unwrapQuery(query));
+  return foldWords(unwrapQuery(withoutBidiControls(query)));
 }
 
 /**
@@ -1759,9 +1760,12 @@ export function scoreSearchTerms(
     .filter((token) => !FILLER_WORDS.has(token))
     .join(" ");
   const short = (meaningful || words).length < KEYWORD_QUERY_MIN_LENGTH;
+  // Bidi isolates a translation puts around a variable are layout, so "ב־fixture" finds
+  // "ב־\u2068fixture-project\u2069"; ranges still index the name as given.
+  const plainTerms = terms.map(withoutBidiControls);
   const match = matchSearchFields(
     normalizedQuery,
-    terms.map((value, index) =>
+    plainTerms.map((value, index) =>
       index === 0
         ? { value, weight: 1 }
         : // An alias typed in full ("pr") is deliberate, above a mere name prefix.
@@ -1780,9 +1784,25 @@ export function scoreSearchTerms(
         ? {}
         : { groupQuality: Math.min(match.quality, KEYWORD_QUALITY) }),
       strong: match.strong,
-      ranges: match.primaryRanges,
+      ranges:
+        plainTerms[0] === terms[0]
+          ? match.primaryRanges
+          : rangesWithBidiControls(terms[0]!, match.primaryRanges),
     }
   );
+}
+
+// Ranges found in `withoutBidiControls(source)`, as offsets in `source`.
+function rangesWithBidiControls(
+  source: string,
+  ranges: ReadonlyArray<SearchRange>,
+): ReadonlyArray<SearchRange> {
+  if (ranges.length === 0) return ranges;
+  const offsets: number[] = [];
+  for (let index = 0; index < source.length; index++) {
+    if (!BIDI_CONTROL.test(source[index]!)) offsets.push(index);
+  }
+  return ranges.map(({ start, end }) => ({ start: offsets[start]!, end: offsets[end - 1]! + 1 }));
 }
 
 /**

@@ -448,7 +448,7 @@ const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
-  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
+  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-start text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
@@ -1017,7 +1017,7 @@ function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }
     <span className="relative flex shrink-0">
       {props.children}
       {props.isSelected ? (
-        <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
+        <span className="pointer-events-none absolute -end-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
           <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
         </span>
       ) : null}
@@ -4010,7 +4010,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             className={
                               index === 0
                                 ? "flex"
-                                : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
+                                : "-ms-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
                             }
                           >
                             <ProjectFavicon
@@ -4103,7 +4103,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <FolderPlusIcon className="size-4 shrink-0" />
                               <span className="min-w-0 truncate text-sm">{item.label}</span>
                               {/* Keeps "Add project" as tall as the project rows. */}
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                              <span className="ms-auto size-7 shrink-0 sm:size-6" />
                             </ComboboxItem>
                           );
                         }
@@ -4178,7 +4178,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />
                             ) : (
                               // Keeps "All projects" as tall as the project rows.
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                              <span className="ms-auto size-7 shrink-0 sm:size-6" />
                             )}
                           </ComboboxItem>
                         );
@@ -4424,7 +4424,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         olderSettledShelf.retry();
                         showMoreSettled();
                       }}
-                      className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground/55 hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:cursor-default"
+                      className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-start text-sm text-sidebar-muted-foreground/55 hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:cursor-default"
                     >
                       <PlusIcon aria-hidden className="size-4 shrink-0" />
                       {olderSettledShelf.loading

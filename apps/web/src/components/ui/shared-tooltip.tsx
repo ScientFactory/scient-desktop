@@ -29,6 +29,10 @@ import {
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 } from "./tooltip";
+import {
+  usePortalInterfaceProps,
+  type PortalInterfaceProps,
+} from "~/scient/bidi/EnglishInterfaceScope";
 
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 const OPEN_DELAY_MS = 600;
@@ -40,12 +44,16 @@ interface SharedTooltipContent {
   readonly render: () => ReactNode;
   /** Comparable key that changes whenever `render()` output changes while open. */
   readonly contentKey?: unknown;
-  readonly side?: "top" | "bottom" | "left" | "right";
+  // SCIENT-FORK:START — logical sides follow the interface direction.
+  readonly side?: "top" | "bottom" | "left" | "right" | "inline-start" | "inline-end";
+  // SCIENT-FORK:END
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
   readonly holdPositionOnExit?: boolean;
   readonly variant?: TooltipVariant;
   readonly className?: string;
+  // SCIENT-FORK: the trigger's surface `dir` and `lang`; the popup renders at the app root.
+  readonly interfaceProps?: PortalInterfaceProps | undefined;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -81,13 +89,25 @@ interface SharedTooltipApi {
   stopSafePolygon(): void;
 }
 
-function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
-  const side = popup.dataset.side;
-  if (side === "top" || side === "bottom" || side === "left" || side === "right") {
-    return side;
-  }
-  return fallback;
+// SCIENT-FORK:START — a logical side resolves against the popup's direction; exported for its test.
+type PopupSide = NonNullable<SharedTooltipContent["side"]>;
+const POPUP_SIDES: ReadonlySet<string> = new Set<PopupSide>([
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "inline-start",
+  "inline-end",
+]);
+
+export function resolvePopupSide(popup: HTMLElement, fallback: PopupSide): SafePolygonSide {
+  const attribute = popup.dataset.side;
+  const side = attribute && POPUP_SIDES.has(attribute) ? (attribute as PopupSide) : fallback;
+  if (side !== "inline-start" && side !== "inline-end") return side;
+  const towardRight = (side === "inline-end") !== popup.matches(":dir(rtl)");
+  return towardRight ? "right" : "left";
 }
+// SCIENT-FORK:END
 
 function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
   const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
@@ -382,6 +402,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             sideOffset={state.sideOffset ?? 4}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
+            interfaceProps={state.interfaceProps}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
@@ -416,11 +437,14 @@ export function useSharedTooltip(
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
+  // SCIENT-FORK: the popup renders at the app root, so it takes the trigger's surface with it.
+  const interfaceProps = usePortalInterfaceProps();
   // The popup renders outside the scroll area, so it takes the area's choice through its content.
-  const content =
+  const held =
     useTooltipHoldPositionOnExit() && !ownContent.holdPositionOnExit
       ? { ...ownContent, holdPositionOnExit: true }
       : ownContent;
+  const content = interfaceProps === undefined ? held : { ...held, interfaceProps };
   const anchorRef = useRef<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, and closes it when the trigger is disabled
   useEffect(() => {

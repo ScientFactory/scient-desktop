@@ -52,7 +52,9 @@ import {
   type ComputeBatchRunModel,
 } from "./ComputeBatchResults";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { computeActiveCell, computeCellQuote } from "./computeSourceSlices";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
 import {
   DEFAULT_COMPUTE_FILE_SPLIT,
   MIN_COMPUTE_FILE_SPLIT,
@@ -133,6 +135,7 @@ function persist<T, E>(key: string, value: T, schema: Schema.Codec<T, E>): void 
   }
 }
 
+/** A code file with its Compute results. Its interface is English, left to right, in every app language. */
 export function ScientComputeFileSurface(props: ScientComputeFileSurfaceProps) {
   const { languageId, runOnly } = props.language;
   const inspection = useEnvironmentQuery(
@@ -154,10 +157,14 @@ export function ScientComputeFileSurface(props: ScientComputeFileSurfaceProps) {
         ? null
         : inspection.runtimes.find((runtime) => runtime.kind === id)?.availability === "available",
   });
-  return language.languageId === "matlab" || language.runOnly === true ? (
-    <BatchComputeFileSurface {...props} language={language} />
-  ) : (
-    <ComputeFileSurfaceContent {...props} language={language} />
+  return (
+    <EnglishInterfaceScope>
+      {language.languageId === "matlab" || language.runOnly === true ? (
+        <BatchComputeFileSurface {...props} language={language} />
+      ) : (
+        <ComputeFileSurfaceContent {...props} language={language} />
+      )}
+    </EnglishInterfaceScope>
   );
 }
 
@@ -207,7 +214,7 @@ function BatchComputeFileSurface(props: ScientComputeFileSurfaceProps) {
   const batchRunId = useComputeContextStore((state) =>
     resultContextId === null ? null : (state.bindings[resultContextId]?.batchRunId ?? null),
   );
-  const cancelBatchRun = useCancelComputeBatchRun();
+  const cancelBatchRun = useCancelComputeBatchRun(m);
   const pastRuns = useEnvironmentQuery(
     analysisEnvironment.runs({
       environmentId: props.environmentId,
@@ -426,6 +433,7 @@ function ComputeFileSurfaceContent(
       ref={observeWidth}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       dir="ltr"
+      lang="en"
     >
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-muted/20 px-2 py-1">
         {showViews ? (
@@ -604,13 +612,13 @@ function ComputeFileSurfaceContent(
           <div
             className={cn(
               "relative flex min-h-0 min-w-0 flex-1 flex-col",
-              showEditor && (isStacked ? "border-t border-border" : "border-l border-border"),
+              showEditor && (isStacked ? "border-t border-border" : "border-s border-border"),
             )}
           >
             {showEditor ? (
               <ResizeSeparator
                 orientation={isStacked ? "horizontal" : "vertical"}
-                className={cn("absolute", isStacked ? "inset-x-0 -top-1" : "inset-y-0 -left-1")}
+                className={cn("absolute", isStacked ? "inset-x-0 -top-1" : "inset-y-0 -start-1")}
                 tabIndex={0}
                 aria-label={gt`Resize ${{ language: props.language.displayName }} results`}
                 aria-valuemin={Math.round(MIN_COMPUTE_FILE_SPLIT * 100)}

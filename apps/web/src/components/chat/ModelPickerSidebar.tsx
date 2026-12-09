@@ -12,6 +12,9 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 /** Build concise picker guidance without exposing server diagnostics in the composer. */
 function unavailableSettingsAction(
@@ -56,7 +59,7 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
     "inline-flex rounded bg-muted px-1 py-px text-2xs font-medium text-primary/80";
   const chevronClassName = "mx-0.5 inline size-3 align-[-0.1em] text-muted-foreground/70";
   return (
-    <span className="block text-left leading-snug [text-wrap:wrap]">
+    <span className="block text-start leading-snug [text-wrap:wrap]">
       <span className="block">
         {props.action === "enable" ? (
           <T>
@@ -92,7 +95,7 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const PICKER_TOOLTIP_CLASS = "max-w-64";
-const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-left";
+const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-start";
 const RAIL_BUTTON_CLASS_NAME =
   "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
 
@@ -192,7 +195,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           ) : isContextDisabled ? (
             <span className="flex items-center gap-1.5">
               <SplitIcon className="size-3.5 shrink-0 rotate-90 text-primary/80" aria-hidden />
-              <span className="min-w-0 text-left [text-wrap:wrap]">{tooltip}</span>
+              <span className="min-w-0 text-start [text-wrap:wrap]">{tooltip}</span>
             </span>
           ) : (
             tooltip
@@ -254,7 +257,9 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
       orientation="vertical"
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "ArrowRight") {
+        // SCIENT-FORK:START — the search field sits on the interface's end side.
+        if (readingArrowKey(event.key, event.currentTarget) === "ArrowRight") {
+          // SCIENT-FORK:END
           event.preventDefault();
           props.onFocusSearch();
           return;
@@ -266,7 +271,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           {selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
-              className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
+              className="pointer-events-none absolute end-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
               style={{ top: selectedIndicatorTop }}
             />
           ) : null}

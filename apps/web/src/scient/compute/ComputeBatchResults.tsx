@@ -8,6 +8,7 @@ import { AnalysisRunId, AnalysisSourceRevision, ThreadId } from "@t3tools/contra
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatTimestamp } from "~/timestampFormat";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
 import { cn, randomUUID } from "~/lib/utils";
 import type {
@@ -44,7 +45,8 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { analysisEnvironment } from "~/state/analysis";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -511,7 +513,7 @@ export function useComputeBatchRun(
   const eventResult = useAtomValue(eventsAtom);
   const refreshRuntime = useAtomRefresh(runtimeAtom);
   const startRun = useAtomCommand(analysisEnvironment.startRun, { reportFailure: false });
-  const cancelById = useCancelComputeBatchRun();
+  const cancelById = useCancelComputeBatchRun(m);
   const restoredRun = useEnvironmentQuery(
     options.runId
       ? analysisEnvironment.run({
@@ -838,6 +840,9 @@ export function ComputeBatchResults({
   const selectedRun =
     (targetRunId === null ? runs[0] : runs.find((run) => run.receipt.runId === targetRunId)) ??
     null;
+  const selectedRunTime = selectedRun
+    ? formatTimestamp(selectedRun.receipt.startedAt, timestampFormat)
+    : null;
   const awaitingOwnedRun =
     model.runId !== null && !runs.some((run) => run.receipt.runId === model.runId);
   const selectedLiveRun =
@@ -1134,10 +1139,9 @@ export function ComputeBatchResults({
                   className="max-w-44"
                   aria-label={gt`${{ runtime: props.runtimeLabel }} runs of this file`}
                 >
-                  <span className="truncate">
-                    {selectedRun
-                      ? formatTimestamp(selectedRun.receipt.startedAt, timestampFormat)
-                      : gt({ context: "noun, runs of a file" })`Runs`}
+                  {/* A host-locale time keeps its own order in a right-to-left interface. */}
+                  <span className="truncate" {...ownDirectionProps(selectedRunTime)}>
+                    {selectedRunTime ?? gt({ context: "noun, runs of a file" })`Runs`}
                   </span>
                   <ChevronDown className="size-3 shrink-0" />
                 </Button>

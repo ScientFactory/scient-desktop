@@ -428,7 +428,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        reportComputeFailure(gt`Unable to stop ${{ name: session.label }}`, result);
+        reportComputeFailure(gt`Unable to stop ${{ name: session.label }}`, result, messages);
       }
     };
 
@@ -442,7 +442,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       setRefreshing(false);
       if (result._tag !== "Success") {
         if (!isAtomCommandInterrupted(result))
-          reportComputeFailure(gt`Unable to refresh ${{ language: languageName }}`, result);
+          reportComputeFailure(
+            gt`Unable to refresh ${{ language: languageName }}`,
+            result,
+            messages,
+          );
         return;
       }
       refreshSessions();
@@ -465,6 +469,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       return await (async () => {
         const result = await replaceComputeContextSession({
           contextId: target.contextId,
+          resolve: messages,
           expectedSession: target.session,
           replacementSessionId: ComputeSessionId.make(randomUUID()),
           getSession,
@@ -695,7 +700,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             void confirmFailedStart(sessionId, requestedGeneration);
           }
           if (!isAtomCommandInterrupted(started))
-            reportComputeFailure(gt`Unable to start ${{ language: languageName }}`, started);
+            reportComputeFailure(
+              gt`Unable to start ${{ language: languageName }}`,
+              started,
+              messages,
+            );
           refreshSessions();
           refreshRuntimeInspection();
           return;
@@ -719,6 +728,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
           ) {
             void stopComputeContext({
               contextId: props.contextId,
+              resolve: messages,
               stopSession,
               getSession,
             });
@@ -736,7 +746,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       }
 
       const report = (failure: Parameters<typeof reportComputeFailure>[1]) => {
-        reportComputeFailure(gt`Unable to run ${{ language: languageName }}`, failure);
+        reportComputeFailure(gt`Unable to run ${{ language: languageName }}`, failure, messages);
         refreshSessions();
       };
       if (slice.cells !== undefined) {
@@ -931,7 +941,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             useComputeContextStore.getState().removeContext(childId);
           }
           if (!isAtomCommandInterrupted(started))
-            reportComputeFailure(gt`Unable to run fresh`, started);
+            reportComputeFailure(gt`Unable to run fresh`, started, messages);
           return;
         }
         if (started.value.sessionId !== sessionId) {
@@ -951,7 +961,12 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             generation: started.value.generation,
           })
         ) {
-          await stopComputeContext({ contextId: childId, stopSession, getSession });
+          await stopComputeContext({
+            contextId: childId,
+            resolve: messages,
+            stopSession,
+            getSession,
+          });
           return;
         }
         useComputeContextStore.getState().observeSession(childId, started.value);
@@ -1014,7 +1029,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         });
         if (result._tag !== "Success") {
           if (!isAtomCommandInterrupted(result))
-            reportComputeFailure(gt`Unable to stop this session`, result);
+            reportComputeFailure(gt`Unable to stop this session`, result, messages);
           return;
         }
         if (!isExactTerminalComputeSession(result.value, target.session))

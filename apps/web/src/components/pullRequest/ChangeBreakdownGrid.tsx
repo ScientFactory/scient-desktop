@@ -56,11 +56,11 @@ function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: str
         {label}{" "}
         <span className="sr-only">{gt`${{ additions }} additions, ${{ deletions }} deletions`}</span>
       </span>
-      <span aria-hidden="true" className="text-right text-diff-addition-foreground">
-        +{formatDiffCount(additions)}
+      <span aria-hidden="true" className="text-end text-diff-addition-foreground">
+        <bdi dir="ltr">+{formatDiffCount(additions)}</bdi>
       </span>
-      <span aria-hidden="true" className="text-right text-diff-deletion">
-        -{formatDiffCount(deletions)}
+      <span aria-hidden="true" className="text-end text-diff-deletion">
+        <bdi dir="ltr">-{formatDiffCount(deletions)}</bdi>
       </span>
     </>
   );

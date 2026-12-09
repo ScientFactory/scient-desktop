@@ -474,7 +474,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
       aria-hidden
       strokeWidth={3}
       className={cn(
-        "absolute -right-1 -bottom-1 size-3 text-background",
+        "absolute -end-1 -bottom-1 size-3 text-background",
         presentation.fillClassName,
         stale && "opacity-50",
       )}
@@ -622,10 +622,10 @@ export function PullRequestDiffStat({
       aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
-      <span aria-hidden="true" className="text-diff-addition-foreground">
+      <span dir="ltr" aria-hidden="true" className="text-diff-addition-foreground">
         +{formatDiffCount(additions)}
       </span>
-      <span aria-hidden="true" className="text-diff-deletion">
+      <span dir="ltr" aria-hidden="true" className="text-diff-deletion">
         -{formatDiffCount(deletions)}
       </span>
     </span>

@@ -1,9 +1,12 @@
 import "~/index.css";
 
+// SCIENT-FORK:START — tab drag right to left.
+import { DirectionProvider } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
@@ -239,3 +242,109 @@ describe("preview file tab context menu", () => {
     expect(keptItems.some((item) => item.id === "keep-open")).toBe(false);
   });
 });
+
+// SCIENT-FORK:START — tab drag right to left; needs this file's panel helpers.
+// Right to left the first tab is the rightmost one. Tabs a drag passes over slide right by the width
+// of what is dragged plus the gap, into the place it left; tabs of unequal width show a wrong slide.
+describe("tab drag, right to left", () => {
+  async function renderRightToLeft(
+    onMoveSurfaces: NonNullable<RightPanelTabsProps["onMoveSurfaces"]>,
+  ) {
+    document.documentElement.dir = "rtl";
+    const files: RightPanelSurface = { id: "files", kind: "files" };
+    const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
+    const screen = await render(
+      <DirectionProvider direction="rtl">
+        <RightPanelTabs
+          {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+          surfaces={[DIFF_SURFACE, files, linkedItems]}
+          onMoveSurfaces={onMoveSurfaces}
+        >
+          {null}
+        </RightPanelTabs>
+      </DirectionProvider>,
+    );
+    const tab = (name: string) => screen.getByRole("button", { name, exact: true });
+    const box = (name: string) => tab(name).element().closest("[data-active-tab]")!;
+    const rect = (name: string) => box(name).getBoundingClientRect();
+    const restingRects = {
+      diff: rect("Diff"),
+      files: rect("Files"),
+      linked: rect("Linked items"),
+    };
+    return {
+      tab,
+      restingRects,
+      gap: restingRects.diff.left - restingRects.files.right,
+      shiftOf: (name: string) => new DOMMatrix(getComputedStyle(box(name)).transform).m41,
+      async [Symbol.asyncDispose]() {
+        await screen[Symbol.asyncDispose]();
+        document.documentElement.removeAttribute("dir");
+      },
+    };
+  }
+
+  async function drag(from: ReturnType<typeof page.getByRole>, to: typeof from, check: () => void) {
+    await userEvent.hover(from);
+    await commands.pointerDown();
+    try {
+      await userEvent.hover(from, { position: { x: 1, y: 5 } });
+      await userEvent.hover(to, { force: true });
+      await vi.waitFor(check);
+    } finally {
+      await commands.pointerUp();
+    }
+  }
+
+  it("slides passed tabs right by the dragged tab's width", async () => {
+    const onMoveSurfaces = vi.fn();
+    await using strip = await renderRightToLeft(onMoveSurfaces);
+    const { diff, files, linked } = strip.restingRects;
+    expect(diff.left).toBeGreaterThan(files.left);
+    expect(files.width).not.toBeCloseTo(diff.width, 0);
+    expect(linked.width).not.toBeCloseTo(files.width, 0);
+
+    await drag(strip.tab("Diff"), strip.tab("Linked items"), () => {
+      expect(strip.shiftOf("Files")).toBeCloseTo(diff.width + strip.gap, 0);
+      expect(strip.shiftOf("Linked items")).toBeCloseTo(diff.width + strip.gap, 0);
+    });
+    expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff"], "pull-requests");
+  });
+
+  it("slides a passed tab right by the width of a dragged selection", async () => {
+    const onMoveSurfaces = vi.fn();
+    await using strip = await renderRightToLeft(onMoveSurfaces);
+    const { diff, files } = strip.restingRects;
+    await userEvent.click(strip.tab("Files"), { modifiers: ["Shift"] });
+    await expect.element(strip.tab("Diff")).toHaveAttribute("aria-pressed", "true");
+
+    await drag(strip.tab("Files"), strip.tab("Linked items"), () => {
+      expect(strip.shiftOf("Linked items")).toBeCloseTo(diff.right - files.left + strip.gap, 0);
+    });
+    expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "pull-requests");
+  });
+});
+
+// The window's panel controls sit at its end edge, past the window buttons there (macOS keeps them
+// on the left). The tab strip keeps the same room for the controls in both directions.
+it("leaves room for the panel controls past the window buttons, right to left", async () => {
+  const endPadding = async (direction: "ltr" | "rtl") => {
+    document.documentElement.dir = direction;
+    await using screen = await render(panel(DIFF_SURFACE));
+    const strip = getComputedStyle(screen.container.querySelector("[data-right-panel-tabbar]")!);
+    return parseFloat(direction === "rtl" ? strip.paddingLeft : strip.paddingRight);
+  };
+  const root = document.documentElement.style;
+  root.setProperty("--workspace-controls-left", "90px");
+  try {
+    const leftToRight = await endPadding("ltr");
+    const rightToLeft = await endPadding("rtl");
+    // Left to right the controls stand 0.75rem from the edge; right to left, 90px.
+    const inset = parseFloat(getComputedStyle(document.body).fontSize) * 0.75;
+    expect(rightToLeft).toBeCloseTo(leftToRight - inset + 90, 0);
+  } finally {
+    root.removeProperty("--workspace-controls-left");
+    document.documentElement.removeAttribute("dir");
+  }
+});
+// SCIENT-FORK:END

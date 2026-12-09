@@ -1351,7 +1351,7 @@ export function RecordingsPage({
                         onClick={() => void openRecording({ project, source, revisions: [] })}
                       >
                         <span className="block text-sm font-medium">
-                          <MiddleTruncate value={title} />
+                          <MiddleTruncate value={title} valueDirection="auto" />
                         </span>
                         {manyProjects && (
                           <span className="block text-xs text-muted-foreground">
@@ -1439,7 +1439,7 @@ export function RecordingsPage({
                           {...(renameSession ? { onRename: renameSession } : {})}
                         />
                       ) : (
-                        <MiddleTruncate value={title} />
+                        <MiddleTruncate value={title} valueDirection="auto" />
                       )}
                     </span>
                     {(manyProjects || job.settings.language !== "auto") && (

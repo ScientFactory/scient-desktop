@@ -20,7 +20,7 @@ import { latexEquationReferencesKey, latexReferencePresentation } from "./latexE
 import { positionEquationNumbers } from "./mathEquationNumbers";
 import { focusAdmittedMathField } from "./mathFieldAdmissionFocus";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export interface MathReadingNodeOptions {
   readingContext: (() => LatexCompletionContext) | null;

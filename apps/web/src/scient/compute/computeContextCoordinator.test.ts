@@ -6,6 +6,7 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { mFallback } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -18,6 +19,9 @@ import {
   ensureComputeContext,
   useComputeContextStore,
 } from "./computeContextStore";
+
+// The coordinator's own messages, in their source language.
+const resolve = mFallback;
 
 const environmentId = EnvironmentId.make("environment-1");
 const contextId = "context-close" as Parameters<typeof ensureComputeContext>[0]["contextId"];
@@ -66,8 +70,15 @@ describe("compute context close coordinator", () => {
     const stopSession = vi.fn().mockResolvedValue({ _tag: "Success", value: record(1, "stopped") });
     const cancelBatchRun = vi.fn();
     expect(
-      (await stopComputeContext({ contextId, stopSession, getSession: vi.fn(), cancelBatchRun }))
-        .closed,
+      (
+        await stopComputeContext({
+          contextId,
+          resolve,
+          stopSession,
+          getSession: vi.fn(),
+          cancelBatchRun,
+        })
+      ).closed,
     ).toBe(true);
     expect(stopSession).toHaveBeenCalledTimes(1);
     expect(cancelBatchRun).not.toHaveBeenCalled();
@@ -88,7 +99,8 @@ describe("compute context close coordinator", () => {
     const getSession = vi.fn();
     const cancelBatchRun = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     expect(
-      (await closeComputeContext({ contextId, stopSession, getSession, cancelBatchRun })).closed,
+      (await closeComputeContext({ contextId, resolve, stopSession, getSession, cancelBatchRun }))
+        .closed,
     ).toBe(false);
     expect(cancelBatchRun).toHaveBeenCalledWith({
       environmentId,
@@ -98,7 +110,8 @@ describe("compute context close coordinator", () => {
     });
     expect(useComputeContextStore.getState().bindings[contextId]?.lifecycle).toBe("close-failed");
     expect(
-      (await closeComputeContext({ contextId, stopSession, getSession, cancelBatchRun })).closed,
+      (await closeComputeContext({ contextId, resolve, stopSession, getSession, cancelBatchRun }))
+        .closed,
     ).toBe(true);
   });
   it("closes the persistent session and every fresh child, not another tab", async () => {
@@ -126,7 +139,7 @@ describe("compute context close coordinator", () => {
         }),
       );
     const getSession = vi.fn();
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
+    const result = await closeComputeContext({ contextId, resolve, stopSession, getSession });
     expect(result.closed).toBe(true);
     expect(stopSession.mock.calls.map(([request]) => request.input.sessionId).sort()).toEqual(
       [sessionId, ...children].sort(),
@@ -159,7 +172,9 @@ describe("compute context close coordinator", () => {
     const getSession = vi
       .fn()
       .mockResolvedValue({ _tag: "Success", value: record(1, "ready", otherSessionId) });
-    expect((await closeComputeContext({ contextId, stopSession, getSession })).closed).toBe(false);
+    expect(
+      (await closeComputeContext({ contextId, resolve, stopSession, getSession })).closed,
+    ).toBe(false);
     expect(useComputeContextStore.getState().bindings[contextId]?.lifecycle).toBe("close-failed");
     const another = ComputeContextId.make("too-late");
     ensureComputeContext({
@@ -195,7 +210,7 @@ describe("compute context close coordinator", () => {
       .mockResolvedValueOnce({ _tag: "Success", value: record(2, "stopped") });
     const getSession = vi.fn().mockResolvedValue({ _tag: "Success", value: record(2, "ready") });
 
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
+    const result = await closeComputeContext({ contextId, resolve, stopSession, getSession });
 
     expect(result).toEqual({ closed: true, contextId, error: null });
     expect(stopSession.mock.calls.map(([input]) => input.input.expectedGeneration)).toEqual([1, 2]);
@@ -212,7 +227,7 @@ describe("compute context close coordinator", () => {
       .mockResolvedValue({ _tag: "Failure", cause: Cause.fail(new Error("shutdown failed")) });
     const getSession = vi.fn().mockResolvedValue({ _tag: "Success", value: record(1, "ready") });
 
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
+    const result = await closeComputeContext({ contextId, resolve, stopSession, getSession });
 
     expect(result.closed).toBe(false);
     expect(useComputeContextStore.getState().bindings[contextId]).toMatchObject({
@@ -230,7 +245,7 @@ describe("compute context close coordinator", () => {
       value: record(1, "stopped"),
     });
 
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
+    const result = await closeComputeContext({ contextId, resolve, stopSession, getSession });
 
     expect(result.closed).toBe(true);
     expect(getSession).toHaveBeenCalledTimes(1);
@@ -241,7 +256,7 @@ describe("compute context close coordinator", () => {
     const stopSession = vi.fn().mockRejectedValue(new Error("transport closed"));
     const getSession = vi.fn();
 
-    const result = await closeComputeContext({ contextId, stopSession, getSession });
+    const result = await closeComputeContext({ contextId, resolve, stopSession, getSession });
 
     expect(result).toEqual({
       closed: false,
@@ -284,6 +299,7 @@ describe("compute context close coordinator", () => {
 
     const firstClose = await closeComputeContext({
       contextId: pendingContextId,
+      resolve,
       stopSession,
       getSession,
     });
@@ -305,6 +321,7 @@ describe("compute context close coordinator", () => {
 
     const retry = await closeComputeContext({
       contextId: pendingContextId,
+      resolve,
       stopSession,
       getSession,
     });
@@ -341,6 +358,7 @@ describe("compute context close coordinator", () => {
     const getSession = vi.fn();
     const result = await closeComputeContext({
       contextId: capacityContextId,
+      resolve,
       stopSession,
       getSession,
     });

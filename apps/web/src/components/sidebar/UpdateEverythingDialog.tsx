@@ -220,7 +220,13 @@ function UpdateEverythingDialogContent({
                   >
                     <span role="cell" className="max-w-32 min-w-0">
                       <span className="sr-only">{row.label}</span>
-                      <MiddleTruncate value={row.label} aria-hidden />
+                      <MiddleTruncate
+                        value={row.label}
+                        aria-hidden
+                        // SCIENT-FORK:START
+                        valueDirection="auto"
+                        // SCIENT-FORK:END
+                      />
                     </span>
                     <span role="cell">
                       {row.app !== null ? m(APP_LABELS[row.app]) : null}
@@ -243,7 +249,7 @@ function UpdateEverythingDialogContent({
                         </Fragment>
                       ))}
                     </span>
-                    <span role="cell" className="text-right">
+                    <span role="cell" className="text-end">
                       {row.environmentId !== null && restarting.has(row.environmentId) ? (
                         <RunningThreads environmentId={row.environmentId} />
                       ) : null}
@@ -254,7 +260,7 @@ function UpdateEverythingDialogContent({
             ) : null}
             {skipped.length > 0 ? (
               <Collapsible>
-                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">
+                <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90 rtl:data-panel-open:[&_svg]:scale-x-100">
                   <ChevronRightIcon className="size-3.5 transition-transform" aria-hidden />
                   {gt`${plural(
                     { count: skipped.length },
@@ -269,7 +275,12 @@ function UpdateEverythingDialogContent({
                     {skipped.map((row) => (
                       <Fragment key={row.environmentId ?? "this-app"}>
                         <span className="max-w-32 min-w-0">
-                          <MiddleTruncate value={row.label} />
+                          <MiddleTruncate
+                            value={row.label}
+                            // SCIENT-FORK:START
+                            valueDirection="auto"
+                            // SCIENT-FORK:END
+                          />
                         </span>
                         <span className="wrap-anywhere">{row.skipped}</span>
                       </Fragment>

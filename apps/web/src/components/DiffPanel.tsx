@@ -150,6 +150,9 @@ import {
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
+// SCIENT-FORK:START
+import { arrowSequence, ownDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
@@ -1366,6 +1369,10 @@ export default function DiffPanel({
                   >
                     {orderedTurnDiffSummaries.map((summary) => {
                       const turnCount = summary.checkpointTurnCount;
+                      const completedAt = formatShortTimestamp(
+                        summary.completedAt,
+                        settings.timestampFormat,
+                      );
                       return (
                         <DropdownMenuRadioItem
                           key={summary.runId}
@@ -1378,8 +1385,12 @@ export default function DiffPanel({
                                 Turn <Var>{turnCount}</Var>
                               </T>
                             </span>
-                            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                              {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
+                            {/* The host-locale time keeps its own order right to left. */}
+                            <span
+                              {...ownDirectionProps(completedAt)}
+                              className="ms-auto text-xs tabular-nums text-muted-foreground"
+                            >
+                              {completedAt}
                             </span>
                           </span>
                         </DropdownMenuRadioItem>
@@ -1425,7 +1436,7 @@ export default function DiffPanel({
                               />
                             }
                             label={commit.subject}
-                            side="right"
+                            side="inline-end"
                             className="max-w-80"
                           >
                             <span className="flex items-center gap-3">
@@ -1551,7 +1562,7 @@ export default function DiffPanel({
                     <span className="flex min-w-0 items-center gap-3">
                       <span className="min-w-0 truncate">{section.name}</span>
                       {section.relativePath !== "" && section.relativePath !== section.name ? (
-                        <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
+                        <span className="ms-auto min-w-0 truncate text-xs text-muted-foreground">
                           {section.relativePath}
                         </span>
                       ) : null}
@@ -1579,12 +1590,16 @@ export default function DiffPanel({
                 <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
               </TooltipTrigger>
               <TooltipPopup side="top">
-                {`${comparisonHeadRef} → ${comparisonBaseRef}`}
+                {/* SCIENT-FORK:START */}
+                {arrowSequence([comparisonHeadRef, comparisonBaseRef])}
+                {/* SCIENT-FORK:END */}
               </TooltipPopup>
             </Tooltip>
             <SharedTooltipTrigger
               render={<span aria-hidden className="hidden @max-[20rem]/diff-refs:inline" />}
-              label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
+              // SCIENT-FORK:START
+              label={arrowSequence([comparisonHeadRef, comparisonBaseRef])}
+              // SCIENT-FORK:END
             >
               <T>vs</T>
             </SharedTooltipTrigger>
@@ -1625,7 +1640,7 @@ export default function DiffPanel({
                     <span>
                       <T context="git branch">Branch</T>
                     </span>
-                    <span className="text-right">
+                    <span className="text-end">
                       <T context="git remote">Remote</T>
                     </span>
                   </div>
@@ -1717,7 +1732,7 @@ export default function DiffPanel({
             <DiffStatLabel
               additions={diffLineStat.additions}
               deletions={diffLineStat.deletions}
-              className="scient-compact-meta mr-1"
+              className="scient-compact-meta me-1"
               layout="inline"
             />
           </span>

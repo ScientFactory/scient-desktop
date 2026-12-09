@@ -76,6 +76,7 @@ function EmptyMedia({
             aria-hidden="true"
             className={cn(
               emptyMediaVariants({ className, variant }),
+              // oxlint-disable-next-line t3code/no-physical-direction-classes -- a symmetric pair of tilted icons reads the same in both directions
               "-translate-x-0.5 -rotate-10 pointer-events-none absolute bottom-px origin-bottom-left scale-84 shadow-none",
             )}
           />
@@ -83,6 +84,7 @@ function EmptyMedia({
             aria-hidden="true"
             className={cn(
               emptyMediaVariants({ className, variant }),
+              // oxlint-disable-next-line t3code/no-physical-direction-classes -- a symmetric pair of tilted icons reads the same in both directions
               "pointer-events-none absolute bottom-px origin-bottom-right translate-x-0.5 rotate-10 scale-84 shadow-none",
             )}
           />

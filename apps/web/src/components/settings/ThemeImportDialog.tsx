@@ -125,6 +125,7 @@ function ThemeJsonEditor({
       )}
       <textarea
         aria-label={gt`Theme JSON`}
+        dir="ltr"
         className={cn(
           "relative z-10 block min-h-44 w-full resize-y overflow-auto bg-transparent p-3 font-mono text-xs leading-5 caret-foreground outline-none placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground",
           isPlainText ? "text-foreground" : "text-transparent",

@@ -169,7 +169,10 @@ export function ThreadDetailsCard({
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
-            right: placement.right,
+            // SCIENT-FORK:START — at the chat lane's end, where the lane leaves it room (left in a
+            // right-to-left interface).
+            insetInlineEnd: placement.right,
+            // SCIENT-FORK:END
             top: placement.y,
             width: placement.width,
             maxHeight: height,

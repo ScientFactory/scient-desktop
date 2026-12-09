@@ -85,7 +85,7 @@ export function ComputeVariablesView(props: {
         ) : (
           <div className="@container min-w-0 overflow-hidden rounded-[6px] border border-border/70">
             <ScrollArea className="h-auto" aria-label={gt`Current variables`}>
-              <table className="w-full table-fixed text-left text-xs">
+              <table className="w-full table-fixed text-start text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th scope="col" className="w-[30%] px-2 py-1.5 font-medium @min-[30rem]:w-1/4">
@@ -121,7 +121,7 @@ export function ComputeVariablesView(props: {
                           {props.onOpenTable && isTableVariable(variable) ? (
                             <button
                               type="button"
-                              className="inline-flex max-w-full items-center gap-1 text-left hover:underline"
+                              className="inline-flex max-w-full items-center gap-1 text-start hover:underline"
                               onClick={() => props.onOpenTable?.(variable.name)}
                             >
                               <span className="break-words">{variable.name}</span>

@@ -43,3 +43,68 @@ describe("Scient TIFF preview", () => {
   });
 });
 // SCIENT-FORK:END
+
+// SCIENT-FORK:START — an image's size reads width first, left to right, also in a right-to-left
+// interface: "30 × 10", not "10 × 30".
+describe("image size in a right-to-left interface", () => {
+  async function png(width: number, height: number) {
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext("2d")!.fillRect(0, 0, width, height);
+    return canvas.convertToBlob({ type: "image/png" });
+  }
+
+  /** Left edge of the first occurrence of `digits` in the text node that holds `text`. */
+  function digitsLeft(root: Element, text: string, digits: string) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent!.indexOf(text);
+      if (at < 0) continue;
+      const range = document.createRange();
+      const start = at + text.indexOf(digits);
+      range.setStart(node, start);
+      range.setEnd(node, start + digits.length);
+      return range.getBoundingClientRect().left;
+    }
+    throw new Error(`no text "${text}"`);
+  }
+
+  it.each([
+    ["an image", "image/png", "photo.png", () => png(30, 10), "30 × 10"],
+    [
+      "a TIFF image",
+      "image/tiff",
+      "stack.tif",
+      async () =>
+        new Blob([
+          await tiffFixture([
+            {
+              width: 30,
+              height: 10,
+              bits: 16 as const,
+              data: Array.from({ length: 300 }, (_, index) => index),
+            },
+          ]),
+        ]),
+      "30 × 10",
+    ],
+  ])("shows the size of %s width first", async (_, type, name, bytes, size) => {
+    const src = URL.createObjectURL(new Blob([await bytes()], { type }));
+    try {
+      await using screen = await render(
+        <div
+          dir="rtl"
+          style={{ width: 600, height: 400, display: "flex", flexDirection: "column" }}
+        >
+          <PreviewImageContent src={src} name={name} />
+        </div>,
+      );
+      await expect.poll(() => screen.container.textContent).toContain(size);
+      expect(digitsLeft(screen.container, size, "30")).toBeLessThan(
+        digitsLeft(screen.container, size, "10"),
+      );
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+});
+// SCIENT-FORK:END

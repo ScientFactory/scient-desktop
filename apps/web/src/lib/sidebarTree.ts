@@ -1,3 +1,7 @@
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
+
 const ROW = "[data-sidebar-row]";
 
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
@@ -109,7 +113,9 @@ export function installSidebarTree(root: HTMLElement) {
     const index = rows.indexOf(row);
     if (index < 0) return;
     let target: HTMLElement | undefined;
-    switch (event.key) {
+    // SCIENT-FORK:START — right to left, the tree opens toward the left.
+    switch (readingArrowKey(event.key, row)) {
+      // SCIENT-FORK:END
       case "ArrowDown":
         target = rows[Math.min(index + 1, rows.length - 1)];
         break;

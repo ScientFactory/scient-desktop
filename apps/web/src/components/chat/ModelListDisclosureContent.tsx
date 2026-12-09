@@ -13,7 +13,7 @@ export function ModelListDisclosureContent({
 }) {
   return (
     <>
-      <div className="min-w-0 flex-1 text-left">
+      <div className="min-w-0 flex-1 text-start">
         <div className="text-xs font-medium leading-snug">{label}</div>
         <div className="mt-1 text-xs font-normal leading-snug text-muted-foreground/70">
           {count} models

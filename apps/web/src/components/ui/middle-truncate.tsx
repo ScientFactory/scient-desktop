@@ -1,4 +1,7 @@
 import { type ComponentProps, useLayoutEffect, useRef } from "react";
+// SCIENT-FORK:START — right-to-left names.
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
+// SCIENT-FORK:END
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -8,6 +11,9 @@ export function MiddleTruncate({
   tail,
   showTitle = true,
   variant = "default",
+  // SCIENT-FORK:START
+  valueDirection = "ltr",
+  // SCIENT-FORK:END
   className,
   ...props
 }: Omit<ComponentProps<"span">, "children"> & {
@@ -15,8 +21,17 @@ export function MiddleTruncate({
   tail?: number;
   showTitle?: boolean;
   variant?: "default" | "cap-aligned";
+  // SCIENT-FORK:START — "ltr" for paths, branches, addresses and commands, which read left to
+  // right in every interface; "auto" for names and interface text, which may read right to left.
+  valueDirection?: "ltr" | "auto";
+  // SCIENT-FORK:END
 }) {
-  const raw = splitForMiddleTruncate(value, tail);
+  // SCIENT-FORK:START — the head and tail sit left to right, which a name with a right-to-left
+  // letter does not read in: such a name is not split, takes the direction of its first letter
+  // and truncates at its end.
+  const ownDirection = valueDirection === "auto" && hasRightToLeftLetter(value);
+  const raw = ownDirection ? null : splitForMiddleTruncate(value, tail);
+  // SCIENT-FORK:END
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
@@ -31,6 +46,11 @@ export function MiddleTruncate({
   return (
     <span
       {...(showTitle ? { title: value } : {})}
+      // SCIENT-FORK:START — head before tail, and the fit measured from the left, in every
+      // interface; the stylesheet keeps a short value at the start of a right-to-left line.
+      dir="ltr"
+      data-middle-truncate=""
+      // SCIENT-FORK:END
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
         variant === "cap-aligned" &&
@@ -52,7 +72,13 @@ export function MiddleTruncate({
         </>
       ) : (
         // Keyed so React does not reuse the head node and its imperative clip.
-        <span key="whole" className="min-w-0 truncate">
+        <span
+          key="whole"
+          className="min-w-0 truncate"
+          // SCIENT-FORK:START
+          dir={ownDirection ? "auto" : undefined}
+          // SCIENT-FORK:END
+        >
           {value}
         </span>
       )}

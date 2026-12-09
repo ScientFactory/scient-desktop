@@ -1049,7 +1049,7 @@ export function PreviewView({
         />
       ) : null}
       {controller === "agent" ? (
-        <div className="pointer-events-none absolute left-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
+        <div className="pointer-events-none absolute start-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
           <T>Agent controlling browser</T>
         </div>
       ) : null}

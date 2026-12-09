@@ -1,3 +1,5 @@
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+
 /** Platform-independent persisted notation; resolve Mod only when matching. */
 export function isMacKeyboard(
   platform = typeof navigator === "undefined" ? "" : navigator.platform,
@@ -122,9 +124,8 @@ export function labelKeys(keys: string, mac = isMacKeyboard()): string {
     pageup: "Page Up",
     pagedown: "Page Down",
   };
-  return keys
-    .split(" ")
-    .map((stroke) =>
+  return arrowSequence(
+    keys.split(" ").map((stroke) =>
       (stroke === "+" ? "plus" : stroke)
         .split("+")
         .map((part) =>
@@ -147,6 +148,6 @@ export function labelKeys(keys: string, mac = isMacKeyboard()): string {
                       : (names[part] ?? (part[0]?.toUpperCase() ?? "") + part.slice(1)),
         )
         .join("+"),
-    )
-    .join(" → ");
+    ),
+  );
 }

@@ -23,6 +23,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
+// SCIENT-FORK:START — the right-to-left test measures laid-out styles.
+import "~/index.css";
+// SCIENT-FORK:END
+
 const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
@@ -854,3 +858,25 @@ it("drops stale queued chunks on session reattach and terminal remount without s
   ]);
   expect(fixture.messages).toEqual([]);
 });
+
+// SCIENT-FORK:START — terminal right to left; needs this file's setup and Drawer.
+it("keeps the terminal's action buttons at its right edge in a right-to-left interface", async () => {
+  const { original } = setup();
+  await using screen = await render(
+    <div dir="rtl" style={{ width: 600 }}>
+      <Drawer threadRef={original} onCloseTerminal={() => {}} />
+    </div>,
+  );
+  // The terminal's lines start on the left, so the buttons stay off the prompt, on the right.
+  const drawer = screen.container.querySelector<HTMLElement>("[data-thread-terminal-drawer]")!;
+  const close = await vi.waitFor(() => {
+    const button = drawer.querySelector<HTMLElement>("button[aria-label^='Close Terminal']");
+    expect(button).toBeTruthy();
+    return button!;
+  });
+  const toolbar = close.parentElement!;
+  expect(drawer.getBoundingClientRect().right - toolbar.getBoundingClientRect().right).toBeLessThan(
+    16,
+  );
+});
+// SCIENT-FORK:END

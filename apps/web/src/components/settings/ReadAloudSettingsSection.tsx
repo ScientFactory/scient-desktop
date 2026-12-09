@@ -147,7 +147,7 @@ function LocalSpeechModel({
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {recommended && (
               <Badge variant="outline">
-                <StarIcon className="mr-1 size-3" />
+                <StarIcon className="me-1 size-3" />
                 {gt`Recommended`}
               </Badge>
             )}

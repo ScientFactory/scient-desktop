@@ -3,6 +3,10 @@ import { workEntryPathPresentation } from "./MessagesTimeline.logic";
 import { activityIssuePolicy } from "@t3tools/client-runtime/work-log/issue-presentation";
 import { CircleXIcon } from "lucide-react";
 import { TracePathLabel } from "~/scient/presentation/TracePathLabel";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+// SCIENT-FORK:START — work entry labels keep their reading order right to left.
+import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
 import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
@@ -779,6 +783,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-trace-label"
         : "text-secondary-label";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
+  // SCIENT-FORK:START — a command shown as the label reads left to right, like in a terminal,
+  // even in a right-to-left interface and with a Hebrew file name in it.
+  const labelIsCommand =
+    !isReasoning &&
+    !threadLabel &&
+    Boolean(workEntry.command?.trim()) &&
+    previewText === commandDisplayText(workEntry.command ?? "");
+  // SCIENT-FORK:END
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
@@ -835,6 +847,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
+              {...workEntryLabelDirectionProps(threadLabel?.text ?? previewText, labelIsCommand)}
               onClick={
                 wrapLabel
                   ? (event) => {

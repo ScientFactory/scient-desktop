@@ -1473,12 +1473,12 @@ function OpenCommandPaletteDialog(props: {
       // SCIENT-FORK:START — show a neutral pending indicator instead of Setup Required before cold discovery finishes.
       const isCheckingSource = source !== "url" && discoveryPending && !readiness.ready;
       const titleTrailingContent = readiness.ready ? undefined : isCheckingSource ? (
-        <span className="ml-auto text-muted-foreground text-xs">
+        <span className="ms-auto text-muted-foreground text-xs">
           <T>Checking…</T>
         </span>
       ) : (
         // SCIENT-FORK:END
-        <span className="ml-auto">
+        <span className="ms-auto">
           <SharedTooltipTrigger
             render={
               <Button
@@ -1495,7 +1495,7 @@ function OpenCommandPaletteDialog(props: {
               disabledHint ??
               gt`Open Settings -> Source control & issues to configure this provider.`
             }
-            side="left"
+            side="inline-start"
             align="end"
           />
         </span>

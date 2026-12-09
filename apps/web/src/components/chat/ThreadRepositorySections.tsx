@@ -131,7 +131,7 @@ const RepositorySection = memo(function RepositorySection(props: {
                 : (summary.branch ?? gt`Detached HEAD`)}
           </span>
           {summary?.isRepository ? (
-            <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+            <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
               {summary.pullRequest ? (
                 <span className="font-sans font-normal text-muted-foreground">
                   #{summary.pullRequest.number}
@@ -143,10 +143,10 @@ const RepositorySection = memo(function RepositorySection(props: {
                   aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
                   className="flex items-baseline gap-2"
                 >
-                  <span aria-hidden="true" className="text-diff-addition-foreground">
+                  <span dir="ltr" aria-hidden="true" className="text-diff-addition-foreground">
                     +{formatDiffCount(summary.insertions)}
                   </span>
-                  <span aria-hidden="true" className="text-diff-deletion-foreground">
+                  <span dir="ltr" aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffCount(summary.deletions)}
                   </span>
                 </span>

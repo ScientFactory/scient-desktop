@@ -589,6 +589,13 @@ export default defineConfig({
         files: ["apps/web/src/**"],
         rules: { "t3code/no-outset-state-indicators": "error" },
       },
+      // SCIENT-FORK:START — the interface mirrors in Hebrew; tests keep their own fixtures.
+      {
+        files: ["apps/web/src/**"],
+        excludeFiles: ["**/*.{test,spec,bench}.{ts,tsx}"],
+        rules: { "t3code/no-physical-direction-classes": "error" },
+      },
+      // SCIENT-FORK:END
       {
         files: ["apps/web/src/**"],
         rules: { "t3code/max-settings-description-length": "error" },

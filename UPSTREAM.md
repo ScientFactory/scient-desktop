@@ -2998,3 +2998,34 @@ the default on and the hub switch independent. Tests: the device default cases i
 `.github/SECURITY.md` is Scient's: reports go to Scient's address or a private advisory on
 `ScientFactory/scient-desktop`, not to T3's security address or policy page. Upstream edits to that
 file do not replace it; review them and keep Scient's contact.
+
+## Right-to-left interface
+
+Scient lays the whole interface out right to left for a right-to-left language (Hebrew first).
+T3's own app-wide right-to-left work (#43108) was still open when this landed; Scient did not port
+it. When T3 merges right-to-left support, Scient's side wins at these points, and T3's version of
+each is reviewed against them rather than taken:
+
+- One direction rule: `localeDirection` in `packages/shared/src/localeDirection.ts`, used by
+  `interfaceDirection.ts` and the catalog script. `I18nProvider.tsx` writes `<html dir>` after GT
+  and feeds Base UI's `DirectionProvider`; a failed catalog load keeps the current language.
+- Logical classes (`ms-`/`me-`, `ps-`/`pe-`, `start-`/`end-`, `text-start`) replace physical ones
+  across about 280 T3-owned web files, enforced by the oxlint rule
+  `no-physical-direction-classes`. Upstream code that reintroduces physical classes is converted
+  on merge, not exempted.
+- macOS title bar: `titleBarOverlay: true` in `DesktopWindow.ts` drives the window-controls inset
+  through the Window Controls Overlay (`windowControlsOverlay.ts`, `data-window-controls-side`), so
+  T3's fullscreen IPC bridge (`getWindowFullscreenState`, `onWindowFullscreenStateChange`, both
+  channels in `ipc/channels.ts`, the preload methods and the `packages/contracts/src/ipc.ts`
+  fields) is removed. T3's `wco:` reserves became `window-controls-end:` (`index.css`), which
+  follows the side the buttons are on in either direction. Do not restore the bridge alongside it.
+- Content keeps its own direction. Code, terminals, diffs and editors stay left to right through
+  one scoped rule in `scient/bidi/scient-interface-direction.css`
+  (`:root[dir="rtl"] :is(pre, code, …):not([dir], body [dir] *)`); #43108's global `pre, code`
+  rule is rejected because it overrides content that sets its own direction. The data grid stays
+  left to right; the LaTeX and Compute surfaces stay in English, left to right.
+- Arrow keys that move along a line go through `readingArrowKey`; catalog variables in
+  right-to-left languages carry first-strong isolates written by `scripts/lib/i18n-isolate.ts`.
+
+Tests: `apps/web/src/scient/bidi/`, `apps/web/src/i18n/runtime.scient.test.ts`,
+`scripts/lib/i18n-isolate.test.ts` and the rule's tests in `oxlint-plugin-t3code`.

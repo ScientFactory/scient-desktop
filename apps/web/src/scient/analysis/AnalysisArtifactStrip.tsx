@@ -494,7 +494,7 @@ export function AnalysisArtifactStrip(props: {
                 >
                   <button
                     type="button"
-                    className="block w-full cursor-pointer text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                    className="block w-full cursor-pointer text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
                     disabled={(!card.preview && !card.interactive) || pendingAction !== null}
                     onPointerDown={(event) =>
                       beginArtifactDrag(event, card.artifact, card.preview, thumbnailUrl)
@@ -594,7 +594,7 @@ export function AnalysisArtifactStrip(props: {
                 <T context="open the figure as an interactive page">Interactive</T>
               </span>
               {!choiceCard.interactive ? (
-                <span className="ml-auto text-[10px] text-muted-foreground">
+                <span className="ms-auto text-[10px] text-muted-foreground">
                   <T>Unavailable</T>
                 </span>
               ) : null}

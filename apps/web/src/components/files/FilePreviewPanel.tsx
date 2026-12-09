@@ -2652,14 +2652,16 @@ function FilePreviewPanelContent({
       const bounds = breadcrumbs.getBoundingClientRect();
       const element = current();
       const crumb = element?.getBoundingClientRect();
-      if (
-        crumb &&
-        bounds.width < width &&
-        crumb.left >= bounds.left - 1 &&
-        crumb.right <= bounds.left + width + 1 &&
-        crumb.right > bounds.right + 1
-      ) {
-        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (crumb && bounds.width < width) {
+        // SCIENT-FORK:START — measured from the strip's start edge, which stays put as the strip
+        // narrows: the right one right to left.
+        const rtl = breadcrumbs.matches(":dir(rtl)");
+        const crumbStart = rtl ? bounds.right - crumb.right : crumb.left - bounds.left;
+        const crumbEnd = rtl ? bounds.right - crumb.left : crumb.right - bounds.left;
+        if (crumbStart >= -1 && crumbEnd <= width + 1 && crumbEnd > bounds.width + 1) {
+          // SCIENT-FORK:END
+          element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       }
       width = bounds.width;
     });
@@ -2759,7 +2761,8 @@ function FilePreviewPanelContent({
             ref={breadcrumbRef}
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
+            // SCIENT-FORK: the current crumb's width is capped by the strip's (`cqw`).
+            className="@container min-w-0 flex-1"
             data-file-breadcrumbs
           >
             {/* SCIENT-FORK:START — a workspace file's crumbs browse with Scient's picker and carry the rename control; host paths and folders walked up by crumbs keep upstream's navigating crumbs */}

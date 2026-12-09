@@ -313,7 +313,7 @@ function AccountRow({
             </span>
           )}
           <span className="grid min-w-0 gap-1">
-            <span className="truncate text-left">{account.name}</span>
+            <span className="truncate text-start">{account.name}</span>
             <span className="truncate text-xs text-muted-foreground">
               {detail ??
                 (details.kind === "website" && (university || !account.secrets.password)
@@ -1086,7 +1086,7 @@ function ListRow({
             {icon}
           </span>
           <span className="grid min-w-0 gap-1">
-            <span className="truncate text-left">{title}</span>
+            <span className="truncate text-start">{title}</span>
             <span className="truncate text-xs text-muted-foreground">{detail}</span>
           </span>
         </span>
@@ -1304,7 +1304,7 @@ function ApiKeysDialog({
                   <KeyRoundIcon className="size-4 text-muted-foreground" />
                 </span>
                 <span className="grid min-w-0 gap-1">
-                  <span className="truncate text-left">{row.name}</span>
+                  <span className="truncate text-start">{row.name}</span>
                   <span className="truncate text-xs text-muted-foreground">
                     {onlyIn(row, messages) ?? keyDetail(row)}
                   </span>
@@ -1379,7 +1379,7 @@ function ApiKeysDialog({
                       ? gt`These connections will need a key again.`
                       : gt`These connections will use the replacement key.`}
                   </p>
-                  <ul className="list-disc pl-5">
+                  <ul className="list-disc ps-5">
                     {affectedKey.row.uses.map((use) => (
                       <li
                         key={

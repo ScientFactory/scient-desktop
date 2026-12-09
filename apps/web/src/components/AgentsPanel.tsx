@@ -172,7 +172,7 @@ function AgentRow({ agent }: { agent: RuntimeSubagent }) {
           </span>
         ) : null}
       </span>
-      <span className="col-start-3 row-start-1 min-w-14 text-right font-mono text-2xs text-muted-foreground/80">
+      <span className="col-start-3 row-start-1 min-w-14 text-end font-mono text-2xs text-muted-foreground/80">
         <span className="inline-flex items-center gap-1">
           <AgentElapsed agent={agent} />
           {agent.status === "completed" ? (
@@ -289,7 +289,7 @@ function WorkflowScriptView({
           variant="ghost-muted"
           onClick={onClose}
           aria-label={gt`Close script`}
-          className="ml-auto"
+          className="ms-auto"
         >
           <X aria-hidden className="size-3" />
         </Button>
@@ -345,7 +345,7 @@ function PhaseSection({
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         className={cn(
-          "mt-2 flex w-full items-center gap-1.5 rounded-sm px-1.5 text-left text-3xs font-medium uppercase tracking-wider hover:bg-accent/40",
+          "mt-2 flex w-full items-center gap-1.5 rounded-sm px-1.5 text-start text-3xs font-medium uppercase tracking-wider hover:bg-accent/40",
           phase.state === "done"
             ? "text-success-foreground"
             : phase.state === "running"
@@ -368,7 +368,7 @@ function PhaseSection({
               : gt`${{ active: phase.activeCount }} active · ${{ settled: phase.settledCount }} done`}
         </span>
         {!open && phase.members.length > 0 ? (
-          <span className="ml-auto flex items-center gap-0.5">
+          <span className="ms-auto flex items-center gap-0.5">
             {phase.members.map((member) => (
               <StatusDot key={member.id} status={member.status} />
             ))}
@@ -422,7 +422,7 @@ function ExpandedWorkflowSection({
             {"{}"} <T context="workflow script">script</T>
           </button>
         ) : null}
-        <span className="ml-auto font-mono normal-case text-muted-foreground/80">
+        <span className="ms-auto font-mono normal-case text-muted-foreground/80">
           {gt`${{ settled }}/${{ total: members.length }} settled`}
         </span>
         <Button
@@ -486,14 +486,14 @@ function CollapsedWorkflowSection({
       <button
         type="button"
         onClick={onExpand}
-        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/40"
+        className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-start hover:bg-accent/40"
         aria-expanded={false}
       >
         <StatusDot status={failed > 0 ? "failed" : group.workflow.status} />
         <span className="truncate text-sm">
           {group.workflow.workflowName ?? group.workflow.title}
         </span>
-        <span className="ml-auto flex items-center gap-1.5 font-mono text-2xs text-muted-foreground/80">
+        <span className="ms-auto flex items-center gap-1.5 font-mono text-2xs text-muted-foreground/80">
           {failed > 0 ? (
             <span className="text-destructive-foreground">{gt`${{ count: failed }} failed`}</span>
           ) : null}

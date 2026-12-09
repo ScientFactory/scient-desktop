@@ -517,7 +517,7 @@ export function EditableCustomModelsContent({
                           <CollapsibleTrigger className="group inline-flex items-center gap-1">
                             <ChevronRightIcon
                               aria-hidden="true"
-                              className="size-3 group-data-panel-open:rotate-90"
+                              className="size-3 group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100"
                             />
                             <T>Model limits</T>
                           </CollapsibleTrigger>
@@ -580,7 +580,7 @@ export function EditableCustomModelsContent({
             })}
           </div>
           <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
-            <span className="mr-auto">
+            <span className="me-auto">
               {keyMissing(connection)
                 ? gt`Key unavailable`
                 : accountFor(connection)
