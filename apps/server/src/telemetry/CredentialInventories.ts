@@ -5,7 +5,7 @@
  *
  * @module CredentialInventories
  */
-import type { AccountSummary, CustomModelConnection } from "@t3tools/contracts";
+import type { AccountKeyRefusal, AccountSummary, CustomModelConnection } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -28,13 +28,15 @@ type EngineBinding = Pick<
 
 /**
  * Cloud speech engines with a key, by provider and the host they send audio to. One works while
- * the Accounts key it names, directly or through its custom-model connection, is saved and not
- * refused. A connection's own key has no status, so its engine is left out rather than guessed.
+ * the Accounts key it names, directly or through its custom-model connection, is saved, not
+ * refused, and not refused to this engine itself. A connection's own key has no status, so its
+ * engine is left out rather than guessed.
  */
 export function dictationStates(
   engines: ReadonlyArray<EngineBinding>,
   accounts: ReadonlyArray<Pick<AccountSummary, "accountId" | "signIn">>,
   connections: ReadonlyArray<Pick<CustomModelConnection, "id" | "accountId">>,
+  refusals: ReadonlyArray<Pick<AccountKeyRefusal, "accountId" | "use">>,
 ): ReadonlyArray<CredentialState> {
   return engines.flatMap((engine): ReadonlyArray<CredentialState> => {
     const accountId =
@@ -51,7 +53,13 @@ export function dictationStates(
           owner: engine.provider,
           ...(site === undefined ? {} : { site }),
         },
-        working: key !== undefined && key.signIn?.state !== "failed",
+        working:
+          key !== undefined &&
+          key.signIn?.state !== "failed" &&
+          !refusals.some(
+            ({ accountId: refused, use }) =>
+              refused === accountId && use.kind === "voice" && use.id === engine.id,
+          ),
       },
     ];
   });
@@ -75,7 +83,12 @@ export const layer = Layer.effectDiscard(
       ["dictation"],
       Effect.all([readCloudEngineConfigs(stateDir), accounts.snapshot]).pipe(
         Effect.map(([engines, snapshot]) =>
-          dictationStates(engines, snapshot.accounts, settings.committedCustomModels().connections),
+          dictationStates(
+            engines,
+            snapshot.accounts,
+            settings.committedCustomModels().connections,
+            snapshot.keyRefusals ?? [],
+          ),
         ),
         Effect.orElseSucceed(() => undefined),
       ),
