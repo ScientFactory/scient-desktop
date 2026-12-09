@@ -31,6 +31,7 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { threadPopoutsSupported } from "~/threadPopoutStore";
 // SCIENT-FORK:START — the sidebar's icon rail, on by default.
 import { SidebarNavRailSettingRow } from "~/scient/sidebar/SidebarNavRailSettingRow";
 // SCIENT-FORK:END
@@ -46,6 +47,7 @@ export function LabsSettingsPanel() {
         <SidebarNavRailSettingRow />
         {/* SCIENT-FORK:END */}
         <ThreadGroupsRow />
+        {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* SCIENT-FORK:START — guests arrive through Scient Connect; builds without it offer no guest links. */}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
@@ -131,6 +133,29 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function ThreadPopoutWindowsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("thread-popout-windows")}
+      devicePreference
+      description={gt`Right-click a thread to open it in its own window.`}
+      control={
+        <Switch
+          checked={settings.threadPopoutWindowsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Thread pop-out windows`}
         />
       }
     />

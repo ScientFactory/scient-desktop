@@ -4,7 +4,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
-  EventId,
+  EventId, // SCIENT-FORK: emitThreadEvent, kept for Scient's browser tests
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -188,7 +188,7 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
   } satisfies OrchestrationV2TurnItem;
 }
 
-export function assistantItem(
+function assistantItem(
   threadId: ThreadId,
   runId: RunId,
   id: string,
@@ -726,8 +726,6 @@ export async function updateProviders(providers: ReadonlyArray<unknown>): Promis
 }
 // SCIENT-FORK:END
 
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
-
 /** Answers one RPC method with `handler` until disposed. */
 export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
   const previous = handlers[method];
@@ -739,6 +737,9 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
     },
   };
 }
+
+// SCIENT-FORK:START — Scient's browser tests deliver live run and turn-item updates.
+type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
@@ -756,3 +757,4 @@ export async function emitThreadEvent(
     } as OrchestrationV2ThreadStreamItem),
   );
 }
+// SCIENT-FORK:END

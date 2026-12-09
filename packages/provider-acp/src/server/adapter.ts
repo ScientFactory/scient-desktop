@@ -11815,6 +11815,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             // SCIENT-FORK:START — host copy depends on the session's grants, so they are delivered state.
             // Only host copy reads the grants; upstream's default composer does not.
             ...(mcpSession === undefined || flavor.application?.composePrompt === undefined

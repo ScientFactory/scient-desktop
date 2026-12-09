@@ -9,7 +9,10 @@ import {
   type ClaudeWorkflowMembers,
   makeClaudeWorkflowMembers,
 } from "../scient-provider/ClaudeWorkflowMemberPresentation.ts";
-import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
+import {
+  buildScientAwareness,
+  buildScientBrowserAwareness,
+} from "../../provider/ScientAwareness.ts";
 // SCIENT-FORK:START — derive Claude read-only allowlist from ScientToolFacts.
 import { CLAUDE_READ_ONLY_SCIENT_MCP_TOOLS } from "../../mcp/ScientToolCatalog.ts";
 // SCIENT-FORK:END
@@ -2925,16 +2928,21 @@ const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
 `;
 
+// SCIENT-FORK:START — Scient's browser copy, with upstream's Claude note (CLAUDE_SCIENT_TOOL_PROJECTION).
+// The main prompt gets it from Scient's awareness; native subagents get it from the hook below.
+const CLAUDE_BROWSER_INSTRUCTIONS = buildScientBrowserAwareness(CLAUDE_SCIENT_TOOL_PROJECTION);
+// SCIENT-FORK:END
+
 // Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      // SCIENT-FORK:START Scient device copy
-      additionalContext: SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-      // SCIENT-FORK:END
-    },
-  });
+const subagentInstructions =
+  (additionalContext: string): HookCallback =>
+  () =>
+    Promise.resolve({
+      hookSpecificOutput: {
+        hookEventName: "SubagentStart",
+        additionalContext,
+      },
+    });
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2954,6 +2962,8 @@ export function makeClaudeQueryOptions(input: {
   readonly scientAwareness?: string;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
+  /** The thread's T3 MCP session holds the `preview` capability. */
+  readonly browserToolsAvailable?: boolean;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -3058,6 +3068,8 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
+  const browserInstructions =
+    input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
@@ -3130,11 +3142,27 @@ export function makeClaudeQueryOptions(input: {
       ].join("\n\n"),
       // SCIENT-FORK:END Scient granted awareness and runtime instruction composition
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
+            ...(deviceInstructions || browserInstructions
+              ? {
+                  SubagentStart: [
+                    {
+                      hooks: [
+                        subagentInstructions(
+                          [
+                            ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
+                            ...(deviceInstructions
+                              ? // SCIENT-FORK: Scient device copy.
+                                [SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
+                              : []),
+                          ].join("\n\n"),
+                        ),
+                      ],
+                    },
+                  ],
+                }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
@@ -16200,6 +16228,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ...(mcpOverrides.mcpServers === undefined
                 ? {}
                 : { mcpServers: mcpOverrides.mcpServers }),
+              browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
               permissionMode: queryPolicy.permissionMode,
               ...(queryPolicy.allowDangerouslySkipPermissions === undefined

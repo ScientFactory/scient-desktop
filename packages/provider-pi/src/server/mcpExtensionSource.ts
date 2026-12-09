@@ -1,5 +1,8 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
 // SCIENT-FORK:START — Scient Extensions: settings servers' helpers, shared with Scient Agent.
@@ -7,6 +10,8 @@ import { SETTINGS_SERVER_EXTENSION_HELPERS } from "@t3tools/shared/settingsServe
 // SCIENT-FORK:END
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
+
+export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
@@ -55,6 +60,8 @@ const SETTINGS_SERVERS_FILE_ENV = ${JSON.stringify(T3_MCP_SETTINGS_SERVERS_FILE_
 // SCIENT-FORK:END
 const RUNTIME_GUIDANCE_ENV = "PI_RUNTIME_GUIDANCE";
 const TOOL_NAME_MAP_ENV = "PI_TOOL_NAME_MAP";
+const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${
     // SCIENT-FORK:START — serialize the selected host copy into generated source.
     JSON.stringify(orchestrationInstructions.trim())
@@ -978,6 +985,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       toolSearchNote(),
       endpoint && token ? ORCHESTRATION_INSTRUCTIONS : "",
       endpoint && token ? PULL_REQUEST_LINKING_INSTRUCTIONS : "",
+      // Host awareness carries the browser text.
+      endpoint && token && !awareness && env(BROWSER_TOOLS_ENV) === "1" ? BROWSER_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
       .join("\\n\\n");

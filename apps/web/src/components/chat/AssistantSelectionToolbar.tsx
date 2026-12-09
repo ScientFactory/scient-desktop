@@ -25,8 +25,10 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { CitationActionBar } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext, type CitationDestination } from "~/scient/chat/sideChatCitation";
+import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function SelectionCitationToolbar<T extends { readonly text: string }>({
@@ -70,12 +72,14 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   const backgroundThread = use(BackgroundThreadContext);
   const sideChatOffered = use(SideChatCitationContext) !== null;
   const gt = useGT();
+  const view = useOwnerWindow();
+  const portalContainer = usePortalContainer();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
@@ -114,7 +118,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       }
       // A selection can cross blocks with different clipping ancestors.
       const common = captured.sourceAnchor.range.commonAncestorContainer;
-      const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+      const walker = view.document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
       let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
       let visible =
         captured.sourceAnchor.resolveRects !== undefined &&
@@ -123,7 +127,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
         if (!captured.sourceAnchor.range.intersectsNode(node)) continue;
         if (node.parentElement && getComputedStyle(node.parentElement).userSelect === "none")
           continue;
-        const fragment = document.createRange();
+        const fragment = view.document.createRange();
         fragment.selectNodeContents(node);
         if (node === captured.sourceAnchor.range.startContainer) {
           fragment.setStart(node, captured.sourceAnchor.range.startOffset);
@@ -211,16 +215,16 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       action.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
-    if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
-    document.addEventListener("selectionchange", actions.selectionChanged);
+    if (!backgroundThread) view.document.addEventListener("keydown", focusActions, true);
+    view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      document.removeEventListener("keydown", focusActions, true);
-      document.removeEventListener("selectionchange", actions.selectionChanged);
+      view.document.removeEventListener("keydown", focusActions, true);
+      view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       unsubscribe?.();
       actionsRef.current = null;
     };
-  }, [allowPreventedSelectionStart, backgroundThread, capture, viewport, subscribeSelection]);
+  }, [allowPreventedSelectionStart, backgroundThread, capture, view, viewport, subscribeSelection]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -230,7 +234,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   };
   const cite = (destination: CitationDestination) => {
     if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor, destination)) return false;
-    if (!preserveSelection) window.getSelection()?.removeAllRanges();
+    if (!preserveSelection) view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
@@ -245,7 +249,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   const read = readAction
     ? () => {
         readAction();
-        window.getSelection()?.removeAllRanges();
+        view.getSelection()?.removeAllRanges();
         dismiss();
       }
     : undefined;
@@ -268,7 +272,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,
-    document.body,
+    portalContainer ?? document.body,
   );
 }
 
@@ -291,9 +295,10 @@ export function AssistantSelectionToolbar({
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
 }) {
+  const view = useOwnerWindow();
   const capture = () => {
     if (!viewport) return null;
-    const captured = captureAssistantTextSelection(viewport, window.getSelection());
+    const captured = captureAssistantTextSelection(viewport, view.getSelection());
     const messageId = captured?.source.dataset.assistantCitationSource;
     if (!captured || !messageId) return null;
     return {

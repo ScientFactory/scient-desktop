@@ -51,6 +51,7 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
@@ -689,6 +690,30 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
     }
     yield* electronWindow.reveal(window.value);
   }),
+});
+
+export const allowThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  // SCIENT-FORK:START — the asking app window owns the pop-out; several app windows can ask.
+  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name, event) {
+    if (event === undefined) return;
+    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name, event.sender.id);
+  }),
+  // SCIENT-FORK:END
+});
+
+export const revealThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  // SCIENT-FORK:START — the asking app window owns the pop-out; several app windows can ask.
+  handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name, event) {
+    if (event === undefined) return;
+    yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name, event.sender.id);
+  }),
+  // SCIENT-FORK:END
 });
 
 const htmlFullscreenStates = new WeakMap<

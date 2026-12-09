@@ -46,7 +46,8 @@ import { environmentServerConfigsAtom } from "../../state/server";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
- * over chat, or focusing an existing panel tab when the reveal is forced.
+ * over chat unless the open panel already has the tab, or focusing an existing
+ * panel tab when the reveal is forced.
  */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
@@ -68,14 +69,12 @@ export function revealServerTabs(
     // SCIENT-FORK:START
     latestReveal = session;
     // SCIENT-FORK:END
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    const surface = panel?.surfaces.find(
+      (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
+    );
     if (surface && force) {
       // SCIENT-FORK:START — forced reveals share the pending-file departure lane.
-      const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
       requestActiveSurfaceDeparture(threadRef, surface.id, () => {
         const current = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
         if (
@@ -90,7 +89,7 @@ export function revealServerTabs(
         useRightPanelStore.getState().revealSurface(threadRef, surface.id);
       });
       // SCIENT-FORK:END
-    } else if (!surface) {
+    } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
   }

@@ -775,6 +775,19 @@ function OpenCommandPaletteDialog(props: {
     }
     return true;
   };
+  const openProjectNewThread = (
+    projectRef: ScopedProjectRef,
+    // SCIENT-FORK: opening an existing folder passes its navigation intent and handoff.
+    options?: Parameters<typeof handleNewThread>[1],
+  ) => {
+    const group =
+      addProjectDraftId === null
+        ? undefined
+        : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
+    return group
+      ? handleNewThread(projectRef, { ...options, group })
+      : handleNewThread(projectRef, options); // SCIENT-FORK: options
+  };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
@@ -783,7 +796,7 @@ function OpenCommandPaletteDialog(props: {
     if (!projectOpen.isCurrent()) return;
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
-      await handleNewThread(projectRef);
+      await openProjectNewThread(projectRef);
     }
   };
   const openAddedProject = async (
@@ -2487,7 +2500,7 @@ function OpenCommandPaletteDialog(props: {
         });
       } else {
         const navigationResult = await settlePromise(() =>
-          handleNewThread(scopeProjectRef(existing.environmentId, existing.id), {
+          openProjectNewThread(scopeProjectRef(existing.environmentId, existing.id), {
             navigationIntent,
             onNavigationReady: handoff,
           }),

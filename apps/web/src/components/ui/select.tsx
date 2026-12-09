@@ -9,6 +9,7 @@ import { useContext } from "react";
 import { cn } from "~/lib/utils";
 import { OverlayScrollScope } from "./overlay-scroll-scope";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { usePortalContainer } from "./portal-container";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
@@ -166,8 +167,10 @@ function SelectPopup({
   portalContainer?: SelectPrimitive.Portal.Props["container"];
 }) {
   const scrollScope = useContext(OverlayScrollScope);
+  // SCIENT-FORK: an explicit portalContainer wins over the pop-out window's container.
+  const inheritedContainer = usePortalContainer();
   return (
-    <SelectPrimitive.Portal container={portalContainer}>
+    <SelectPrimitive.Portal container={portalContainer ?? inheritedContainer}>
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}

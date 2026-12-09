@@ -1563,8 +1563,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
     };
     const onKeyDown = (event: Event) => {
+      // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+      const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
       if (
-        event instanceof KeyboardEvent &&
+        event instanceof formWindow.KeyboardEvent &&
         event.target instanceof Node &&
         composerFormRef.current?.contains(event.target) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
@@ -2999,10 +3001,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // not moved on to type somewhere else, such as a browser page or a document.
   const insertVoiceTranscript = (text: string) => {
     voiceBusyRef.current = false;
-    const active = document.activeElement;
+    // A thread pop-out's composer has its own window, focus and selection.
+    const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
+    const active = ownerDocument.activeElement;
     const focusEditorAfterReplace =
       (active !== null && composerFormRef.current?.contains(active) === true) ||
-      shouldRefocusComposerOnWindowFocus(active, document.getSelection());
+      shouldRefocusComposerOnWindowFocus(active, ownerDocument.getSelection());
     return applyVoiceTranscript(promptRef.current, text, (rangeStart, rangeEnd, replacement) =>
       applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
     );
