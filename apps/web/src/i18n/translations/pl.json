@@ -29634,6 +29634,7 @@
   "4ce0ed431793c08c": "Zaloguj się przez Google",
   "76049dab9c194eb7": "Połączono z Antigravity, ale nie zgłoszono dostępnego modelu.",
   "c9ccbbf062f38101": "Antigravity wymaga uwagi",
+  "9fa7eb75d6c8b414": ["Ostatnio zweryfikowano ", ["time"], "."],
   "f677d56798c852bf": ["Dane użyte do połączenia: ", ["credentials"], "."],
   "c2c67dc218e17211": "Połączono z użyciem skonfigurowanych danych logowania.",
   "4dc016f33307bb64": "Antigravity gotowe",

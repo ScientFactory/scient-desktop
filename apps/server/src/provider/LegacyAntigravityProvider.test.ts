@@ -178,6 +178,7 @@ describe("checkAntigravityProviderStatus wiring", () => {
       );
       expect(draft.status).toBe("ready");
       expect(draft.auth.status).toBe("authenticated");
+      expect(draft.auth.lastVerifiedAt).toBe(draft.checkedAt);
       expect(draft.version).toBe("1.1.17");
       expect(draft.models.map((model) => model.slug)).toEqual(["gemini-3.7-flash"]);
       expect(commands).toHaveLength(2);

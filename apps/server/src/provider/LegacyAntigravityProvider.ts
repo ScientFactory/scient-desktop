@@ -423,7 +423,8 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
       if (discoveryResult.code === 0) {
         const rawSlugs = parseAgyModelsOutput(discoveryResult.stdout);
         discoveredModels = groupAntigravityModels(rawSlugs);
-        auth = { ...auth, status: "authenticated" };
+        // `agy models` itself verified the account, unlike the ACP runtime's initialize-only checks.
+        auth = { ...auth, status: "authenticated", lastVerifiedAt: checkedAt };
         if (discoveredModels.length === 0) {
           discoveryWarning = "Antigravity authenticated successfully but returned no models.";
         }

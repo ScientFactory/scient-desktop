@@ -26722,6 +26722,7 @@
   "4ce0ed431793c08c": "Iniciar sesión con Google",
   "76049dab9c194eb7": "Antigravity está conectado, pero no informó de ningún modelo disponible.",
   "c9ccbbf062f38101": "Antigravity requiere atención",
+  "9fa7eb75d6c8b414": ["Verificado por última vez ", ["time"], "."],
   "f677d56798c852bf": ["Conectado con ", ["credentials"], "."],
   "c2c67dc218e17211": "Conectado con tus credenciales configuradas.",
   "4dc016f33307bb64": "Antigravity está listo",

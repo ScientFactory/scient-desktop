@@ -27148,6 +27148,7 @@
   "4ce0ed431793c08c": "Mit Google anmelden",
   "76049dab9c194eb7": "Antigravity ist verbunden, hat aber kein verfügbares Modell gemeldet.",
   "c9ccbbf062f38101": "Antigravity erfordert Aufmerksamkeit",
+  "9fa7eb75d6c8b414": ["Zuletzt bestätigt: ", ["time"]],
   "f677d56798c852bf": ["Verbunden mit ", ["credentials"], "."],
   "c2c67dc218e17211": "Mit deinen konfigurierten Zugangsdaten verbunden.",
   "4dc016f33307bb64": "Antigravity ist bereit",
