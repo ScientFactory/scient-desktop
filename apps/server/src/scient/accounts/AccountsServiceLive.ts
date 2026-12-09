@@ -118,7 +118,7 @@ import {
   readConnectedSources,
 } from "./signIn/connectedCodeSources.ts";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
-import { withNeedsYouSettled } from "./needsYou.ts";
+import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
   pinRefusal,
@@ -9131,15 +9131,28 @@ export const layer = Layer.effect(
                     "look",
                   )
                 : account.summary;
+            const turnedRefused = next.key === "refused" && !refused;
+            const written =
+              summary === account.summary ? state : replaceAccount({ ...account, summary });
+            const needId = keyNeedId(accountId);
             yield* commit(
               {
-                ...(summary === account.summary ? state : replaceAccount({ ...account, summary })),
+                ...written,
                 keyRefusals: next.refusals,
+                // Asked once, whoever the work was for; it ends when the key works or is replaced.
+                ...(turnedRefused
+                  ? {
+                      needsYou: [
+                        ...(written.needsYou ?? []).filter((need) => need.needId !== needId),
+                        { needId, name: summary.name, detail: "Key refused", accountId, since: at },
+                      ],
+                    }
+                  : {}),
               },
               true,
             );
             // The service's refusal reported once, when the key turns refused.
-            return next.key === "refused" && !refused ? summary : undefined;
+            return turnedRefused ? summary : undefined;
           }),
         ).pipe(
           // The refusal this write records breaks the key as the use that met it.

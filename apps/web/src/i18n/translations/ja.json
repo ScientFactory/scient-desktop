@@ -18641,6 +18641,7 @@
   "d13328dad1f7c2cb": ["以前の ", ["agent"], " のキーを使用"],
   "56355a171c6fba4f": ["削除時にアカウントに保持: ", ["keys"]],
   "ffcfc3d5389fdadb": "チャットを開く",
+  "aeb26bf6fcbadb8b": "キーを置き換える",
   "0bd2d5af40e04e87": [
     ["name"],
     " changed since this new password for ",

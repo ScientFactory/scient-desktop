@@ -58,7 +58,9 @@ back.
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
 use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. In the key's editor each use is a link to that
+it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
+with **Replace key**, whether or not you were watching the work that used it; it goes when you
+replace the key or it works again. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.
@@ -242,7 +244,9 @@ with no chat opens Accounts. On the phone, what waits with no chat shows at the 
 list and of Accounts & secrets, and a sign-in there has **Sign in**: Scient types what it may, and
 you approve the push or pick the code on the phone. When an agent's question goes unanswered, it waits here instead of
 holding up the agent: a sign-in with **Sign in**, an approval or a key or password an agent asked you
-to save with **Open chat**, where you can answer the agent again.
+to save with **Open chat**, where you can answer the agent again. A refused key and a connected
+service that lost its sign-in or key are listed here too, once each, with **Replace key**,
+**Sign in** or **Manage**; the work that met them carries on without waiting.
 
 **Sign in** opens the site's own sign-in beside your work. Scient types what it may and you finish
 the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the site lets you in.

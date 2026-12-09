@@ -1504,6 +1504,33 @@ describe("connector token lifecycle", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("asks the person once to sign in again, whatever call met it, until signed in", () =>
+    Effect.gen(function* () {
+      const raised: Array<unknown> = [];
+      const open = new Set<string>();
+      const accounts = Layer.mock(AccountsService)({
+        setNeedsYou: (need) =>
+          Effect.sync(() => {
+            raised.push(need);
+            open.add(need.needId);
+          }),
+        clearNeedsYou: (needId) => Effect.sync(() => void open.delete(needId)),
+      });
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts));
+      const connectorId = yield* harness.connectSecure();
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(4)));
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(5)));
+      const needId = `connector:${connectorId}`;
+      expect(raised).toEqual([{ needId, name: "Vendor", detail: "Needs sign-in", connectorId }]);
+      expect([...open]).toEqual([needId]);
+      yield* harness.signIn(connectorId);
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
+      expect(open.size).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a rotated token in memory when it cannot be saved", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

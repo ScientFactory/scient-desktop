@@ -158,7 +158,9 @@ A service's page has three cards.
 its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Reconnect** to switch accounts or after the service revoked access. A service with a key has a
 **Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
-**⋯** menu offers **Test**, which checks that the service answers.
+**⋯** menu offers **Test**, which checks that the service answers. A service that loses its sign-in
+or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
+Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
