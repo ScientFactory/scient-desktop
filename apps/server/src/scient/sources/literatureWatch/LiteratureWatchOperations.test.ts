@@ -4,8 +4,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import { updateLiteratureWatchDefinition } from "@scientfactory/scient-sources";
 import { scientLibraryLocation } from "@scientfactory/scient-sources/library-root";
-import { createLiteratureWatch } from "@scientfactory/scient-sources/literature-watch-store";
+import {
+  changeLiteratureWatchHeader,
+  createLiteratureWatch,
+} from "@scientfactory/scient-sources/literature-watch-store";
 
 import {
   literatureWatchAbstracts,
@@ -98,6 +102,61 @@ describe("LiteratureWatchOperations", () => {
         now,
       });
       expect(briefing.items).toHaveLength(1);
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a briefing's instructions after a reporting edit and gives the next run the new ones", async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-watch-ops-"));
+    try {
+      const library = scientLibraryLocation(dir);
+      const now = new Date("2026-12-02T12:00:00Z");
+      const watch = await createLiteratureWatch(library, {
+        definition: {
+          title: "Replay",
+          request: "Hippocampal replay",
+          details: "Report species.",
+          queries: { pubmed: "replay[tiab]" },
+          everyDays: 7,
+        },
+        actor: "user",
+        now,
+      });
+      const options = {
+        request: async (url: URL) => ({
+          url,
+          status: 200,
+          body: JSON.stringify({ esearchresult: { count: "0", idlist: [] } }),
+        }),
+        keys: {},
+        pace: noPace,
+        now,
+      };
+
+      const run = await startLiteratureWatchRun(library, watch.watchId, options);
+      await changeLiteratureWatchHeader(library, watch.watchId, (header) => {
+        const { title, request, queries, everyDays } = header;
+        const definition = { title, request, details: "Report sample size.", queries, everyDays };
+        return updateLiteratureWatchDefinition(header, definition, now).header;
+      });
+      await literatureWatchTitles(library, run, 0);
+      const { briefing } = await publishLiteratureWatch(library, {
+        watchId: watch.watchId,
+        runId: run.runId,
+        picks: [],
+        now,
+      });
+      expect(briefing.instructions).toEqual({
+        request: "Hippocampal replay",
+        details: "Report species.",
+      });
+
+      const next = await startLiteratureWatchRun(library, watch.watchId, options);
+      expect(next.instructions).toEqual({
+        request: "Hippocampal replay",
+        details: "Report sample size.",
+      });
     } finally {
       await NodeFSP.rm(dir, { recursive: true, force: true });
     }

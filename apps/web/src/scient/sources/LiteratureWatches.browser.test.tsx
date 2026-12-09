@@ -251,4 +251,55 @@ describe("LiteratureWatchesView v2", () => {
     await userEvent.click(page.getByRole("button", { name: "Open in Library" }));
     expect(openedSource).toHaveBeenCalledWith("src-existing-2");
   });
+
+  const nothingNew = "Nothing new this time.";
+  const noMatches = "No matches in what was searched.";
+  it.each([
+    { case: "every service answered in full", openalex: {}, says: nothingNew },
+    {
+      case: "a service failed",
+      openalex: { status: "failed", error: "HTTP 503" },
+      says: noMatches,
+    },
+    {
+      case: "a service has blocked days",
+      openalex: { blocked: [{ from: "2026-11-20", to: "2026-11-20" }] },
+      says: noMatches,
+    },
+  ] as const)("says nothing is new only when it is sure ($case)", async ({ openalex, says }) => {
+    resetMocks();
+    mocks.list.mockResolvedValue({
+      watches: [
+        { watchId: "watch-1", title: "Hippocampal replay", everyDays: 7, paused: false, unread: 0 },
+      ],
+      unread: 0,
+    });
+    const { watch } = sampleWatch();
+    const { summary: _summary, ...briefing } = watch.briefing!;
+    const answered = {
+      from: "2026-11-01",
+      to: "2026-12-01",
+      status: "complete",
+      found: 0,
+    } as const;
+    mocks.read.mockResolvedValue({
+      watch: {
+        ...watch,
+        briefing: {
+          ...briefing,
+          openedAt: "2026-12-01T11:00:00Z",
+          services: [
+            { service: "pubmed", ...answered },
+            { service: "openalex", ...answered, ...openalex },
+          ],
+          screened: 0,
+          items: [],
+        },
+      },
+    });
+
+    await using _screen = await render(<Harness />);
+    await expect.element(page.getByText(says)).toBeVisible();
+    expect(page.getByText(says === nothingNew ? noMatches : nothingNew).query()).toBeNull();
+  });
 });

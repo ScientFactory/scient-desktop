@@ -93,47 +93,47 @@ describe("literatureWatch v2 domain & split store", () => {
     expect(parts.filter((p) => p.ids).map((p) => p.ids)).toEqual([["c1"], ["c2", "c3", "c4"]]);
   });
 
-  it("enforces server-verified evidence and summary citation validity on publish", () => {
-    const now = new Date("2026-12-02T12:00:00Z");
-    const header: LiteratureWatchHeader = {
-      formatVersion: 2,
-      watchId: "watch-test",
-      title: "Hippocampal replay",
-      request: "Hippocampal replay studies",
-      queries: { pubmed: "hippocampal replay[tiab]" },
-      everyDays: 7,
-      covered: {},
-      briefingIndex: [],
-      createdAt: "2026-12-01T00:00:00Z",
-      createdBy: "user",
-      updatedAt: "2026-12-01T00:00:00Z",
-    };
-    const baseRun: LiteratureWatchRun = {
-      formatVersion: 1,
-      watchId: "watch-test",
-      runId: "run-2026-12-02-abc12345",
-      startedAt: "2026-12-02T11:55:00Z",
-      instructions: { request: header.request },
-      queries: header.queries,
-      services: [
-        {
-          service: "pubmed",
-          from: "2026-11-01",
-          to: "2026-12-02",
-          status: "complete",
-          found: 1,
-          total: 1,
-          planned: [{ from: "2026-11-01", to: "2026-12-02" }],
-          read: [{ from: "2026-11-01", to: "2026-12-02" }],
-        },
-      ],
-      alreadySeen: 0,
-      candidates: [{ ...makeFound(), candidateId: "c1" }],
-      delivered: 1,
-      abstractReadIds: [],
-      revision: 0,
-    };
+  const now = new Date("2026-12-02T12:00:00Z");
+  const header: LiteratureWatchHeader = {
+    formatVersion: 2,
+    watchId: "watch-test",
+    title: "Hippocampal replay",
+    request: "Hippocampal replay studies",
+    queries: { pubmed: "hippocampal replay[tiab]" },
+    everyDays: 7,
+    covered: {},
+    briefingIndex: [],
+    createdAt: "2026-12-01T00:00:00Z",
+    createdBy: "user",
+    updatedAt: "2026-12-01T00:00:00Z",
+  };
+  const baseRun: LiteratureWatchRun = {
+    formatVersion: 1,
+    watchId: "watch-test",
+    runId: "run-2026-12-02-abc12345",
+    startedAt: "2026-12-02T11:55:00Z",
+    instructions: { request: header.request },
+    queries: header.queries,
+    services: [
+      {
+        service: "pubmed",
+        from: "2026-11-01",
+        to: "2026-12-02",
+        status: "complete",
+        found: 1,
+        total: 1,
+        planned: [{ from: "2026-11-01", to: "2026-12-02" }],
+        read: [{ from: "2026-11-01", to: "2026-12-02" }],
+      },
+    ],
+    alreadySeen: 0,
+    candidates: [{ ...makeFound(), candidateId: "c1" }],
+    delivered: 1,
+    abstractReadIds: [],
+    revision: 0,
+  };
 
+  it("enforces server-verified evidence and summary citation validity on publish", () => {
     // Rejects claiming abstract evidence when abstract was never delivered
     expect(() =>
       publishLiteratureWatchRun(
@@ -200,6 +200,40 @@ describe("literatureWatch v2 domain & split store", () => {
     expect(md).toContain("# Hippocampal replay");
     expect(md).toContain("Offline ripples trigger striatal dopamine [1].");
     expect(md).toContain("### 1. [Hippocampal sharp-wave ripples");
+  });
+
+  it("keeps a run's days owed while titles are unscreened, so the next run plans them again", () => {
+    const run: LiteratureWatchRun = {
+      ...baseRun,
+      candidates: [
+        ...baseRun.candidates,
+        {
+          ...makeFound({
+            title: "Second paper about sleep oscillations and memory",
+            ids: { pmid: "40000002" },
+          }),
+          candidateId: "c2",
+        },
+      ],
+    };
+    const planned = { from: "2026-11-01", to: "2026-12-02" };
+
+    const partly = publishLiteratureWatchRun(header, [], run, { picks: [] }, now);
+    expect(partly.briefing).toMatchObject({ screened: 1, unscreened: 1 });
+    expect(partly.seen).toHaveLength(1);
+    expect(partly.header.unread?.pubmed?.pending).toEqual([planned]);
+    expect(literatureWatchPlan(partly.header, "pubmed", now).spans).toEqual([
+      { ...planned, lane: "retry" },
+    ]);
+
+    const screened = publishLiteratureWatchRun(
+      header,
+      [],
+      { ...run, delivered: 2 },
+      { picks: [] },
+      now,
+    );
+    expect(screened.header.unread).toBeUndefined();
   });
 
   it("counts unopened briefings including empty or incomplete briefings", () => {

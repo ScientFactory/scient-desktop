@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../../../config.ts";
@@ -37,13 +38,20 @@ const environmentId = EnvironmentId.make("env-watch-mcp-test");
 const projectId = ProjectId.make("project-watch-mcp-test");
 const threadId = ThreadId.make("thread-watch-mcp-test");
 const providerInstanceId = ProviderInstanceId.make("codex");
+const decodeManaged = Schema.decodeUnknownSync(
+  ScientLiteratureWatchToolkit.tools.scient_watch_manage.successSchema,
+);
+const decodeWatches = Schema.decodeUnknownSync(
+  ScientLiteratureWatchToolkit.tools.scient_watches.successSchema,
+);
 
 function makeToolkitLayer(options: {
   readonly root: string;
   readonly stateDir: string;
   readonly scheduledTaskId: string | null;
+  readonly tasks?: Map<string, ScheduledTask>;
 }) {
-  const tasks = new Map<string, ScheduledTask>();
+  const tasks = options.tasks ?? new Map<string, ScheduledTask>();
   const scheduler = Layer.mock(ScheduledTaskService)({
     list: () => Effect.succeed({ tasks: [...tasks.values()] }),
     upsert: (input: ScheduledTaskUpsertInput) => {
@@ -252,5 +260,61 @@ describe("ScientLiteratureWatchToolkit handlers", () => {
           Effect.ensuring(Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }))),
         );
       }),
+  );
+
+  it.effect("leaves a watch paused in Scheduled tasks paused when chat edits it", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-watch-mcp-")),
+      );
+      const stateDir = NodePath.join(dir, "state");
+      yield* Effect.promise(() => NodeFSP.mkdir(stateDir));
+      const tasks = new Map<string, ScheduledTask>();
+      return yield* Effect.gen(function* () {
+        const toolkit = yield* ScientLiteratureWatchToolkit;
+        const result = <A, E, R>(effect: Effect.Effect<Stream.Stream<A, E, R>, E, R>) =>
+          effect.pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((chunks) => chunks.at(-1)!),
+          );
+        const created = yield* result(
+          toolkit.handle("scient_watch_manage", {
+            change: {
+              action: "create",
+              title: "Grid cells",
+              request: "Entorhinal grid cell papers",
+              queries: { pubmed: '"grid cell*"[tiab]' },
+              everyDays: 7,
+              runNow: false,
+            },
+          }),
+        );
+        const watchId = decodeManaged(created.result).watchId!;
+        const taskId = literatureWatchScheduledTaskId(watchId);
+        // The person turns the watch off in Scheduled tasks.
+        tasks.set(taskId, { ...tasks.get(taskId)!, enabled: false });
+        const detail = yield* result(toolkit.handle("scient_watches", { watchId }));
+        const { settingsVersion } = decodeWatches(detail.result).watch!;
+
+        yield* result(
+          toolkit.handle("scient_watch_manage", {
+            watchId,
+            change: {
+              action: "update",
+              ifMatch: settingsVersion,
+              patch: { title: "Grid cells in bats" },
+            },
+          }),
+        );
+        expect(tasks.get(taskId)).toMatchObject({
+          title: "Literature watch: Grid cells in bats",
+          enabled: false,
+        });
+      }).pipe(
+        Effect.provide(makeToolkitLayer({ root: dir, stateDir, scheduledTaskId: null, tasks })),
+        Effect.ensuring(Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true }))),
+      );
+    }),
   );
 });

@@ -7,11 +7,16 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ensureScientLibrary,
   scientLibraryLocation,
+  type ScientLibraryLocation,
 } from "@scientfactory/scient-sources/library-root";
-import { readLiteratureWatchBriefing } from "@scientfactory/scient-sources/literature-watch-store";
+import {
+  claimLiteratureWatchRun,
+  readLiteratureWatchBriefing,
+} from "@scientfactory/scient-sources/literature-watch-store";
 import {
   ProjectId,
   ProviderInstanceId,
+  ScheduledTaskError,
   type ScheduledTask,
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -23,6 +28,7 @@ import { vi } from "vite-plus/test";
 
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { ScheduledTaskService } from "../../../scheduledTasks/ScheduledTaskService.ts";
+import type { ResolveSourceIdentifierBatch } from "../SourceIdentifierAdd.ts";
 import {
   literatureWatchAbstracts,
   literatureWatchTitles,
@@ -65,6 +71,7 @@ function makeFakeScheduleLayer() {
   const tasks = new Map<string, ScheduledTask>();
   const runNowIds: string[] = [];
   const deletedIds: string[] = [];
+  const control = { failDelete: false };
 
   const scheduler = Layer.mock(ScheduledTaskService)({
     list: () => Effect.succeed({ tasks: [...tasks.values()] }),
@@ -97,6 +104,9 @@ function makeFakeScheduleLayer() {
       return Effect.succeed({ task });
     },
     delete: ({ id }) => {
+      if (control.failDelete) {
+        return Effect.fail(new ScheduledTaskError({ message: "Scheduler unavailable." }));
+      }
       deletedIds.push(id);
       tasks.delete(id);
       return Effect.succeed({ id });
@@ -116,8 +126,35 @@ function makeFakeScheduleLayer() {
     tasks,
     runNowIds,
     deletedIds,
+    control,
   };
 }
+
+const withLibrary = <A, E, R>(use: (library: ScientLibraryLocation) => Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.promise(async () => {
+      const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-watch-routes-"));
+      await ensureScientLibrary(dir);
+      return scientLibraryLocation(dir);
+    }),
+    use,
+    (library) => Effect.promise(() => NodeFSP.rm(library.root, { recursive: true, force: true })),
+  );
+
+const createWatch = (library: ScientLibraryLocation) =>
+  createLibraryLiteratureWatch({
+    library,
+    root: library.root,
+    definition: {
+      title: "Hippocampal replay",
+      request: "Replay and ripples in memory consolidation",
+      queries: { pubmed: "hippocampal replay[tiab]" },
+      everyDays: 7,
+    },
+    actor: "user",
+    runNow: false,
+    runner,
+  });
 
 describe("LiteratureWatchRoutes", () => {
   it.effect(
@@ -316,4 +353,118 @@ describe("LiteratureWatchRoutes", () => {
         );
       }),
   );
+
+  it.effect("keeps nothing when a kept paper may already be in the Library", () => {
+    const { layer } = makeFakeScheduleLayer();
+    return withLibrary((library) =>
+      Effect.gen(function* () {
+        const { watchId } = yield* createWatch(library);
+        const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-12-02T12:00:00Z"));
+        const paper = (candidateId: string, doi: string) => ({
+          candidateId,
+          title: "Replay during sleep predicts planning",
+          authors: ["Lovelace A"],
+          authorCount: 1,
+          services: ["pubmed" as const],
+          ids: { doi },
+        });
+        yield* Effect.promise(async () => {
+          await claimLiteratureWatchRun(
+            library,
+            {
+              formatVersion: 1,
+              watchId,
+              runId: "run-1",
+              startedAt: now.toISOString(),
+              services: [],
+              alreadySeen: 0,
+              candidates: [paper("c1", "10.1000/one"), paper("c2", "10.1000/two")],
+              delivered: 2,
+            },
+            now,
+          );
+          await publishLiteratureWatch(library, {
+            watchId,
+            runId: "run-1",
+            picks: ["c1", "c2"].map((candidateId) => ({
+              candidateId,
+              why: "On topic.",
+              details: [],
+              evidence: "title" as const,
+            })),
+            now,
+          });
+        });
+        // Every identifier resolves to the same title, lead author and year.
+        const sameWork: ResolveSourceIdentifierBatch = async (identifiers) =>
+          identifiers.map((identifier) => ({
+            status: "found" as const,
+            identifier,
+            retrievedAt: now.toISOString(),
+            metadata: {
+              type: "article" as const,
+              title: "Replay during sleep predicts planning",
+              creators: [
+                {
+                  creatorType: "author",
+                  givenName: "Ada",
+                  familyName: "Lovelace",
+                  literalName: null,
+                },
+              ],
+              issuedRaw: "2026",
+              issuedYear: 2026,
+              identifiers: [identifier],
+              abstract: null,
+              abstractSections: [],
+              containerTitle: null,
+              publisher: null,
+              volume: null,
+              issue: null,
+              pages: null,
+              language: null,
+              url: null,
+            },
+          }));
+        const keep = (candidateId: string) =>
+          changeLibraryLiteratureWatch(
+            library,
+            watchId,
+            { action: "keep", briefingId: "run-1", candidateId },
+            sameWork,
+          );
+
+        expect((yield* keep("c1")).kept?.outcome).toBe("imported");
+        expect(yield* keep("c2")).toEqual({ kept: { outcome: "ambiguous" } });
+        const briefing = yield* Effect.promise(() =>
+          readLiteratureWatchBriefing(library, watchId, "run-1"),
+        );
+        expect(briefing.items[1]?.triage).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("owes the schedule's removal when it fails, and deleting again removes it", () => {
+    const { layer, tasks, control } = makeFakeScheduleLayer();
+    return withLibrary((library) =>
+      Effect.gen(function* () {
+        const { watchId } = yield* createWatch(library);
+        const remove = changeLibraryLiteratureWatch(
+          library,
+          watchId,
+          { action: "delete" },
+          async () => [],
+        );
+
+        control.failDelete = true;
+        expect(yield* remove).toEqual({ scheduleCleanupPending: true });
+        expect(tasks.size).toBe(1);
+        expect((yield* listLibraryLiteratureWatches(library)).watches).toHaveLength(0);
+
+        control.failDelete = false;
+        expect(yield* remove).toEqual({});
+        expect(tasks.size).toBe(0);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
 });
