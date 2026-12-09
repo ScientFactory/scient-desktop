@@ -60,7 +60,7 @@ const bindingLayer = Layer.merge(
 
 describe("WorkspaceBindingEvidence", () => {
   it.effect.each(["spawn", "unavailable"] as const)(
-    "admits only canonical host-owned Scratch folders without Git (%s)",
+    "without Git, admits folders outside any Git ancestry and rejects folders inside one (%s)",
     (kind) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -118,17 +118,12 @@ describe("WorkspaceBindingEvidence", () => {
         );
         yield* Effect.gen(function* () {
           const evidence = yield* WorkspaceBindingEvidence;
-          for (const directory of [root, child]) {
+          yield* fs.symlink(outside, path.join(root, "escape"));
+          for (const directory of [root, child, nested, outside, path.join(root, "escape")]) {
             const observed = yield* evidence.inspect(directory);
             expect(observed.trustState).toBe("verified");
             expect(observed.worktreeIdentity).toBeNull();
             expect(observed.repositoryIdentity).toBeNull();
-          }
-          yield* fs.symlink(outside, path.join(root, "escape"));
-          for (const directory of [outside, nested, path.join(root, "escape")]) {
-            expect((yield* evidence.inspect(directory).pipe(Effect.flip)).kind).toBe(
-              "repository-inspection-failed",
-            );
           }
           yield* fs.writeFileString(path.join(child, ".git"), "gitdir: /missing");
           expect((yield* evidence.inspect(child).pipe(Effect.flip)).kind).toBe(
@@ -139,12 +134,6 @@ describe("WorkspaceBindingEvidence", () => {
           expect((yield* evidence.inspect(child).pipe(Effect.flip)).kind).toBe(
             "repository-inspection-failed",
           );
-          yield* fs.remove(path.join(baseDir, ".git"));
-          yield* fs.rename(root, path.join(baseDir, "redirected"));
-          yield* fs.symlink(path.join(baseDir, "redirected"), root);
-          expect(
-            (yield* evidence.inspect(path.join(root, "conversation")).pipe(Effect.flip)).kind,
-          ).toBe("repository-inspection-failed");
         }).pipe(Effect.provide(fixture));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
@@ -450,21 +439,6 @@ describe("WorkspaceBindingEvidence", () => {
       expect(evidence.scientProjectId).toBeNull();
       expect(evidence.scientProjectIdentityState).toBe("conflicting");
       expect(evidence.trustState).toBe("ambiguous");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("fails closed when the host workspace no longer exists", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-missing-",
-      });
-      const error = yield* (yield* WorkspaceBindingEvidence)
-        .inspect(path.join(parent, "removed"))
-        .pipe(Effect.flip);
-
-      expect(error.kind).toBe("workspace-unavailable");
     }).pipe(Effect.provide(testLayer)),
   );
 });

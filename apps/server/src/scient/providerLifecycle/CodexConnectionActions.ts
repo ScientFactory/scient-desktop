@@ -1,8 +1,4 @@
-import type {
-  CodexSettings,
-  ProviderConnectionFailureReason,
-  ProviderConnectionMethod,
-} from "@t3tools/contracts";
+import type { CodexSettings, ProviderConnectionMethod } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -16,22 +12,14 @@ import {
   openCodexAppServerConnection,
 } from "../../provider/CodexProvider.ts";
 import { type ProviderConnectionActions } from "../../provider/ScientProviderInstanceSeams.ts";
-import { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
+import {
+  ProviderConnectionActionError,
+  providerConnectionActionError as connectionError,
+} from "./ProviderConnectionActions.ts";
 
 const LOGIN_ACCOUNT_VERIFY_TIMEOUT = Duration.seconds(20);
 const LOGIN_ACCOUNT_POLL_INTERVAL = Duration.millis(500);
 const FRESH_PROCESS_VERIFY_TIMEOUT = Duration.seconds(20);
-
-const connectionError = (
-  message: string,
-  cause?: unknown,
-  reason?: ProviderConnectionFailureReason,
-) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
 
 function methodParams(
   method: Extract<ProviderConnectionMethod, "codex_browser" | "codex_device_code">,

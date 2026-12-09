@@ -1,16 +1,10 @@
-import { resolveBrandIcon } from "./BrandIcons.ts";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import {
-  makeSharedPluginStore,
-  sharedPluginDisplayName,
-  sharedPluginShelfRank,
-  sharedPluginIcon,
-} from "./SharedPluginStore.ts";
+import { makeSharedPluginStore } from "./SharedPluginStore.ts";
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const fixture = Effect.gen(function* () {
@@ -65,21 +59,6 @@ const fixture = Effect.gen(function* () {
   return { home, clone, agent, path, write };
 });
 describe("shared marketplace store", () => {
-  it("uses the brand pack, own logo, verified author brand, then a neutral fallback", () => {
-    const logo = "data:image/png;base64,YQ==";
-    expect(resolveBrandIcon("Claude")).toBeDefined();
-    expect(sharedPluginIcon("Notion", logo, "elsewhere", "someone")).toBe(
-      resolveBrandIcon("Notion"),
-    );
-    expect(sharedPluginIcon("unknown", logo, "claude-plugins-official", "Anthropic")).toBe(logo);
-    expect(
-      sharedPluginIcon("agent-sdk-dev", undefined, "claude-plugins-official", "Anthropic"),
-    ).toBe(resolveBrandIcon("Claude"));
-    expect(sharedPluginIcon("unknown", undefined, "elsewhere", "Anthropic")).toBeUndefined();
-    expect(
-      sharedPluginIcon("unknown", undefined, "claude-plugins-official", "someone"),
-    ).toBeUndefined();
-  });
   it.effect("preserves manifest categories and filters before paging", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -258,51 +237,6 @@ it.effect(
         expect(commands).toEqual([["plugin", "marketplace", "add", "org/lab"]]);
         yield* store.ensureMarketplace!({ name: "lab", source: "https://github.com/org/lab.git" });
         expect(commands).toHaveLength(1);
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it("ranks reviewed plugins before familiar brands and formats readable slug names", () => {
-  const entries = [
-    { name: "unbranded" },
-    { name: "github" },
-    { name: "partner", review: { state: "done", by: { type: "partner" } } },
-    { name: "anthropic", review: { state: "done", by: { type: "anthropic" } } },
-  ];
-  expect(
-    entries
-      .sort(
-        (a, b) => sharedPluginShelfRank(a.name, a.review) - sharedPluginShelfRank(b.name, b.review),
-      )
-      .map((entry) => entry.name),
-  ).toEqual(["anthropic", "partner", "github", "unbranded"]);
-  expect(sharedPluginShelfRank("unknown", { state: "pending", by: { type: "anthropic" } })).toBe(5);
-  expect(sharedPluginDisplayName("github-api-pdf-tools")).toBe("GitHub API PDF Tools");
-});
-
-it.effect(
-  "previews reviewed plugins before brands and other entries regardless of catalog order",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { home, clone, path, write } = yield* fixture;
-        yield* write(path.join(clone, ".claude-plugin", "marketplace.json"), {
-          name: "claude-plugins-official",
-          plugins: [
-            { name: "other", source: "./plugins/other" },
-            { name: "github", displayName: "GitHub", source: "./plugins/github" },
-            { name: "review", source: "./plugins/review" },
-          ],
-        });
-        const store = yield* makeSharedPluginStore({
-          kind: "claude",
-          claudeHome: home,
-          installed: () => Effect.succeed({ plugins: [], sequence: 1 }),
-          run: () => Effect.fail({ message: "Read-only fixture" }),
-        });
-        expect(
-          (yield* store.search({ preview: true })).entries.map((entry) => entry.displayName),
-        ).toEqual(["Review", "GitHub", "Other"]);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );

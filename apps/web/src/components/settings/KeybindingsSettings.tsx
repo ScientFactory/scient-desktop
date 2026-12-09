@@ -86,6 +86,7 @@ import {
   buildKeybindingCommandOptions,
   buildWhenVariableOptions,
   commandLabel,
+  commandMatchesQuery,
   DEFAULT_WHEN_VARIABLE,
   isKnownWhenVariable,
   keybindingConflictLabels,
@@ -445,14 +446,14 @@ function WhenExpressionNodeEditor({
           {onRemove ? (
             <WhenExpressionRemoveButton
               label={whenNodeRemoveLabel(node, depth, m)}
-              className="ml-auto"
+              className="ms-auto"
               onRemove={onRemove}
             />
           ) : null}
         </div>
-        <div className="relative pl-4">
-          <span className="absolute top-0 bottom-0 left-1.5 w-px bg-border/70" aria-hidden />
-          <span className="absolute top-4 left-1.5 h-px w-2.5 bg-border/70" aria-hidden />
+        <div className="relative ps-4">
+          <span className="absolute top-0 bottom-0 start-1.5 w-px bg-border/70" aria-hidden />
+          <span className="absolute top-4 start-1.5 h-px w-2.5 bg-border/70" aria-hidden />
           <WhenExpressionNodeEditor
             node={node.node}
             variables={variables}
@@ -558,24 +559,24 @@ function WhenExpressionNodeEditor({
         {onRemove ? (
           <WhenExpressionRemoveButton
             label={whenNodeRemoveLabel(node, depth, m)}
-            className="ml-auto"
+            className="ms-auto"
             onRemove={onRemove}
           />
         ) : null}
       </div>
       <div className="space-y-2">
         {childEntries.map(({ child, key }) => (
-          <div key={key} className="relative pl-4">
+          <div key={key} className="relative ps-4">
             <span
               className={cn(
-                "absolute top-0 bottom-0 left-1.5 w-px",
+                "absolute top-0 bottom-0 start-1.5 w-px",
                 depth === 0 ? "bg-border" : "bg-border/70",
               )}
               aria-hidden
             />
             <span
               className={cn(
-                "absolute top-4 left-1.5 h-px w-2.5",
+                "absolute top-4 start-1.5 h-px w-2.5",
                 depth === 0 ? "bg-border" : "bg-border/70",
               )}
               aria-hidden
@@ -973,10 +974,11 @@ function WhenClauseControl({
   onChange: (value: KeybindingWhenNode | undefined) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
-  // Closing unmounts the builder, which drops an unparsed draft and keeps the last valid value.
   const gt = useGT();
+  const [openCount, setOpenCount] = useState(0);
   const handleOpenChange = (open: boolean) => {
-    if (!open) onValidityChange(true);
+    if (open) setOpenCount((count) => count + 1);
+    else onValidityChange(true);
   };
 
   return (
@@ -991,11 +993,15 @@ function WhenClauseControl({
         }
         aria-label={editLabel}
       >
-        <span className="truncate font-mono">{expression || gt`Always`}</span>
+        {/* A when clause is code: "!terminalFocus" reads left to right. */}
+        <span className="truncate font-mono" dir={expression ? "ltr" : undefined}>
+          {expression || gt`Always`}
+        </span>
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>
         <WhenExpressionBuilder
+          key={openCount}
           value={value}
           variables={variables}
           onChange={onChange}
@@ -1155,7 +1161,7 @@ function KeybindingSettingsRow(props: KeybindingRowProps) {
             row={row}
             editor={editor}
             isSaving={isSaving}
-            pillClassName="-mr-1.5"
+            pillClassName="-me-1.5"
           />
         </div>
       }
@@ -1275,9 +1281,7 @@ function NewKeybindingCommandSelect({
       items={commandOptions}
       defaultOpen
       itemToStringLabel={(command) => commandLabel(command, m)}
-      filter={(command, query) =>
-        `${command} ${commandLabel(command, m)}`.toLowerCase().includes(query.trim().toLowerCase())
-      }
+      filter={(command, query) => commandMatchesQuery(command, query, m)}
       autoHighlight
       value={draft.commandDraft || null}
       onValueChange={(value) => value && draft.setCommandDraft(value)}

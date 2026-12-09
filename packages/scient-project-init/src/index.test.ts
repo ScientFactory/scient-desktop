@@ -14,8 +14,6 @@ import {
   SCIENT_PREVIOUS_TRANSACTION_FILE,
   SCIENT_PROJECT_FILE,
   SCIENT_TRANSACTION_FILE,
-  renderAgentsTemplate,
-  renderProjectTemplate,
 } from "./index.ts";
 
 const fixtures: string[] = [];
@@ -36,20 +34,6 @@ afterEach(async () => {
 });
 
 describe("Scient project initialization", () => {
-  it("starts with broad project guidance without choosing the project's domain", () => {
-    const project = renderProjectTemplate("My project");
-    const agents = renderAgentsTemplate();
-
-    expect(project).toContain("# My project");
-    expect(project).toContain("## Current focus");
-    expect(project).toContain("## Continuation notes");
-    expect(project).toContain("Remove guidance comments");
-    expect(agents).toContain("Follow explicit user instructions");
-    expect(agents).toContain("first-principles reasoning");
-    expect(agents).toContain("do not update them automatically after every task");
-    expect(`${project}\n${agents}`).not.toMatch(/scientific domain|scientific project/iu);
-  });
-
   it("expands a home-relative root before inspecting it", async () => {
     const directoryName = `.scient-project-init-missing-${NodeCrypto.randomUUID()}`;
     const inspection = await inspectScientProject(`~/${directoryName}`);
@@ -116,16 +100,6 @@ describe("Scient project initialization", () => {
       identity,
     );
     expect(await NodeFSP.readFile(skillPath)).toEqual(skillBytes);
-  });
-
-  it("exposes the validated project identity to Scient-owned feature stores", async () => {
-    const root = await fixture();
-    await initializeScientProject({ root });
-
-    const identity = await readScientProjectIdentity(root);
-
-    expect(identity.formatVersion).toBe(1);
-    expect(identity.projectId).toMatch(/^[0-9a-f-]{36}$/u);
   });
 
   it("does not expose identity for an ordinary folder", async () => {

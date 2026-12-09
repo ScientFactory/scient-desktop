@@ -250,27 +250,6 @@ describe("native OMP lifecycle", () => {
     ),
   );
 
-  it.live("closes a settled native OMP owner without inventing another turn outcome", () =>
-    run(
-      Effect.gen(function* () {
-        const f = yield* fixture();
-        const p = peer();
-        const s = yield* f.open(p.makeProcess);
-        const seen = yield* observe(s);
-        yield* s.start({ text: "Finish first" });
-        yield* p.promptDelivered();
-        yield* p.finish();
-        expect(yield* seen.terminal()).toMatchObject({ status: "completed" });
-        yield* s.close;
-        yield* seen.ended;
-        expect(p.state.shutdowns).toBe(1);
-        expect(NodeFS.existsSync(f.lock())).toBe(false);
-        expect(s.runtime.providerSession.status).toBe("stopped");
-        expect(seen.events.filter((event) => event.type === "turn.terminal")).toHaveLength(1);
-      }),
-    ),
-  );
-
   it.live("fences old native OMP frames from a replacement conversation process", () =>
     run(
       Effect.gen(function* () {

@@ -9,7 +9,6 @@ import {
   rebaseLocalDocumentDraft,
   resolveDocumentConflictWithDisk,
   resolveDocumentConflictWithLocal,
-  setDocumentMode,
 } from "./session.ts";
 
 describe("Document session", () => {
@@ -32,20 +31,6 @@ describe("Document session", () => {
       expectedRevision: "r1",
       editVersion: 1,
     });
-  });
-
-  it("changes rich-document editability without creating a save intent", () => {
-    const source = "- one\n  - two\n";
-    let session = createDocumentSession({ source, revision: "sha256:before" });
-
-    for (let index = 0; index < 100; index += 1) {
-      session = setDocumentMode(session, "write");
-      session = setDocumentMode(session, "read");
-    }
-
-    expect(session.draftSource).toBe(source);
-    expect(session.editVersion).toBe(0);
-    expect(beginDocumentSave(session)).toBeNull();
   });
 
   it("creates save intent only for an actual source change", () => {

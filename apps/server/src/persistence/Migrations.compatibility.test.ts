@@ -4,9 +4,9 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "./Migrations.ts";
-import { runScientMigrations } from "../orchestration-v2/scient-fork/schema.ts";
+import { runScientMigrations } from "../orchestration-v2/scient-fork/scientMigrator.ts";
 
-for (const previousId of [49, 50, 52, 71] as const) {
+for (const previousId of [49, 50, 71] as const) {
   it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
     `migration compatibility after ${previousId}`,
     (it) => {
@@ -105,6 +105,15 @@ for (const previousId of [49, 50, 52, 71] as const) {
               [127, "WorkflowOpenedRunReceipts"],
               [128, "WorkflowRunTagIndex"],
               [129, "PullRequestThreadIndex"],
+              [130, "WorkflowRunReferenceLookup"],
+              [131, "ScheduledTaskPendingOutcome"],
+              [132, "ScheduledRunPromptIndex"],
+              [133, "RunRestartContinuationIndex"],
+              [134, "PendingSettleScripts"],
+              [135, "CleanMessageSearchIndex"],
+              [136, "WorkflowRunResultPreviews"],
+              [137, "DropCommandReceiptSequenceIndex"],
+              [138, "StripStoredToolOutputImageBytes"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

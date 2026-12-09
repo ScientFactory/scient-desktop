@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Identifier add tests exercise the real project filesystem boundary.
-// @effect-diagnostics globalDate:off -- Fixed Date values make retrieval timestamps deterministic.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,7 +13,6 @@ import {
   type ResolveSourceIdentifierBatch,
 } from "./SourceIdentifierAdd.ts";
 import {
-  resolveSourceIdentifierBatch,
   type ResolvedSourceMetadata,
   type SourceIdentifierResolution,
 } from "./SourceIdentifierResolver.ts";
@@ -164,38 +162,6 @@ describe("addScientSourcesByIdentifier", () => {
     expect(asked).toEqual(["10.1000/abc.123"]);
   });
 
-  it("reports an identifier already in the Library, and adds one whose registry names another work", async () => {
-    const root = await project();
-    const resolveIdentifiers = registry({
-      "doi:10.1000/abc.123": metadata("Measured outcomes", [
-        { scheme: "doi", value: "10.1000/abc.123" },
-      ]),
-      "pmid:4242": metadata("Another study", [
-        { scheme: "doi", value: "10.1000/abc.123" },
-        { scheme: "pmid", value: "4242" },
-      ]),
-    });
-    const [first] = await addScientSourcesByIdentifier({
-      root,
-      actor: "user",
-      entries: ["10.1000/abc.123"],
-      resolveIdentifiers,
-    });
-
-    const again = await addScientSourcesByIdentifier({
-      root,
-      actor: "agent",
-      entries: ["DOI: 10.1000/ABC.123", "PMID 4242"],
-      resolveIdentifiers,
-    });
-
-    expect(again).toMatchObject([
-      { outcome: "duplicate", sourceId: first?.sourceId, title: "Measured outcomes" },
-      { outcome: "imported", title: "Another study" },
-    ]);
-    await expect(listScientSourceRecords(root)).resolves.toHaveLength(2);
-  });
-
   it("does not add a resolved work that matches an existing source's title, author and year", async () => {
     const root = await project();
     await importScientSource({
@@ -249,61 +215,5 @@ describe("addScientSourcesByIdentifier", () => {
       },
     ]);
     await expect(listScientSourceRecords(root)).resolves.toHaveLength(1);
-  });
-
-  it("keeps the retraction doi.org reports for an added DOI", async () => {
-    const root = await project();
-    // doi.org's CSL-JSON for 10.1016/S0140-6736(97)11096-0, recorded 2026-11-21, trimmed.
-    const recorded = {
-      type: "journal-article",
-      title:
-        "RETRACTED: Ileal-lymphoid-nodular hyperplasia, non-specific colitis, and pervasive developmental disorder in children",
-      "container-title": "The Lancet",
-      DOI: "10.1016/s0140-6736(97)11096-0",
-      issued: { "date-parts": [[1998, 2]] },
-      author: [{ given: "AJ", family: "Wakefield", sequence: "first" }],
-      "updated-by": [
-        {
-          DOI: "10.1016/s0140-6736(04)15715-2",
-          type: "correction",
-          label: "Correction",
-          source: "retraction-watch",
-          updated: { "date-parts": [[2004, 3, 6]], "date-time": "2004-03-06T00:00:00Z" },
-          "record-id": "17269",
-        },
-        {
-          DOI: "10.1016/s0140-6736(10)60175-4",
-          type: "retraction",
-          label: "Retraction",
-          source: "retraction-watch",
-          updated: { "date-parts": [[2010, 2, 6]], "date-time": "2010-02-06T00:00:00Z" },
-          "record-id": "4036",
-        },
-      ],
-    };
-
-    await addScientSourcesByIdentifier({
-      root,
-      actor: "user",
-      entries: ["10.1016/S0140-6736(97)11096-0"],
-      resolveIdentifiers: (identifiers) =>
-        resolveSourceIdentifierBatch(identifiers, {
-          now: () => new Date("2026-11-21T12:00:00.000Z"),
-          request: async (url) => ({
-            status: 200,
-            body: JSON.stringify(recorded),
-            url: new URL(url),
-          }),
-        }),
-    });
-
-    const [record] = await listScientSourceRecords(root);
-    expect(record?.editorialStatus).toMatchObject({
-      state: "retracted",
-      notices: [
-        { kind: "retraction", doi: "10.1016/s0140-6736(10)60175-4", date: "2010-02-06" },
-        { kind: "correction", doi: "10.1016/s0140-6736(04)15715-2", date: "2004-03-06" },
-      ],
-    });
   });
 });

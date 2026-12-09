@@ -21,6 +21,9 @@ import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 const CONNECTOR_PROXY_ROUTE_PREFIX = "/mcp/connectors";
 
 const isConnectorId = Schema.is(ConnectorId);
+const REQUEST_TOO_LARGE = `MCP requests to connected services are limited to ${
+  CONNECTOR_MAX_REQUEST_BYTES / (1024 * 1024)
+} MiB.`;
 
 class RequestTooLarge {
   readonly _tag = "RequestTooLarge";
@@ -101,20 +104,12 @@ const handler = Effect.gen(function* () {
   if (method === "POST") {
     const declaredLength = Number(request.headers["content-length"] ?? "0");
     if (declaredLength > CONNECTOR_MAX_REQUEST_BYTES) {
-      return jsonError(
-        413,
-        "request_too_large",
-        "MCP requests to connected services are limited to 4 MiB.",
-      );
+      return jsonError(413, "request_too_large", REQUEST_TOO_LARGE);
     }
     const read = yield* readBoundedBody(request).pipe(Effect.result);
     if (read._tag === "Failure") {
       return read.failure instanceof RequestTooLarge
-        ? jsonError(
-            413,
-            "request_too_large",
-            "MCP requests to connected services are limited to 4 MiB.",
-          )
+        ? jsonError(413, "request_too_large", REQUEST_TOO_LARGE)
         : jsonError(400, "bad_request", "The request body could not be read.");
     }
     body = read.success;

@@ -2,9 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ScientPdfEditSourceJson, type ScientPdfEditSaveResult } from "@t3tools/contracts";
 import type { PreparedConnection } from "../connection/model.ts";
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 const encodePdfEditSource = Schema.encodeEffect(ScientPdfEditSourceJson);
 
@@ -25,10 +23,8 @@ export const saveEnvironmentPdfEdit = Effect.fn("clientRuntime.state.saveEnviron
       new Blob([new Uint8Array(input.bytes)], { type: "application/pdf" }),
       input.source.fileName,
     );
-    return yield* executeAuthenticatedEnvironmentHttpRequest({
+    return yield* executeScientEnvironmentHttpRequest({
       prepared: input.prepared,
-      signer: yield* Effect.serviceOption(ManagedRelayDpopSigner),
-      remoteAuthorization: yield* Effect.serviceOption(RemoteEnvironmentAuthorization),
       method: "POST",
       url: (urls) => urls.save(),
       timeoutMs: 120_000,

@@ -10,13 +10,11 @@ import {
   managedRuntimeSmokeEnvironment,
   managedRuntimeTargetKey,
   resolveReviewedCodexArtifact,
-  type ManagedCodexRuntimeProgress,
   type ManagedRuntimeArtifact,
 } from "@scientfactory/provider-runtime";
 import type {
   CodexSettings,
   ProviderManagedRuntimeAction,
-  ProviderRuntimeDiagnostics,
   ProviderRuntimeSummary,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -29,13 +27,10 @@ import type * as CodexErrors from "effect-codex-app-server/errors";
 
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { openCodexAppServerConnection } from "../../provider/CodexProvider.ts";
-import type {
-  ProviderManagedRuntimeActions,
-  ProviderManagedRuntimeProgress,
-} from "../../provider/ScientProviderInstanceSeams.ts";
+import type { ProviderManagedRuntimeActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
   isProviderConnectionActionError,
-  ProviderConnectionActionError,
+  providerConnectionActionError as runtimeError,
 } from "./ProviderConnectionActions.ts";
 import {
   ManagedRuntimeCatalog,
@@ -46,11 +41,13 @@ import {
 import {
   detectTargetSafely,
   isManagedRuntimeDowngrade,
+  makeManagedProviderRuntimeDiagnostics,
   makeManagedRuntimeProgressFilter,
   managedRuntimeDowngradeMessage,
   managedRuntimeInstallationFailureMessage,
-  managedRuntimeRetryMessage,
+  managedRuntimeProgressReport,
   managedRuntimeSwitchPlan,
+  nativeProviderRuntimeBackendLabel,
 } from "./ManagedProviderRuntimeActions.ts";
 
 const DEFAULT_CODEX_BINARY = "codex";
@@ -80,41 +77,6 @@ export const hasManagedCodexCodeModeHost = Effect.fn("CodexManagedRuntime.hasCod
     }).pipe(Effect.orElseSucceed(() => false));
   },
 );
-
-const runtimeError = (message: string, cause?: unknown) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-
-function mapProgress(progress: ManagedCodexRuntimeProgress): ProviderManagedRuntimeProgress {
-  const messages = {
-    preparing: "Preparing the private Codex runtime.",
-    downloading: "Downloading Codex from the qualified OpenAI release.",
-    verifying: "Verifying the Codex download.",
-    installing: "Installing the private Codex runtime.",
-    testing: "Testing the installed Codex runtime.",
-    activating: "Activating the verified Codex runtime.",
-  } as const;
-  return {
-    status: progress.stage,
-    message: progress.retry
-      ? managedRuntimeRetryMessage("Codex", progress.retry)
-      : messages[progress.stage],
-    ...(progress.retry ? { retrying: true } : {}),
-    ...(progress.downloadedBytes === undefined
-      ? {}
-      : { downloadedBytes: progress.downloadedBytes }),
-    ...(progress.totalBytes === undefined ? {} : { totalBytes: progress.totalBytes }),
-    ...(progress.download ? { download: progress.download } : {}),
-  };
-}
-
-function runtimeBackendLabel(platform: string): string {
-  if (platform === "win32") return "Windows native";
-  if (platform === "darwin") return "macOS native";
-  return "Linux native";
-}
 
 /** Selects only a strictly newer qualified release, never a remote downgrade or repack. */
 export function resolveCodexCatalogCandidate(input: {
@@ -283,14 +245,14 @@ export function resolveCodexRuntimeHomePath(input: {
  * is skipped whenever an already-installed managed runtime has passed the
  * same capability probe and will therefore win selection.
  */
-export function shouldSkipConfiguredCodexProbe(input: {
+function shouldSkipConfiguredCodexProbe(input: {
   readonly hasCustomRuntime: boolean;
   readonly managedRuntimeHealthy: boolean;
 }): boolean {
   return !input.hasCustomRuntime && input.managedRuntimeHealthy;
 }
 
-export function shouldProbeManagedCodexRuntime(input: {
+function shouldProbeManagedCodexRuntime(input: {
   readonly hasCustomRuntime: boolean;
   readonly managedInstalled: boolean;
 }): boolean {
@@ -538,12 +500,12 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
       readonly source: ProviderRuntimeSummary["source"];
       readonly executable: string;
       readonly managedVersion: string | null;
-    }): ProviderRuntimeDiagnostics => ({
-      executable: input_.executable,
-      version: input_.source === "scient_managed" ? input_.managedVersion : null,
-      homePath: diagnosticsHomePath,
-      backend: runtimeBackendLabel(platform),
-    });
+    }) =>
+      makeManagedProviderRuntimeDiagnostics({
+        ...input_,
+        homePath: diagnosticsHomePath,
+        backend: nativeProviderRuntimeBackendLabel(platform),
+      });
 
     /** The runtime's state with `currentArtifact` as the release on offer. */
     const summarize = Effect.fnUntraced(function* (
@@ -807,7 +769,9 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
               }
             },
             onProgress: (progress) => {
-              if (worthReporting(progress)) runFork(report(mapProgress(progress)));
+              if (worthReporting(progress)) {
+                runFork(report(managedRuntimeProgressReport("Codex", progress, "OpenAI")));
+              }
             },
           }),
         catch: (cause) =>

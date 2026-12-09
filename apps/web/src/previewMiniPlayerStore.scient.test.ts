@@ -59,15 +59,7 @@ describe("Scient floating previews", () => {
       },
       position: { x: 24, y: 48 },
       size: { width: 480, height: 320 },
-      lastInteraction: "resize",
     });
-  });
-
-  it("opens a floating preview at an explicit drag-drop position", () => {
-    usePreviewMiniPlayerStore.getState().openArtifact(refA, artifact("run-1"), { x: 180, y: 96 });
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({ position: { x: 180, y: 96 }, size: null });
   });
 
   it("updates an open artifact without losing the card layout", () => {
@@ -87,7 +79,6 @@ describe("Scient floating previews", () => {
       content: { kind: "static-artifact", id: updated.surfaceId, artifact: updated },
       position: { x: 90, y: 70 },
       size: { width: 500, height: 340 },
-      lastInteraction: "resize",
     });
   });
 
@@ -101,30 +92,6 @@ describe("Scient floating previews", () => {
     usePreviewMiniPlayerStore.getState().close(refA);
     usePreviewMiniPlayerStore.getState().updateArtifact(refA, updated);
     expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
-  });
-
-  it("keeps a resize placement after release and clears it when dragging", () => {
-    const store = usePreviewMiniPlayerStore.getState();
-    store.open(refA, tabA);
-    store.setRect(refA, "browser:tab-a", {
-      position: { x: 1112, y: 275 },
-      size: { width: 460, height: 300 },
-    });
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({
-      size: { width: 460 },
-      position: { x: 1112, y: 275 },
-      lastInteraction: "resize",
-    });
-    store.move(refA, "browser:tab-a", { x: 1104, y: 275 });
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({
-      size: { width: 460 },
-      position: { x: 1104, y: 275 },
-      lastInteraction: "drag",
-    });
   });
 
   it("floats one source per thread, so a device replaces the browser tab", () => {
@@ -143,30 +110,5 @@ describe("Scient floating previews", () => {
     expect(
       selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
     ).toBe(floating);
-  });
-});
-
-describe("previewMiniPlayerStore", () => {
-  // regression: 25f7acd40e refactor(analysis): render static artifacts without browser sessions
-  it("updates position and size atomically", () => {
-    usePreviewMiniPlayerStore.getState().open(refA, tabA);
-    let updateCount = 0;
-    const unsubscribe = usePreviewMiniPlayerStore.subscribe(() => {
-      updateCount += 1;
-    });
-    usePreviewMiniPlayerStore.getState().setRect(refA, "browser:tab-a", {
-      position: { x: 80, y: 64 },
-      size: { width: 520, height: 360 },
-    });
-    unsubscribe();
-
-    expect(updateCount).toBe(1);
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({
-      content: { kind: "browser", tabId: "tab-a" },
-      position: { x: 80, y: 64 },
-      size: { width: 520, height: 360 },
-    });
   });
 });

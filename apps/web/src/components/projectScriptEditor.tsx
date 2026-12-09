@@ -532,6 +532,7 @@ function ProjectScriptEditorForm({
               <Textarea
                 id="script-command"
                 data-script-command-input
+                dir="ltr"
                 // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
                 placeholder="bun test"
                 value={command}
@@ -616,9 +617,9 @@ function ProjectScriptEditorForm({
           <Button
             type="button"
             variant="destructive-outline"
-            className="mr-auto"
+            className="me-auto"
             disabled={isSaving || !canEditActions}
-            onClick={() => onRequestDelete(name)}
+            onClick={() => onRequestDelete(request.initial.name)}
           >
             <T context="verb, delete the action">Delete</T>
           </Button>

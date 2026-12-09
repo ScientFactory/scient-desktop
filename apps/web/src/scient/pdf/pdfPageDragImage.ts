@@ -1,5 +1,11 @@
 // The browser's own drag image is a still picture, so it is replaced by a blank one and
 // these cards follow the pointer instead.
+// SCIENT-FORK:START
+import { msg, part, plural } from "gt-react";
+
+import { m } from "~/i18n/messages";
+// SCIENT-FORK:END
+
 const BLANK_DRAG_IMAGE =
   typeof Image === "undefined"
     ? null
@@ -62,7 +68,11 @@ export function startPdfPageDragFollow(input: {
   if (input.count > 1) {
     const badge = document.createElement("span");
     badge.className = "scient-pdf-page-drag-count";
-    badge.textContent = `${input.count} pages`;
+    // SCIENT-FORK: the count is interface text, in the interface language.
+    const count = input.count;
+    badge.textContent = m(
+      msg`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`,
+    );
     lead.card.append(badge);
   }
   document.body.append(layer);

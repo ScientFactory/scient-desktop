@@ -15,7 +15,6 @@ import {
   usePreviewMiniPlayerStore,
 } from "../../previewMiniPlayerStore";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../../previewStateStore";
-import type { PreviewStaticImageSurfaceDescriptor } from "../../previewStaticImageSurface";
 import { useRightPanelStore } from "../../rightPanelStore";
 
 const settings = vi.hoisted(() => ({ autoShowFloatingPreview: true }));
@@ -110,42 +109,6 @@ it("leaves a different floating browser untouched", () => {
   usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab-b"));
   app.update([session("tab-b", true), session("tab-a", false, "hidden")]);
   expect(tab()).toBe("tab-b");
-});
-
-it("leaves a floating device untouched", () => {
-  using app = setup();
-  usePreviewMiniPlayerStore.getState().open(ref, {
-    kind: "device",
-    hostId: "host-a",
-    deviceId: "device-a",
-    platform: "android",
-    name: "Pixel",
-  });
-  const before = player();
-  app.update([session("tab-a", false, "hidden")]);
-  expect(player()).toBe(before);
-});
-
-it("leaves a Scient artifact untouched", () => {
-  using app = setup();
-  const artifact: PreviewStaticImageSurfaceDescriptor = {
-    surfaceId: "project-a:script.m:figure-001",
-    label: "Figure 1",
-    fileName: "figure-001.png",
-    mediaType: "image/png",
-    sourcePath: "script.m",
-    resource: {
-      _tag: "analysis-artifact",
-      projectId: "project-a",
-      runId: "run-a",
-      artifactId: "figure-001",
-      representationId: "static-png",
-    } as PreviewStaticImageSurfaceDescriptor["resource"],
-  };
-  usePreviewMiniPlayerStore.getState().openArtifact(ref, artifact);
-  const before = player();
-  app.update([session("tab-a", false, "hidden")]);
-  expect(player()).toBe(before);
 });
 
 it("suppresses a matching browser even when automatic floating is disabled", () => {

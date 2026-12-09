@@ -110,7 +110,7 @@ function WorkflowMemberRow({
             </span>
           ) : null}
         </TooltipTrigger>
-        <ThreadHoverCardPopup side="left">
+        <ThreadHoverCardPopup side="inline-start">
           <SubagentTooltipContent
             title={member.title}
             model={member.model}
@@ -167,7 +167,7 @@ export function ThreadLineageWorkflowRow({
       <div className={cn("relative", THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS)}>
         {header}
         {onStop ? (
-          <div className="pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          <div className="pointer-events-none absolute end-9 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
             <SharedTooltipTrigger
               render={
                 <ThreadDetailsControl
@@ -185,7 +185,7 @@ export function ThreadLineageWorkflowRow({
                   <T>Stop entire workflow</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               {stopping ? (
                 <Spinner aria-hidden size="xs" />

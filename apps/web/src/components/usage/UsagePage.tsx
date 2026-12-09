@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -33,6 +33,12 @@ import {
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
+import {
+  handleHighlightedPinKeyDown,
+  isPinnedSectionBoundary,
+  useSetEnvironmentPinned,
+} from "../../hooks/useEnvironmentPin";
+import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -56,6 +62,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
+import { ProjectPinButton } from "../ProjectPinButton";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   Menu,
@@ -334,7 +341,11 @@ export function UsagePage() {
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
-              () => refreshProviders({ environmentId, input: { limitsOnly: true } }),
+              () =>
+                refreshProviders({
+                  environmentId,
+                  input: { limitsOnly: true, fresh: !automatic },
+                }),
               automatic,
             );
           }
@@ -731,6 +742,7 @@ function UsageOverview({
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
   const loadingPartial = loading.partial === true;
+  const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
@@ -783,7 +795,7 @@ function UsageOverview({
             >
               {metric === "cost"
                 ? formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens)}
+                : formatTokens(merged.totalTokens, locale)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>
@@ -809,8 +821,7 @@ function UsageOverview({
                   </PopoverTrigger>
                   <PopoverPopup side="top" tooltipStyle>
                     <T>
-                      API estimate excludes{" "}
-                      <Var>{formatPercent(merged.costQuality.unpricedShare)}</Var> unpriced records.
+                      API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
                     </T>
                   </PopoverPopup>
                 </Popover>
@@ -873,7 +884,7 @@ function UsageOverview({
                       ? "-"
                       : metric === "cost"
                         ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0)}
+                        : formatTokens(totals?.totalTokens ?? 0, locale)}
                   </dd>
                 </dl>
                 <p
@@ -884,14 +895,14 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? gt`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} ${plural(
+                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
                         { n: Math.round(totals?.totalTokens ?? 0) },
                         {
                           one: "token",
                           other: "tokens",
                         },
                       )}`
-                    : gt`${{ share: formatPercent(share) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
                 </p>
               </div>
             );
@@ -932,22 +943,22 @@ function UsageOverview({
           <Metric
             loading={loadingPartial}
             label={gt`Processed tokens`}
-            value={formatTokens(merged.totalTokens)}
+            value={formatTokens(merged.totalTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt`Cached input`}
-            value={formatTokens(merged.cachedInputTokens)}
+            value={formatTokens(merged.cachedInputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt`Uncached input`}
-            value={formatTokens(merged.uncachedInputTokens)}
+            value={formatTokens(merged.uncachedInputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
             label={gt({ context: "output tokens" })`Output`}
-            value={formatTokens(merged.outputTokens)}
+            value={formatTokens(merged.outputTokens, locale)}
           />
           <Metric
             loading={loadingPartial}
@@ -965,7 +976,7 @@ function UsageOverview({
             <UsageShareBar
               label={gt`Tokens by type`}
               segments={tokenTypeSegments(merged)}
-              format={formatTokens}
+              format={(value) => formatTokens(value, locale)}
             />
           ) : (
             <>
@@ -1021,18 +1032,18 @@ function UsageOverview({
         {breakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border text-right text-xs text-muted-foreground">
-                <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
-                <th className="w-full py-2 text-left font-normal">
+              <tr className="border-b border-border text-end text-xs text-muted-foreground">
+                <th className="py-2 pe-3 ps-2 text-start font-normal">#</th>
+                <th className="w-full py-2 text-start font-normal">
                   <T>Model</T>
                 </th>
-                <th className="py-2 pl-6 font-normal">
+                <th className="py-2 ps-6 font-normal">
                   <T>Cost</T>
                 </th>
-                <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                <th className="hidden py-2 ps-6 font-normal sm:table-cell">
                   <T context="column heading, percentage share">Share</T>
                 </th>
-                <th className="py-2 pr-2 pl-6 font-normal">
+                <th className="py-2 pe-2 ps-6 font-normal">
                   <T>Tokens</T>
                 </th>
               </tr>
@@ -1054,15 +1065,15 @@ function UsageOverview({
                   return (
                     <tr
                       key={key}
-                      className="relative border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
+                      className="relative border-b border-border/50 text-end whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50 has-focus-visible:bg-muted/50"
                     >
-                      <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
-                      <td className="py-2.5 text-left whitespace-normal">
+                      <td className="py-2.5 pe-3 ps-2 text-start text-xs">{index + 1}</td>
+                      <td className="py-2.5 text-start whitespace-normal">
                         <button
                           type="button"
                           onClick={() => onSelectModel(key)}
                           className={cn(
-                            "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                            "flex items-center gap-2 text-start text-foreground outline-none after:absolute after:inset-0",
                             !hasBar && "py-1",
                           )}
                         >
@@ -1081,7 +1092,7 @@ function UsageOverview({
                           </div>
                         ) : null}
                       </td>
-                      <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
+                      <td className={cn("py-2.5 ps-6 text-foreground", rowFigures)}>
                         {isModelCostUnknown(model) ? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
@@ -1090,11 +1101,11 @@ function UsageOverview({
                           formatUsd(model.costUsd, locale)
                         )}
                       </td>
-                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                        {share === null ? "" : formatPercent(share)}
+                      <td className={cn("hidden py-2.5 ps-6 sm:table-cell", rowFigures)}>
+                        {share === null ? "" : formatPercent(share, undefined, locale)}
                       </td>
-                      <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
-                        {formatTokens(model.totalTokens)}
+                      <td className={cn("py-2.5 pe-2 ps-6", rowFigures)}>
+                        {formatTokens(model.totalTokens, locale)}
                       </td>
                     </tr>
                   );
@@ -1114,17 +1125,17 @@ function UsageOverview({
                 <col className="w-2/5" />
               </colgroup>
               <thead>
-                <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
+                <tr className="border-b border-border text-start text-xs text-muted-foreground">
+                  <th className="py-2 ps-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
                   {activeProviders.map((provider) => (
-                    <th key={provider} className="py-2 pl-4 text-right font-normal">
+                    <th key={provider} className="py-2 ps-4 text-end font-normal">
                       {PROVIDER_PRESENTATION[provider].label}
                     </th>
                   ))}
-                  <th className="py-2 pl-4 text-right font-normal">
+                  <th className="py-2 ps-4 text-end font-normal">
                     <T>Total</T>
                   </th>
-                  <th className="py-2 pr-2 pl-4 text-right font-normal">
+                  <th className="py-2 pe-2 ps-4 text-end font-normal">
                     <T>Tokens</T>
                   </th>
                 </tr>
@@ -1145,7 +1156,7 @@ function UsageOverview({
                       key={"hourStart" in period ? period.hourStart : period.day}
                       className="border-b border-border/50 transition-colors hover:bg-muted/50"
                     >
-                      <td className="py-2 pl-2 text-foreground">
+                      <td className="py-2 ps-2 text-foreground">
                         {"hourStart" in period
                           ? breakdownHourLabel(
                               period.hourStart,
@@ -1160,7 +1171,7 @@ function UsageOverview({
                         <td
                           key={provider}
                           className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
+                            "py-2 ps-4 text-end text-muted-foreground tabular-nums",
                             figureClass(loadingProviders.has(provider)),
                           )}
                         >
@@ -1169,7 +1180,7 @@ function UsageOverview({
                       ))}
                       <td
                         className={cn(
-                          "py-2 pl-4 text-right text-foreground tabular-nums",
+                          "py-2 ps-4 text-end text-foreground tabular-nums",
                           figureClass(loadingPartial),
                         )}
                       >
@@ -1177,11 +1188,11 @@ function UsageOverview({
                       </td>
                       <td
                         className={cn(
-                          "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
+                          "py-2 pe-2 ps-4 text-end text-muted-foreground tabular-nums",
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatTokens(period.totalTokens)}
+                        {formatTokens(period.totalTokens, locale)}
                       </td>
                     </tr>
                   ))
@@ -1306,6 +1317,15 @@ function UsageEnvironmentFilter({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const setEnvironmentPinned = useSetEnvironmentPinned();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
+  const orderedEnvironments = useOrderWhileOpen(
+    environments,
+    (environment) => environment.environmentId,
+    menuOpen,
+  );
   const allSelected = selectedEnvironmentIds === null;
   const label = allSelected
     ? gt`All environments`
@@ -1323,7 +1343,7 @@ function UsageEnvironmentFilter({
     contractMismatches.length > 0;
 
   return (
-    <Menu>
+    <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
         <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
@@ -1340,7 +1360,18 @@ function UsageEnvironmentFilter({
           )}
         </span>
       </MenuTrigger>
-      <MenuPopup align="start">
+      <MenuPopup
+        align="start"
+        onKeyDown={(event) =>
+          handleHighlightedPinKeyDown(
+            event,
+            keybindings,
+            orderedEnvironments,
+            (environment) => environment.environmentId,
+            (environment) => setEnvironmentPinned(environment.environmentId, !environment.pinned),
+          )
+        }
+      >
         <MenuCheckboxItem
           checked={allSelected}
           closeOnClick={false}
@@ -1349,7 +1380,7 @@ function UsageEnvironmentFilter({
           <T>All environments</T>
         </MenuCheckboxItem>
         <MenuSeparator />
-        {environments.map((environment) => {
+        {orderedEnvironments.map((environment, index) => {
           const checked =
             selectedEnvironmentIds === null ||
             selectedEnvironmentIds.has(environment.environmentId);
@@ -1372,32 +1403,48 @@ function UsageEnvironmentFilter({
                       : progress.phase === "partway"
                         ? updatingProvidersLabel(progress.providers, providerLabel, m)
                         : gt({ context: "environment usage status" })`Ready`;
+          const showPinnedBreak = isPinnedSectionBoundary(
+            orderedEnvironments,
+            index,
+            (candidate) => candidate.pinned,
+          );
           return (
-            <MenuCheckboxItem
-              key={environment.environmentId}
-              checked={checked}
-              closeOnClick={false}
-              onCheckedChange={(nextChecked) => {
-                const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
-                if (nextChecked) next.add(environment.environmentId);
-                else next.delete(environment.environmentId);
-                onSelectionChange(next.size === environments.length ? null : next);
-              }}
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="min-w-0 flex-1 truncate">{environment.label}</span>
-                {showUsageStatus ? (
-                  <span
-                    className={cn(
-                      "shrink-0 text-xs text-muted-foreground",
-                      environment.error !== null && "text-destructive",
-                    )}
-                  >
-                    {status}
-                  </span>
-                ) : null}
-              </span>
-            </MenuCheckboxItem>
+            <Fragment key={environment.environmentId}>
+              {showPinnedBreak ? <MenuSeparator /> : null}
+              <MenuCheckboxItem
+                data-pin-item-id={environment.environmentId}
+                checked={checked}
+                closeOnClick={false}
+                onCheckedChange={(nextChecked) => {
+                  const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
+                  if (nextChecked) next.add(environment.environmentId);
+                  else next.delete(environment.environmentId);
+                  onSelectionChange(next.size === environments.length ? null : next);
+                }}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                  {showUsageStatus ? (
+                    <span
+                      className={cn(
+                        "shrink-0 text-xs text-muted-foreground",
+                        environment.error !== null && "text-destructive",
+                      )}
+                    >
+                      {status}
+                    </span>
+                  ) : null}
+                  <ProjectPinButton
+                    name={environment.label}
+                    pinned={environment.pinned}
+                    shortcutLabel={pinShortcutLabel}
+                    onToggle={() =>
+                      setEnvironmentPinned(environment.environmentId, !environment.pinned)
+                    }
+                  />
+                </span>
+              </MenuCheckboxItem>
+            </Fragment>
           );
         })}
         {environments.length === 0 ? (
@@ -1521,8 +1568,8 @@ function UsageSkeleton() {
         <div className="flex flex-col gap-3">
           <Skeleton className="h-5 w-24" />
           <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
-            <Skeleton className="ml-16 h-4" />
+            <Skeleton className="ms-16 h-56" />
+            <Skeleton className="ms-16 h-4" />
           </div>
         </div>
       </section>

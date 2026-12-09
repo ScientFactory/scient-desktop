@@ -13,7 +13,6 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
-  ProviderDriverKind,
   ProviderSessionId,
   RunAttemptId,
   NodeId,
@@ -24,7 +23,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as CodexClient from "effect-codex-app-server/client";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
@@ -53,7 +51,6 @@ import {
 } from "@t3tools/provider-core/server/IdAllocator";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
-import { ProviderAdapterEventStreamError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { EventSinkV2 } from "../EventSink.ts";
 import { EventStoreV2 } from "../EventStore.ts";
 import { selectContextHistory } from "../scient-fork/ContextHistorySource.ts";
@@ -1393,65 +1390,6 @@ it.live(
         Effect.timeout("120 seconds"),
       ),
     ),
-);
-
-it.effect(
-  "keeps the original failure and one snapshot while selecting a deep release Cause without payloads",
-  () =>
-    Effect.gen(function* () {
-      const startup = new CapacityStartupObservation();
-      const runId = "synthetic-observation-run";
-      const privatePayload = "private-observation-canary";
-      startup.expectRun(runId);
-      let nested: unknown = "Provider session released: idle_timeout.";
-      for (let i = 0; i < 20; i++) nested = { cause: nested, payload: privatePayload };
-      const ingestionCause = Cause.fail(
-        new ProviderAdapterEventStreamError({
-          driver: ProviderDriverKind.make("codex"),
-          providerSessionId: ProviderSessionId.make("synthetic-observation-session"),
-          cause: nested,
-        }),
-      );
-      const published: unknown[] = [];
-      const observer = new ScientCapacityFailureObservation(
-        "/synthetic/unavailable-capacity.sqlite",
-        (snapshot) => {
-          published.push({ ...Object(snapshot), startup: startup.snapshot() });
-        },
-      );
-      yield* observer.beforeCleanup(Effect.void, Effect.succeed([]));
-      assert.deepEqual(published, []);
-      yield* Effect.gen(function* () {
-        yield* Effect.logWarning("orchestration V2 provider event ingestion failed", {
-          runId: "unrelated-run",
-          cause: Cause.fail(privatePayload),
-        });
-        yield* Effect.logWarning("orchestration V2 provider event ingestion failed", {
-          runId,
-          cause: ingestionCause,
-        });
-      }).pipe(Effect.provide(Logger.layer([startup.logger], { mergeWithExisting: true })));
-      // Even an observer defect cannot replace the original assertion failure.
-      startup.safely(() => {
-        throw new Error(privatePayload);
-      });
-      const original = new Error("synthetic original assertion failure");
-      const failed = yield* observer
-        .beforeCleanup(Effect.fail(original), Effect.succeed([]))
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(failed));
-      if (Exit.isFailure(failed))
-        assert.equal(Cause.findErrorOption(failed.cause).pipe(Option.getOrThrow), original);
-      yield* observer.beforeCleanup(Effect.fail(original), Effect.succeed([])).pipe(Effect.exit);
-      assert.equal(published.length, 1);
-      const selected = encodeJson(published);
-      assert.include(selected, "synthetic original assertion failure");
-      assert.include(selected, "ProviderAdapterEventStreamError");
-      assert.include(selected, "idle_timeout");
-      assert.notInclude(selected, privatePayload);
-      assert.notInclude(selected, "unrelated-run");
-      assert.include(selected, "private caller/fiber/generation not witnessed");
-    }),
 );
 
 class Peer extends Context.Service<Peer, Effect.Success<ReturnType<typeof makePeer>>>()(

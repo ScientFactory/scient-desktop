@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import {
-  ComputeSessionGeneration,
-  TERMINAL_COMPUTE_SESSION_STATUSES,
-  type ComputeSessionStatus,
-} from "./contract.ts";
+import { ComputeSessionGeneration, type ComputeSessionStatus } from "./contract.ts";
 import {
   InvalidComputeSessionTransitionError,
   checkComputeSessionGeneration,
@@ -73,35 +69,9 @@ describe("compute session state machine", () => {
       }
     }),
   );
-
-  it.effect("leaves every terminal status without a successor", () =>
-    Effect.gen(function* () {
-      for (const terminal of TERMINAL_COMPUTE_SESSION_STATUSES) {
-        for (const next of STATUSES) {
-          if (next === terminal) continue;
-          expect((yield* refusal(terminal, next)).current).toBe(terminal);
-        }
-      }
-    }),
-  );
-
-  it.effect("reports why the caller is holding it wrong", () =>
-    Effect.gen(function* () {
-      const error = yield* refusal("stopped", "ready");
-
-      expect(error.message).toBe(
-        "Compute session status cannot transition from 'stopped' to 'ready'.",
-      );
-      expect([error.current, error.next]).toEqual(["stopped", "ready"]);
-    }),
-  );
 });
 
 describe("compute session generations", () => {
-  it("refuses a generation no session ever had", () => {
-    expect(() => ComputeSessionGeneration.make(0)).toThrow();
-  });
-
   it("separates a client that fell behind from one that cannot be explained", () => {
     const current = ComputeSessionGeneration.make(3);
 

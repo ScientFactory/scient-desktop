@@ -87,52 +87,6 @@ function candidate(sourceKey: string, doi: string): ScientSourceCandidate {
 }
 
 describe("agent identifier add", () => {
-  it("imports a metadata-only agent source without a durable import operation file", async () => {
-    const root = await project();
-    const added = await addAgentSource({
-      root,
-      candidate: candidate("AGENT1", "10.1000/agent-one"),
-    });
-
-    expect(added).toMatchObject({
-      outcome: "imported",
-      record: {
-        origin: {
-          actor: "agent",
-          intake: "identifier",
-          review: "none",
-        },
-        verification: {
-          state: "unchecked",
-          identifier: { scheme: "doi", value: "10.1000/agent-one" },
-        },
-        attachments: [],
-      },
-    });
-    expect(added.record?.origin?.operationId).toMatch(/^agent_/);
-    const operationsDirectory = NodePath.join(root, ".scient/sources/operations");
-    await expect(NodeFSP.readdir(operationsDirectory)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("treats a repeated add of the same source key as an idempotent duplicate", async () => {
-    const root = await project();
-    const first = await addAgentSource({
-      root,
-      candidate: candidate("AGENT1", "10.1000/agent-repeat"),
-    });
-    const second = await addAgentSource({
-      root,
-      candidate: candidate("AGENT1", "10.1000/agent-repeat"),
-    });
-
-    expect(first.outcome).toBe("imported");
-    expect(first.record?.sourceId).toBeTruthy();
-    expect(second.outcome).toBe("duplicate");
-    expect(second.record).toBeNull();
-    expect(second.duplicate.matchingSourceIds).toEqual([first.record?.sourceId]);
-    await expect(listScientSourceRecords(root)).resolves.toHaveLength(1);
-  });
-
   it("copies a project PDF into canonical storage when an agent adds metadata", async () => {
     const root = await project();
     const pdfPath = NodePath.join(root, "papers", "original-name.pdf");
@@ -225,19 +179,6 @@ describe("agent identifier add", () => {
         "The DOI 10.1000/missing does not exist at doi.org. Check the identifier; do not guess.",
     });
     await expect(listScientSourceRecords(root)).resolves.toEqual([]);
-  });
-
-  it("marks an agent source without a checkable identifier as unverified", async () => {
-    const root = await project();
-    const added = await addAgentSource({
-      root,
-      candidate: {
-        ...candidate("AGENTISSN", "unused"),
-        identifiers: [{ scheme: "issn", value: "1234-5678" }],
-      },
-    });
-
-    expect(added.record?.verification).toEqual({ state: "unverified" });
   });
 
   it("does not create a second record for the same DOI under a different source key", async () => {

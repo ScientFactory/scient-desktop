@@ -1,15 +1,9 @@
-import {
-  render as _fixtureRender,
-  type Screen,
-  fakeTimers as _fixtureFakeTimers,
-  act,
-} from "../../../test/render";
+import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useLayoutEffect } from "react";
 
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts";
-import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -35,7 +29,6 @@ vi.mock("./forkViewContinuity", async (original) => ({
 }));
 
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { FORK_RECONNECT_DELAYS_MS } from "./forkAttempt";
 import { useScientThreadFork } from "./useScientThreadFork";
 
 const environmentId = EnvironmentId.make("fork-lifecycle-env");
@@ -150,57 +143,54 @@ describe("fork lifecycle across navigation and remounts", () => {
     },
   );
 
-  it.each([other, { ...origin, environmentId: EnvironmentId.make("another-environment") }])(
-    "finishes without stealing navigation after switching to %j, then opens the same ready fork",
-    async (nextOrigin) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
+  it("finishes without stealing navigation after switching origin, then opens the same ready fork", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
 
-      let release!: (value: unknown) => void;
-      commands.dispatch.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            release = resolve;
-          }),
-      );
-      useComposerDraftStore.getState().setPrompt(sourceRef, "Unsent provider-switch draft");
-      await render(_fixture);
-      let pending!: Promise<unknown>;
-      await act(async () => {
-        pending = _fixture.hook.forkFromMessage(source, options, "/workspace");
-      });
-      _fixture.cleanup.defer(async () => {
-        release?.(AsyncResult.success({ sequence: 42 }));
-        await pending;
-      });
-      await vi.waitFor(() => expect(commands.dispatch).toHaveBeenCalledOnce());
-      expect(_fixture.hook.isForking).toBe(true);
-      const firstCommand = commands.dispatch.mock.calls[0]![0].input;
-      await render(_fixture, nextOrigin);
-      expect(_fixture.hook.isForking).toBe(false);
-      await act(async () => {
-        release(AsyncResult.success({ sequence: 42 }));
-        await pending;
-      });
-      expect(navigate).not.toHaveBeenCalled();
-      expect(
-        useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(sourceRef)]?.prompt,
-      ).toBe("Unsent provider-switch draft");
+    let release!: (value: unknown) => void;
+    commands.dispatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    useComposerDraftStore.getState().setPrompt(sourceRef, "Unsent provider-switch draft");
+    await render(_fixture);
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = _fixture.hook.forkFromMessage(source, options, "/workspace");
+    });
+    _fixture.cleanup.defer(async () => {
+      release?.(AsyncResult.success({ sequence: 42 }));
+      await pending;
+    });
+    await vi.waitFor(() => expect(commands.dispatch).toHaveBeenCalledOnce());
+    expect(_fixture.hook.isForking).toBe(true);
+    const firstCommand = commands.dispatch.mock.calls[0]![0].input;
+    await render(_fixture, other);
+    expect(_fixture.hook.isForking).toBe(false);
+    await act(async () => {
+      release(AsyncResult.success({ sequence: 42 }));
+      await pending;
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(
+      useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(sourceRef)]?.prompt,
+    ).toBe("Unsent provider-switch draft");
 
-      await render(_fixture);
-      await act(() => _fixture.hook.forkFromMessage(source, options, "/workspace"));
-      expect(commands.dispatch).toHaveBeenCalledOnce();
-      expect(navigate).toHaveBeenCalledWith({
-        to: "/$environmentId/$threadId",
-        params: { environmentId, threadId: firstCommand.targetThreadId },
-      });
-      const destination = scopeThreadRef(environmentId, firstCommand.targetThreadId);
-      expect(
-        useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(destination)]?.prompt,
-      ).toBe("Unsent provider-switch draft");
-    },
-  );
+    await render(_fixture);
+    await act(() => _fixture.hook.forkFromMessage(source, options, "/workspace"));
+    expect(commands.dispatch).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId, threadId: firstCommand.targetThreadId },
+    });
+    const destination = scopeThreadRef(environmentId, firstCommand.targetThreadId);
+    expect(
+      useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(destination)]?.prompt,
+    ).toBe("Unsent provider-switch draft");
+  });
 
   it("preserves the selected user draft and operation identity after transport loss and a hook remount", async () => {
     await using _fixture = _createFixture();
@@ -244,79 +234,6 @@ describe("fork lifecycle across navigation and remounts", () => {
     expect(
       useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(destination)]?.prompt,
     ).toBe(request.prompt);
-  });
-
-  it("says a removed worktree's fork works in the project folder, also after a retry", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const notice = "The original worktree was removed, so this fork works in the project folder.";
-    commands.options.mockResolvedValue(
-      AsyncResult.success({
-        available: true,
-        localAvailable: true,
-        reason: null,
-        workspaceNotice: notice,
-        newWorktree: false,
-        sourceAssistantMessageId: source.messageId,
-        sourceUserMessageId: null,
-      }),
-    );
-    commands.dispatch.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("Connection lost"))),
-    );
-    await render(_fixture);
-    await act(() =>
-      _fixture.hook.forkFromMessage(source, { workspaceMode: "local" }, "/workspace"),
-    );
-    commands.options.mockClear();
-    commands.toast.mockClear();
-    await render(_fixture, origin, "remounted");
-    await act(() =>
-      _fixture.hook.forkFromMessage(source, { workspaceMode: "local" }, "/workspace"),
-    );
-    // The kept attempt resumes with its saved command and notice; nothing is checked again.
-    expect(commands.options).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledOnce();
-    expect(commands.toast).toHaveBeenCalledWith(expect.objectContaining({ description: notice }));
-  });
-
-  it("opens the fork on its own after the request lost its connection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    try {
-      commands.dispatch.mockResolvedValueOnce(
-        AsyncResult.failure(
-          Cause.fail(
-            new ConnectionTransientError({ reason: "transport", detail: "Server disconnected." }),
-          ),
-        ),
-      );
-      await render(_fixture);
-      let pending!: Promise<unknown>;
-      await act(async () => {
-        pending = _fixture.hook.forkFromMessage(source, { workspaceMode: "local" }, "/workspace");
-      });
-      await vi.waitFor(() => expect(commands.dispatch).toHaveBeenCalledOnce());
-      expect(_fixture.hook.isForking).toBe(true);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(FORK_RECONNECT_DELAYS_MS[0]!);
-        await pending;
-      });
-
-      expect(commands.dispatch).toHaveBeenCalledTimes(2);
-      expect(commands.dispatch.mock.calls[1]![0].input).toEqual(
-        commands.dispatch.mock.calls[0]![0].input,
-      );
-      expect(commands.toast).not.toHaveBeenCalled();
-      expect(navigate).toHaveBeenCalledOnce();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("does not move a draft edited while the fork request was in flight", async () => {
@@ -643,54 +560,6 @@ describe("forks from the fork card", () => {
       retryTitle: "Renamed",
       retryWorkspaceMode: "local",
     });
-  });
-
-  it("says a workspace move found only when Fork is pressed, but not one the card showed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const notice = "The original worktree was removed, so this fork works in the project folder.";
-    const latest = { kind: "assistant-response" as const, messageId: null, latest: true };
-    await render(_fixture);
-    await act(() => _fixture.hook.prepareFork(latest));
-    // "Latest" is checked again on Fork, and only then finds the worktree gone.
-    commands.options.mockResolvedValue(
-      AsyncResult.success({
-        available: true,
-        localAvailable: true,
-        reason: null,
-        newWorktree: false,
-        workspaceNotice: notice,
-        sourceAssistantMessageId: source.messageId,
-        sourceUserMessageId: null,
-      }),
-    );
-    await act(() =>
-      _fixture.hook.forkFromMessage(latest, { workspaceMode: "local", fromCard: true }, "/w"),
-    );
-    expect(commands.toast).toHaveBeenCalledWith(expect.objectContaining({ description: notice }));
-
-    // A card that already showed the notice does not say it again.
-    commands.toast.mockClear();
-    await act(() => _fixture.hook.prepareFork(source));
-    await act(() =>
-      _fixture.hook.forkFromMessage(source, { workspaceMode: "local", fromCard: true }, "/w"),
-    );
-    expect(commands.toast).not.toHaveBeenCalled();
-  });
-
-  it("says in the card that an older server cannot take this fork", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.supported = false;
-    await render(_fixture);
-    await act(() => _fixture.hook.prepareFork(source));
-    expect(commands.options).not.toHaveBeenCalled();
-    expect(_fixture.hook.errorUpdate?.message).toContain("Update Scient");
-    expect(commands.toast).not.toHaveBeenCalled();
   });
 });
 

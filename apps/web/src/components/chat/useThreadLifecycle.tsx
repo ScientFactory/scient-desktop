@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -100,7 +101,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 
 // SCIENT-FORK:START — a draft's reserved id does not exist yet, and asking the server for it
 // would mark the thread deleted before its first send creates it.
-export function useActiveRunStop(
+function useActiveRunStop(
   ref: ScopedThreadRef | null,
   shell: EnvironmentThreadShell | null,
 ): RunStopPresentation | null {
@@ -126,6 +127,8 @@ interface ThreadLifecycleInput {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   readonly activeThreadKey: string | null;
   readonly activeThreadShell: EnvironmentThreadShell | null;
+  /** The driver of the started thread's provider, which decides its goal controls. */
+  readonly threadDriver: ProviderDriverKind | null;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -185,6 +188,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     // SCIENT-FORK:END
     activeThreadKey,
     activeThreadShell,
+    threadDriver,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
@@ -620,7 +624,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       setOptimisticUserMessages((messages) =>
         messages.filter((message) => message.id !== messageId),
       );
-      resetLocalDispatch();
+      // ChatView stays mounted across threads, so this state may now be another thread's send.
+      if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(threadId, thrownErrorMessage(error, m) ?? failureMessage);
@@ -638,6 +643,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           {
             threadId: activeThread.id,
             goal: activeGoal,
+            driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },

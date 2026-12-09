@@ -30,14 +30,16 @@ export const makeLinkedWorktreeCleanupFixture = Effect.fn("makeLinkedWorktreeCle
           stdout = `${commonDir}\n`;
         } else if (args[0] === "rev-parse" && args[1] === "--absolute-git-dir") {
           stdout = `${adminDir}\n`;
-        } else if (args[0] === "worktree" && args[1] === "move") {
-          const source = args[2]!;
-          const target = args[3]!;
+        } else if (args[1] === "worktree" && args[2] === "move") {
+          const source = args[3]!;
+          const target = args[4]!;
+          assert.equal(args[0], `--git-dir=${commonDir}`);
+          assert.equal(cwd, commonDir);
           assert.isFalse(yield* fs.exists(target));
           assert.isTrue(yield* fs.exists(path.join(source, ".git")));
           yield* fs.rename(source, target);
           yield* setBacklink(target);
-          moves.push(args);
+          moves.push(args.slice(1));
         } else if (args[1] === "worktree" && args[2] === "remove") {
           const target = args.at(-1)!;
           assert.equal(args[0], `--git-dir=${commonDir}`);

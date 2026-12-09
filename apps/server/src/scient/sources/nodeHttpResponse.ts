@@ -52,3 +52,52 @@ export async function readBoundedNodeResponse(
   if (!response.complete) throw new Error("The HTTP response ended before it was complete.");
   return Buffer.concat(chunks, options.discardBody ? 0 : bytes);
 }
+
+/**
+ * Sends one request and buffers its whole response as text, with header names in lower case.
+ * The socket going idle for `idleMs` destroys the request with `idleMessage`.
+ */
+export function bufferedNodeRequest(
+  send: NodeHttpRequest,
+  url: URL,
+  options: {
+    readonly method: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body?: string | undefined;
+    readonly signal: AbortSignal;
+    readonly idleMs: number;
+    readonly idleMessage: string;
+    readonly maxBytes: number;
+    readonly tooLargeMessage: string;
+  },
+): Promise<{ status: number; headers: Record<string, string | undefined>; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = send(
+      url,
+      { method: options.method, signal: options.signal, headers: options.headers },
+      (response) => {
+        void readBoundedNodeResponse(response, {
+          maxBytes: options.maxBytes,
+          tooLargeMessage: options.tooLargeMessage,
+        }).then(
+          (body) => {
+            const headers: Record<string, string | undefined> = {};
+            for (const [name, value] of Object.entries(response.headers)) {
+              headers[name.toLowerCase()] = Array.isArray(value) ? value[0] : value;
+            }
+            resolve({ status: response.statusCode ?? 0, headers, body: body.toString("utf8") });
+          },
+          (error: unknown) => {
+            request.destroy();
+            reject(error);
+          },
+        );
+      },
+    );
+    request.setTimeout(options.idleMs, () => {
+      request.destroy(new Error(options.idleMessage));
+    });
+    request.on("error", reject);
+    request.end(options.body);
+  });
+}

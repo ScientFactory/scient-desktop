@@ -1,13 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import template from "./fixtures/mock-medical-article.tex?raw";
-import {
-  projectLatexVisualDocument,
-  applyLatexVisualDocumentChange,
-  serializeLatexVisualBlock,
-} from "./latexVisualDocument";
+import { projectLatexVisualDocument, applyLatexVisualDocumentChange } from "./latexVisualDocument";
 import { latexContentHeadingMacros } from "./latexContentLayouts";
-import { latexListOptionsSource } from "./latexListOptions";
 
 const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`;
@@ -94,11 +89,6 @@ Following paragraph.`,
     expect(nodes[0]?.attrs?.layout?.kind).toBe("macroHeading");
     expect(nodes[1]?.type).toBe("paragraph");
   });
-  it("preserves local list layout when changing numbering", () => {
-    expect(latexListOptionsSource("leftmargin=1.45em,itemsep=2pt", 3, false)).toBe(
-      "[start=3,leftmargin=1.45em,itemsep=2pt]",
-    );
-  });
   it("keeps a declared unsupported heading separate from its following paragraph", () => {
     const source = document(
       String.raw`\unsupportedHeading{Heading}
@@ -114,13 +104,6 @@ Following paragraph.`,
         nodes.find((node) => node.text === "Following paragraph.")!.text = "Updated paragraph.";
       })?.source,
     ).toBe(source.replace("Following paragraph.", "Updated paragraph."));
-  });
-  it("copies an imported custom heading as its authored call without requiring its declaration in the fragment", () => {
-    const projection = projectLatexVisualDocument(template);
-    const node = descendants(projection.content).find(
-      (node) => node.attrs?.layout?.kind === "macroHeading",
-    )!;
-    expect(serializeLatexVisualBlock(node)).toBe(String.raw`\articleSection{Abstract}`);
   });
   it("protects content before and after a grid when its float metadata is unsupported", () => {
     const source = document(String.raw`\begin{table}[h]

@@ -14,7 +14,7 @@ import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { accountTokenRef } from "../accounts/AccountBoundRef.ts";
 import { makePluginKeyBindings } from "./PluginKeyBindings.ts";
 import { makePluginKeyStdioSessions, preparePluginKeyStdio } from "./PluginKeyStdioSessions.ts";
-import { readLocalPluginKeyCommandLineBlocked } from "./LocalPluginContents.ts";
+import { readLocalPluginKeyTransport } from "./LocalPluginContents.ts";
 import { pluginKeyHasSecretArgs, pluginKeyStdioServer } from "./PluginKeyStdioServers.ts";
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const temp = Effect.acquireRelease(
@@ -216,7 +216,9 @@ it.effect("withholds unbound and disabled accounts and refuses secret-bearing ar
         }),
       ),
     );
-    expect(yield* Effect.promise(() => readLocalPluginKeyCommandLineBlocked(root))).toBe(true);
+    expect(
+      (yield* Effect.promise(() => readLocalPluginKeyTransport(root))).commandLineBlocked,
+    ).toBe(true);
     expect(yield* preparePluginKeyStdio(providers, bindings, input)).toEqual([]);
     expect(
       pluginKeyStdioServer(

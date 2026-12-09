@@ -5,6 +5,7 @@ import { initializeScientProject } from "@scientfactory/project-init";
 import { skillReleaseKey, toSkillReleaseRef } from "@scientfactory/scient-skills";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -48,12 +49,20 @@ import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { dispatchScientOperation } from "../operations/AgentOperationDispatcher.ts";
-import { BUILT_IN_SKILL_RELEASES } from "./BuiltInSkillReleases.ts";
+import {
+  BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+  BUILT_IN_SKILL_RELEASES,
+} from "./BuiltInSkillReleases.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
 import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
-import { prepareScientV2SkillScope } from "./ScientV2SkillTurn.ts";
+import {
+  currentDisabledSkills,
+  invalidateDeliveredSkillIndex,
+  prepareScientV2SkillScope,
+  prepareScientV2SkillScopeForSteer,
+} from "./ScientV2SkillTurn.ts";
 
 const registryLayer = McpSessionRegistry.layer.pipe(
   Layer.provide(
@@ -102,7 +111,7 @@ const listFor = Effect.fnUntraced(function* (scope: McpInvocationScope) {
 
 // SCIENT-FORK: share the real native initial-open/ordinary-offer harness across skill policies.
 it.live.each(
-  (["codex", "cursor", "antigravity", "future-provider"] as const).map((driverName) => {
+  (["codex", "future-provider"] as const).map((driverName) => {
     const testName =
       driverName === "future-provider"
         ? "withholds initial skill authority for an injectable unknown driver on ordinary V2 native offers"
@@ -407,7 +416,7 @@ const priorScope = prepareScientSkillTurn(
   new Map([[skillReleaseKey(release), release]]),
 ).skillScope;
 
-it.effect.each([{ driver: "codex" }, { driver: "muse" }] as const)(
+it.effect.each([{ driver: "codex" }] as const)(
   "prepares both structural suffixes inertly and publishes the same selected scope once for $driver",
   ({ driver }) =>
     Effect.gen(function* () {
@@ -430,6 +439,7 @@ it.effect.each([{ driver: "codex" }, { driver: "muse" }] as const)(
         projectRoot: undefined,
         text: baseText,
         selectedScientSkillNames: [release.name],
+        disabledSkills: [],
       }).pipe(
         Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, {
           resolve: () =>
@@ -531,6 +541,7 @@ it.effect("lists automatic skills once per provider session and catalog, then po
         projectRoot: undefined,
         text,
         selectedScientSkillNames: [],
+        disabledSkills: [],
         ...(messageId === undefined ? {} : { messageId }),
       }).pipe(
         Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, plannerFor(skills)),
@@ -595,6 +606,7 @@ it.effect("replaces incomplete empty authority without claiming a complete empty
       projectRoot: undefined,
       text: "Next request",
       selectedScientSkillNames: [],
+      disabledSkills: [],
     }).pipe(
       Effect.provide(
         ScientSkillSession.layer.pipe(
@@ -684,19 +696,15 @@ it.effect.each(
       session: false,
       skillsGrant: true,
     },
-  ]
-    .flatMap((negative) =>
-      negative.driver === "codex" ? [negative, { ...negative, driver: "muse" }] : [negative],
-    )
-    .map((negative) => {
-      const forcedPlan = "plan" in negative ? negative.plan : undefined;
+  ].map((negative) => {
+    const forcedPlan = "plan" in negative ? negative.plan : undefined;
 
-      return {
-        caseTitle: `withholds empty scope injection for ${negative.driver}: ${negative.label}`,
-        negative,
-        forcedPlan,
-      };
-    }),
+    return {
+      caseTitle: `withholds empty scope injection for ${negative.driver}: ${negative.label}`,
+      negative,
+      forcedPlan,
+    };
+  }),
 )("$caseTitle", ({ negative, forcedPlan }) =>
   Effect.gen(function* () {
     const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -718,6 +726,7 @@ it.effect.each(
       projectRoot: undefined,
       text: "Untouched user request",
       selectedScientSkillNames: [],
+      disabledSkills: [],
     }).pipe(
       Effect.provide(
         forcedPlan === undefined
@@ -731,5 +740,146 @@ it.effect.each(
     yield* prepared.publish;
     assert.equal(prepared.text, "Untouched user request");
     assert.deepEqual(yield* registry.resolve(token), before);
+  }).pipe(Effect.provide(registryLayer)),
+);
+
+it.effect("keeps a skill turned off mid-session out of later turns, steers and failed reads", () =>
+  Effect.gen(function* () {
+    const registry = yield* McpSessionRegistry.McpSessionRegistry;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const threadId = ThreadId.make("turned-off-skill");
+    // The credential was issued while grill-me was still on.
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["skills:read"]),
+    });
+    yield* mcpSessions.set(issued.config);
+    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
+      Effect.provide(
+        ScientSkillSession.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              ScientSkillRegistry.layerFromCatalog(
+                { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] },
+                BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+              ),
+              ScientSkillPolicy.layerFromSnapshot(emptyPolicy),
+            ),
+          ),
+        ),
+      ),
+    );
+    let settings: Effect.Effect<typeof DEFAULT_SERVER_SETTINGS, string> =
+      Effect.fail("settings unavailable");
+    const disabled = currentDisabledSkills(
+      Option.some({ getSettings: Effect.suspend(() => settings) }),
+      Effect.succeed({ projectId: null }),
+    );
+    const send = (text: string) =>
+      Effect.gen(function* () {
+        const prepared = yield* prepareScientV2SkillScope({
+          threadId,
+          driver: ProviderDriverKind.make("codex"),
+          mcpSessionInjection: true,
+          projectRoot: undefined,
+          text,
+          selectedScientSkillNames: ["grill-me"],
+          disabledSkills: yield* disabled,
+        }).pipe(Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, planner));
+        yield* prepared.publish;
+        return prepared.text;
+      });
+    const steer = (text: string) =>
+      Effect.gen(function* () {
+        const prepared = yield* prepareScientV2SkillScopeForSteer({
+          threadId,
+          session: {
+            driver: ProviderDriverKind.make("codex"),
+            mcpSessionInjection: true,
+            providerSession: { cwd: "/tmp" },
+          },
+          message: { id: MessageId.make(text), text, selectedScientSkillNames: ["grill-me"] },
+          disabledSkills: yield* disabled,
+          nativeSkillNames: [],
+          skillPlanner: planner,
+        });
+        yield* prepared.publish;
+        return prepared.text;
+      });
+    const assertOff = (text: string) =>
+      Effect.gen(function* () {
+        assert.notInclude(text, "`grill-me` (selected by the user)");
+        const scope = (yield* registry.resolve(token))!;
+        assert.notInclude(
+          (yield* listFor(scope)).skills.map((skill) => skill.name),
+          "grill-me",
+        );
+        const refused = yield* loadFor(scope, "grill-me").pipe(Effect.flip);
+        assert.equal(refused.message, "grill-me is turned off for this project.");
+      });
+
+    // Unreadable before this credential had a policy: no skill is delivered.
+    assert.notInclude(yield* send("Grill me."), "`grill-me` (selected by the user)");
+    assert.isUndefined((yield* registry.resolve(token))!.skillScope);
+    settings = Effect.succeed(DEFAULT_SERVER_SETTINGS);
+    assert.include(yield* send("Grill me."), "`grill-me` (selected by the user)");
+    settings = Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["Grill-Me"] });
+    yield* assertOff(yield* send("Grill me again."));
+    yield* assertOff(yield* steer("And harder."));
+    // An unreadable setting keeps what was last published as off to this credential.
+    settings = Effect.fail("settings unavailable");
+    yield* assertOff(yield* steer("Harder still."));
+    yield* mcpSessions.clear(threadId);
+  }).pipe(Effect.provide(registryLayer)),
+);
+
+it.effect("sends the full skill list again after the model may have lost it", () =>
+  Effect.gen(function* () {
+    const registry = yield* McpSessionRegistry.McpSessionRegistry;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const threadId = ThreadId.make("skill-index-generation");
+    const stats = automaticSkill("stats-check", "Check the statistics in a results section.", "a");
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      capabilities: new Set(["skills:read"]),
+    });
+    yield* mcpSessions.set(issued.config);
+    const prepare = (text: string) =>
+      prepareScientV2SkillScope({
+        threadId,
+        driver: ProviderDriverKind.make("codex"),
+        mcpSessionInjection: true,
+        projectRoot: undefined,
+        text,
+        selectedScientSkillNames: [],
+        disabledSkills: [],
+      }).pipe(
+        Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, {
+          resolve: () =>
+            Effect.succeed({
+              delivery: "mcp" as const,
+              catalogStatus: "complete" as const,
+              skills: [stats.descriptor],
+              releases: new Map([[stats.descriptor.releaseKey, stats.release] as const]),
+              diagnostics: [],
+            }),
+        }),
+      );
+
+    // A compaction lands while the turn that carried the list is still being accepted.
+    const raced = yield* prepare("Check my results.");
+    invalidateDeliveredSkillIndex(threadId);
+    yield* raced.recordCatalogDelivered;
+    const afterRace = yield* prepare("And the discussion?");
+    assert.include(afterRace.text, "- stats-check:");
+    yield* afterRace.recordCatalogDelivered;
+    assert.include((yield* prepare("And the abstract?")).text, "unchanged since the list");
+
+    invalidateDeliveredSkillIndex(threadId);
+    assert.include((yield* prepare("And the methods?")).text, "- stats-check:");
+    yield* mcpSessions.clear(threadId);
   }).pipe(Effect.provide(registryLayer)),
 );

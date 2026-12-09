@@ -56,7 +56,7 @@ function valueFor(
   return metric === "tokens" ? entry.totalTokens : entry.costUsd;
 }
 
-export function buildPeriodColumns(
+function buildPeriodColumns(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
@@ -96,7 +96,7 @@ function valueToY(value: number, max: number) {
   return max === 0 ? VIEW_HEIGHT : VIEW_HEIGHT - (value / max) * (VIEW_HEIGHT - PLOT_TOP);
 }
 
-export function buildChart(
+function buildChart(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
@@ -207,10 +207,15 @@ function UsageChartPlot({
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
+  const [hoverFraction, setHoverFraction] = useState<number | null>(null);
   const plotRef = useRef<HTMLDivElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverIndex =
+    hoverFraction === null || periods.length === 0
+      ? null
+      : Math.min(periods.length - 1, Math.round(hoverFraction * (periods.length - 1)));
 
   const positionTooltip = () => {
     const plot = plotRef.current;
@@ -256,11 +261,9 @@ function UsageChartPlot({
     if (bounds.width === 0) return;
     const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
     const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
-    const fraction = localX / bounds.width;
-    const index = Math.round(fraction * (periods.length - 1));
     hoverPositionRef.current = { x: localX, y: localY };
     positionTooltip();
-    setHoverIndex(Math.min(periods.length - 1, Math.max(0, index)));
+    setHoverFraction(localX / bounds.width);
   };
 
   const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
@@ -272,7 +275,7 @@ function UsageChartPlot({
       onMouseMove={handleMove}
       onMouseLeave={() => {
         hoverPositionRef.current = null;
-        setHoverIndex(null);
+        setHoverFraction(null);
       }}
     >
       <svg
@@ -342,7 +345,8 @@ export function UsageProviderChart({
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
-  const format = metric === "tokens" ? formatTokens : (value: number) => formatUsd(value, locale);
+  const format = (value: number) =>
+    metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
@@ -360,7 +364,7 @@ export function UsageProviderChart({
             ? scale.ticks.map((tick) => (
                 <span
                   key={tick}
-                  className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
+                  className="absolute end-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
                   style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
                 >
                   {tick === 0 ? "0" : format(tick)}
@@ -420,7 +424,7 @@ export function UsageProviderChart({
 
       <div
         aria-hidden
-        className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
+        className="flex justify-between ps-16 text-3xs text-muted-foreground uppercase"
       >
         <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
         <span>

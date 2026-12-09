@@ -1,8 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { MenuRadioGroup } from "~/components/ui/menu";
-import { DockCommandRadioItem, DockMenu } from "../writing/dockChrome";
+import { DockMenu } from "../writing/dockChrome";
+import { LatexRadioChoices } from "./LatexFooterSubmenu";
 import { useGT } from "gt-react";
 
 /** Conversion choices use definitions already available in this document. */
@@ -32,7 +32,7 @@ export function LatexStatementTypeControl(props: {
       disabled={props.disabled || options.length === 1}
       chevron
       icon={
-        <span className="grid text-left">
+        <span className="grid text-start">
           <span className="col-start-1 row-start-1">
             {options.find((option) => option.value === props.environment)?.label}
           </span>
@@ -49,17 +49,7 @@ export function LatexStatementTypeControl(props: {
         </span>
       }
     >
-      <MenuRadioGroup value={props.environment}>
-        {options.map((option) => (
-          <DockCommandRadioItem
-            key={option.value}
-            value={option.value}
-            onClick={() => props.onChange(option.value)}
-          >
-            {option.label}
-          </DockCommandRadioItem>
-        ))}
-      </MenuRadioGroup>
+      <LatexRadioChoices value={props.environment} options={options} onChoose={props.onChange} />
     </DockMenu>
   );
 }

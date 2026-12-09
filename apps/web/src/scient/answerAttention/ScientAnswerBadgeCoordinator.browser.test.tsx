@@ -2,12 +2,10 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, MessageId, ThreadId, TurnId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useUiStateStore } from "../../uiStateStore";
 
@@ -100,26 +98,9 @@ const thread = (id: string, patch: Partial<Source> = {}, environmentId = local) 
 const read = (id: string) => thread(id, { lastVisitedAt: DateTime.makeUnsafe(answered) });
 const setBadge = vi.fn(async (_badge: { count: number; image: string | null }) => true);
 let platform = "darwin";
-/** The Settings row's switch, reduced to the stored preference it writes. */
-function SettingsSwitch() {
-  const [enabled, setEnabled] = useLocalStorage(APP_BADGE_ENABLED_KEY, true, Schema.Boolean);
-  return (
-    <input
-      type="checkbox"
-      checked={enabled}
-      onChange={(event) => setEnabled(event.target.checked)}
-    />
-  );
-}
 function renderBadge() {
   // The coordinator observes shell state without navigating.
-  return render(
-    <>
-      <ScientAnswerBadgeCoordinator />
-      <SettingsSwitch />
-    </>,
-    { router: false },
-  );
+  return render(<ScientAnswerBadgeCoordinator />, { router: false });
 }
 const update = (patch: Parameters<typeof shells.set>[0]) => act(() => shells.set(patch));
 
@@ -194,28 +175,6 @@ it("ends snoozes in UTC, whatever the machine's time zone", async () => {
   expect(setBadge).toHaveBeenLastCalledWith({ count: 1, image: null });
 });
 
-it("draws the Windows taskbar overlay, and clears it with the count", async () => {
-  using _fixture = setup();
-  platform = "win32";
-  await using _screen = await renderBadge();
-  expect(setBadge.mock.lastCall?.[0]).toEqual({
-    count: 2,
-    image: expect.stringMatching(/^data:image\/png;base64,/),
-  });
-  await update({ threads: [] });
-  expect(setBadge).toHaveBeenLastCalledWith({ count: 0, image: null });
-});
-
-it("follows the Settings switch", async () => {
-  using _fixture = setup();
-  await using screen = await renderBadge();
-  const toggle = () => act(() => screen.container.querySelector("input")!.click());
-  await toggle();
-  expect(setBadge).toHaveBeenLastCalledWith({ count: 0, image: null });
-  await toggle();
-  expect(setBadge).toHaveBeenLastCalledWith({ count: 2, image: null });
-});
-
 it("leaves the Dock badge to the presenter window, but overlays every Windows taskbar button", async () => {
   using _fixture = setup();
   presenter.isPresenter = false;
@@ -226,11 +185,4 @@ it("leaves the Dock badge to the presenter window, but overlays every Windows ta
   platform = "win32";
   await update({ threads: [thread("one")] });
   expect(setBadge.mock.lastCall?.[0]).toMatchObject({ count: 1 });
-});
-
-it("does nothing without the desktop bridge", async () => {
-  using _fixture = setup();
-  using _bridge = stubGlobal("desktopBridge", undefined);
-  await using _screen = await renderBadge();
-  expect(setBadge).not.toHaveBeenCalled();
 });

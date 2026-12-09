@@ -1,49 +1,22 @@
 import { ComputeCitation } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { citationLinkCodec } from "./citationLink.ts";
 
 /**
  * Compute quotes in prompt text: `[Compute quote](scient-compute-citation://v1/?data=…)`.
  * Kept apart from file and PDF quotes so each kind owns its link format.
  */
 export const COMPUTE_CITATION_PROTOCOL = "scient-compute-citation";
-const PREFIX = `${COMPUTE_CITATION_PROTOCOL}://v1/`;
-const MAX_HREF_LENGTH = 240_000;
-// Generated URLs encode parentheses; a raw one ends the scan early.
-export const COMPUTE_CITATION_LINK =
-  /\[Compute quote\]\((scient-compute-citation:\/\/v1\/[^\s()]{1,240000})\)/g;
-const decodeCompute = Schema.decodeUnknownOption(ComputeCitation);
-
-export function formatComputeCitationHref(citation: ComputeCitation): string {
-  return `${PREFIX}?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-}
-
-export function serializeComputeCitation(citation: ComputeCitation): string {
-  return `[Compute quote](${formatComputeCitationHref(citation)})`;
-}
-
-export function parseComputeCitationHref(href: string): ComputeCitation | null {
-  if (!href.startsWith(PREFIX) || href.length > MAX_HREF_LENGTH) return null;
-  try {
-    const url = new URL(href);
-    if (
-      url.origin !== "null" ||
-      url.protocol !== `${COMPUTE_CITATION_PROTOCOL}:` ||
-      url.hostname !== "v1" ||
-      url.pathname !== "/" ||
-      url.hash ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.searchParams.size !== 1 ||
-      !url.searchParams.has("data")
-    )
-      return null;
-    return Option.getOrNull(decodeCompute(JSON.parse(url.searchParams.get("data")!)));
-  } catch {
-    return null;
-  }
-}
+export const computeCitationLink = citationLinkCodec(
+  COMPUTE_CITATION_PROTOCOL,
+  "Compute",
+  Schema.decodeUnknownOption(ComputeCitation),
+);
+export const {
+  format: formatComputeCitationHref,
+  serialize: serializeComputeCitation,
+  parse: parseComputeCitationHref,
+} = computeCitationLink;
 
 function fileName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);

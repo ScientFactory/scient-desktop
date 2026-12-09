@@ -13,7 +13,6 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
-import { resolveBrandIcon } from "./BrandIcons.ts";
 import { makeCodexNativeInventory } from "../../provider/CodexPluginInventory.ts";
 import {
   codexAppInstallUrl,
@@ -127,7 +126,15 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
           case "plugin/install": {
             return decodeInstall(params).pipe(
               Effect.mapError(() => ({ message: "Invalid install parameters" })),
-              Effect.tap(({ pluginName }) => Effect.sync(() => state.installed.add(pluginName))),
+              // A remote marketplace's plugin is installed by its catalog id, not its name.
+              Effect.tap(({ pluginName }) =>
+                Effect.sync(() =>
+                  state.installed.add(
+                    state.plugins.find((plugin) => plugin.remotePluginId === pluginName)?.id ??
+                      pluginName,
+                  ),
+                ),
+              ),
               Effect.as({
                 authPolicy: "ON_INSTALL",
                 appsNeedingAuth: [{ id: "app", name: "Sample", installUrl: state.app.installUrl }],
@@ -229,80 +236,12 @@ describe("Codex provider store", () => {
       ),
   );
 
-  it.effect("prefers bundled brands in store details and app contents, with runtime fallback", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = clientFixture([plugin("slack"), plugin("unknown-service")]);
-        fixture.state.app.name = "Slack";
-        const fetched: string[] = [];
-        const runtimeIcon = "data:image/png;base64,cnVudGltZQ==";
-        const store = yield* makeCodexProviderStore(
-          () => Effect.succeed(fixture.client),
-          (url) =>
-            Effect.sync(() => {
-              if (url) fetched.push(url);
-              return runtimeIcon;
-            }),
-        );
-        expect((yield* store.entry("slack")).iconUrl).toBe(resolveBrandIcon("Slack"));
-        expect((yield* store.entry("unknown-service")).iconUrl).toBe(runtimeIcon);
-        expect(fetched).toEqual(["https://files.openai.com/unknown-service"]);
-        const contents = yield* store.contents("slack");
-        expect(contents.apps[0]?.iconUrl).toBe(resolveBrandIcon("Slack"));
-      }),
-    ),
-  );
-
   it.effect(
-    "keeps a large catalog server-side, fetches only visible icons, and refreshes on TTL or request",
+    "installs a remote plugin by its catalog id and re-reads app connection state on notifications",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const fixture = clientFixture([
-            plugin("featured"),
-            plugin("notion"),
-            plugin("installed"),
-            ...Array.from({ length: 8112 }, (_, i) => plugin(`item-${i}`)),
-          ]);
-          fixture.state.installed.add("installed");
-          const icons: string[] = [];
-          const store = yield* makeCodexProviderStore(
-            () => Effect.succeed(fixture.client),
-            (url) =>
-              Effect.sync(() => {
-                if (url) icons.push(url);
-                return undefined;
-              }),
-          );
-          const preview = yield* store.search({ preview: true });
-          expect(preview.entries.map((entry) => entry.id)).toEqual(["featured", "notion"]);
-          expect(icons).toEqual(["https://files.openai.com/featured"]);
-          expect(preview.entries.find((entry) => entry.id === "notion")?.iconUrl).toBe(
-            resolveBrandIcon("Notion"),
-          );
-          const page = yield* store.search({ limit: 5 });
-          expect(page.entries).toHaveLength(5);
-          expect(page.total).toBe(8115);
-          expect(page.nextCursor).toBe("5");
-          expect(encode(page).length).toBeLessThan(20_000);
-          expect(encode(page)).not.toContain("https://files.openai.com");
-          expect(fixture.calls.filter((call) => call.method === "plugin/list")).toHaveLength(1);
-          yield* store.search({ query: "item-8000", limit: 5, preview: true });
-          expect(icons.at(-1)).toBe("https://files.openai.com/item-8000");
-          yield* TestClock.adjust("1 hour");
-          yield* store.search({ limit: 1 });
-          expect(fixture.calls.filter((call) => call.method === "plugin/list")).toHaveLength(2);
-          yield* store.search({ refresh: true, limit: 1 });
-          expect(fixture.calls.filter((call) => call.method === "plugin/list")).toHaveLength(3);
-        }),
-      ),
-  );
-  it.effect(
-    "installs by the owner's marketplace and re-reads app connection state on notifications",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fixture = clientFixture([plugin("sample")]);
+          const fixture = clientFixture([plugin("sample", { remotePluginId: "plugin_sample" })]);
           const store = yield* makeCodexProviderStore(
             () => Effect.succeed(fixture.client),
             () => Effect.undefined,
@@ -314,7 +253,7 @@ describe("Codex provider store", () => {
             appsNeedingAuth: [{ name: "Sample", installUrl: fixture.state.app.installUrl }],
           });
           expect(fixture.calls.find((call) => call.method === "plugin/install")?.params).toEqual({
-            pluginName: "sample",
+            pluginName: "plugin_sample",
             remoteMarketplaceName: "remote",
           });
           expect((yield* store.entry("sample")).apps).toEqual([
@@ -511,84 +450,6 @@ it.effect(
         );
       }),
     ),
-);
-
-it.effect(
-  "does not queue skill contents behind store icon downloads and coalesces plugin reads",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = clientFixture([plugin("sample")]);
-        fixture.state.installed.add("sample");
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let openings = 0;
-        const store = yield* makeCodexProviderStore(
-          () =>
-            Effect.sync(() => {
-              openings++;
-              return fixture.client;
-            }),
-          (url) =>
-            url
-              ? Deferred.succeed(started, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as(undefined),
-                )
-              : Effect.undefined,
-        );
-        const page = yield* store
-          .search({ limit: 1 })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(started);
-        const reading = yield* Effect.all([store.contents("sample"), store.contents("sample")], {
-          concurrency: "unbounded",
-        }).pipe(Effect.forkChild({ startImmediately: true }));
-        yield* TestClock.adjust(0);
-        const completedBeforeIcons = reading.pollUnsafe();
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(page);
-        expect(completedBeforeIcons?._tag).toBe("Success");
-        const [first, second] = yield* Fiber.join(reading);
-        expect(first.skills).toEqual(second.skills);
-        expect(first.mcpServers).toEqual([{ name: "sample" }]);
-        expect(openings).toBe(1);
-        expect(fixture.calls.filter((call) => call.method === "plugin/read")).toHaveLength(1);
-      }),
-    ),
-);
-
-it.effect("lets a slow first store request finish instead of timing it out at 15 seconds", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fixture = clientFixture([plugin("sample")]);
-      fixture.state.installed.add("sample");
-      const release = yield* Deferred.make<void>();
-      const base = fixture.client;
-      const request = base.request as (
-        method: string,
-        params: unknown,
-      ) => Effect.Effect<unknown, { readonly message: string }>;
-      const client = {
-        ...base,
-        request: (method: string, params: unknown) =>
-          method === "account/read"
-            ? Deferred.await(release).pipe(Effect.andThen(request(method, params)))
-            : request(method, params),
-      } as typeof base;
-      const store = yield* makeCodexProviderStore(
-        () => Effect.succeed(client),
-        () => Effect.undefined,
-      );
-      const reading = yield* store
-        .contents("sample")
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust("20 seconds");
-      expect(reading.pollUnsafe()).toBeUndefined();
-      yield* Deferred.succeed(release, undefined);
-      expect((yield* Fiber.join(reading)).skills).toHaveLength(1);
-    }),
-  ),
 );
 
 it.effect("keeps the shared client when one operation fails while another is in flight", () =>

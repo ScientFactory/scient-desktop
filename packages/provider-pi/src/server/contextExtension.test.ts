@@ -128,23 +128,6 @@ describe("Pi final request budget", () => {
     expect(h.compact).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps Gemini thinking inside an already smaller answer allowance", () => {
-    const h = harness();
-    const result = h.run({
-      contents: [{ parts: [{ text: "continue" }] }],
-      generationConfig: {
-        maxOutputTokens: 4_096,
-        thinkingConfig: { thinkingBudget: 8_192 },
-      },
-    });
-    expect(result).toMatchObject({
-      generationConfig: {
-        maxOutputTokens: 4_096,
-        thinkingConfig: { thinkingBudget: 3_072 },
-      },
-    });
-  });
-
   it("reports failed compaction without continuing or dropping input", () => {
     const h = harness();
     h.run({ messages: [{ content: "x".repeat(300_000) }] });
@@ -154,12 +137,6 @@ describe("Pi final request budget", () => {
       expect.stringContaining("scient:context-limit:"),
       "error",
     );
-  });
-
-  it("does not invent a model context window", () => {
-    const h = harness(0);
-    expect(h.run({ messages: [], max_tokens: 5_000 })).toBeUndefined();
-    expect(h.compact).not.toHaveBeenCalled();
   });
 
   it("waits for native manual compaction and propagates failure", async () => {

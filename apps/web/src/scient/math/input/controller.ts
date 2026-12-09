@@ -15,6 +15,7 @@ import {
   mathLiteralAt,
   wrapMathEdit,
   type MathInputFormat,
+  type MathRegion,
 } from "./context";
 import { insertMatrix, matrixEdit, type MatrixAction, type MatrixEnvironment } from "./matrix";
 import { registerShortcutClaim } from "../../keyboard/ownership";
@@ -271,10 +272,11 @@ export class MathInputController {
     );
     return edit !== null && this.commit(edit, true);
   }
-  private completion(): { command: string; from: number; to: number } | null {
-    const current = this.context();
+  private completion(current: {
+    readonly snapshot: MathInputSnapshot;
+    readonly region: MathRegion | "prose";
+  }): { command: string; from: number; to: number } | null {
     if (
-      !current ||
       current.region === "prose" ||
       current.snapshot.selection.from !== current.snapshot.selection.to ||
       mathLiteralAt(current.snapshot.source, current.region.from, current.snapshot.selection.from)
@@ -295,8 +297,10 @@ export class MathInputController {
   owns(event: KeyboardEvent): boolean {
     if (event.isComposing || event.defaultPrevented || event.getModifierState?.("AltGraph"))
       return false;
-    if (this.context() && this.sequence.peek(event)) return true;
-    if (!this.context()) return false;
+    // Read the editor once per key: each read copies the source and peek changes nothing.
+    const current = this.context();
+    if (!current) return false;
+    if (this.sequence.peek(event)) return true;
 
     if (
       (event.key === "Tab" || event.key === " ") &&
@@ -305,12 +309,10 @@ export class MathInputController {
       !event.altKey &&
       getKeyboardPreferences().preferences.completion !== "off" &&
       (event.key === "Tab" || getKeyboardPreferences().preferences.completion === "space-tab") &&
-      this.completion()
+      this.completion(current)
     )
       return true;
-    const current = this.context();
     return (
-      current !== null &&
       current.region !== "prose" &&
       (event.key === "Tab" ||
         (event.key === "Enter" && getKeyboardPreferences().preferences.matrixEnter)) &&
@@ -328,8 +330,10 @@ export class MathInputController {
   handle(event: KeyboardEvent): boolean {
     if (event.isComposing || event.defaultPrevented || event.getModifierState?.("AltGraph"))
       return false;
+    // One read serves the whole key: the sequence only edits when it consumes the key.
+    const current = this.context();
+    if (!current) return false;
     if (
-      this.context() &&
       this.sequence.handle(event, (command) => {
         const applied = this.execute(command);
         if (!applied && !this.panel.notice)
@@ -341,9 +345,7 @@ export class MathInputController {
       })
     )
       return true;
-    const current = this.context();
-    if (!current || current.region === "prose" || event.ctrlKey || event.metaKey || event.altKey)
-      return false;
+    if (current.region === "prose" || event.ctrlKey || event.metaKey || event.altKey) return false;
     const literal = mathLiteralAt(
       current.snapshot.source,
       current.region.from,
@@ -356,7 +358,7 @@ export class MathInputController {
       preferences.completion !== "off" &&
       (event.key === "Tab" || (event.key === " " && preferences.completion === "space-tab"))
     ) {
-      const completion = this.completion();
+      const completion = this.completion(current);
       if (completion) {
         const command = mathCommand(completion.command)!;
         if (command.requires && !this.allowsPackage(command.requires)) {

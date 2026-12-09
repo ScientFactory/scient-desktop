@@ -16,8 +16,10 @@ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow } from "./WorkLog";
-// SCIENT-FORK:START — a response that could not be sent stays on its approval.
+// SCIENT-FORK:START — a response that could not be sent stays on its approval; a URL-mode
+// elicitation shows its link.
 import { ApprovalResponseError } from "../../scient/chat/ApprovalResponseError";
+import { McpElicitationUrlDetails } from "../../scient/chat/McpElicitationUrlDetails";
 // SCIENT-FORK:END
 
 const APPROVAL_PRESENTATION = {
@@ -52,7 +54,10 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  // SCIENT-FORK:START — a URL-mode elicitation's link opens through the thread's environment.
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
+    use(TimelineRowCtx);
+  // SCIENT-FORK:END
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -94,7 +99,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         {approval.reason ? (
           <span className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</span>
         ) : null}
-        {/* SCIENT-FORK:START — a response that could not be sent stays on its approval. */}
+        {/* SCIENT-FORK:START — a response that could not be sent stays on its approval; a URL-mode elicitation shows its link. */}
+        {approval.url ? (
+          <McpElicitationUrlDetails
+            url={approval.url}
+            environmentId={activeThreadEnvironmentId}
+            live={canRespond}
+            disabled={!canOperateThread}
+          />
+        ) : null}
         <ApprovalResponseError approval={approval} />
         {/* SCIENT-FORK:END */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -105,12 +118,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                 <T>Waiting for approval</T>
               </span>
               {onRespondToApproval ? (
-                <>
-                  <span aria-hidden className="text-muted-foreground">
-                    ·
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
                   <ComposerPendingApprovalActions
-                    presentation="inline"
                     requestId={approval.requestId}
                     disabled={!canOperateThread}
                     isResponding={respondingRequestIds.includes(approval.requestId)}
@@ -118,7 +127,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                     options={approval.options}
                     onRespondToApproval={onRespondToApproval}
                   />
-                </>
+                </div>
               ) : null}
             </>
           ) : (

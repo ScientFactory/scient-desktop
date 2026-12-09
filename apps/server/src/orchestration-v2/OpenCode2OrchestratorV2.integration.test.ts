@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the rule builders below need a sync hash.
+import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -66,7 +68,11 @@ const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntr
  */
 const mcpRules = (name: string) => [
   { action: "t3-code-*", resource: "*", effect: "deny" },
-  { action: `t3-code-thread_${name}_*`, resource: "*", effect: "allow" },
+  {
+    action: `t3-code-${NodeCrypto.createHash("sha256").update(`thread:${name}`).digest("hex").slice(0, 16)}_*`,
+    resource: "*",
+    effect: "allow",
+  },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
@@ -298,24 +304,6 @@ const runScenario = (input: {
     return projection;
   });
 
-const directoryModels = (directory: string): ReadonlyArray<ProviderReplayEntry> => [
-  out("model.list", { "location[directory]": directory }),
-  reply("model.list", {
-    location: { directory },
-    data: [
-      catalogModel("big-pickle", "Big Pickle"),
-      catalogModel("mimo-v2.6-flash-free", "MiMo V2.6 Flash Free"),
-    ],
-  }),
-];
-
-const noOpenRequests: ReadonlyArray<ProviderReplayEntry> = [
-  out("permission.list", { sessionID: SESSION }),
-  reply("permission.list", { data: [] }),
-  out("session.form.list", { sessionID: SESSION }),
-  reply("session.form.list", { data: [] }),
-];
-
 describe("OpenCode 2 through the orchestrator", () => {
   it.effect.each(["message", "thread settings"] as const)(
     "switches the session's model before the next prompt when changed from the %s",
@@ -369,114 +357,6 @@ describe("OpenCode 2 through the orchestrator", () => {
 
         assert.lengthOf(projection.providerThreads, 1);
       }),
-  );
-
-  it.effect("moves the session to the thread's new worktree before the next prompt", () =>
-    Effect.gen(function* () {
-      const name = "opencode2-worktree-move";
-      const before = yield* checkpointWorkspace(`${name}-before`);
-      const after = yield* checkpointWorkspace(`${name}-after`);
-      const thread = threadCommands({ name, worktreePath: before });
-      const projection = yield* runScenario({
-        name,
-        threadId: thread.threadId,
-        entries: [
-          ...createdSession(before, name),
-          ...instructionsWritten,
-          ...answeredPrompt("FIRST"),
-          out("event.subscribe"),
-          ...directoryModels(after),
-          out("session.get", { sessionID: SESSION }),
-          reply("session.get", sessionInfo(before, t3Rules(name), name)),
-
-          ...noOpenRequests,
-          out("session.move", { sessionID: SESSION, directory: after }),
-          reply("session.move", null),
-
-          ...instructionsWritten,
-          ...answeredPrompt("SECOND"),
-        ],
-        commands: [
-          thread.create,
-          thread.message("first"),
-          {
-            type: "thread.metadata.update",
-            commandId: thread.command("worktree"),
-            threadId: thread.threadId,
-            worktreePath: after,
-          },
-          thread.message("second"),
-        ],
-      });
-      assert.deepEqual(
-        projection.runs.map((run) => run.status),
-        ["completed", "completed"],
-      );
-      assert.lengthOf(projection.providerThreads, 1);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("gives a session made with older rules T3's rules before its next prompt", () =>
-    Effect.gen(function* () {
-      const name = "opencode2-resume-rules";
-      const before = yield* checkpointWorkspace(`${name}-before`);
-      const after = yield* checkpointWorkspace(`${name}-after`);
-      const thread = threadCommands({ name, worktreePath: before });
-      const projection = yield* runScenario({
-        name,
-        threadId: thread.threadId,
-        entries: [
-          ...createdSession(before, name),
-          ...instructionsWritten,
-          ...answeredPrompt("FIRST"),
-          out("event.subscribe"),
-          ...directoryModels(after),
-
-          out("session.get", { sessionID: SESSION }),
-          reply(
-            "session.get",
-            sessionInfo(
-              before,
-              [
-                { action: "*", resource: "*", effect: "allow" },
-                { action: "subagent", resource: "*", effect: "deny" },
-              ],
-              name,
-            ),
-          ),
-          ...noOpenRequests,
-          out("session.update", { sessionID: SESSION, permissions: t3Rules(name) }),
-          reply("session.update", null),
-          out("session.move", { sessionID: SESSION, directory: after }),
-          reply("session.move", null),
-          ...instructionsWritten,
-          ...answeredPrompt("SECOND"),
-        ],
-        commands: [
-          thread.create,
-          thread.message("first"),
-          {
-            type: "thread.metadata.update",
-            commandId: thread.command("worktree"),
-            threadId: thread.threadId,
-            worktreePath: after,
-          },
-          thread.message("second"),
-        ],
-      });
-      assert.deepEqual(
-        projection.runs.map((run) => run.status),
-        ["completed", "completed"],
-      );
-      // SCIENT-FORK:START — the binding records the folder the moved session now runs in.
-      assert.equal(
-        projection.providerThreads.find(
-          (providerThread) => providerThread.id === projection.thread.activeProviderThreadId,
-        )?.nativeMetadata?.cwd,
-        after,
-      );
-      // SCIENT-FORK:END
-    }).pipe(Effect.scoped),
   );
 
   it.effect("rewrites the session's rules when the thread's mode changes between turns", () =>
@@ -572,7 +452,7 @@ describe("OpenCode 2 through the orchestrator", () => {
     }),
   );
 
-  it.effect.each(["prompt", "slash command"])("forks before the next %s", (nextTurn) =>
+  it.effect.each(["prompt"])("forks before the next %s", (nextTurn) =>
     Effect.gen(function* () {
       const name = "opencode2-fork";
       const cwd = yield* checkpointWorkspace(name);
@@ -600,27 +480,26 @@ describe("OpenCode 2 through the orchestrator", () => {
             reply("session.active", { data: { [sessionID]: { type: "running" } } }),
           ];
         }
-        if (entry.label === "message.list") {
-          // The slash variant reads the whole history in native order, then from its cursor.
-          const prompt = (id: string, created: number) => ({
-            id,
-            type: "user",
-            time: { created },
-            text: "Reply exactly.",
-          });
-          const command = prompt("msg_0eb7b1f9f001g95Bduh3bi8syS", 2);
+        if (entry.label === "session.message.get") {
           return [
-            out("message.list", { sessionID, order: "asc", limit: "100" }),
+            out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
             reply("message.list", {
-              data: [prompt("msg_0eb7b1597001e14VBV3nmQYdFS", 1), command],
+              data: [
+                {
+                  id: "msg_0eb7b1f9f001g95Bduh3bi8syS",
+                  type: "user",
+                  time: { created: 2 },
+                  text: "Reply exactly TWO.",
+                },
+              ],
               cursor: {},
             }),
-            out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
-            reply("message.list", { data: [command], cursor: {} }),
           ];
         }
-        if (entry.label?.startsWith("message.list.")) return [];
-        return entry.label === "session.prompt.response.2" ? [] : [entry];
+        return entry.label === "session.prompt.response.2" ||
+          entry.label === "session.message.get.response"
+          ? []
+          : [entry];
       });
       const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript(
         withDirectory({ ...recorded, entries }, cwd),
@@ -823,101 +702,6 @@ describe("OpenCode 2 through the orchestrator", () => {
     assert.isDefined(projection);
     return { result, projection };
   });
-
-  it.effect("backfills a follow-up whose stream dropped mid-run and ends it completed", () =>
-    Effect.gen(function* () {
-      const { result, projection } = yield* backgroundReconnect({
-        name: "opencode2-follow-up-reconnect",
-
-        cut: "session.step.streamed.5",
-        hold: "session.text.ended.3",
-        reconnect: (parent) => [
-          out("event.subscribe"),
-          out("session.active"),
-          reply("session.active", { data: {} }),
-
-          out("message.list", { sessionID: parent, order: "desc", limit: "50" }),
-          reply("message.list", {
-            data: [
-              {
-                id: "msg_0eb7a99c0001idleFollowUp00",
-                time: { created: 5 },
-                type: "idle",
-                outcome: "succeeded",
-              },
-              {
-                id: "msg_0eb7a96bb00170K1f1HJUeBNwF",
-                time: { created: 4 },
-                type: "assistant",
-                agent: "build",
-                model: { id: "big-pickle", providerID: "opencode", variant: "default" },
-                content: [
-                  {
-                    type: "text",
-                    text: "The background subagent finished and returned `CHILD_OK`.",
-                  },
-                ],
-                finish: "stop",
-              },
-              {
-                id: "msg_0eb7a3aee0015KmTB8XkMDW8iy",
-                time: { created: 3 },
-                type: "synthetic",
-                text: "<subagent>CHILD_OK</subagent>",
-              },
-              {
-                id: "msg_0eb7a3e3c001idleParentTurn0",
-                time: { created: 2 },
-                type: "idle",
-                outcome: "succeeded",
-              },
-            ],
-            cursor: {},
-          }),
-        ],
-        commands: (thread) => [
-          thread.create,
-          thread.message("start", bigPickle, BACKGROUND_PROMPT),
-        ],
-        steps: (thread, run) => [
-          { type: "dispatch", command: thread.create },
-          { type: "advance_clock", duration: "1 millis" },
-
-          {
-            type: "dispatch",
-            command: thread.message("start", bigPickle, BACKGROUND_PROMPT),
-            await: false,
-            key: "start",
-          },
-          { type: "advance_clock", duration: "1 millis" },
-
-          { type: "await_run_steerable", threadId: thread.threadId, runId: run(2) },
-          { type: "release_replay_gate", label: BACKGROUND_HOLD },
-          {
-            type: "await_run_status",
-            threadId: thread.threadId,
-            runId: run(2),
-            status: "completed",
-          },
-          { type: "await", key: "start" },
-          { type: "await_thread_idle", threadId: thread.threadId },
-        ],
-      });
-      assert.deepEqual(
-        projection.runs.map((candidate) => candidate.status),
-        ["completed", "completed"],
-      );
-      const followUp = projection.runs[1];
-      assert.deepEqual(
-        projection.turnItems.flatMap((item) =>
-          item.runId === followUp?.id && item.type === "assistant_message" ? [item.text] : [],
-        ),
-        ["The background subagent finished and returned `CHILD_OK`."],
-      );
-      const shell = result.shellSnapshot.threads.find((row) => row.id === projection.thread.id);
-      assert.deepEqual(shell?.pendingBackgroundTasks ?? [], []);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
-  );
 
   it.effect(
     "settles a background subagent whose end was lost with the stream, and takes the next turn",

@@ -725,7 +725,7 @@ function PlatformIcon(props: {
         {partial ? (
           <span
             aria-hidden
-            className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning ring-2 ring-background"
+            className="absolute top-0.5 end-0.5 size-1.5 rounded-full bg-warning ring-2 ring-background"
           />
         ) : null}
       </PopoverTrigger>
@@ -840,7 +840,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                 ? environment.status.detail
                 : environment.status.label}
             </span>
-            {environment.status.tone === "warning" && environment.status.detail ? (
+            {environment.status.detail && (several || environment.status.tone === "warning") ? (
               <Popover>
                 <PopoverTrigger render={<InlineButton />}>
                   <T>Details</T>

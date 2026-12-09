@@ -43,20 +43,24 @@ import {
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
+import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
-  readonly status: SidebarThreadStatus;
+  readonly status: ThreadListStatus;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -78,20 +82,44 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      notification: Notification;
+      visitedAtMs: number;
+    }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  let notificationSequence = 0;
   // SCIENT-FORK:START — one desktop window plays sounds and shows system notifications.
   const presenter = acquireNotificationPresenter();
   // SCIENT-FORK:END
 
+  const visitedAtMs = (thread: EnvironmentThreadShell) =>
+    thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
   const trackNotification = (
     environmentId: EnvironmentId,
-    threadId: ThreadId,
+    thread: EnvironmentThreadShell,
     notification: Notification,
+    // SCIENT-FORK: an account wait's notice is tracked under its own tag, not its thread's.
+    tag: string,
   ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.get(tag)?.notification.close();
+    pending.set(tag, {
+      environmentId,
+      threadId: thread.id,
+      notification,
+      visitedAtMs: visitedAtMs(thread),
+    });
+    setNotificationBadge(pending.size);
+  };
+  // Visits are only recorded while a window is focused, so a later visit means another client read it.
+  const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const tag = threadNotificationTag(environmentId, thread.id);
+    const entry = pending.get(tag);
+    if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
+    entry.notification.close();
+    pending.delete(tag);
     setNotificationBadge(pending.size);
   };
   // SCIENT-FORK:START — account waits' notices, each under its own tag, withdrawn one by one.
@@ -215,11 +243,17 @@ export function startThreadNotifications(
       );
     }
     // SCIENT-FORK:END
+    const threadRef = { environmentId, threadId: thread.id };
+    // A thread watched in its own focused window needs no toast or OS notification.
+    if (isThreadPopoutFocused(threadRef)) return;
     if (
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      // The main window has only a placeholder for a popped-out thread.
+      (active.environmentId !== environmentId ||
+        active.threadId !== thread.id ||
+        isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
@@ -249,8 +283,10 @@ export function startThreadNotifications(
           children: accountNotice?.action?.label ?? m(msg("Open thread")),
           onClick: () => {
             accountNotice?.action?.run?.();
+            accountNotice?.opened?.();
             // SCIENT-FORK:END
             toastManager.close(toastId);
+            if (revealThreadPopout(threadRef)) return;
             void router.navigate({
               to: "/$environmentId/$threadId",
               params: { environmentId, threadId: thread.id },
@@ -273,22 +309,28 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const windows = isWindowsPlatform(navigator.platform);
     try {
       const notification = new Notification(title, {
         // SCIENT-FORK:START — Account attention includes its safe instruction.
         body: accountNotice?.body ?? thread.title,
         // SCIENT-FORK:END
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // trackNotification closes the previous one instead.
         // SCIENT-FORK: an account wait's notice has its own tag.
-        tag: noticeTag,
+        tag: windows ? `${noticeTag}-${(notificationSequence += 1)}` : noticeTag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+        requireInteraction: kind === "completion" && windows,
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread, notification, noticeTag);
       notification.addEventListener("click", () => {
-        // SCIENT-FORK: an account notice may act before opening its chat.
+        // SCIENT-FORK:START — an account notice may act before opening its chat.
         accountNotice?.action?.run?.();
+        accountNotice?.opened?.();
+        // SCIENT-FORK:END
         notification.close();
+        if (revealThreadPopout(threadRef)) return;
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({
@@ -313,6 +355,7 @@ export function startThreadNotifications(
     // toast; a system notification, without buttons, opens Accounts to choose there.
     const press = (button: AccountNotice["action"]) => {
       button?.run?.();
+      notice.opened?.();
       if (!button?.stay) openAccounts();
     };
     const focused = document.visibilityState === "visible" && document.hasFocus();
@@ -355,7 +398,13 @@ export function startThreadNotifications(
     )
       return;
     try {
-      const notification = new Notification(notice.title, { body: notice.body, tag, silent: true });
+      // Windows closes a toast that reuses a tag as soon as it shows; withdrawAccountNotice closes
+      // the previous one instead.
+      const notification = new Notification(notice.title, {
+        body: notice.body,
+        tag: isWindowsPlatform(navigator.platform) ? `${tag}-${(notificationSequence += 1)}` : tag,
+        silent: true,
+      });
       accountSystem.set(tag, notification);
       notification.addEventListener("click", () => {
         notification.close();
@@ -403,7 +452,7 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      let status = resolveSidebarThreadStatus(thread);
+      let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       const needsAttention =
         status === "input" ||
@@ -436,6 +485,7 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
+      closeVisitedPending(environmentId, thread);
     }
     entry.reconnecting = false;
     entry.previous = next;

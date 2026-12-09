@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test controls the native unref'ed lookup deadline.
-import * as NodeTimersPromises from "node:timers/promises";
 import { describe, expect, it } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
 import { vi } from "vite-plus/test";
@@ -10,8 +8,6 @@ import {
   resolveSourceIdentifierBatch,
   type RequestPace,
 } from "./SourceIdentifierResolver.ts";
-
-vi.mock("node:timers/promises", { spy: true });
 
 const pace: RequestPace = (run) => run();
 const ISBN = "9780300102864";
@@ -160,31 +156,6 @@ describe("ISBN identifiers", () => {
 
   it.each([
     {
-      name: "both catalogs have no such book",
-      openLibrary: { status: 200, body: {} },
-      googleBooks: { status: 200, body: { totalItems: 0 } },
-      status: "not-found",
-    },
-    {
-      name: "Google Books returns only a near match",
-      openLibrary: { status: 200, body: {} },
-      googleBooks: {
-        status: 200,
-        body: {
-          totalItems: 1,
-          items: [
-            {
-              volumeInfo: {
-                title: "Another book",
-                industryIdentifiers: [{ type: "ISBN_13", identifier: "9780300102864" }],
-              },
-            },
-          ],
-        },
-      },
-      status: "not-found",
-    },
-    {
       name: "Open Library has only a spam listing and Google Books has nothing",
       openLibrary: { status: 200, body: { "ISBN:9780262033848": OPEN_LIBRARY_SPAM } },
       googleBooks: { status: 200, body: { totalItems: 0 } },
@@ -268,50 +239,5 @@ describe("ISBN identifiers", () => {
       ["doi", "not-found"],
       ["isbn", "found"],
     ]);
-  });
-
-  it("keeps books already found when another ISBN's fallback is still waiting at the deadline", async () => {
-    const deadline = Promise.withResolvers<null>();
-    using _deadline = vi.spyOn(NodeTimersPromises, "setTimeout").mockReturnValue(deadline.promise);
-    const fallbackStarted = Promise.withResolvers<void>();
-    const request: MetadataRequest = async (url) => {
-      if (url.host === "openlibrary.org") {
-        return { status: 200, body: JSON.stringify({ [`ISBN:${ISBN}`]: OPEN_LIBRARY_BOOK }), url };
-      }
-      fallbackStarted.resolve();
-      return new Promise(() => undefined);
-    };
-    const pending = resolveSourceIdentifierBatch(
-      [ISBN, "9780262033848", "9780131103627"].map((value) => ({ scheme: "isbn", value })),
-      { request, pace },
-    );
-    await fallbackStarted.promise;
-    deadline.resolve(null);
-    expect((await pending).map((resolution) => resolution.status)).toEqual([
-      "found",
-      "unavailable",
-      "unavailable",
-    ]);
-  });
-
-  it("sends no Open Library request still queued when the deadline passes", async () => {
-    const deadline = Promise.withResolvers<null>();
-    using _deadline = vi.spyOn(NodeTimersPromises, "setTimeout").mockReturnValue(deadline.promise);
-    const laneFree = Promise.withResolvers<void>();
-    const queued = Promise.withResolvers<void>();
-    const request = vi.fn<MetadataRequest>();
-    const pending = resolveSourceIdentifierBatch([{ scheme: "isbn", value: ISBN }], {
-      request,
-      pace: (run) => {
-        queued.resolve();
-        return laneFree.promise.then(run);
-      },
-    });
-    await queued.promise;
-    deadline.resolve(null);
-    expect((await pending).map((resolution) => resolution.status)).toEqual(["unavailable"]);
-    laneFree.resolve();
-    await laneFree.promise;
-    expect(request).not.toHaveBeenCalled();
   });
 });

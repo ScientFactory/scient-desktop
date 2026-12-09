@@ -30,6 +30,10 @@ import {
 } from "./filePath";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { TooltipPath } from "~/components/ui/tooltip";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 interface FileBreadcrumbsProps {
   readonly cwd: string;
@@ -59,12 +63,13 @@ function BreadcrumbLabel(props: {
       render={
         <span
           className={cn(
-            "block max-w-40 truncate rounded-sm px-0.5",
+            // SCIENT-FORK: a name wider than the crumb strip (`@container` in FilePreviewPanel) ends in an ellipsis.
+            "block max-w-[min(10rem,calc(100cqw-3rem))] truncate rounded-sm px-0.5",
             props.current ? "font-medium text-foreground" : "text-muted-foreground",
           )}
         />
       }
-      label={props.pathLabel}
+      label={<TooltipPath>{props.pathLabel}</TooltipPath>}
     >
       {props.label}
     </SharedTooltipTrigger>
@@ -110,7 +115,9 @@ function BreadcrumbMenuContent(props: {
       align="start"
       side="bottom"
       onKeyDown={(event) => {
-        if (event.key !== "ArrowLeft" || !canGoBack || parentPath === null) return;
+        // SCIENT-FORK: the parent folder is toward the start.
+        if (readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft") return;
+        if (!canGoBack || parentPath === null) return;
         event.preventDefault();
         event.stopPropagation();
         props.onDirectoryChange(parentPath);
@@ -174,8 +181,8 @@ function BreadcrumbMenuContent(props: {
                         )}
                       />
                     }
-                    label={entry.path}
-                    side="right"
+                    label={<TooltipPath>{entry.path}</TooltipPath>}
+                    side="inline-end"
                   >
                     {entry.label}
                   </SharedTooltipTrigger>
@@ -289,12 +296,12 @@ function FolderBreadcrumb(props: {
           type="button"
           onClick={() => props.onNavigate(props.crumb.path)}
           className={cn(
-            "relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-left outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-start outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             props.descendant ? "text-muted-foreground/70" : "text-muted-foreground",
           )}
         />
       }
-      label={props.crumb.path || props.projectName}
+      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
     >
       <span className="block truncate">{props.crumb.label}</span>
     </SharedTooltipTrigger>

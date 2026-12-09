@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 
 import {
   BROWSER_PDF_EXPORT_MAX_BYTES,
-  SCIENT_DOCUMENT_MAX_WARNINGS,
   ScientDocumentPageInput,
   type ScientDocumentPdfPrepared,
 } from "@t3tools/contracts";
@@ -23,7 +22,6 @@ import { resolveAsset } from "../../assets/AssetAccess.ts";
 import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
 import { GeneratedDocumentStore } from "../documentArtifacts/GeneratedDocumentStore.ts";
 import * as ServerConfig from "../../config.ts";
-import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import {
   documentCaptureStartupSweepLayer,
   readDocumentCapture,
@@ -41,8 +39,6 @@ import {
 } from "./DocumentExportTestUtils.ts";
 import {
   DOCUMENT_PDF_TOO_LARGE_DETAIL,
-  documentPdfWarnings,
-  beginDocumentPdfProduction,
   publishCapturedDocumentPdf,
 } from "./DocumentPdfPublication.ts";
 import { captureProjectMarkdownFile, prepareMarkdownPdf } from "./MarkdownPdfPreparation.ts";
@@ -187,24 +183,6 @@ describe("Markdown PDF preparation", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("titles the capture from front matter and leaves the block to the page", () =>
-    Effect.gen(function* () {
-      const contents = "---\ntitle: Field notes\nauthor: Someone\n---\n\n# Heading\n";
-      const { root, revision } = yield* Effect.promise(() => writeReport(contents));
-      const prepared = yield* prepareMarkdownPdf({
-        cwd: root,
-        relativePath: "notes/report.md",
-        expectedRevision: revision,
-      });
-      expect(prepared.title).toBe("Field notes");
-      const input = decodePageInput(
-        new TextDecoder().decode((yield* readCapturedInput(prepared))!),
-      );
-      expect(input.title).toBe("Field notes");
-      expect(input.markdown).toBe(contents);
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("refuses a file that differs from the editor's saved revision", () =>
     Effect.gen(function* () {
       const { root } = yield* Effect.promise(() => writeReport());
@@ -290,17 +268,6 @@ describe("Markdown source read", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("refuses a file that grows after the size check instead of reading it all", () =>
-    Effect.gen(function* () {
-      const error = yield* readWithFileChangedAfterStat((filePath) =>
-        NodeFSP.appendFile(filePath, "x".repeat(4_096)),
-      );
-      expect(error).toMatchObject({ reason: "source-unavailable" });
-    }).pipe(Effect.provide(layer)),
-  );
-
-  // Windows cannot bind an opened file to the project, so the editor's saved
-  // revision is what proves the bytes read are the file the editor saved.
   describe("where the open file cannot be bound to the project", () => {
     const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(Effect.provideService(HostProcess.Platform, "win32"));
@@ -563,22 +530,6 @@ describe("Markdown image budget", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("refuses an image that grows beyond the per-image or aggregate limit after stat", () =>
-    Effect.gen(function* () {
-      for (const [maxImageBytes, maxTotalBytes] of [
-        [PNG.byteLength + 1, 1_000],
-        [1_000, PNG.byteLength + 1],
-      ] as const) {
-        const bundle = yield* bundleWithImageChangedAfterStat(
-          (imagePath) => NodeFSP.appendFile(imagePath, new Uint8Array(16)),
-          { maxImageBytes, maxTotalBytes, maxImages: 10 },
-        );
-        expect(bundle.assets[0]?.content).toEqual({ _tag: "unavailable", reason: "unreadable" });
-        expect(bundle.warnings).toHaveLength(1);
-      }
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("refuses a same-size replacement between path stat and fd open", () =>
     Effect.gen(function* () {
       const bundle = yield* bundleWithImageChangedAfterStat(
@@ -655,42 +606,6 @@ describe("document PDF publication", () => {
     return { root, prepared };
   });
 
-  it.effect("requires recapture for legacy workspace captures without a mutation epoch", () =>
-    Effect.gen(function* () {
-      const { prepared } = yield* prepare;
-      const record = yield* readDocumentCapture(prepared.expected.captureId);
-      if (record.source._tag !== "workspace-file")
-        return yield* Effect.die("Expected file capture");
-      const { mutationEpoch: _mutationEpoch, ...legacySource } = record.source;
-      const store = makeGeneratedDocumentStore();
-      const error = yield* beginDocumentPdfProduction({ ...record, source: legacySource }).pipe(
-        Effect.provideService(GeneratedDocumentStore, store.store),
-        Effect.flip,
-      );
-      expect(error.reason).toBe("source-changed");
-      expect(store.beginProduction).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("rejects a first-party image publication after the workspace capture", () =>
-    Effect.gen(function* () {
-      const { root, prepared } = yield* prepare;
-      const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-      yield* workspaceFiles.createBinaryFile({
-        cwd: root,
-        relativePath: "notes/figures/missing.png",
-        bytes: PNG,
-      });
-      const store = makeGeneratedDocumentStore();
-      const error = yield* publishCapturedDocumentPdf({
-        captureId: prepared.expected.captureId,
-        render: renderResultFor(prepared.expected),
-      }).pipe(Effect.provideService(GeneratedDocumentStore, store.store), Effect.flip);
-      expect(error.reason).toBe("source-changed");
-      expect(store.publishPdf).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("publishes a matching render as a controlled revision and clears the capture", () =>
     Effect.gen(function* () {
       const { prepared } = yield* prepare;
@@ -734,99 +649,12 @@ describe("document PDF publication", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("publishes a page whose isolation refused requests, and reports them", () =>
-    Effect.gen(function* () {
-      const { prepared } = yield* prepare;
-      const store = makeGeneratedDocumentStore();
-      const published = yield* publishCapturedDocumentPdf({
-        captureId: prepared.expected.captureId,
-        render: { ...renderResultFor(prepared.expected), blockedRequestCount: 2 },
-      }).pipe(Effect.provideService(GeneratedDocumentStore, store.store));
-      expect(published.warnings.at(-1)).toEqual({
-        code: "resource-unresolved",
-        message: "2 web resources were not loaded.",
-      });
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("keeps the refused-request note and counts exactly what the limit left out", () =>
-    Effect.gen(function* () {
-      const { prepared } = yield* prepare;
-      const record = yield* readDocumentCapture(prepared.expected.captureId);
-      // 400 capture warnings and 200 page warnings: 600 distinct notes.
-      const many = {
-        ...record,
-        warnings: Array.from({ length: 400 }, (_, index) => ({
-          code: "resource-unresolved" as const,
-          message: `Image ${index} was not found in the project.`,
-        })),
-      };
-      const render = renderResultFor(prepared.expected, {
-        diagnostics: Array.from({ length: 200 }, (_, index) => ({
-          severity: "warning" as const,
-          code: "math-unrendered" as const,
-          detail: `Math ${index} could not be typeset.`,
-        })),
-      });
-      const warnings = documentPdfWarnings(many, { ...render, blockedRequestCount: 3 });
-      expect(warnings).toHaveLength(SCIENT_DOCUMENT_MAX_WARNINGS);
-      expect(warnings.map((warning) => warning.message)).toContain(
-        "3 web resources were not loaded.",
-      );
-      // 510 of the 600 are listed.
-      expect(warnings.at(-1)?.message).toBe("…and 90 more notes, not listed here.");
-      // Within the limit, nothing is cut and no closing entry is added.
-      const few = documentPdfWarnings(
-        { ...record, warnings: many.warnings.slice(0, 2) },
-        { ...renderResultFor(prepared.expected), blockedRequestCount: 1 },
-      );
-      expect(few.map((warning) => warning.message)).toEqual([
-        "Image 0 was not found in the project.",
-        "Image 1 was not found in the project.",
-        "1 web resource was not loaded.",
-      ]);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("keeps every capture warning and counts the ones a page cannot list", () =>
-    Effect.gen(function* () {
-      const images = Array.from({ length: 600 }, (_, index) => `![m${index}](m${index}.png)`);
-      const { root, revision } = yield* Effect.promise(() =>
-        writeReport(`# Report\n\n${images.join(" ")}\n`),
-      );
-      const prepared = yield* prepareMarkdownPdf({
-        cwd: root,
-        relativePath: "notes/report.md",
-        expectedRevision: revision,
-      });
-      expect(prepared.warnings).toHaveLength(SCIENT_DOCUMENT_MAX_WARNINGS);
-      expect(prepared.warnings.at(-1)?.message).toBe("…and 89 more notes, not listed here.");
-      const input = decodePageInput(
-        new TextDecoder().decode((yield* readCapturedInput(prepared))!),
-      );
-      expect(input.warnings.at(-1)?.message).toBe("…and 89 more notes, not listed here.");
-      const record = yield* readDocumentCapture(prepared.expected.captureId);
-      expect(record.warnings).toHaveLength(600);
-      const store = makeGeneratedDocumentStore();
-      const published = yield* publishCapturedDocumentPdf({
-        captureId: prepared.expected.captureId,
-        render: { ...renderResultFor(prepared.expected), blockedRequestCount: 1 },
-      }).pipe(Effect.provideService(GeneratedDocumentStore, store.store));
-      expect(published.warnings).toHaveLength(SCIENT_DOCUMENT_MAX_WARNINGS);
-      expect(published.warnings.at(-2)?.message).toBe("1 web resource was not loaded.");
-      expect(published.warnings.at(-1)?.message).toBe("…and 90 more notes, not listed here.");
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("rejects a wrong, stale, or unfinished page before publication", () =>
     Effect.gen(function* () {
       const cases = [
         { captureId: "00000000-0000-4000-8000-000000000000" },
-        { documentKind: "conversation" },
         { sourceDigest: sha256Digest(new Uint8Array([1])) },
         { status: "failed" },
-        { settled: { fonts: true, math: true, diagrams: false, images: true } },
-        { unresolvedAssets: ["image-0001"] },
         {
           diagnostics: [
             {

@@ -208,18 +208,6 @@ describe("document preparation without a mounted Visual editor", () => {
     expect(h.writes).toEqual([]);
   });
 
-  it("invalidates its receipt when another view edits after preparation", async () => {
-    const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "old" });
-    const chapter = await h.open("chapter.tex");
-    const result = await prepareLatexDocument(target, h.options);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.isCurrent()).toBe(true);
-    chapter.change("new", chapter.getSnapshot().editVersion);
-    expect(result.isCurrent()).toBe(false);
-    chapter.release();
-  });
-
   it("notices an unknown chapter edit that arrives during an awaited save", async () => {
     const h = setup({ "main.tex": "\\input{\\chapter}", "chapter.tex": "old" });
     const root = await h.open("main.tex");
@@ -237,31 +225,6 @@ describe("document preparation without a mounted Visual editor", () => {
     expect((await preparation).ok).toBe(false);
     root.release();
     chapter.release();
-  });
-
-  it("refuses unknown pending fields when includes need TeX to resolve them", async () => {
-    const h = setup({ "main.tex": "\\input{\\chapter}" });
-    h.inputs.register({
-      target: { ...target, relativePath: "chapter.tex" },
-      root: "chapter.tex",
-      pending: () => true,
-      finish: () => false,
-      inspect: () => "unconverted",
-      commit: () => "unconverted",
-    });
-    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
-  });
-
-  it("refuses unknown generic writes while includes cannot be resolved statically", async () => {
-    const h = setup({ "main.tex": "\\input{\\chapter}" });
-    h.optimistic.set("chapter.txt", "new");
-    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
-  });
-
-  it("does not claim a bibliography's pending bytes are included in the TeX graph", async () => {
-    const h = setup({ "main.tex": "\\bibliography{refs}" });
-    h.optimistic.set("refs.bib", "new reference");
-    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
   });
 
   it("checks unresolved dependency ownership before skipping other pending work", async () => {

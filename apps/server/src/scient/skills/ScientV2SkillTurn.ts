@@ -1,15 +1,23 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderSession,
+  ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
+  ServerSettings,
   ThreadId,
+  ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { validateProviderCurrentInput } from "../../orchestration-v2/ScientCurrentInput.ts";
+import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { scientToolProjectionForProvider } from "../../provider/ScientToolProjection.ts";
 import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
@@ -26,17 +34,70 @@ interface SkillIndexDelivery {
   /** The message that carried it: a retry of that same message sends the same full text. */
   readonly messageId: string | undefined;
 }
-const deliveredSkillIndex = new Map<ThreadId, SkillIndexDelivery>();
-const DELIVERED_SKILL_INDEX_LIMIT = 2_000;
+// `generation` moves when the model may have lost an earlier index; older receipts are dropped.
+const deliveredSkillIndex = new Map<
+  ThreadId,
+  { readonly generation: number; readonly delivery?: SkillIndexDelivery }
+>();
+const THREAD_STATE_LIMIT = 2_000;
 
-const rememberSkillIndex = (threadId: ThreadId, delivery: SkillIndexDelivery) => {
-  deliveredSkillIndex.delete(threadId);
-  deliveredSkillIndex.set(threadId, delivery);
-  if (deliveredSkillIndex.size > DELIVERED_SKILL_INDEX_LIMIT) {
-    const oldest = deliveredSkillIndex.keys().next().value;
-    if (oldest !== undefined) deliveredSkillIndex.delete(oldest);
+const remember = <V>(map: Map<ThreadId, V>, threadId: ThreadId, value: V) => {
+  map.delete(threadId);
+  map.set(threadId, value);
+  if (map.size > THREAD_STATE_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
 };
+
+/** The next turn sends the full skill index; receipts prepared before this call are dropped. */
+export const invalidateDeliveredSkillIndex = (threadId: ThreadId): void =>
+  remember(deliveredSkillIndex, threadId, {
+    generation: (deliveredSkillIndex.get(threadId)?.generation ?? 0) + 1,
+  });
+
+/**
+ * Skills turned off now in Settings, the thread's project or the thread, read for every turn
+ * start and steer alike; none without a settings service, undefined when it cannot be read.
+ */
+export const currentDisabledSkills = <SettingsError, ThreadError>(
+  settings: Option.Option<{ readonly getSettings: Effect.Effect<ServerSettings, SettingsError> }>,
+  thread: Effect.Effect<
+    {
+      readonly projectId: ProjectId | null;
+      readonly toolOverrides?: ThreadToolOverrides | undefined;
+    },
+    ThreadError
+  >,
+): Effect.Effect<ReadonlyArray<string> | undefined> =>
+  Option.match(settings, {
+    onNone: () => Effect.succeed([]),
+    onSome: ({ getSettings }) =>
+      Effect.all([getSettings, thread]).pipe(
+        Effect.map(
+          ([settings, thread]) =>
+            resolveAgentTools(settings, thread.projectId, thread.toolOverrides).disabledSkills,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+  });
+
+/** Enabled native skill names of this provider instance in this workspace; none without a registry. */
+export const nativeSkillNamesFor = (
+  registry: Option.Option<ProviderRegistry.ProviderRegistryShape>,
+  providerInstanceId: ProviderInstanceId,
+  cwd: string | null | undefined,
+): Effect.Effect<ReadonlyArray<string>> =>
+  Option.match(registry, {
+    onNone: () => Effect.succeed([]),
+    onSome: (registry) =>
+      Effect.map(registry.getProviders, (providers) =>
+        enabledNativeSkillNamesForCwd(
+          providers.find((provider) => provider.instanceId === providerInstanceId),
+          cwd,
+        ),
+      ),
+  });
 
 /**
  * Explicit names on the persisted user message are the sole skill-selection authority; serialized
@@ -49,6 +110,13 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   readonly projectRoot: string | undefined;
   readonly text: string;
   readonly selectedScientSkillNames: ReadonlyArray<string>;
+  /**
+   * `currentDisabledSkills`. Unreadable keeps the skills last published as off to the active
+   * credential; with none published, no skill is delivered.
+   */
+  readonly disabledSkills: ReadonlyArray<string> | undefined;
+  /** See `nativeSkillNamesFor`. */
+  readonly nativeSkillNames?: ReadonlyArray<string>;
   /** The persisted message this turn delivers; a retry of it repeats the same text. */
   readonly messageId?: string;
 }) {
@@ -56,11 +124,21 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   // A token is authority, not proof the configured provider can receive it.
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const mcpSession = yield* mcpSessions.read(input.threadId);
+  const generation = deliveredSkillIndex.get(input.threadId)?.generation ?? 0;
+  const published =
+    input.disabledSkills === undefined && mcpSession !== undefined
+      ? yield* McpSessionRegistry.publishedActiveMcpDisabledSkills(mcpSession.providerSessionId)
+      : undefined;
+  const policy = input.disabledSkills ?? (published === undefined ? undefined : [...published]);
+  const disabledSkills = policy ?? [];
   const plan = yield* planner.resolve({
     provider: input.driver,
     mcpSessionAvailable:
       input.mcpSessionInjection === true && mcpSession?.capabilities.has("skills:read") === true,
     ...(input.projectRoot === undefined ? {} : { projectRoot: input.projectRoot }),
+    disabledSkills,
+    nativeSkillNames: input.nativeSkillNames ?? [],
+    selectedSkillNames: input.selectedScientSkillNames,
   });
   yield* Effect.forEach(
     plan.diagnostics,
@@ -77,6 +155,7 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   // An empty catalog has no release delivery, but still replaces the exact
   // authority of a supported MCP transport on this turn.
   const deliverable =
+    policy !== undefined &&
     ScientSkillSession.scientSkillDeliveryForProvider(input.driver) === "mcp" &&
     plan.delivery !== "unsupported" &&
     input.mcpSessionInjection === true &&
@@ -99,7 +178,7 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   const fullTurn = prepare(deliverable, "full");
   const digest = deliverable ? fullTurn.catalogIndexDigest : undefined;
   const providerSessionId = mcpSession?.providerSessionId;
-  const previous = deliveredSkillIndex.get(input.threadId);
+  const previous = deliveredSkillIndex.get(input.threadId)?.delivery;
   const alreadyIndexed =
     plan.catalogStatus === "complete" &&
     digest !== undefined &&
@@ -126,18 +205,26 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
     // Preparation is inert: shared context validation owns when this scope
     // becomes visible to the provider's already-issued bearer credential.
     publish: deliverable
-      ? McpSessionRegistry.replaceActiveMcpSkillScope(input.threadId, skillTurn.skillScope)
+      ? McpSessionRegistry.replaceActiveMcpSkillScope(input.threadId, {
+          ...skillTurn.skillScope,
+          disabledSkillNames: new Set(disabledSkills.map((name) => name.toLowerCase())),
+        })
       : Effect.void,
     /**
      * Run after the provider accepted a turn that carried this text with its catalog note
-     * (not the size fallback, a compaction or a promptless resume).
+     * (not the size fallback, a compaction or a promptless resume). A receipt prepared before
+     * `invalidateDeliveredSkillIndex` is dropped.
      */
     recordCatalogDelivered: Effect.sync(() => {
-      if (sendsIndex && providerSessionId !== undefined && digest !== undefined)
-        rememberSkillIndex(input.threadId, {
-          providerSessionId,
-          digest,
-          messageId: input.messageId,
+      if (
+        sendsIndex &&
+        providerSessionId !== undefined &&
+        digest !== undefined &&
+        (deliveredSkillIndex.get(input.threadId)?.generation ?? 0) === generation
+      )
+        remember(deliveredSkillIndex, input.threadId, {
+          generation,
+          delivery: { providerSessionId, digest, messageId: input.messageId },
         });
     }),
   };
@@ -157,6 +244,8 @@ export const prepareScientV2SkillScopeForSteer = (input: {
     OrchestrationV2ConversationMessage,
     "id" | "text" | "context" | "selectedScientSkillNames"
   >;
+  readonly disabledSkills: ReadonlyArray<string> | undefined;
+  readonly nativeSkillNames: ReadonlyArray<string>;
   readonly skillPlanner: ScientSkillSession.ScientSkillSessionPlannerShape;
 }) =>
   prepareScientV2SkillScope({
@@ -169,6 +258,8 @@ export const prepareScientV2SkillScopeForSteer = (input: {
       records: input.message.context?.records ?? [],
     }),
     selectedScientSkillNames: input.message.selectedScientSkillNames ?? [],
+    disabledSkills: input.disabledSkills,
+    nativeSkillNames: input.nativeSkillNames,
     messageId: input.message.id,
   }).pipe(Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, input.skillPlanner));
 

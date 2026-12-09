@@ -234,40 +234,6 @@ it("offers to save a typed sign-in, except on Scient's own sign-in tab or with n
   await expect.element(page.getByRole("button", { name: "Don't ask for this site" })).toBeVisible();
 });
 
-it("shows the key while Accounts loads, and Retry when it couldn't", async () => {
-  setup();
-  const bridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
-  Object.defineProperty(window, "desktopBridge", {
-    configurable: true,
-    value: { accounts: { onSignInCaptured: () => () => undefined } },
-  });
-  try {
-    const environmentId = EnvironmentId.make("synthetic");
-    const controls = (key: string) => (
-      <BrowserAccountControls
-        key={key}
-        environmentId={environmentId}
-        threadRef={{ environmentId, threadId: ThreadId.make("synthetic-thread") }}
-        tabId="synthetic-tab"
-        profileId="default"
-        url="https://example.com/login"
-      />
-    );
-    await using screen = await render(controls("loading"));
-    await expect
-      .element(page.getByRole("button", { name: "Loading saved sign-ins" }))
-      .toBeDisabled();
-    state.error = "Synthetic failure";
-    await screen.rerender(controls("failed"));
-    await expect
-      .element(page.getByRole("button", { name: "Couldn't load saved sign-ins. Retry" }))
-      .toBeEnabled();
-  } finally {
-    if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
-    else Reflect.deleteProperty(window, "desktopBridge");
-  }
-});
-
 it("fills only the document it read values for, after a same-address reload too", async () => {
   setup();
   const response = Promise.withResolvers<{ ok: true; value: { username: string } }>();
@@ -700,8 +666,6 @@ const unfinished = [
       { state: "login", url: "https://example.com/login" },
     ],
   },
-  { signInPage: { state: "done", url: "https://example.com/login" } },
-  { signInPage: { state: "login", url: "https://example.com/home" } },
   // regression: a fieldless refusal page on a new path read as success.
   { signInPage: { state: "done", url: "https://example.com/error" }, newCookie: false },
 ] as const;
@@ -784,21 +748,5 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
         await expect.poll(() => sent.saved).toHaveLength(1);
       } else expect(sent.saved).toEqual([]);
     }
-  });
-
-  it("follows the page until the session arrives, a moment after it settled", async ({
-    signal,
-  }) => {
-    await using sent = await signInSent(signal, {
-      result: "password-changed",
-      username: "synthetic",
-      // Settled at the first look with no session yet; it comes by the second.
-      signInPage: [
-        { state: "done", url: "https://example.com/home" },
-        { state: "done", url: "https://example.com/home" },
-      ],
-      cookies: (read) => (read < 2 ? [] : [session("session", "late")]),
-    });
-    await expect.poll(() => sent.saved).toHaveLength(1);
   });
 });

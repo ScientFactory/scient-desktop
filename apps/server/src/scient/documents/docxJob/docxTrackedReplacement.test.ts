@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 
 import {
   DATED_ID,
-  HEBREW_WORD,
   REVIEW,
   SIGNED_RANGE,
   fixtureEntries,
@@ -14,7 +13,6 @@ import { readDocxPackage, writeDocxPackage, type DocxEntry } from "./docxPackage
 import {
   MAIN_PART,
   applyTrackedReplacement,
-  docxInventory,
   partText,
   refuseUnsupportedInput,
   verifyTrackedReplacement,
@@ -66,20 +64,6 @@ describe("tracked replacement in an existing bilingual Word file", () => {
     }),
   );
 
-  it.effect("replaces a Hebrew word and counts the new letters", () =>
-    Effect.gen(function* () {
-      const entries = yield* fixtureEntries();
-      const { result, candidate } = yield* edited(entries, HEBREW_WORD);
-      expect(result.neutralAtRightToLeftEdge).toBe(false);
-      const verification = verifyTrackedReplacement(entries, candidate, {
-        ...HEBREW_WORD,
-        ...REVIEW,
-      });
-      expect(failed(verification)).toEqual([]);
-      expect(verification.candidate!.hebrewLetters).toBe(verification.source!.hebrewLetters + 5);
-    }),
-  );
-
   it.effect("preserves a UTF-8 BOM in the original Word part", () =>
     Effect.gen(function* () {
       const entries = withMainPart(yield* fixtureEntries(), (xml) => "\uFEFF" + xml);
@@ -90,35 +74,6 @@ describe("tracked replacement in an existing bilingual Word file", () => {
       expect(verifyTrackedReplacement(entries, withoutBom, request).passed).toBe(false);
     }),
   );
-
-  it("warns about adjacent punctuation when the paragraph inherits RTL", () => {
-    const namespace = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-    const document = (properties: string, text: string) =>
-      `<w:document ${namespace}><w:body><w:p><w:pPr>${properties}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;
-    const defaults =
-      "<w:docDefaults><w:pPrDefault><w:pPr><w:bidi/></w:pPr></w:pPrDefault></w:docDefaults>";
-    const styles = `<w:styles ${namespace}>
-      <w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:bidi/></w:pPr></w:style>
-      <w:style w:type="paragraph" w:styleId="Hebrew"><w:basedOn w:val="Base"/></w:style>
-    </w:styles>`;
-    const edit = { find: "בדיקה", replace: "check", ...REVIEW };
-    const style = '<w:pStyle w:val="Hebrew"/>';
-    const text = "נערכה בדיקה, והתוצאה נשמרה";
-    expect(applyTrackedReplacement(document(style, text), edit, styles)).toMatchObject({
-      _tag: "edited",
-      neutralAtRightToLeftEdge: true,
-    });
-    expect(
-      applyTrackedReplacement(
-        document("", text),
-        edit,
-        `<w:styles ${namespace}>${defaults}</w:styles>`,
-      ),
-    ).toMatchObject({ _tag: "edited", neutralAtRightToLeftEdge: true });
-    expect(
-      applyTrackedReplacement(document(style + '<w:bidi w:val="off"/>', text), edit, styles),
-    ).toMatchObject({ _tag: "edited", neutralAtRightToLeftEdge: false });
-  });
 
   it.effect("refuses edits it cannot make exactly", () =>
     Effect.gen(function* () {
@@ -237,14 +192,6 @@ describe("tracked replacement in an existing bilingual Word file", () => {
       );
     }),
   );
-
-  it("counts the features the job promises to keep", () => {
-    expect(
-      docxInventory(
-        '<w:document xmlns:w="w"><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:br w:type="page"/><w:t>שלום</w:t></w:r></w:p><w:sectPr><w:bidi/></w:sectPr></w:body></w:document>',
-      ),
-    ).toMatchObject({ rightToLeftParagraphs: 1, pageBreaks: 1, sections: 1, hebrewLetters: 4 });
-  });
 
   it("keeps every byte outside the edited run", () => {
     const xml =

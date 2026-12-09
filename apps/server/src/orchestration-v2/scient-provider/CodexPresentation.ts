@@ -21,7 +21,7 @@ import {
   canRenderProviderCitationMarkdown,
   extractCodexProseCitations,
   renderProviderCitationMarkdown,
-} from "../providerCitationMarkdown.ts";
+} from "@scientfactory/conversation/provider-citation-markdown";
 
 const decodeCitationPresentationSource = Schema.decodeUnknownOption(
   ProviderCitationPresentationSource,

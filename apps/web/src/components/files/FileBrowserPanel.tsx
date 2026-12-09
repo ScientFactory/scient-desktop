@@ -54,7 +54,7 @@ import {
 } from "~/scient/files/useScientLazyWorkspaceTree";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the Files bar's New and Connect, and a folder's New document
-import type { OpenFileOptions } from "~/rightPanelStore";
+import type { FileTabMode, OpenFileOptions } from "~/rightPanelStore";
 import type { ScientToolbarSlot } from "~/scient/files/FileBrowserToolbarActions";
 import { useScientFolderActions } from "~/scient/files/useScientFolderActions";
 // SCIENT-FORK:END
@@ -91,7 +91,7 @@ interface FileBrowserPanelProps {
   projectName: string;
   selectedPath: string | null;
   selectedPathRevealId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   // SCIENT-FORK:START — New opens a LaTeX document straight in Visual
   onOpenFileSource: (relativePath: string, line?: number, options?: OpenFileOptions) => void;
   // SCIENT-FORK:END
@@ -369,7 +369,7 @@ export default function FileBrowserPanel({
       // SCIENT-FORK:END
       if (selectedPath && entryKindsRef.current.get(selectedPath) !== "directory") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath));
+        onOpenFile(panelPath(selectedPath), "preview");
       }
     },
     paths: [],
@@ -637,6 +637,7 @@ export default function FileBrowserPanel({
     <div
       className="scient-reading-ui flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
+      data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
         contextMenuPointerRef.current = {
@@ -747,7 +748,7 @@ export default function FileBrowserPanel({
               );
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;
-            onOpenFile(panelPath(path));
+            onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}
           style={pierreTreeStyle(resolvedTheme)}
           onPointerOver={titleClippedPierreTreeRow}

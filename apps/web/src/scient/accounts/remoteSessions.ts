@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off -- Delivery times are UI labels; decisions use revisions.
 import { msg } from "gt-react";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ACCOUNTS_PROTOCOL_1,
   AuthSettingsWriteScope,
@@ -27,6 +27,7 @@ import { environmentSession, readEnvironmentScope, readPreparedConnection } from
 
 import { accountsState } from "./accountsState";
 import { activeProfiles } from "./activeProfiles";
+import { runQuietly } from "./quietCommands";
 import { parseUrl } from "@t3tools/shared/url";
 import { m } from "~/i18n/messages";
 
@@ -98,12 +99,7 @@ const call = async <I, A, E>(
   environmentId: EnvironmentId,
   input: I,
 ): Promise<A> => {
-  const result = await runAtomCommand(
-    registry,
-    command,
-    { environmentId, input },
-    { reportFailure: false },
-  );
+  const result = await runQuietly(registry, command, environmentId, input);
   if (result._tag !== "Success") throw new DeliveryFailed({ reason: failureReason(result) });
   return result.value;
 };

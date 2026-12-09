@@ -48,16 +48,6 @@ describe("wiki link picker", () => {
     ]);
   });
 
-  it("uses the visible stem for either supported plain-Markdown extension", () => {
-    expect(
-      buildWikiLinkPickerSections({
-        candidates: [{ path: "Notes/Long-form.markdown", target: "Notes/Long-form.markdown" }],
-        query: "long-form",
-        recentPaths: [],
-      }).results,
-    ).toHaveLength(1);
-  });
-
   it("preserves a heading fragment only when reselecting the same file", () => {
     expect(wikiLinkTargetForSelection("Methods/Protocol", "Methods/Protocol#setup")).toBe(
       "Methods/Protocol#setup",

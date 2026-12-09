@@ -9,11 +9,9 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
-const allCapabilities = new Set(["preview", "sources:read", "sources:write"] as const);
 const makeFakeHttpServer = (hostname: string, port = 43123) =>
   HttpServer.HttpServer.of({
     address: NetAddress.inetAddressFromIpStringUnsafe(hostname, port),
@@ -46,22 +44,16 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
     const issued = yield* registry.issue({
       threadId,
       providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: allCapabilities,
+      capabilities: new Set(["preview"]),
     });
     expect(issued.config.endpoint).toBe("http://127.0.0.1:43123/mcp");
     const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
     expect(token.length).toBeGreaterThan(20);
-    expect(issued.config.capabilities).toEqual(allCapabilities);
 
     const resolved = yield* registry.resolve(token);
     expect(resolved?.thread.threadId).toBe(threadId);
-    expect(resolved?.capabilities).toEqual(new Set(["preview", "sources:read", "sources:write"]));
-
-    // Provider awareness receives a separate snapshot; mutating it cannot
-    // widen or narrow the authorization attached to the bearer token.
-    (issued.config.capabilities as Set<string>).clear();
-    expect((yield* registry.resolve(token))?.capabilities).toEqual(
-      new Set(["preview", "sources:read", "sources:write"]),
+    expect(resolved?.capabilities).toEqual(
+      new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
     );
 
     yield* registry.revokeThread(threadId);
@@ -71,155 +63,49 @@ it.effect("stores only a token hash, resolves the bearer token, and revokes by t
   }),
 );
 
-it.effect("binds exactly the requested capabilities without ambient defaults", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry(() => 1_000);
-    const requested = new Set(["sources:read"] as const);
-    const issued = yield* registry.issue({
-      threadId: ThreadId.make("thread-narrow-capabilities"),
-      providerInstanceId: ProviderInstanceId.make("opencode"),
-      capabilities: requested,
-    });
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
-
-    requested.clear();
-    expect(issued.config.capabilities).toEqual(new Set(["sources:read"]));
-    expect((yield* registry.resolve(token))?.capabilities).toEqual(new Set(["sources:read"]));
-  }),
-);
-
-it.effect("snapshots and returns an isolated exact skill scope", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry(() => 1_000);
-    const release = BUILT_IN_SKILL_RELEASES[0]!;
-    const releaseKey = `${release.id}@${release.version}#${release.digest}`;
-    const requestedReleases = new Map([[releaseKey, release]]);
-    const issued = yield* registry.issue({
-      threadId: ThreadId.make("thread-skill-scope"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: new Set(["skills:read"]),
-      skillScope: {
-        catalog: { status: "complete", digest: `sha256:${"d".repeat(64)}` },
-        releases: requestedReleases,
-        skills: [
-          {
-            releaseKey,
-            id: release.id,
-            name: release.name,
-            description: release.description,
-            origin: release.origin,
-            activationScope: "user",
-            invocationPolicy: "automatic",
-          },
-        ],
-      },
-    });
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
-
-    requestedReleases.clear();
-    const first = yield* registry.resolve(token);
-    expect(first?.skillScope).toEqual({
-      catalog: { status: "complete", digest: `sha256:${"d".repeat(64)}` },
-      releases: new Map([[releaseKey, release]]),
-      skills: [
-        {
-          releaseKey,
-          id: release.id,
-          name: release.name,
-          description: release.description,
-          origin: release.origin,
-          activationScope: "user",
-          invocationPolicy: "automatic",
-        },
-      ],
-    });
-    if (!first?.skillScope) throw new Error("Expected the issued skill scope to resolve.");
-
-    (first.skillScope.releases as Map<string, typeof release>).clear();
-    expect((yield* registry.resolve(token))?.skillScope?.releases).toEqual(
-      new Map([[releaseKey, release]]),
-    );
-  }),
-);
-
-it.effect("atomically replaces only the target thread's exact skill scope", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry(() => 1_000);
-    const release = BUILT_IN_SKILL_RELEASES[1]!;
-    const releaseKey = `${release.id}@${release.version}#${release.digest}`;
-    const threadId = ThreadId.make("thread-dynamic-skill-scope");
-    const issued = yield* registry.issue({
-      threadId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: new Set(["skills:read"]),
-      skillScope: { catalog: { status: "pending" }, releases: new Map(), skills: [] },
-    });
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
-    expect((yield* registry.resolve(token))?.skillScope?.catalog).toEqual({ status: "pending" });
-    const replacement = {
-      catalog: { status: "complete" as const, digest: `sha256:${"e".repeat(64)}` },
-      releases: new Map([[releaseKey, release]]),
-      skills: [
-        {
-          releaseKey,
-          id: release.id,
-          name: release.name,
-          description: release.description,
-          origin: release.origin,
-          activationScope: "user" as const,
-          invocationPolicy: "automatic" as const,
-        },
-      ],
-    };
-
-    yield* registry.replaceSkillScope(threadId, replacement);
-    replacement.releases.clear();
-    replacement.skills[0]!.name = "mutated";
-
-    expect((yield* registry.resolve(token))?.skillScope).toEqual({
-      catalog: { status: "complete", digest: `sha256:${"e".repeat(64)}` },
-      releases: new Map([[releaseKey, release]]),
-      skills: [
-        {
-          releaseKey,
-          id: release.id,
-          name: release.name,
-          description: release.description,
-          origin: release.origin,
-          activationScope: "user",
-          invocationPolicy: "automatic",
-        },
-      ],
-    });
-  }),
-);
-
-it.effect("gates pull-request, browser, and device access independently", () =>
+it.effect("always grants pull-requests and gates browser and device access independently", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry(() => 1_000);
     const withPreview = yield* registry.issue({
       threadId: ThreadId.make("thread-preview"),
       providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: new Set(["preview", "pull-requests"]),
+      capabilities: new Set(["preview"]),
     });
     const withoutPreview = yield* registry.issue({
       threadId: ThreadId.make("thread-no-preview"),
       providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: new Set(["pull-requests"]),
+      capabilities: new Set(),
     });
     const withDevice = yield* registry.issue({
       threadId: ThreadId.make("thread-device"),
       providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: new Set(["device", "pull-requests"]),
+      capabilities: new Set(["device"]),
     });
     const capabilitiesOf = (issued: typeof withPreview) =>
       registry
         .resolve(issued.config.authorizationHeader.replace(/^Bearer\s+/, ""))
         .pipe(Effect.map((scope) => [...(scope?.capabilities ?? [])].sort()));
 
-    expect(yield* capabilitiesOf(withPreview)).toEqual(["preview", "pull-requests"]);
-    expect(yield* capabilitiesOf(withoutPreview)).toEqual(["pull-requests"]);
-    expect(yield* capabilitiesOf(withDevice)).toEqual(["device", "pull-requests"]);
+    expect(yield* capabilitiesOf(withPreview)).toEqual([
+      "issues",
+      "orchestration",
+      "preview",
+      "pull-requests",
+      "worktree",
+    ]);
+    expect(yield* capabilitiesOf(withoutPreview)).toEqual([
+      "issues",
+      "orchestration",
+      "pull-requests",
+      "worktree",
+    ]);
+    expect(yield* capabilitiesOf(withDevice)).toEqual([
+      "device",
+      "issues",
+      "orchestration",
+      "pull-requests",
+      "worktree",
+    ]);
   }),
 );
 
@@ -239,63 +125,12 @@ it.effect("builds MCP endpoints from the bound server host", () =>
       const issued = yield* registry.issue({
         threadId: ThreadId.make(`thread-${hostname}`),
         providerInstanceId: ProviderInstanceId.make("codex"),
-        capabilities: allCapabilities,
+        capabilities: new Set(["preview"]),
       });
       expect(issued.config.endpoint).toBe(expectedEndpoint);
     }
   }),
 );
-
-// SCIENT-FORK:START — Scient Extensions connectors.
-it.effect("binds the delivered connector set and derives proxy URLs from the bound host", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry(() => 1_000, makeFakeHttpServer("::1"));
-    const connectors = [
-      { connectorId: "con_linear0001", serverName: "linear", displayName: "Linear" },
-      { connectorId: "con_notion0001", serverName: "notion", displayName: "Notion" },
-    ];
-    const issued = yield* registry.issue({
-      threadId: ThreadId.make("thread-connectors"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: allCapabilities,
-      connectors,
-    });
-    expect(issued.config.connectors).toEqual([
-      { ...connectors[0], url: "http://[::1]:43123/mcp/connectors/con_linear0001" },
-      { ...connectors[1], url: "http://[::1]:43123/mcp/connectors/con_notion0001" },
-    ]);
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
-
-    // Neither the request nor the provider-facing copy can widen the bound set.
-    connectors.push({ connectorId: "con_widened01", serverName: "widened", displayName: "W" });
-    const resolved = yield* registry.resolve(token);
-    const boundIds = resolved?.connectorIds;
-    expect(boundIds).toEqual(new Set(["con_linear0001", "con_notion0001"]));
-    (boundIds as Set<string>).add("con_widened01");
-    expect((yield* registry.resolve(token))?.connectorIds).toEqual(
-      new Set(["con_linear0001", "con_notion0001"]),
-    );
-
-    const withoutConnectors = yield* registry.issue({
-      threadId: ThreadId.make("thread-no-connectors"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: allCapabilities,
-    });
-    expect(withoutConnectors.config.connectors).toEqual([]);
-    expect(
-      (yield* registry.resolve(
-        withoutConnectors.config.authorizationHeader.replace(/^Bearer\s+/, ""),
-      ))?.connectorIds,
-    ).toEqual(new Set());
-  }),
-);
-
-it("places connector proxy URLs beside the MCP endpoint and escapes the id", () => {
-  expect(McpSessionRegistry.connectorProxyUrl("http://127.0.0.1:43123/mcp", "con_a/b?c")).toBe(
-    "http://127.0.0.1:43123/mcp/connectors/con_a%2Fb%3Fc",
-  );
-});
-// SCIENT-FORK:END
 
 it.effect("expires credentials once their session stops showing signs of life", () =>
   Effect.gen(function* () {
@@ -304,7 +139,7 @@ it.effect("expires credentials once their session stops showing signs of life", 
     const issued = yield* registry.issue({
       threadId: ThreadId.make("thread-2"),
       providerInstanceId: ProviderInstanceId.make("claude"),
-      capabilities: allCapabilities,
+      capabilities: new Set(["preview"]),
     });
     const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
     timestamp += 101;
@@ -346,27 +181,6 @@ it.effect("a backward wall clock step neither extends nor revives credentials", 
   }),
 );
 
-it.effect("keeps a credential alive across turns that never touch an MCP tool", () =>
-  Effect.gen(function* () {
-    let timestamp = 1_000;
-    const registry = yield* makeRegistry(() => timestamp);
-    const threadId = ThreadId.make("thread-3");
-    const issued = yield* registry.issue({
-      threadId,
-      providerInstanceId: ProviderInstanceId.make("claude"),
-      capabilities: allCapabilities,
-    });
-    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
-
-    for (let turn = 0; turn < 10; turn += 1) {
-      timestamp += 99;
-      yield* registry.touch(threadId);
-    }
-
-    expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
-  }),
-);
-
 it.effect("does not keep credentials of other threads alive", () =>
   Effect.gen(function* () {
     let timestamp = 1_000;
@@ -374,7 +188,7 @@ it.effect("does not keep credentials of other threads alive", () =>
     const issued = yield* registry.issue({
       threadId: ThreadId.make("thread-4"),
       providerInstanceId: ProviderInstanceId.make("codex"),
-      capabilities: allCapabilities,
+      capabilities: new Set(["preview"]),
     });
     const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
 

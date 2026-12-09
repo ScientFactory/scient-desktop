@@ -9,7 +9,37 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { deriveTurnRepositoryChanges, type TurnRepositoryChanges } from "./threadRepositories.ts";
+import {
+  repositoryCheckpointScopeIds,
+  deriveTurnRepositoryChanges,
+  type TurnRepositoryChanges,
+} from "./threadRepositories.ts";
+
+export function findRevertCheckpoint(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | null
+    | undefined,
+  turnCount: number | undefined,
+) {
+  if (projection == null || turnCount === undefined) return undefined;
+  const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
+  const atTurn = (checkpoint: (typeof projection.checkpoints)[number]) =>
+    !repositories.has(checkpoint.scopeId) &&
+    (checkpoint.appRunOrdinal === turnCount ||
+      (checkpoint.appRunOrdinal === null &&
+        checkpoint.ordinalWithinScope === turnCount &&
+        (turnCount === 0 || checkpoint.conversationOnly === true)));
+  // SCIENT-FORK: prefer a captured snapshot; any current boundary still rewinds the conversation.
+  return (
+    projection.checkpoints.findLast(
+      (checkpoint) => checkpoint.status === "ready" && atTurn(checkpoint),
+    ) ??
+    projection.checkpoints.findLast(
+      (checkpoint) => checkpoint.status !== "stale" && atTurn(checkpoint),
+    )
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;
@@ -49,7 +79,13 @@ export function deriveThreadCheckpointSummaries(
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
   return projection.checkpoints.flatMap((checkpoint) => {
-    if (checkpoint.appRunOrdinal === null || checkpoint.runId === null) return [];
+    // A revert keeps the checkpoints of the turns it discarded, marked stale.
+    if (
+      checkpoint.appRunOrdinal === null ||
+      checkpoint.runId === null ||
+      checkpoint.status === "stale"
+    )
+      return [];
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();

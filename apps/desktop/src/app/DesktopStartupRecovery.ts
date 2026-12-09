@@ -36,6 +36,8 @@ export type StartupRecoveryOffer =
   | { readonly _tag: "Checking" }
   | { readonly _tag: "Update"; readonly version: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
+  // SCIENT-FORK: Update was clicked and the install is under way.
+  | { readonly _tag: "Installing"; readonly version: string }
   | { readonly _tag: "Reinstall"; readonly version: string }
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
@@ -56,6 +58,11 @@ export function resolveStartupRecoveryOffer(
       percent: update.downloadPercent,
     };
   }
+  // SCIENT-FORK:START — the install is under way; offering Update again would start another.
+  if (update.status === "preparing" && update.downloadedVersion !== null) {
+    return { _tag: "Installing", version: update.downloadedVersion };
+  }
+  // SCIENT-FORK:END
   const updateVersion =
     update.downloadedVersion ?? (update.status === "available" ? update.availableVersion : null);
   // A version that already failed to apply here would loop through install and relaunch.
@@ -104,6 +111,13 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
               ),
         action: "",
       };
+    // SCIENT-FORK:START — Installing.
+    case "Installing":
+      return {
+        text: m(msg`Installing ${{ version: offer.version }}. Scient restarts when it is done.`),
+        action: "",
+      };
+    // SCIENT-FORK:END
     case "Reinstall":
       return {
         text: m(
@@ -239,7 +253,12 @@ export const listen: Effect.Effect<
           downloadedVersion = download.state.downloadedVersion;
         }
         if (downloadedVersion === null) return;
-        yield* updates.installPrepared(downloadedVersion);
+        // SCIENT-FORK:START — before the backend first starts, no window has loaded the app: none
+        // holds work to save, and waiting for one to confirm its save would cancel the install.
+        yield* updates.installPrepared(downloadedVersion, {
+          noAppLoaded: Effect.sync(() => !backendHasStarted),
+        });
+        // SCIENT-FORK:END
         return;
       }
       case "reinstall":

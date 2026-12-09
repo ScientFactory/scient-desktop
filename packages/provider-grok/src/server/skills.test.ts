@@ -20,6 +20,10 @@ const makeInspectSpawner = (
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)), (code) => ({
+          _tag: "Exited" as const,
+          code,
+        })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -77,39 +81,6 @@ describe("discoverGrokSkills", () => {
                 path: "/home/dev/.grok/installed-plugins/pkg/plug/skills/deploy/SKILL.md",
               },
               userInvocable: true,
-            },
-          ]),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("keeps enabled state separate from whether a skill is user-invocable", () =>
-    Effect.gen(function* () {
-      const skills = yield* discoverGrokSkills({ binaryPath: "grok" }, {});
-
-      expect(skills).toEqual([
-        {
-          name: "internal-helper",
-          path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-          scope: "bundled",
-          enabled: true,
-          canSetEnabled: true,
-          userInvocable: false,
-        },
-      ]);
-    }).pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        makeInspectSpawner(
-          inspectPayload([
-            {
-              name: "internal-helper",
-              source: {
-                type: "bundled",
-                path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-              },
-              userInvocable: false,
             },
           ]),
         ),

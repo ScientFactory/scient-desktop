@@ -609,9 +609,12 @@ export function DataGrid(props: DataGridProps) {
           )}
         </div>
       </div>
+      {/* Columns are placed from the left in pixels and scrolled with a positive scrollLeft, so the
+          grid reads left to right in any interface direction. */}
       <div
         ref={measureScroller}
         role="grid"
+        dir="ltr"
         tabIndex={0}
         aria-label={props.label}
         aria-rowcount={rowCount + 1}
@@ -652,7 +655,7 @@ export function DataGrid(props: DataGridProps) {
               style={{ height: HEADER_HEIGHT }}
             >
               <div
-                className="sticky left-0 z-10 shrink-0 border-r border-border bg-muted"
+                className="sticky start-0 z-10 shrink-0 border-e border-border bg-muted"
                 style={{ width: rowHeaderWidth }}
               />
               {columnIndexes.map((column) => (
@@ -687,7 +690,7 @@ export function DataGrid(props: DataGridProps) {
                     <div
                       role="rowheader"
                       className={cn(
-                        "sticky left-0 z-10 shrink-0 truncate border-r border-border bg-background px-2 text-right leading-7 text-muted-foreground tabular-nums",
+                        "sticky start-0 z-10 shrink-0 truncate border-e border-border bg-background px-2 text-end leading-7 text-muted-foreground tabular-nums",
                         rowSelected && "text-foreground",
                       )}
                       style={{ width: rowHeaderWidth }}
@@ -720,8 +723,8 @@ export function DataGrid(props: DataGridProps) {
                             changed ? gt`${{ value: value ?? gt`Missing` }} · changed` : undefined
                           }
                           className={cn(
-                            "absolute top-0 h-full truncate border-r border-border/40 px-2 leading-7",
-                            isNumericType(columns[column]!.type) && "text-right tabular-nums",
+                            "absolute top-0 h-full truncate border-e border-border/40 px-2 leading-7",
+                            isNumericType(columns[column]!.type) && "text-end tabular-nums",
                             value === null && "text-muted-foreground/50",
                             changed && "bg-amber-500/15 font-medium",
                             selected && "bg-primary/10",
@@ -770,7 +773,7 @@ function ColumnHeader(props: {
       role="columnheader"
       aria-colindex={props.index + 2}
       aria-sort={props.sort === null ? "none" : props.sort.descending ? "descending" : "ascending"}
-      className="absolute top-0 h-full border-r border-border/60"
+      className="absolute top-0 h-full border-e border-border/60"
       style={{ left: props.left, width: props.width }}
     >
       <button
@@ -797,7 +800,7 @@ function ColumnHeader(props: {
       </button>
       <div
         aria-hidden="true"
-        className="absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize hover:bg-primary/30"
+        className="absolute top-0 -end-1 z-10 h-full w-2 cursor-col-resize hover:bg-primary/30"
         onPointerDown={props.onResize}
       />
     </div>

@@ -5,7 +5,7 @@ import {
   extractCodexCitationSources,
   extractCodexTextCitations,
 } from "../provider/codexCitations.ts";
-import { renderProviderCitationMarkdown } from "./providerCitationMarkdown.ts";
+import { renderProviderCitationMarkdown } from "@scientfactory/conversation/provider-citation-markdown";
 
 export { CODEX_CITATION_MARKER_PREFIX };
 

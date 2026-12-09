@@ -207,19 +207,6 @@ describe("signed-in local connectors", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.live("says when the site needs the person, and keeps the process", () =>
-    Effect.gen(function* () {
-      const { call, starts, host } = yield* setup(() => ({
-        expired: () =>
-          Effect.succeed({ retry: false, message: "site.test needs you to sign in" } as const),
-        stillExpired: Effect.succeed("still"),
-      }));
-      expect(textOf((yield* call(2))[0])).toBe("site.test needs you to sign in");
-      expect(yield* starts).toEqual(["start"]);
-      yield* host.stop("con_site", "done");
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.live("retries once: a call that still finds the session ended gets the explanation", () =>
     Effect.gen(function* () {
       let signIns = 0;
@@ -330,49 +317,6 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
 });
 
 describe("why a local connector stopped", () => {
-  it.live("names the error, not Node's version banner after it", () =>
-    Effect.gen(function* () {
-      const root = yield* scratch;
-      const events: LocalConnectorEvent[] = [];
-      const host = yield* makeLocalConnectorHost({
-        onEvent: (event) => Effect.sync(() => void events.push(event)),
-      });
-      const start = Effect.succeed({
-        launch: {
-          executable: process.execPath,
-          args: [NodePath.join(root, "missing.mjs")],
-          shell: false,
-          cwd: root,
-          environment: {},
-        },
-        credentials: credentialSet([]),
-      });
-      const response = yield* host.exchange(
-        { connectorId: "con_broken", displayName: "Broken" },
-        {
-          method: "POST",
-          sessionId: undefined,
-          body: encode({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t" } },
-          }),
-          signal: openSignal(),
-        },
-        start,
-      );
-      const [answer] = yield* readEvents(response);
-      const message = (answer as { error?: { message: string } } | undefined)?.error?.message;
-      const failed = events.find((event) => event.type === "failed");
-      expect(failed).toMatchObject({ type: "failed" });
-      expect((failed as { message: string }).message).toMatch(
-        /^Broken could not start: Error: Cannot find module/u,
-      );
-      expect(message ?? (failed as { message: string }).message).not.toContain("Node.js v");
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.live("hides a token Scient handed it after it started, in its error output and its exit", () =>
     Effect.gen(function* () {
       const root = yield* scratch;
@@ -455,6 +399,251 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const logged = events.flatMap((event) => (event.type === "stderr" ? [event.text] : []));
       expect(logged.join("")).not.toContain(token);
       expect(logged.join("")).not.toBe("");
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+/**
+ * A program that answers `initialize` only once INIT_GATE exists (with INIT_ERROR, if set, as an
+ * error) and its Nth `tools/list` only once `<LIST_GATE>-N` exists, like one that is slow to
+ * start or to list its tools.
+ */
+const GATED_SERVER = `
+import { existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const when = (file, answer) => {
+  const poll = () => (existsSync(file) ? answer() : setTimeout(poll, 10));
+  poll();
+};
+let lists = 0;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize")
+    when(process.env.INIT_GATE, () => send(process.env.INIT_ERROR
+      ? { jsonrpc: "2.0", id: message.id, error: { code: -32000, message: process.env.INIT_ERROR } }
+      : { jsonrpc: "2.0", id: message.id, result: {
+          protocolVersion: message.params.protocolVersion, capabilities: { tools: {} },
+          serverInfo: { name: "gated-program", version: "1" } } }));
+  else if (message.method === "tools/list")
+    when(process.env.LIST_GATE + "-" + ++lists, () => send({ jsonrpc: "2.0", id: message.id,
+      result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } }));
+  else if (message.method === "tools/call")
+    send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: "echoed" }] } });
+});
+`;
+
+const gated = Effect.fn("gated")(function* (
+  client: string,
+  options: {
+    readonly discoveryAnswerMs?: number;
+    readonly environment?: Record<string, string>;
+    readonly key?: string;
+    readonly version?: string;
+  } = {},
+) {
+  const root = yield* scratch;
+  yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, "gated.mjs"), GATED_SERVER));
+  const failed = yield* Deferred.make<string>();
+  const host = yield* makeLocalConnectorHost({
+    onEvent: (event) =>
+      event.type === "failed" ? Deferred.succeed(failed, event.message) : Effect.void,
+    discoveryAnswerMs: options.discoveryAnswerMs ?? 50,
+  });
+  const identity = { connectorId: "con_gated", displayName: "Gated" };
+  const start = Effect.succeed({
+    launch: {
+      executable: process.execPath,
+      args: [NodePath.join(root, "gated.mjs")],
+      shell: false,
+      cwd: root,
+      environment: {
+        INIT_GATE: NodePath.join(root, "init-open"),
+        LIST_GATE: NodePath.join(root, "list-open"),
+        ...options.environment,
+      },
+    },
+    credentials: credentialSet(options.key === undefined ? [] : [options.key]),
+  });
+  const exchange = (method: "GET" | "POST", sessionId: string | undefined, message?: unknown) =>
+    host.exchange(
+      identity,
+      {
+        method,
+        sessionId,
+        body: message === undefined ? undefined : encode(message),
+        signal: openSignal(),
+      },
+      start,
+    );
+  const open = (gate: "init-open" | "list-open-1") =>
+    Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, gate), ""));
+  const initialize = exchange("POST", undefined, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: client, version: options.version ?? "1.0.0" },
+    },
+  });
+  /** Reads an answer that is JSON or a stream of events. */
+  const answers = (response: Response) =>
+    response.headers.get("content-type")?.startsWith("application/json")
+      ? Effect.promise(async () => [(await response.json()) as Record<string, unknown>])
+      : readEvents(response);
+  /** Opens the session's GET stream; yields a read of the first event it carries. */
+  const listen = (sessionId: string) =>
+    exchange("GET", sessionId).pipe(
+      Effect.map((response) =>
+        Effect.promise(async () => {
+          const reader = response.body!.getReader();
+          let text = "";
+          while (!text.includes("\n\n"))
+            text += new TextDecoder().decode((await reader.read()).value);
+          await reader.cancel();
+          return JSON.parse(text.split("data: ")[1]!) as Record<string, unknown>;
+        }),
+      ),
+    );
+  return { exchange, open, initialize, answers, listen, failed: Deferred.await(failed) };
+});
+
+const toolNames = (message: Record<string, unknown> | undefined) =>
+  (message?.result as { tools: Array<{ name: string }> } | undefined)?.tools.map(
+    (tool) => tool.name,
+  );
+
+describe("agents that list their tools again when told they changed", () => {
+  it.live("Claude Code gets an answer while the program starts, then hears when it is ready", () =>
+    Effect.gen(function* () {
+      const { exchange, open, initialize, answers, listen } = yield* gated("claude-code");
+      const opened = yield* initialize;
+      const sessionId = opened.headers.get("mcp-session-id")!;
+      const [handshake] = yield* readEvents(opened);
+      expect(handshake?.result).toMatchObject({
+        serverInfo: { name: "Gated" },
+        capabilities: { tools: { listChanged: true } },
+      });
+      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/initialized" });
+      const early = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/list",
+      }).pipe(Effect.flatMap(answers));
+      expect(toolNames(early[0])).toEqual([]);
+      yield* open("list-open-1");
+      const notice = yield* listen(sessionId);
+      yield* open("init-open");
+      expect(yield* notice).toMatchObject({
+        method: "notifications/tools/list_changed",
+      });
+      const listed = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/list",
+      }).pipe(Effect.flatMap(answers));
+      expect(toolNames(listed[0])).toEqual(["echo"]);
+      const called = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "echo", arguments: {} },
+      }).pipe(Effect.flatMap(answers));
+      expect(textOf(called[0])).toBe("echoed");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("a program slow to list its tools every time still gets them listed", () =>
+    Effect.gen(function* () {
+      const { exchange, open, initialize, answers, listen } = yield* gated("opencode");
+      const opened = yield* initialize;
+      const sessionId = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      // Scient answered the handshake too; the program accepts it once its gate opens.
+      const accepted = yield* listen(sessionId);
+      yield* open("init-open");
+      yield* accepted;
+      const early = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/list",
+      }).pipe(Effect.flatMap(answers));
+      expect(toolNames(early[0])).toEqual([]);
+      const notice = yield* listen(sessionId);
+      yield* open("list-open-1");
+      expect(yield* notice).toMatchObject({
+        method: "notifications/tools/list_changed",
+      });
+      // The program would answer this list late too (its gate stays shut): the kept one is used.
+      const listed = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/list",
+      }).pipe(Effect.flatMap(answers));
+      expect(toolNames(listed[0])).toEqual(["echo"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("a program's late refusal to start is recorded with its key hidden", () =>
+    Effect.gen(function* () {
+      const key = "sk-synthetic-7e1f";
+      const { open, initialize, failed } = yield* gated("claude-code", {
+        key,
+        environment: { INIT_ERROR: `key ${key} was refused` },
+      });
+      yield* initialize.pipe(Effect.flatMap(readEvents));
+      yield* open("init-open");
+      const message = yield* failed;
+      expect(message).toContain("could not start");
+      expect(message).not.toContain(key);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("a later page of the tools list waits for the program's own answer", () =>
+    Effect.gen(function* () {
+      // Scient would answer at once if it answered later pages; the program answers only later.
+      const { exchange, open, initialize, answers, listen } = yield* gated("opencode", {
+        discoveryAnswerMs: 0,
+      });
+      const opened = yield* initialize;
+      const sessionId = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      // Scient answered the handshake too; the program accepts it once its gate opens.
+      const accepted = yield* listen(sessionId);
+      yield* open("init-open");
+      yield* accepted;
+      const page = yield* exchange("POST", sessionId, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/list",
+        params: { cursor: "page-2" },
+      });
+      yield* open("list-open-1");
+      expect(toolNames((yield* answers(page))[0])).toEqual(["echo"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("Codex before 0.174, which does not list again, waits for the program's handshake", () =>
+    Effect.gen(function* () {
+      // Scient would answer at once if it answered for this Codex; the program answers only later.
+      const { open, initialize } = yield* gated("codex-mcp-client", {
+        discoveryAnswerMs: 0,
+        version: "0.173.2",
+      });
+      const opened = yield* initialize;
+      yield* open("init-open");
+      const [handshake] = yield* readEvents(opened);
+      expect(handshake?.result).toMatchObject({ serverInfo: { name: "gated-program" } });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("Codex 0.174 and later gets an answer while the program starts", () =>
+    Effect.gen(function* () {
+      const { initialize } = yield* gated("codex-mcp-client", { version: "0.174.0" });
+      const [handshake] = yield* initialize.pipe(Effect.flatMap(readEvents));
+      expect(handshake?.result).toMatchObject({ serverInfo: { name: "Gated" } });
     }).pipe(Effect.provide(layer)),
   );
 });

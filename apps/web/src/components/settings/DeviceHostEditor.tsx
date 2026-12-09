@@ -219,7 +219,7 @@ function DeviceHostEditorForm({
                   aria-label={gt`${{ summary: checkSummary }}. Per-machine results`}
                   render={<InlineButton tone="muted" />}
                 >
-                  <span role="status" className="text-left">
+                  <span role="status" className="text-start">
                     {checkSummary}
                   </span>
                   {results ? (

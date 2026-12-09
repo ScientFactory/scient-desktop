@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/web",
-  "version": "0.1.13",
+  "version": "0.1.15",
   "private": true,
   "type": "module",
   "scripts": {
@@ -115,7 +115,7 @@
     "prosemirror-history": "^1.5.0",
     "prosemirror-inputrules": "^1.5.1",
     "prosemirror-keymap": "^1.2.3",
-    "prosemirror-markdown": "^1.13.6",
+    "prosemirror-markdown": "1.14.0",
     "prosemirror-model": "^1.25.11",
     "prosemirror-schema-list": "^1.5.1",
     "prosemirror-state": "^1.4.4",
@@ -132,6 +132,7 @@
     "remark-rehype": "catalog:",
     "saxes": "6.0.0",
     "shiki": "4.2.0",
+    "speech-rule-engine": "4.1.5",
     "sql.js": "1.15.0",
     "tailwind-merge": "^3.4.0",
     "tesseract.js": "7.0.0",
@@ -165,16 +166,16 @@
     "@types/use-sync-external-store": "^0.0.6",
     "@vercel/config": "^0.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "@vitest/browser-playwright": "5.1.1",
+    "@vitest/browser-playwright": "5.1.2",
     "compression": "^1.8.2",
     "fake-indexeddb": "6.2.5",
     "gt": "3.0.0-samsara.16",
     "happy-dom": "20.11.6",
-    "oxc-transform-react": "~0.152.0",
+    "oxc-transform-react": "~0.156.0",
     "playwright": "1.64.1",
     "tailwindcss": "^4.0.0",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

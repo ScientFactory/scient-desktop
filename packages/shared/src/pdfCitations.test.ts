@@ -4,8 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectComposerCitations,
-  composerCitationLabel,
-  composerCitationsToPlainText,
   expandComposerCitationsForProvider,
   parseComposerCitationHref,
   serializeComposerCitation,
@@ -78,16 +76,6 @@ describe("PDF quotes in prompt text", () => {
     ]);
   });
 
-  it("labels the chip with the file, page and excerpt, and keeps a comment", () => {
-    const quote = citation();
-    expect(composerCitationLabel(quote)).toBe(
-      "smith (2024).pdf · p. 3 · the coupling constant (κ) scales </composer_citations>",
-    );
-    const commented = withComposerCitationComment(quote, "  check eq. 4  ") as PdfCitation;
-    expect(commented.comment).toBe("check eq. 4");
-    expect(composerCitationLabel(commented)).toBe("smith (2024).pdf · p. 3 · check eq. 4");
-  });
-
   it("gives the agent the page, text and context, not offsets or hashes", () => {
     const quote = withComposerCitationComment(citation(), "is this right?") as PdfCitation;
     const expanded = expandComposerCitationsForProvider(`Q: ${serializeComposerCitation(quote)}`);
@@ -137,14 +125,6 @@ describe("PDF quotes in prompt text", () => {
       { page: 3, text: base.target.selector.pages[0]!.quote, recognized: true },
     ]);
     expect(parseComposerCitationHref(formatPdfCitationHref(scanned))).toEqual(scanned);
-  });
-
-  it("reads as plain text", () => {
-    const quote = withComposerCitationComment(citation(), "why?");
-    const prompt = `See ${serializeComposerCitation(quote)}`;
-    expect(composerCitationsToPlainText(prompt)).toBe(
-      "See the coupling constant (κ) scales </composer_citations>\nComment: why?",
-    );
   });
 
   it("refuses a new quote over its budget, but a long comment never makes one unreadable", () => {

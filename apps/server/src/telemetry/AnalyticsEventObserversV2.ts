@@ -7,7 +7,9 @@ import type {
 } from "@t3tools/contracts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -17,6 +19,7 @@ import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.t
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import { createProviderExtensionAnalyticsMapper } from "./ExtensionAnalytics.ts";
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
@@ -26,7 +29,19 @@ import {
   browserTurnSummary,
   type BrowserToolCallLedger,
 } from "./ScientMcpAnalytics.ts";
-import { analyticsFailureClass, analyticsFailureCode, modelKey } from "@scientfactory/analytics";
+import {
+  analyticsAuthFailure,
+  analyticsFailureClass,
+  analyticsFailureCode,
+  modelKey,
+} from "@scientfactory/analytics";
+import { CredentialAnalytics } from "./CredentialAnalytics.ts";
+import {
+  createProviderCredentialMapper,
+  providerCredential,
+  ProviderSignOuts,
+  type ProviderCredentialAction,
+} from "./ProviderCredentialAnalytics.ts";
 
 type Observation = {
   readonly name: string;
@@ -55,11 +70,7 @@ type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 type RetryRow = { settledAttempts: number; attempt: number; settled: boolean };
 const MAX_ERROR_ITEMS_PER_RUN = 1_000;
 function remember<K, V>(map: Map<K, V>, key: K, value: V) {
-  if (!map.has(key) && map.size >= CAPACITY) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
+  rememberBounded(map, key, value, CAPACITY);
 }
 
 /**
@@ -82,14 +93,16 @@ function countRetry(retries: Map<string, RetryRow>, item: ErrorTurnItem) {
   row.settled = item.status !== "running";
 }
 
-const TERMINAL_ITEM_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+/** Statuses that end a turn item or a run. */
+const ENDED_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+const ENDED_OR_ROLLED_BACK = new Set([...ENDED_STATUSES, "rolled_back"]);
 
 /** Tallies an agent's own terminal command once, when it ends; only its category is kept. */
 function countCommand(
   run: { commands: Map<string, CommandTally>; countedCommands: Set<string> },
   item: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>["payload"],
 ) {
-  if (!TERMINAL_ITEM_STATUSES.has(item.status) || run.countedCommands.has(item.id)) return;
+  if (!ENDED_STATUSES.has(item.status) || run.countedCommands.has(item.id)) return;
   if (run.countedCommands.size >= MAX_COMMANDS_PER_RUN) return;
   const command = shellCommandOf(item);
   if (command === undefined) return;
@@ -199,11 +212,12 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
         runtimeMode: run.runtimeMode,
         interactionMode: run.interactionMode,
       });
+      const live = !ENDED_OR_ROLLED_BACK.has(run.status);
       const observations: Observation[] = [];
       if (
         entry.type === "run.created" &&
         driver !== undefined &&
-        !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status) &&
+        live &&
         !submissions.has(run.userMessageId)
       ) {
         remember(submissions, run.userMessageId, true);
@@ -217,9 +231,6 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
           },
         });
       }
-      const live = !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-        run.status,
-      );
       const known = runs.get(key);
       if (known !== undefined) {
         known.rootNodeId = run.rootNodeId;
@@ -247,8 +258,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
           countedCommands: new Set<string>(),
         });
       }
-      if (!["completed", "failed", "cancelled", "interrupted"].includes(run.status))
-        return observations;
+      if (!ENDED_STATUSES.has(run.status)) return observations;
       runMetadata.delete(key);
       remember(terminals, key, true);
       const browser = browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt));
@@ -289,6 +299,10 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
       for (const row of correlation.retries.values())
         retryAttempts += row.settledAttempts + row.attempt;
       const failure = latestRootProviderFailure(run, [...correlation.errors.values()]);
+      // The adapter's own reading of the account, else the one its code and status give.
+      const authFailure =
+        failure?.authFailure ??
+        analyticsAuthFailure(correlation.provider, failure?.code ?? undefined, failure?.httpStatus);
       const failureCode = analyticsFailureCode(correlation.provider, failure?.code ?? null);
       const outcome: Observation[] =
         run.status === "completed"
@@ -326,6 +340,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
                       ? {}
                       : { toolServerOwner: failure.toolServerOwner }),
                     ...(failure?.customEndpoint === undefined ? {} : { customEndpoint: true }),
+                    ...(authFailure === undefined ? {} : { authFailure }),
                     retryAttempts,
                   },
                 },
@@ -445,7 +460,9 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
     rollbacks.clear();
     reverted.clear();
   };
-  return { event, clear };
+  /** Whether a metadata update of this thread can complete a fork, so its fork is worth reading. */
+  const watchesFork = (threadId: string) => forks.has(threadId);
+  return { event, clear, watchesFork };
 }
 
 /** Native event and lifecycle observers share one availability gate. */
@@ -455,6 +472,11 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
   const lifecycle = createProviderLifecycleAnalyticsMapper();
   const accounts = createProviderAccountAnalyticsMapper();
   const extensions = createProviderExtensionAnalyticsMapper();
+  const credentialAnalytics = Option.getOrUndefined(
+    yield* Effect.serviceOption(CredentialAnalytics),
+  );
+  const credentials = createProviderCredentialMapper();
+  const signOuts = yield* ProviderSignOuts;
   const availability = yield* ScientAnalyticsAvailability;
   const enabled = Effect.sync(() => {
     const { available } = availability;
@@ -463,6 +485,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
       lifecycle.clear();
       accounts.clear();
       extensions.clear();
+      credentials.clear();
     }
     return available;
   });
@@ -470,22 +493,65 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     Effect.forEach(observations, (entry) => analytics.record(entry.name, entry.properties), {
       discard: true,
     });
+  const apply = (action: ProviderCredentialAction | undefined) =>
+    credentialAnalytics === undefined || action === undefined
+      ? Effect.void
+      : action.type === "signedIn"
+        ? credentialAnalytics.signedIn(action.credential, action.via)
+        : action.type === "working"
+          ? credentialAnalytics.working(action.credential)
+          : credentialAnalytics.broke(action.credential, {
+              detectedBy: action.detectedBy,
+              state: action.state,
+            });
   const event = Effect.fn("V2AnalyticsObservers.event")(function* (
     entry: OrchestrationV2DomainEvent,
     context?: EventContext,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(mapper.event(entry, context));
+    const observations = mapper.event(entry, context);
+    yield* record(observations);
+    if (credentialAnalytics === undefined) return;
+    if (entry.type !== "run.created" && entry.type !== "run.updated") return;
+    for (const observation of observations) {
+      if (observation.name === "provider.turn.completed")
+        yield* apply(credentials.turn(entry.payload.providerInstanceId, { completed: true }));
+      else if (observation.name === "provider.turn.failed")
+        yield* apply(
+          credentials.turn(entry.payload.providerInstanceId, {
+            authFailure: observation.properties.authFailure,
+          }),
+        );
+    }
   });
   const providers = Effect.fn("V2AnalyticsObservers.providers")(function* (
     snapshot: ReadonlyArray<ServerProvider>,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(lifecycle.observe(snapshot));
+    const signedInBefore = new Set<string>();
+    if (credentialAnalytics !== undefined)
+      for (const provider of snapshot)
+        if (
+          yield* credentialAnalytics.known(
+            providerCredential(String(provider.instanceId), String(provider.driver)),
+          )
+        )
+          signedInBefore.add(String(provider.instanceId));
+    yield* record(lifecycle.observe(snapshot, signedInBefore));
     yield* record(accounts.observe(snapshot));
     yield* record(extensions.observe(snapshot));
+    if (credentialAnalytics === undefined) return;
+    const now = yield* Clock.currentTimeMillis;
+    yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
   });
-  return { enabled, event, providers };
+  return {
+    enabled,
+    event,
+    providers,
+    watchesFork: mapper.watchesFork,
+    /** The agent sign-ins the latest snapshot lists, for the daily credential inventory. */
+    credentialStates: Effect.sync(credentials.states),
+  };
 });
 
 /** Disabled hosts acquire no observers; only live committed V2 events are observed. */
@@ -515,6 +581,9 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
     return observer.providers(snapshot);
   };
   yield* observeProviders(yield* providers.getProviders);
+  const credentialAnalytics = yield* Effect.serviceOption(CredentialAnalytics);
+  if (Option.isSome(credentialAnalytics))
+    yield* credentialAnalytics.value.inventorySource(["provider"], observer.credentialStates);
   yield* providers.streamChanges.pipe(Stream.runForEach(observeProviders), Effect.forkScoped);
   if (!Number.isSafeInteger(cutoff) || cutoff < 0) return;
   yield* sink.stream({ afterSequence: cutoff }).pipe(
@@ -531,7 +600,8 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
           instanceId === undefined ? undefined : yield* instances.getInstance(instanceId);
         const providerVersion = instanceId === undefined ? undefined : versions.get(instanceId);
         const fork =
-          entry.type === "thread.created" || entry.type === "thread.metadata-updated"
+          entry.type === "thread.created" ||
+          (entry.type === "thread.metadata-updated" && observer.watchesFork(entry.threadId))
             ? yield* projections
                 .getConversationFork(entry.threadId)
                 .pipe(Effect.orElseSucceed(() => null))

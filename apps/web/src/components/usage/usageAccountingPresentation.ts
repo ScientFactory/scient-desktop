@@ -1,12 +1,10 @@
 import type {
-  PiUsageRow,
   UsageAccountingKey,
   UsageAccountingMetrics,
   UsageAccountingRow,
   UsageAccountingSourceStatus,
   UsageAccountingSourceSummary,
   UsageSummary,
-  UsageTokenTotals,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
@@ -39,20 +37,6 @@ export interface AccountingDisplayRow {
   readonly metrics: UsageAccountingMetrics;
 }
 
-export interface PiDisplayRow {
-  readonly id: string;
-  readonly connectionId: string;
-  readonly connectionName: string;
-  readonly provider: string;
-  readonly model: string;
-  readonly modelName: string;
-  readonly totals: UsageTokenTotals;
-  readonly cost: number;
-  readonly records: number;
-  readonly sessions: number;
-  readonly generations: number;
-}
-
 export interface AccountingTrendSeries {
   readonly id: string;
   readonly label: string;
@@ -69,7 +53,7 @@ export interface AccountingTrend {
 const MODEL_ACRONYMS = new Set(["ai", "api", "glm", "gpt", "llm", "vl"]);
 
 /** Readable fallback for old/cached analytics rows that predate catalog names. */
-export function formatAccountingModelName(model: string): string {
+function formatAccountingModelName(model: string): string {
   const slug = model.split("/").at(-1) ?? model;
   const withoutSnapshot = slug.replace(/-(?:19|20)\d{2}(?:-?\d{2}){2}$/u, "");
   return withoutSnapshot
@@ -202,57 +186,10 @@ export function aggregateAccounting(summaries: readonly UsageSummary[]) {
     lastSyncedAt: lastSyncedAt ?? null,
     status,
     state,
-    pi: groupPiUsage(summaries.flatMap((summary) => summary.accounting?.pi ?? [])),
   };
 }
 
 export type AccountingAggregate = ReturnType<typeof aggregateAccounting>;
-
-function addTokenTotals(left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals {
-  return {
-    uncachedInputTokens: left.uncachedInputTokens + right.uncachedInputTokens,
-    cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
-    cacheCreationTokens: left.cacheCreationTokens + right.cacheCreationTokens,
-    outputTokens: left.outputTokens + right.outputTokens,
-    reasoningTokens: left.reasoningTokens + right.reasoningTokens,
-  };
-}
-
-export function groupPiUsage(rows: readonly PiUsageRow[]): readonly PiDisplayRow[] {
-  const grouped = new Map<string, PiDisplayRow>();
-  for (const row of rows) {
-    const id = `${row.connectionId}\0${row.provider}\0${row.model}`;
-    const current = grouped.get(id);
-    grouped.set(
-      id,
-      current === undefined
-        ? {
-            id,
-            connectionId: row.connectionId,
-            connectionName: row.connectionName ?? `Connection …${row.connectionId.slice(-6)}`,
-            provider: row.provider,
-            model: row.model,
-            modelName: row.modelName ?? row.model,
-            totals: row.totals,
-            cost: row.estimatedCostUsd,
-            records: row.records,
-            sessions: row.sessions,
-            generations: row.generations,
-          }
-        : {
-            ...current,
-            totals: addTokenTotals(current.totals, row.totals),
-            cost: current.cost + row.estimatedCostUsd,
-            records: current.records + row.records,
-            sessions: current.sessions + row.sessions,
-            generations: current.generations + row.generations,
-          },
-    );
-  }
-  return [...grouped.values()].toSorted(
-    (a, b) => b.cost - a.cost || b.records - a.records || a.modelName.localeCompare(b.modelName),
-  );
-}
 
 function metricValue(metrics: UsageAccountingMetrics, metric: AccountingChartMetric): number {
   switch (metric) {

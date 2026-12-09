@@ -68,7 +68,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
+import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import {
   parseCodexFeedbackCommand,
@@ -100,6 +100,7 @@ import {
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -182,6 +183,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
+import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -240,6 +242,7 @@ export interface ComposerSendInput {
   readonly captureSendReadingPosition: TimelineFollow["captureSendReadingPosition"];
   readonly frameSubmittedMessage: TimelineFollow["frameSubmittedMessage"];
 
+  readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -622,6 +625,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      // Saving a queued edit is fine; steering or restarting with it starts a turn.
+      (input.workspaceMissing &&
+        (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
       threadDetailLoading ||
@@ -1336,10 +1342,12 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           const status = await refreshLocalStatus({
             environmentId,
-            input: { cwd: activeProject.workspaceRoot },
+            input: { cwd: activeProject.workspaceRoot, omitResult: false },
           });
           assertCurrentDraft();
-          if (status._tag === "Success" && !status.value.isRepo) projectIsGitRepo = false;
+          if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+            projectIsGitRepo = false;
+          }
         }
         const { missingWorktreeBaseBranch, baseBranchForWorktree, turnDispatchMode } =
           planComposerTurn({
@@ -1925,6 +1933,12 @@ export function useComposerSend(input: ComposerSendInput) {
             failure = turnAttachmentsResult;
           }
 
+          // Snapshot the next thread now; starting a turn can move this thread in the list.
+          const advanceToNextThread =
+            submissionIntent === "next" && !isLocalDraftThread
+              ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+                handleNewThreadInActiveProject)
+              : null;
           if (failure === null && compactBeforeSend) {
             assertCurrentDraft();
             const compactResult = await startThreadTurn({
@@ -1952,6 +1966,7 @@ export function useComposerSend(input: ComposerSendInput) {
           let turnStartSucceeded = false;
           let backgroundDraftOpened = false;
           if (failure === null && turnAttachmentsResult._tag === "Success") {
+            const sendGroup = draftSendGroup(draftThread?.group, environmentId);
             // SCIENT-FORK:START — a draft without a project starts no project thread.
             const shouldCreateThread = isLocalDraftThread && activeThread.projectId !== null;
             // SCIENT-FORK:END
@@ -1969,9 +1984,17 @@ export function useComposerSend(input: ComposerSendInput) {
                             branch: activeThreadBranch,
                             worktreePath: activeThread.worktreePath,
                             createdAt: activeThread.createdAt,
+                            ...(sendGroup ? { group: sendGroup } : {}),
                           },
                         }
-                      : {}),
+                      : !isLocalDraftThread && activeProject
+                        ? {
+                            existingThread: {
+                              projectId: activeProject.id,
+                              title: activeThread.title,
+                            },
+                          }
+                        : {}),
                     ...(baseBranchForWorktree && activeProject
                       ? {
                           prepareWorktree: {
@@ -2135,11 +2158,9 @@ export function useComposerSend(input: ComposerSendInput) {
                     },
                   });
                 }
-              } else if (
-                submissionIntent === "background" &&
-                currentRouteThreadKeyRef.current === routeThreadKey
-              ) {
-                handleNewThreadInActiveProject();
+              } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+                if (submissionIntent === "background") handleNewThreadInActiveProject();
+                else advanceToNextThread?.();
               }
             }
           }
@@ -2149,7 +2170,8 @@ export function useComposerSend(input: ComposerSendInput) {
               restoreFailedDraftThread(
                 draftId,
                 draftThread,
-                wasBootstrapThreadDeleted(squashAtomCommandFailure(failure))
+                wasBootstrapThreadDeleted(squashAtomCommandFailure(failure)) ||
+                  wasLaunchThreadIdTaken(squashAtomCommandFailure(failure))
                   ? newThreadId()
                   : threadIdForSend,
               );
@@ -2169,7 +2191,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 resolvedSubmissionIntent !== "background" &&
                 isLocalDraftThread &&
                 draftId &&
-                wasBootstrapThreadDeleted(error)
+                (wasBootstrapThreadDeleted(error) || wasLaunchThreadIdTaken(error))
               ) {
                 const failedDraftSession = getDraftSession(draftId);
                 if (failedDraftSession?.threadId === threadIdForSend) {

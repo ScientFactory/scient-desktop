@@ -35,8 +35,6 @@ import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolic
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Gemini, GithubCopilotIcon, type Icon } from "../Icons";
-
-import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -154,7 +152,7 @@ function ProviderOptionGrid({
         <RadioPrimitive.Root
           key={option.driverKind}
           value={option.driverKind}
-          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
+          className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-start text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
           <ProviderInstanceIcon
             driverKind={option.driverKind}
@@ -190,6 +188,8 @@ interface AddProviderInstanceDialogProps {
   readonly onCreated?: (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => void;
   /** Opens with "Show more" expanded, so the ACP Registry search is in view. */
   readonly showMoreProviders?: boolean;
+  /** False leaves out the link to connect a ChatGPT account, as the Welcome page does. */
+  readonly offerChatGptAccount?: boolean;
 }
 
 export function AddProviderInstanceDialog({
@@ -199,6 +199,7 @@ export function AddProviderInstanceDialog({
   onOpenChange,
   onCreated,
   showMoreProviders: initialShowMoreProviders = false,
+  offerChatGptAccount = true,
 }: AddProviderInstanceDialogProps) {
   const gt = useGT();
   const m = useMessages();
@@ -424,7 +425,8 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
 
-  const handleSave = async () => {
+  // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
+  const handleSave = async ({ signIn = false } = {}) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
@@ -469,7 +471,7 @@ export function AddProviderInstanceDialog({
     await keptKeys.applyTo(brandedId);
     // SCIENT-FORK:END
     onCreated?.(brandedId, driver);
-    if (isAcpRegistry && !isLocalAcp) {
+    if (signIn || (isAcpRegistry && !isLocalAcp)) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
       setWizardStep(2);
@@ -561,7 +563,7 @@ export function AddProviderInstanceDialog({
                         key={option.value}
                         value={option.value}
                         disabled
-                        className="relative flex cursor-not-allowed items-center gap-3 rounded-lg bg-card/60 px-3 py-3 text-left opacity-64 outline-none ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
+                        className="relative flex cursor-not-allowed items-center gap-3 rounded-lg bg-card/60 px-3 py-3 text-start opacity-64 outline-none ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
                       >
                         <IconComponent
                           className="size-4 shrink-0 text-muted-foreground"
@@ -579,6 +581,18 @@ export function AddProviderInstanceDialog({
                   {/* SCIENT-FORK:END */}
                 </ProviderOptionGrid>
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {offerChatGptAccount &&
+                driver === "codex" &&
+                !driverLocks?.configKeys.has("setupMode") ? (
+                  <Button
+                    variant="ghost-muted"
+                    size="xs"
+                    className="w-fit"
+                    onClick={() => setAddingChatGptAccount(true)}
+                  >
+                    <T>Connect a ChatGPT account instead</T>
+                  </Button>
+                ) : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
@@ -850,12 +864,13 @@ export function AddProviderInstanceDialog({
                   <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
                     <T>Configure manually</T>
                   </Button>
-                  {driverLocks?.configKeys.has("setupMode") ? null : (
-                    <ChatGptConnectionButton
-                      size="sm"
-                      onClick={() => setAddingChatGptAccount(true)}
-                    />
-                  )}
+                  <Button
+                    size="sm"
+                    disabled={isSaving || !canManageProviders || instanceIdError !== null}
+                    onClick={() => void handleSave({ signIn: true })}
+                  >
+                    {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
+                  </Button>
                 </>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button

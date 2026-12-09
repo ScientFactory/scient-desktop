@@ -5,8 +5,8 @@ export type TextDirection = "ltr" | "rtl";
 export const RTL_LETTER =
   /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 export const LETTER = /\p{L}/u;
-const SENTENCE_END = /(?<=[.!?؟])(?<!\b(?:e\.g|i\.e)\.)[\s\u200B]+|\n+/i;
-const WORD_SEPARATOR = /[\s\u200B\u2014]+/;
+const SENTENCE_END = /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])[\s\u200B]+|\n+/i;
+const WORD_SEPARATOR = /[\s\u200B\u2013\u2014]+/;
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -27,6 +27,19 @@ function majority(
 
 export function hasRightToLeftLetter(text: string): boolean {
   return RTL_LETTER.test(text);
+}
+
+// Isolates (U+2066–U+2069) and marks (U+200E, U+200F) that a translation puts around a variable
+// so it keeps its order on screen: layout, not text.
+export const BIDI_CONTROL = /[\u200E\u200F\u2066-\u2069]/;
+const BIDI_CONTROLS = new RegExp(BIDI_CONTROL.source, "g");
+
+/**
+ * `text` without its bidi isolates and marks: for a translated string that becomes stored data
+ * (a default name) or is searched, where the marks would be saved or break a match.
+ */
+export function withoutBidiControls(text: string): string {
+  return text.replace(BIDI_CONTROLS, "");
 }
 
 function wordDirection(word: string): TextDirection | undefined {

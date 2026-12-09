@@ -13,6 +13,7 @@
         ".coderabbit.config.ts",
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
+        ".github/scripts/test-delta.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -39,6 +40,7 @@
         "qualify-windows-install-folder.mjs",
         // SCIENT-FORK: run the same way.
         "qualify-windows-install-timing.mjs",
+        "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
@@ -68,9 +70,6 @@
         "generate-claude-connectors.mjs",
       ],
       "ignoreDependencies": ["esbuild"],
-      // knip-schemas.test.ts writes a throwaway project to .knip-test-*, which a
-      // knip run beside it in check:changed must not report.
-      "ignore": [".knip-test-*/**"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -84,6 +83,8 @@
         "src/analytics-worker.ts!",
         "src/pdf-validation-worker.ts!",
         "src/tool-discovery-worker.ts!",
+        // Emits dist/pdf.worker.mjs, which pdfjs loads by path beside the validation chunk.
+        "src/pdf.worker.ts!",
         "src/claudeHistoryWorker.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
@@ -103,8 +104,17 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Typecheck-only Library parity table (docs/internals/scient-sources.md): its exhaustive
+        // records fail typecheck when a Library command or read endpoint lacks an agent entry.
+        "src/mcp/toolkits/sources/libraryParity.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // Retained donor `feedback` command: Scient holds agent feedback and does not register it.
+        // Kept unregistered so upstream changes still merge.
+        "src/cli/feedback.ts",
+        // Retained donor standalone `install` command: Scient ships no standalone CLI and does
+        // not register it. Kept unregistered so upstream changes still merge.
+        "src/cli/install.ts",
       ],
       // Example programs in skills: agents copy them into connector folders; nothing imports them.
       "ignore": ["src/scient/skills/built-ins/*/templates/**"],
@@ -121,6 +131,8 @@
         "@napi-rs/canvas",
         "@napi-rs/keyring",
         "ffi-rs",
+        "koffi",
+        "speech-rule-engine",
         "transcribe-cpp",
       ],
     },
@@ -190,6 +202,10 @@
         // and picks the project in a chip above the composer. Kept unmounted so upstream changes
         // still merge.
         "src/components/chat/DraftHeroProjectHeading.tsx",
+        // Retained donor telemetry export form (held in Diagnostics) and Files ancestor loader (unused
+        // by Scient's Files tree). Kept unmounted so upstream changes still merge.
+        "src/components/settings/TelemetryExportSettings.tsx",
+        "src/components/files/loadFileAncestors.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -208,6 +224,9 @@
         // them so upstream changes merge.
         "src/components/sidebar/updateEverything.logic.ts": ["exports"],
         "src/components/sidebar/SidebarUpdatePill.tsx": ["exports"],
+        // Upstream's restart wait (UPSTREAM.md, "Update everything") stays as upstream ships it,
+        // unused by Scient's run, so upstream changes merge.
+        "src/components/sidebar/updateEverythingRun.tsx": ["exports"],
         // Retained donor UI for the explicitly disabled subscription-sharing mode.
         // Keep file auditing active everywhere else; remove these exact exceptions
         // when that mode has approved native-client activation.
@@ -226,9 +245,19 @@
         "tesseract.js-core",
       ],
     },
+    "apps/docs": {
+      // The blume CLI loads its config by file name.
+      "entry": ["blume.config.ts!"],
+    },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      "ignoreDependencies": ["@astrojs/check"],
+      // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
+      "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
+    },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      // Nitro UI loads the bundler plugin by its path in app.json.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.

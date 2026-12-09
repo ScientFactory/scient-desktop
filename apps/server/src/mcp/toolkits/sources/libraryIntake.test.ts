@@ -12,10 +12,6 @@ import {
   scientLibraryLocation,
   scientLibraryRootFor,
 } from "@scientfactory/scient-sources/library-root";
-import {
-  listScientLibraryImportNotBrought,
-  listScientLibraryRecentChanges,
-} from "@scientfactory/scient-sources/library-changes";
 import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
 import { importScientSource, listScientSourceRecords } from "@scientfactory/scient-sources/store";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -29,11 +25,7 @@ import {
   workspaceResolverForTest,
   workspaceScopeForTest,
 } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
-import { beginBibliographyFileImport } from "../../../scient/sources/BibliographyFileAdapter.ts";
-import {
-  advanceSourceImport,
-  importBibliographyFile,
-} from "../../../scient/sources/ScientSourcesCoordinator.ts";
+import { importBibliographyFile } from "../../../scient/sources/ScientSourcesCoordinator.ts";
 import type { ResolveSourceIdentifier } from "../../../scient/sources/SourceIdentifierResolver.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
 import { fakeZoteroTransport, zoteroItem } from "../../../scient/sources/Zotero.testkit.ts";
@@ -246,106 +238,6 @@ describe("Sources intake on the library backend", () => {
           [],
         );
       }
-    }),
-  );
-
-  it.effect("with pin false, a reference file goes into the library only", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      yield* Effect.promise(() => writeReferences(fixture));
-      const before = yield* Effect.promise(() => folderBytes(fixture.root));
-
-      const result = yield* run(
-        importScientSourcesFileForInvocation({ relativePath: "refs.bib", pin: false }),
-        fixture,
-      );
-
-      expect(result).toMatchObject({ importedCount: 3, alreadyInLibrary: 0 });
-      expect(yield* Effect.promise(() => listScientSourceRecords(fixture.library))).toHaveLength(3);
-      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
-      expect(yield* Effect.promise(() => folderBytes(fixture.root))).toEqual(before);
-    }),
-  );
-
-  it.effect("an import advanced later, from the library alone, pins the rest", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      yield* Effect.promise(() => ensureScientLibrary(fixture.libraryRoot));
-      const { operation } = yield* Effect.promise(() =>
-        beginBibliographyFileImport({
-          root: fixture.library,
-          projectRoot: fixture.root,
-          pinInto: fixture.root,
-          operationId: "file_import",
-          fileName: "refs.bib",
-          text: REFERENCES,
-          actor: "user",
-        }),
-      );
-      const first = yield* Effect.promise(() =>
-        advanceSourceImport({ root: fixture.library, operationId: operation!.operationId }),
-      );
-      expect(first.items.filter((item) => item.state === "pending")).toHaveLength(2);
-      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toHaveLength(1);
-
-      // Resumed with no project in hand: the operation names where its sources are pinned.
-      let current = first;
-      while (current.state === "running") {
-        current = yield* Effect.promise(() =>
-          advanceSourceImport({ root: fixture.library, operationId: current.operationId }),
-        );
-      }
-
-      expect(current.state).toBe("completed");
-      const keys = yield* Effect.promise(() => pinKeys(fixture));
-      expect(keys).toEqual(["fluids2026", "lactate2026", "vasopressin2026"]);
-      expect(yield* Effect.promise(() => managedKeys(fixture))).toEqual(keys);
-    }),
-  );
-
-  it.effect("what a Zotero import did not bring stays on record with the import", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const zotero = fakeZoteroTransport({
-        items: new Map([
-          [
-            "ABCD2345",
-            {
-              item: zoteroItem("ABCD2345", {
-                itemType: "book",
-                title: "A book with a place",
-                abstractNote: "A.",
-                ...({ place: "Leiden", edition: "2nd" } as object),
-              }),
-              children: [
-                zoteroItem("SNAP2345", {
-                  itemType: "attachment",
-                  contentType: "text/html",
-                  linkMode: "imported_url",
-                }),
-              ],
-            },
-          ],
-        ]),
-      });
-      const imported = yield* run(importZoteroForInvocation({ itemKeys: ["ABCD2345"] }), fixture, {
-        zotero,
-      });
-      const sourceId = imported.items[0]!.sourceId!;
-
-      // Long after the summary was dismissed: the import's line counts it, and lists it.
-      const change = (yield* Effect.promise(() =>
-        listScientLibraryRecentChanges(fixture.library, 50),
-      )).changes.find((entry) => entry.kind === "import");
-      expect(change).toMatchObject({ kind: "import", imported: 1, notBrought: 1 });
-      expect(
-        yield* Effect.promise(() => listScientLibraryImportNotBrought(fixture.library, change!.id)),
-      ).toEqual([
-        { what: "Web page snapshots", amount: "1 on 1 reference", sourceIds: [sourceId] },
-      ]);
-      expect(
-        yield* Effect.promise(() => listScientLibraryImportNotBrought(fixture.library, "no-such")),
-      ).toEqual([]);
     }),
   );
 
@@ -564,23 +456,5 @@ describe("a reference file with two entries for one work and an author list cut 
     );
     expect(await listScientSourceRecords(fixture.library)).toHaveLength(6);
     expect(await readScientProjectPins(fixture.root)).toEqual(pins);
-  });
-
-  it("keeps an author list cut short as such when its DOI cannot fill it in", async () => {
-    const fixture = await setup();
-    await ensureScientLibrary(fixture.libraryRoot);
-    const { operation } = await importKit(fixture, "kit_offline");
-
-    const alphaFold = (await listScientSourceRecords(fixture.library)).find(
-      (record) => record.citationKey === "jumper2021alphafold",
-    );
-    expect(alphaFold?.incompleteCreatorRoles).toEqual(["author"]);
-    expect(operation?.items.find((item) => item.sourceId === alphaFold?.sourceId)).toMatchObject({
-      authorList: "incomplete",
-    });
-    const managed = await NodeFSP.readFile(NodePath.join(fixture.root, "references.bib"), "utf8");
-    expect(managed).toContain(
-      "author = {Jumper, John and Evans, Richard and Pritzel, Alexander and others}",
-    );
   });
 });

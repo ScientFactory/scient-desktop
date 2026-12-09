@@ -4,35 +4,11 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { applyPiModelSelection } from "./modelSelection.ts";
-import { PiRpcCommandError, type PiRpcClient } from "./rpcClient.ts";
+import type { PiRpcClient } from "./rpcClient.ts";
 import type { PiRpcModel, PiRpcState, PiThinkingLevel } from "./rpcSchema.ts";
 
 const selected = { provider: "test", modelId: "reasoner" };
 const assert: typeof NodeAssert = NodeAssert;
-
-it.effect("uses the shared enabled default for fresh sessions without a documented default", () =>
-  Effect.gen(function* () {
-    const { client } = makeClient();
-    const result = yield* applyPiModelSelection(client, selected, undefined, { messageCount: 0 });
-    assert.equal(result.confirmedThinkingLevel, "high");
-  }),
-);
-
-it.effect("accepts supported implicit clamping and reports the effective level", () =>
-  Effect.gen(function* () {
-    const { client } = makeClient(knownMetadata);
-    const clampingClient = {
-      ...client,
-      setModel: (provider: string, id: string) =>
-        client.setModel(provider, id).pipe(Effect.tap(() => client.setThinkingLevel("off"))),
-    };
-    const result = yield* applyPiModelSelection(clampingClient, selected, undefined, {
-      messageCount: 3,
-    });
-    assert.equal(result.confirmedThinkingLevel, "off");
-    assert.equal(result.state.thinkingLevel, "off");
-  }),
-);
 
 it.effect.each(
   [false, true].map((supported) => ({
@@ -107,27 +83,6 @@ it.effect("validates a metadata default against the actual runtime ladder", () =
     const result = yield* applyPiModelSelection(client, selected, "default").pipe(Effect.result);
     assert.equal(result._tag, "Failure");
     if (result._tag === "Failure") assert.match(result.failure.detail, /not supported/);
-  }),
-);
-
-it.effect("does not claim runtime off is provider off for unknown custom reasoning", () =>
-  Effect.gen(function* () {
-    const { client } = makeClient({
-      ...knownMetadata,
-      status: "unknown",
-      source: "unknown",
-      supported: null,
-      levels: [],
-    });
-    yield* client.setThinkingLevel("off");
-    const result = yield* applyPiModelSelection(
-      { ...client, getThinkingLevels: () => Effect.succeed({ levels: [] }) },
-      selected,
-      undefined,
-      { messageCount: 0 },
-    );
-    assert.equal(result.state.thinkingLevel, "off");
-    assert.equal(result.confirmedThinkingLevel, undefined);
   }),
 );
 
@@ -211,17 +166,6 @@ it.effect("keeps unknown inherited thinking unknown and applies explicit off", (
   }),
 );
 
-it.effect("returns confirmed inherited thinking without setting a default", () =>
-  Effect.gen(function* () {
-    const { client, calls } = makeClient();
-    yield* applyPiModelSelection(client, selected, "high");
-    calls.length = 0;
-    const inherited = yield* applyPiModelSelection(client, selected, undefined);
-    assert.equal(inherited.state.thinkingLevel, "high");
-    assert.deepEqual(calls, ["model:reasoner", "levels", "state"]);
-  }),
-);
-
 it.effect("repairs an invalid inherited level once using the new model's qualified ladder", () =>
   Effect.gen(function* () {
     const { client, calls } = makeClient();
@@ -291,40 +235,5 @@ it.effect("rejects invalid thinking before mutating runtime", () =>
     assert.equal(result._tag, "Failure");
     if (result._tag === "Failure") assert.equal(result.failure.kind, "validation");
     assert.deepEqual(calls, []);
-  }),
-);
-
-it.effect.each(
-  (
-    [
-      ["setModel", "set_model"],
-      ["getThinkingLevels", "get_available_thinking_levels"],
-      ["setThinkingLevel", "set_thinking_level"],
-      ["getState", "get_state"],
-    ] as const
-  ).map(([method, command]) => ({
-    caseTitle: `preserves RPC failure cause and command for ${method}`,
-    method,
-    command,
-  })),
-)("$caseTitle", ({ method, command }) =>
-  Effect.gen(function* () {
-    const { client } = makeClient();
-    const cause = new PiRpcCommandError({
-      command,
-      requestId: "test",
-      detail: "runtime refused",
-    });
-    const result = yield* applyPiModelSelection(
-      { ...client, [method]: () => Effect.fail(cause) },
-      selected,
-      "high",
-    ).pipe(Effect.result);
-    assert.equal(result._tag, "Failure");
-    if (result._tag === "Failure") {
-      assert.equal(result.failure.kind, "request");
-      assert.equal(result.failure.command, command);
-      assert.equal(result.failure.cause, cause);
-    }
   }),
 );

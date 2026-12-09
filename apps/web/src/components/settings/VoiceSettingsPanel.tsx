@@ -1,7 +1,7 @@
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { languageLabel } from "../../lib/languageLabel";
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
+import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -12,22 +12,22 @@ import {
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
 import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
   type ProjectId,
-  ProviderDriverKind,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
   type SpeechModelUnloadTimeout,
@@ -45,7 +45,6 @@ import {
   type SpeechRecommendationRole,
 } from "@t3tools/shared/speech";
 import {
-  ArrowDownUpIcon,
   AudioLinesIcon,
   CheckIcon,
   DownloadIcon,
@@ -56,10 +55,10 @@ import {
   MonitorIcon,
   MicOffIcon,
   MicIcon,
-  SearchIcon,
   StarIcon,
   Trash2Icon,
   UnlinkIcon,
+  UnplugIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -91,15 +90,13 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechRecordingPill } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";
+import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
   Popover,
   PopoverClose,
@@ -108,19 +105,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../ui/popover";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuRadioItemIndicator,
-  MenuSearchInput,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
 import {
   Select,
   SelectGroup,
@@ -134,11 +118,12 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { DictationInputSettings } from "./DictationInputSettings";
-import { CloudVoiceConfiguration } from "./CloudVoiceConfiguration";
+import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingsPageContainer,
@@ -154,18 +139,8 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
+const UNSET = "unset";
 const DEVICE = "device";
-function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
-  if (provider === "openrouter")
-    return <ProviderPackageIcon icon={openRouterIcon} aria-hidden className="size-4 shrink-0" />;
-  return (
-    <ProviderInstanceIcon
-      driverKind={ProviderDriverKind.make(provider === "openai" ? "codex" : "grok")}
-      displayName={CLOUD_SPEECH_LABELS[provider]}
-      iconClassName="size-4"
-    />
-  );
-}
 const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
@@ -183,7 +158,6 @@ type ModelCardProps = {
   readonly recommendation: SpeechRecommendationRole | undefined;
   readonly recommendationContext?: string | undefined;
   readonly catalogBadge?: string | undefined;
-  readonly recommendationLanguage?: string | null | undefined;
   readonly benchmarkTier: SpeechBenchmarkTier | undefined;
   readonly busy: boolean;
   readonly canCancel: boolean;
@@ -195,7 +169,6 @@ type ModelCardProps = {
   readonly testControls?: ReactNode;
   /** Keeps the controls under the text, so a live test never squeezes the model's details. */
   readonly stacked?: boolean;
-  readonly dictation?: boolean;
   readonly children?: ReactNode;
 };
 
@@ -214,6 +187,9 @@ function EngineCard(props: ModelCardProps) {
   const { model } = props;
   const infoButton = useRef<HTMLButtonElement>(null);
   const downloading = model.state === "downloading" || model.state === "verifying";
+  const removeLabel = model.linkedFrom
+    ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
+    : gt`Delete ${{ name: model.name }}`;
   const percent = speechModelDownloadPercent(model.downloaded ?? 0, model.size);
   const size = formatSize(model.size);
   const benchmarks = (
@@ -410,12 +386,10 @@ function EngineCard(props: ModelCardProps) {
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {props.recommendation ? (
               <ModelBadge
-                icon={<StarIcon className="mr-1 size-3" />}
+                icon={<StarIcon className="me-1 size-3" />}
                 label={
                   props.recommendation === "recommended"
-                    ? props.recommendationLanguage
-                      ? gt`Recommended for ${{ language: languageLabel(props.recommendationLanguage, locale) }}`
-                      : gt`Recommended`
+                    ? gt`Recommended`
                     : props.recommendation === "faster"
                       ? gt({ context: "speech model badge, quicker than Recommended" })`Faster`
                       : gt`More accurate`
@@ -429,16 +403,16 @@ function EngineCard(props: ModelCardProps) {
                 }
               />
             ) : null}
-            {!props.dictation && model.supportsStreaming ? (
+            {model.supportsStreaming ? (
               <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
+                icon={<AudioLinesIcon className="me-1 size-3" />}
                 label={gt`Live preview`}
                 tooltip={gt`Shows words in your draft as you speak, before the recording finishes.`}
               />
             ) : null}
-            {!props.dictation && model.supportsTranslation ? (
+            {model.supportsTranslation ? (
               <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
+                icon={<LanguagesIcon className="me-1 size-3" />}
                 label={gt`Translate`}
                 tooltip={gt`Can write English text from speech in another language. Turn on Translate to English to use it.`}
               />
@@ -471,19 +445,20 @@ function EngineCard(props: ModelCardProps) {
               </Button>
             ))}
           {model.state === "installed" ? (
-            <Button
-              size="icon-sm"
-              variant="outline"
-              disabled={props.busy}
-              aria-label={
-                model.linkedFrom
-                  ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
-                  : gt`Delete ${{ name: model.name }}`
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  disabled={props.busy}
+                  aria-label={removeLabel}
+                  onClick={props.onDelete}
+                />
               }
-              onClick={props.onDelete}
+              label={removeLabel}
             >
-              {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
-            </Button>
+              {model.linkedFrom ? <UnplugIcon /> : <Trash2Icon />}
+            </SharedTooltipTrigger>
           ) : null}
         </div>
       </div>
@@ -746,6 +721,69 @@ export function useVoiceModels(prepared: PreparedConnection | null) {
 
 type VoiceModels = ReturnType<typeof useVoiceModels>;
 
+function SpeechModelMemoryRow({
+  prepared,
+  catalog: { controlsDisabled, run },
+}: {
+  prepared: PreparedConnection;
+  catalog: VoiceModels;
+}) {
+  const gt = useGT();
+  const [loadState, setLoadState] = useState<
+    Extract<EnvironmentSpeechStatus, { supported: true }>["modelLoadState"] | null
+  >();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while Advanced is open
+  useEffect(() => {
+    if (controlsDisabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    const poll = async () => {
+      const next = await runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared), {
+        signal,
+      }).catch(() => null);
+      if (signal.aborted) return;
+      setLoadState(next?.supported ? (next.modelLoadState ?? null) : null);
+      timer = window.setTimeout(() => void poll(), 1_000);
+    };
+    void poll();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [controlsDisabled, prepared]);
+
+  const description =
+    loadState === "busy"
+      ? gt`The speech engine is busy.`
+      : loadState === "unloaded"
+        ? gt`No speech model is loaded.`
+        : loadState === null
+          ? gt`Model memory status is unavailable.`
+          : gt`The model reloads the next time you transcribe.`;
+  return (
+    <SettingsRow
+      title={gt`Model memory`}
+      description={<span aria-live="polite">{description}</span>}
+      control={
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={controlsDisabled || loadState !== "loaded"}
+          onClick={() => {
+            setLoadState(undefined);
+            void run(gt`Could not unload the model`, () =>
+              runEnvironmentSpeech(unloadEnvironmentSpeechModel(prepared)),
+            );
+          }}
+        >
+          <T>Unload now</T>
+        </Button>
+      }
+    />
+  );
+}
+
 function AdvancedSpeechSettings({
   prepared,
   catalog,
@@ -859,6 +897,9 @@ function AdvancedSpeechSettings({
           </Select>
         }
       />
+      {supported.modelLoadState !== undefined && (
+        <SpeechModelMemoryRow prepared={prepared} catalog={catalog} />
+      )}
     </AdvancedSettings>
   );
 }
@@ -983,7 +1024,6 @@ export function DictationEngineCatalog({
               busy={controlsDisabled}
               selectionPending={selectionPending}
               canCancel={canCancel}
-              dictation
               onDownload={() =>
                 void run(
                   gt`Could not download the model`,
@@ -1047,20 +1087,12 @@ function SpeechModelBrowser(props: {
   const [downloadedOnly, setDownloadedOnly] = useState(false);
   const [existingPath, setExistingPath] = useState("");
   const canReadFiles = useEnvironmentScope(prepared.environmentId, AuthFilesystemReadScope);
-  const [languageSearch, setLanguageSearch] = useState("");
   const [selection, setSelection] = useState<string[] | null>(null);
   const [preferred] = useState(preferredSpeechLanguages);
   const supportedLanguages = [...new Set(models.flatMap((model) => model.languages))];
   const defaultLanguage = preferred.find((code) => supportedLanguages.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
-  const needle = languageSearch.trim().toLocaleLowerCase();
-  const visibleLanguages = languages.filter(
-    (code) =>
-      !needle ||
-      code.includes(needle) ||
-      languageLabel(code, locale).toLocaleLowerCase().includes(needle),
-  );
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {
     recommended: gt`Recommended`,
@@ -1068,10 +1100,6 @@ function SpeechModelBrowser(props: {
     accuracy: gt`Most accurate`,
     speed: gt`Fastest`,
   };
-  const languagesLabel =
-    selectedLanguages.length === 0
-      ? gt`All languages`
-      : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
   const sortedModels = filterSpeechModels(
@@ -1108,130 +1136,24 @@ function SpeechModelBrowser(props: {
       description={gt`Grades and seconds per 30 s use Handy’s reference ${{ tier: status.benchmarkTier === "cpu" ? "CPU" : "GPU" }}, not your hardware. Select languages for balanced recommendations.`}
       className="@container/voice-models"
     >
-      <div className="mt-3 flex min-w-0 gap-2">
-        <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
-          <InputGroupAddon>
-            <SearchIcon aria-hidden />
-          </InputGroupAddon>
-          {/* Native search inputs clear on Escape even during IME composition. */}
-          <InputGroupInput
-            type="text"
-            role="searchbox"
-            aria-label={gt`Search transcription models`}
-            placeholder={gt`Search models`}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || event.defaultPrevented) return;
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-              if (!composing && !search && !event.repeat) return;
-              event.stopPropagation();
-              if (composing) return;
-              event.preventDefault();
-              setSearch("");
-            }}
-          />
-        </InputGroup>
-        <MenuPrimitive.FilterProvider filter={null}>
-          <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
-            <MenuTrigger
-              render={<Button variant="outline" className="max-w-56" />}
-              aria-label={gt`Filter by language: ${{ languagesLabel }}`}
-            >
-              <LanguagesIcon />
-              <span className="hidden truncate @min-[34rem]/voice-models:inline">
-                {languagesLabel}
-              </span>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuSearchInput
-                autoFocus
-                render={<MenuPrimitive.Input />}
-                aria-label={gt({ context: "spoken languages" })`Search languages`}
-                placeholder={gt({ context: "spoken languages" })`Search languages`}
-                value={languageSearch}
-                onChange={(e) => setLanguageSearch(e.target.value)}
-              />
-              <MenuPrimitive.List>
-                <div
-                  role="group"
-                  aria-label={gt`Browse models by language`}
-                  className="max-h-72 overflow-y-auto"
-                >
-                  {needle ? null : (
-                    <MenuCheckboxItem
-                      checked={selectedLanguages.length === 0}
-                      onCheckedChange={() => setSelection([])}
-                    >
-                      <T>All languages</T>
-                    </MenuCheckboxItem>
-                  )}
-                  {visibleLanguages.map((code) => (
-                    <MenuCheckboxItem
-                      key={code}
-                      checked={selectedLanguages.includes(code)}
-                      onCheckedChange={() =>
-                        setSelection(
-                          selectedLanguages.includes(code)
-                            ? selectedLanguages.filter((language) => language !== code)
-                            : [...selectedLanguages, code],
-                        )
-                      }
-                    >
-                      {languageLabel(code, locale)}
-                    </MenuCheckboxItem>
-                  ))}
-                  {visibleLanguages.length === 0 && (
-                    <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                      <T>No languages match.</T>
-                    </p>
-                  )}
-                </div>
-              </MenuPrimitive.List>
-            </MenuPopup>
-          </Menu>
-        </MenuPrimitive.FilterProvider>
-        <Menu>
-          <MenuTrigger
-            render={<Button variant="outline" />}
-            aria-label={
-              downloadedOnly
-                ? gt`Sort and filter models: ${{ sort: sortLabels[sort] }}, downloaded only`
-                : gt`Sort and filter models: ${{ sort: sortLabels[sort] }}`
-            }
-          >
-            <ArrowDownUpIcon />
-            <span className="hidden @min-[34rem]/voice-models:inline">{sortLabels[sort]}</span>
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuGroup>
-              <MenuGroupLabel>
-                <T>Sort by</T>
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                value={sort}
-                onValueChange={(value) => setSort(value as SpeechModelSort)}
-              >
-                {(Object.keys(sortLabels) as SpeechModelSort[]).map((value) => (
-                  <MenuRadioItem key={value} value={value} closeOnClick>
-                    <span className="flex items-center justify-between gap-3">
-                      {value === "accuracy"
-                        ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
-                        : sortLabels[value]}
-                      <MenuRadioItemIndicator />
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
-            <MenuSeparator />
-            <MenuCheckboxItem checked={downloadedOnly} onCheckedChange={setDownloadedOnly}>
-              <T>Downloaded only</T>
-            </MenuCheckboxItem>
-          </MenuPopup>
-        </Menu>
-      </div>
+      <ModelCatalogToolbar
+        searchLabel={gt`Search transcription models`}
+        search={search}
+        onSearch={setSearch}
+        languages={languages}
+        selectedLanguages={selectedLanguages}
+        onSelectLanguages={setSelection}
+        sort={sort}
+        sortLabels={sortLabels}
+        sortMenuLabel={(value) =>
+          value === "accuracy"
+            ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
+            : sortLabels[value]
+        }
+        onSort={setSort}
+        downloadedOnly={downloadedOnly}
+        onDownloadedOnly={setDownloadedOnly}
+      />
       <div
         className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
         role="region"
@@ -1457,7 +1379,9 @@ export function VoiceSettingsPanel() {
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
-  const destination = useVoiceTranscriptionDestination();
+  // SCIENT-FORK: first-run setup is opt-in in Scient; this page tells an unchosen destination
+  // apart from a saved Off.
+  const destination = useVoiceTranscriptionDestination(true);
   const appleSpeechLocales = useAppleSpeechLocales();
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&
@@ -1508,13 +1432,13 @@ export function VoiceSettingsPanel() {
       ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
       : destination.environmentId
         ? JSON.stringify(["environment", destination.environmentId])
-        : OFF;
+        : destination.offerFirstRunSetup
+          ? UNSET
+          : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
-  // OpenRouter users without settings access still manage their own model choice.
-  const manageLabel =
-    destination.cloudProvider === "openrouter" ? gt`Manage OpenRouter` : gt`Manage key`;
+  const manageLabel = gt`Manage key`;
   const chosenEnvironment = environments.find(
     (environment) => environment.environmentId === destination.environmentId,
   );
@@ -1603,7 +1527,9 @@ export function VoiceSettingsPanel() {
                             ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
                             : destination.environmentId
                               ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : gt`Off`}
+                              : destination.offerFirstRunSetup
+                                ? gt`Not set`
+                                : gt`Off`}
                         {destination.cloudProvider && (
                           <span className="text-muted-foreground">
                             {" via "}
@@ -1680,30 +1606,28 @@ export function VoiceSettingsPanel() {
                   ) : null}
                 </SelectPopup>
               </Select>
-              {destination.cloudProvider &&
-                chosenEnvironment &&
-                (canManageKey || destination.cloudProvider === "openrouter") && (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                        aria-label={manageLabel}
-                        onClick={() => {
-                          if (destination.cloudProvider)
-                            setPendingCloud({
-                              provider: destination.cloudProvider,
-                              environmentId: chosenEnvironment.environmentId,
-                            });
-                        }}
-                      >
-                        <KeyRoundIcon aria-hidden className="size-4" />
-                      </Button>
-                    }
-                    label={manageLabel}
-                  />
-                )}
+              {destination.cloudProvider && chosenEnvironment && canManageKey && (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      aria-label={manageLabel}
+                      onClick={() => {
+                        if (destination.cloudProvider)
+                          setPendingCloud({
+                            provider: destination.cloudProvider,
+                            environmentId: chosenEnvironment.environmentId,
+                          });
+                      }}
+                    >
+                      <KeyRoundIcon aria-hidden className="size-4" />
+                    </Button>
+                  }
+                  label={manageLabel}
+                />
+              )}
             </div>
           }
         />
@@ -1717,6 +1641,20 @@ export function VoiceSettingsPanel() {
               destination.cloudProvider === pendingCloud.provider
             }
             close={() => setPendingCloud(null)}
+          />
+        )}
+        {destination.cloudProvider === "openrouter" && destination.environmentId && (
+          <SettingsRow
+            title={gt({ context: "speech-to-text model setting" })`Model`}
+            description={gt`The OpenRouter model that transcribes your dictation.`}
+            control={
+              <div className="w-64 max-w-full">
+                <OpenRouterDictationModel
+                  environmentId={destination.environmentId}
+                  model={destination.cloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL}
+                />
+              </div>
+            }
           />
         )}
         {!destination.cloudProvider && !destination.device && catalog.loading ? (
@@ -1929,6 +1867,7 @@ export function VoiceSettingsPanel() {
           />
         ) : null}
       </SettingsSection>
+      <ReadAloudSettingsSection />
     </SettingsPageContainer>
   );
 }

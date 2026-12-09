@@ -9,6 +9,7 @@ import {
 
 import { PROVIDER_UPDATE_SUCCESS_VISIBLE_MS } from "~/components/ProviderUpdateLaunchNotification.logic";
 import { m } from "~/i18n/messages";
+import { isActiveProviderRuntimeOperation } from "./providerConnectionPresentation";
 
 export interface ProviderEnvironment {
   readonly environmentId: EnvironmentId;
@@ -35,14 +36,6 @@ export interface ManagedRuntimeUpdateCandidate {
 /** Managed-runtime offers use Scient's lifecycle actions, never T3 CLI advisories. */
 export function isManagedRuntimeUpdateCandidate(provider: ServerProvider): boolean {
   const runtime = provider.connection?.runtime;
-  const operation = runtime?.operation;
-  const operationIsActive =
-    operation !== null &&
-    operation !== undefined &&
-    operation.status !== "succeeded" &&
-    operation.status !== "failed" &&
-    operation.status !== "cancelled";
-
   // A system runtime can stand in for a private copy that failed its capability
   // check; updating the private copy is how it gets selected again.
   return (
@@ -51,7 +44,7 @@ export function isManagedRuntimeUpdateCandidate(provider: ServerProvider): boole
     (runtime?.source === "scient_managed" || runtime?.source === "system") &&
     runtime.managedVersion !== null &&
     runtime.actions.includes("update") &&
-    !operationIsActive
+    !isActiveProviderRuntimeOperation(runtime.operation)
   );
 }
 

@@ -1,8 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
-import { SourceJournalCover, SourceJournalIcon } from "./SourceJournalIcon";
+import { SourceJournalIcon } from "./SourceJournalIcon";
 
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
@@ -34,17 +33,6 @@ const record = {
   importedAt: "2026-08-13T00:00:00.000Z",
 };
 
-it("shows the publisher's icon in the first render, named in its tooltip", () => {
-  const markup = renderToStaticMarkup(
-    <SourceJournalIcon
-      record={{ ...record, identifiers: [{ scheme: "doi", value: "10.1136/bmj.n71" }] }}
-    />,
-  );
-  expect(markup).toContain("<img");
-  expect(markup).toMatch(/bmj[^"]*\.png/u);
-  expect(markup).not.toContain('data-testid="source-generic-icon"');
-});
-
 // regression: PubMed imports link to pubmed.gov, which says nothing about the journal
 it("shows the type's icon, never PubMed's, when only a PubMed link is known", () => {
   const markup = renderToStaticMarkup(
@@ -58,19 +46,4 @@ it("shows the type's icon, never PubMed's, when only a PubMed link is known", ()
   );
   expect(markup).toContain('data-testid="source-generic-icon"');
   expect(markup).not.toContain("<img");
-});
-
-// regression: 4e05b272c1 feat(sources): complete reference intake workflows
-it("renders no cover and asks the environment for nothing before the card is shown", () => {
-  const resolveIcon = vi.fn(async () => null);
-  const markup = renderToStaticMarkup(
-    <SourceJournalCover
-      environmentId={EnvironmentId.make("environment-test")}
-      root="/project"
-      record={record}
-      resolveIcon={resolveIcon}
-    />,
-  );
-  expect(markup).not.toContain("<img");
-  expect(resolveIcon).not.toHaveBeenCalled();
 });

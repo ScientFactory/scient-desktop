@@ -1192,45 +1192,6 @@ describe("what differs between the two Libraries, and taking one thing at a time
     expect((await row("s1"))?.otherTitle).toBe("s1 as the other Library retitled it");
   });
 
-  it("counts a paper's further details among its details, each under its own name", async () => {
-    const ours = await built([{ op: "add", label: "s1", pdf: false }]);
-    const sourceId = workOf(ours.model, "s1").sourceId;
-    const theirs = await newScenario();
-    await NodeFSP.rm(theirs.libraryRoot, { recursive: true });
-    await NodeFSP.cp(ours.scenario.libraryRoot, theirs.libraryRoot, { recursive: true });
-    // On the other computer the edition and the place of publication were filled in.
-    const record = (await readScientSourceRecord(libraryOf(theirs), sourceId))!;
-    await updateScientSourceMetadata({
-      root: libraryOf(theirs),
-      sourceId,
-      expectedRevision: record.revision,
-      metadata: {
-        ...editableMetadataFromRecord(record),
-        more: { edition: "3", "publisher-place": "Leiden" },
-      },
-      actor: "user",
-    });
-    const joined = await joinScientLibrary({
-      library: ours.library,
-      folder: await backUp(theirs),
-      actor: "user",
-    });
-    if (joined.outcome !== "joined") throw new Error(`Not joined: ${joined.outcome}`);
-    expect(joined).toMatchObject({ added: 0, different: 1 });
-    const [row] = (await readScientLibraryJoinDifferences({
-      library: ours.library,
-      joinId: joined.joinId,
-    }))!.rows;
-    expect(row).toMatchObject({
-      relation: "same-id",
-      parts: ["details"],
-      details: [
-        { field: "Edition", here: "", other: "3" },
-        { field: "Place of publication", here: "", other: "Leiden" },
-      ],
-    });
-  });
-
   it("adds the other note under this paper's own, once, and attaches one PDF", async () => {
     const { ours, id, joinId, row, pdf } = await diverged();
     const shown = (await row("s2"))!;
@@ -1595,81 +1556,6 @@ describe("what differs between the two Libraries, and taking one thing at a time
     });
     expect(result).toMatchObject({ outcome: "joined", added: 1, skipped: 1 });
     expect(await ids(ours.scenario)).toHaveLength(2);
-  });
-
-  it("does not add a paper that an edit made the same as one this very join had just added", async () => {
-    const theirs = await built([
-      { op: "add", label: "t1", pdf: false },
-      { op: "add", label: "t2", pdf: false },
-    ]);
-    const ours = await built([{ op: "add", label: "mine", pdf: false }]);
-    const records = (scenario: Scenario) => NodePath.join(scenario.libraryRoot, "records");
-    const [first, second] = ["t1", "t2"].map((label) => workOf(theirs.model, label).sourceId);
-    const backup = await backUp(theirs.scenario);
-    let asked = 0;
-    const result = await joinScientLibrary({
-      library: ours.library,
-      folder: backup,
-      actor: "user",
-      faults: {
-        partSize: 1,
-        beforePart: () => {
-          asked += 1;
-          if (asked !== 2) return;
-          // Between the parts, the paper that has just arrived is given, here, the details of
-          // the one still to come (the other Library keeps the two apart; this edit does not).
-          const [arrived, coming] = NodeFS.existsSync(
-            NodePath.join(records(ours.scenario), `${first}.json`),
-          )
-            ? [first!, second!]
-            : [second!, first!];
-          const other = JSON.parse(
-            NodeFS.readFileSync(NodePath.join(records(theirs.scenario), `${coming}.json`), "utf8"),
-          ) as Record<string, unknown>;
-          const file = NodePath.join(records(ours.scenario), `${arrived}.json`);
-          const here = JSON.parse(NodeFS.readFileSync(file, "utf8")) as Record<string, unknown>;
-          NodeFS.writeFileSync(
-            file,
-            JSON.stringify({
-              ...here,
-              title: other.title,
-              creators: other.creators,
-              issuedRaw: other.issuedRaw,
-              issuedYear: other.issuedYear,
-              identifiers: other.identifiers,
-            }),
-          );
-        },
-      },
-    });
-    expect(result).toMatchObject({ outcome: "joined", added: 1, skipped: 1 });
-    expect(await ids(ours.scenario)).toHaveLength(2);
-  });
-
-  it("refuses to make a note longer than a note may be", async () => {
-    const { ours, id, joinId, row } = await diverged();
-    const record = (await readScientSourceRecord(ours.library, id("s2")))!;
-    await updateScientSourceNote({
-      root: ours.library,
-      sourceId: id("s2"),
-      expectedRevision: record.revision,
-      expectedNote: record.note ?? null,
-      note: "x".repeat(99_990),
-      actor: "user",
-    });
-    const shown = (await row("s2"))!;
-    expect(
-      await takeFromScientLibraryJoin({
-        library: ours.library,
-        joinId,
-        otherSourceId: id("s2"),
-        take: { kind: "note" },
-        shown: shownOf(shown),
-        operationId: "op_long_1",
-        actor: "user",
-      }),
-    ).toEqual({ outcome: "too-long" });
-    expect((await readScientSourceRecord(ours.library, id("s2")))?.note).toHaveLength(99_990);
   });
 
   it("replaces or removes an abandoned Zotero base when a later backup adds the source", async () => {

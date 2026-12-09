@@ -49,7 +49,11 @@ import {
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
-import { formatCpuTime } from "./ResourceTelemetryDiagnostics.logic";
+import {
+  formatCpuPercent,
+  formatCpuTime,
+  formatHistoryWindowLabel,
+} from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -76,7 +80,7 @@ function isStaleProcessSignalMessage(message: string | undefined): boolean {
   return message?.includes("not a live descendant") ?? false;
 }
 
-function StatBlock({
+export function StatBlock({
   label,
   value,
   tooltip,
@@ -87,6 +91,7 @@ function StatBlock({
   tooltip?: ReactNode;
   tone?: "default" | "warning" | "danger";
 }) {
+  const gt = useGT();
   return (
     <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
@@ -97,7 +102,7 @@ function StatBlock({
               <button
                 type="button"
                 className="cursor-pointer inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/60 hover:text-foreground"
-                aria-label={`${label} details`}
+                aria-label={gt`${{ label }} details`}
               >
                 <InfoIcon className="size-3" />
               </button>
@@ -123,7 +128,7 @@ function StatsGrid({ children }: { children: ReactNode }) {
   return (
     <div className="relative grid grid-cols-2 sm:grid-cols-4">
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border/60"
+        className="pointer-events-none absolute inset-y-0 start-1/2 w-px bg-border/60"
         aria-hidden
       />
       <span
@@ -131,11 +136,11 @@ function StatsGrid({ children }: { children: ReactNode }) {
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-border/60 sm:block"
+        className="pointer-events-none absolute inset-y-0 start-1/4 hidden w-px bg-border/60 sm:block"
         aria-hidden
       />
       <span
-        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-border/60 sm:block"
+        className="pointer-events-none absolute inset-y-0 start-3/4 hidden w-px bg-border/60 sm:block"
         aria-hidden
       />
       {children}
@@ -167,7 +172,7 @@ function DiagnosticsTable({
       className="w-full max-w-full"
     >
       <table
-        className={cn("w-full text-left text-xs", minTableWidth, columnWidths && "table-fixed")}
+        className={cn("w-full text-start text-xs", minTableWidth, columnWidths && "table-fixed")}
       >
         {columnWidths ? (
           <colgroup>
@@ -182,7 +187,7 @@ function DiagnosticsTable({
               <th
                 key={header}
                 className={cn(
-                  "whitespace-nowrap px-4 py-2.5 font-semibold first:sm:pl-5 last:sm:pr-5",
+                  "whitespace-nowrap px-4 py-2.5 font-semibold first:sm:ps-5 last:sm:pe-5",
                   !columnWidths && index === headers.length - 1 && "w-px",
                 )}
               >
@@ -262,7 +267,7 @@ function ProcessNameCell({
   return (
     <div
       className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
-      style={{ paddingLeft: `${Math.min(process.depth, 6) * 10}px` }}
+      style={{ paddingInlineStart: `${Math.min(process.depth, 6) * 10}px` }}
     >
       {hasChildren ? (
         <Button
@@ -351,7 +356,7 @@ function ProcessDiagnosticsTable({
         hideScrollbars
         className="max-h-[min(64vh,44rem)] w-full max-w-full"
       >
-        <table className="w-full min-w-[1040px] table-fixed text-left text-xs">
+        <table className="w-full min-w-[1040px] table-fixed text-start text-xs">
           <colgroup>
             <col className="w-[24%]" />
             <col className="w-[8%]" />
@@ -363,25 +368,25 @@ function ProcessDiagnosticsTable({
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="px-4 py-2 font-semibold sm:ps-5">
                 <T>Name</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>CPU</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>Memory</T>
               </th>
               <th className="px-3 py-2 font-semibold">
                 <T>Command</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>PID</T>
               </th>
               <th className="px-3 py-2 font-semibold">
                 <T>Type</T>
               </th>
-              <th className="p-2 text-right font-semibold sm:pr-4">
+              <th className="p-2 text-end font-semibold sm:pe-4">
                 <T>Kill</T>
               </th>
             </tr>
@@ -396,17 +401,17 @@ function ProcessDiagnosticsTable({
             ) : null}
             {visibleProcesses.map((process) => (
               <tr key={process.pid} className="hover:bg-muted/20">
-                <td className="px-4 py-2 align-middle sm:pl-5">
+                <td className="px-4 py-2 align-middle sm:ps-5">
                   <ProcessNameCell
                     process={process}
                     isExpanded={!collapsedPids.has(process.pid)}
                     onToggle={toggleProcess}
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.cpuPercent.toFixed(1)}%
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.cpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
                   {formatBytes(process.rssBytes)}
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
@@ -416,13 +421,13 @@ function ProcessDiagnosticsTable({
                     variant="code"
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground">
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums text-muted-foreground">
                   {process.pid}
                 </td>
                 <td className="truncate px-3 py-2 align-middle text-muted-foreground">
                   {formatProcessType(process, m)}
                 </td>
-                <td className="p-2 align-middle sm:pr-4">
+                <td className="p-2 align-middle sm:pe-4">
                   <ProcessSignalActions
                     disabled={!canMaintainEnvironment || signalingPid === process.pid}
                     onSignal={(signal) => onSignal(process.pid, signal)}
@@ -438,10 +443,10 @@ function ProcessDiagnosticsTable({
 }
 
 const RESOURCE_HISTORY_WINDOWS = [
-  { label: "5m", windowMs: 5 * 60_000, bucketMs: 30_000 },
-  { label: "15m", windowMs: 15 * 60_000, bucketMs: 60_000 },
-  { label: "30m", windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
-  { label: "1h", windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
+  { windowMs: 5 * 60_000, bucketMs: 30_000 },
+  { windowMs: 15 * 60_000, bucketMs: 60_000 },
+  { windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
+  { windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
 ] as const;
 
 function ResourceHistoryProcessNameCell({
@@ -457,7 +462,7 @@ function ResourceHistoryProcessNameCell({
   return (
     <div
       className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
-      style={{ paddingLeft: `${Math.min(visualDepth, 6) * 10}px` }}
+      style={{ paddingInlineStart: `${Math.min(visualDepth, 6) * 10}px` }}
       aria-label={
         process.isServerRoot ? gt`Root process ${{ name }}` : gt`Child process ${{ name }}`
       }
@@ -503,7 +508,7 @@ function ProcessResourceHistoryChart({
                 <div className="flex h-full min-w-1 flex-1 items-end">
                   <div className="relative h-full w-full">
                     <span className="sr-only">
-                      {gt`Average CPU ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak CPU ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+                      {gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
                     </span>
                     <div
                       className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15 transition-colors"
@@ -516,7 +521,7 @@ function ProcessResourceHistoryChart({
                   </div>
                 </div>
               }
-              label={gt`Avg ${{ average: bucket.avgCpuPercent.toFixed(1) }}%, peak ${{ peak: bucket.maxCpuPercent.toFixed(1) }}%`}
+              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
             />
           );
         })}
@@ -533,6 +538,7 @@ function ResourceHistoryWindowSelector({
   onSelect: (windowMs: number) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <ToggleGroup
       aria-label={gt`Process history period`}
@@ -547,7 +553,7 @@ function ResourceHistoryWindowSelector({
     >
       {RESOURCE_HISTORY_WINDOWS.map((option) => (
         <Toggle key={option.windowMs} value={String(option.windowMs)}>
-          {option.label}
+          {formatHistoryWindowLabel(option.windowMs, messages)}
         </Toggle>
       ))}
     </ToggleGroup>
@@ -575,7 +581,7 @@ function ProcessResourceHistoryTable({
         hideScrollbars
         className="max-h-[min(64vh,44rem)] w-full max-w-full"
       >
-        <table className="w-full min-w-[980px] table-fixed text-left text-xs">
+        <table className="w-full min-w-[980px] table-fixed text-start text-xs">
           <colgroup>
             <col className="w-[24%]" />
             <col className="w-[10%]" />
@@ -588,28 +594,28 @@ function ProcessResourceHistoryTable({
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
             <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
+              <th className="px-4 py-2 font-semibold sm:ps-5">
                 <T>Process</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>CPU Time</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>Current</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>Average</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>Peak</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold">
+              <th className="px-3 py-2 text-end font-semibold">
                 <T>Max Mem</T>
               </th>
               <th className="px-3 py-2 font-semibold">
                 <T>Command</T>
               </th>
-              <th className="px-3 py-2 text-right font-semibold sm:pr-5">
+              <th className="px-3 py-2 text-end font-semibold sm:pe-5">
                 <T>PID</T>
               </th>
             </tr>
@@ -624,7 +630,7 @@ function ProcessResourceHistoryTable({
             ) : null}
             {processes.map((process) => (
               <tr key={process.processKey} className="hover:bg-muted/20">
-                <td className="px-4 py-2 align-middle sm:pl-5">
+                <td className="px-4 py-2 align-middle sm:ps-5">
                   <ResourceHistoryProcessNameCell
                     process={process}
                     visualDepth={
@@ -634,19 +640,19 @@ function ProcessResourceHistoryTable({
                     }
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
                   {formatCpuTime(process.cpuSecondsApprox, m)}
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.currentCpuPercent.toFixed(1)}%
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.currentCpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.avgCpuPercent.toFixed(1)}%
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.avgCpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {process.maxCpuPercent.toFixed(1)}%
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
+                  {formatCpuPercent(process.maxCpuPercent)}%
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums">
                   {formatBytes(process.maxRssBytes)}
                 </td>
                 <td className="px-3 py-2 align-middle text-muted-foreground">
@@ -656,7 +662,7 @@ function ProcessResourceHistoryTable({
                     variant="code"
                   />
                 </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground sm:pr-5">
+                <td className="px-3 py-2 text-end align-middle font-mono tabular-nums text-muted-foreground sm:pe-5">
                   {process.pid}
                 </td>
               </tr>
@@ -970,7 +976,7 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             label={gt`CPU`}
-            value={processData ? `${processData.totalCpuPercent.toFixed(1)}%` : "..."}
+            value={processData ? `${formatCpuPercent(processData.totalCpuPercent)}%` : "..."}
             tooltip={gt`Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock
@@ -1178,7 +1184,7 @@ function DiagnosticsSettingsBody() {
           <DiagnosticsTable headers={[gt`Span`, gt`Cause`, gt`Duration`, gt`Ended`]}>
             {data.latestFailures.map((failure) => (
               <tr key={`${failure.traceId}:${failure.spanId}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
+                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:ps-5">
                   {failure.name}
                 </td>
                 <td className="max-w-[360px] px-4 py-3 align-top text-muted-foreground">
@@ -1187,7 +1193,7 @@ function DiagnosticsSettingsBody() {
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
                   {formatDiagnosticsDuration(failure.durationMs)}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
+                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pe-5">
                   <RelativeTimeNoWrap value={failure.endedAt} />
                 </td>
               </tr>
@@ -1208,7 +1214,7 @@ function DiagnosticsSettingsBody() {
           >
             {data.commonFailures.map((failure) => (
               <tr key={`${failure.name}:${failure.cause}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
+                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:ps-5">
                   {failure.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
@@ -1217,7 +1223,7 @@ function DiagnosticsSettingsBody() {
                 <td className="max-w-[360px] px-4 py-3 align-top text-muted-foreground">
                   <ExpandableText text={failure.cause} />
                 </td>
-                <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
+                <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pe-5">
                   <RelativeTimeNoWrap value={failure.lastSeenAt} />
                 </td>
               </tr>
@@ -1241,7 +1247,7 @@ function DiagnosticsSettingsBody() {
           >
             {data.slowestSpans.map((span) => (
               <tr key={`${span.traceId}:${span.spanId}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
+                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:ps-5">
                   {span.name}
                 </td>
                 <td className="px-4 py-3 align-top font-mono tabular-nums">
@@ -1250,7 +1256,7 @@ function DiagnosticsSettingsBody() {
                 <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground">
                   <RelativeTimeNoWrap value={span.endedAt} />
                 </td>
-                <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pr-5">
+                <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pe-5">
                   <TraceIdCell traceId={span.traceId} />
                 </td>
               </tr>
@@ -1270,7 +1276,7 @@ function DiagnosticsSettingsBody() {
             hideScrollbars
             className="w-full max-w-full"
           >
-            <table className="w-full min-w-[920px] table-fixed text-left text-xs">
+            <table className="w-full min-w-[920px] table-fixed text-start text-xs">
               <colgroup>
                 <col className="w-[11%]" />
                 <col className="w-[9%]" />
@@ -1280,7 +1286,7 @@ function DiagnosticsSettingsBody() {
               </colgroup>
               <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
                 <tr>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pl-5">
+                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:ps-5">
                     <T>Time</T>
                   </th>
                   <th className="whitespace-nowrap px-4 py-2.5 font-semibold">
@@ -1292,7 +1298,7 @@ function DiagnosticsSettingsBody() {
                   <th className="whitespace-nowrap px-4 py-2.5 font-semibold">
                     <T>Message</T>
                   </th>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pr-5">
+                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pe-5">
                     <T>Trace</T>
                   </th>
                 </tr>
@@ -1303,7 +1309,7 @@ function DiagnosticsSettingsBody() {
                     key={`${event.traceId}:${event.spanId}:${DateTime.formatIso(event.seenAt)}:${event.message}`}
                     className="hover:bg-muted/15"
                   >
-                    <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5">
+                    <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:ps-5">
                       <RelativeTimeNoWrap value={event.seenAt} />
                     </td>
                     <td className="px-4 py-3 align-top">
@@ -1321,7 +1327,7 @@ function DiagnosticsSettingsBody() {
                         text={event.message}
                       />
                     </td>
-                    <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground sm:pr-5">
+                    <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground sm:pe-5">
                       <TraceIdCell traceId={event.traceId} />
                     </td>
                   </tr>
@@ -1345,7 +1351,7 @@ function DiagnosticsSettingsBody() {
           >
             {data.topSpansByCount.map((span) => (
               <tr key={span.name}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
+                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:ps-5">
                   {span.name}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
@@ -1357,7 +1363,7 @@ function DiagnosticsSettingsBody() {
                 <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
                   {formatDiagnosticsDuration(span.averageDurationMs)}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5">
+                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pe-5">
                   {formatDiagnosticsDuration(span.maxDurationMs)}
                 </td>
               </tr>

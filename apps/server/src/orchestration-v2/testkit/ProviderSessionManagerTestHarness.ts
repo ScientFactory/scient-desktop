@@ -7,7 +7,6 @@ import {
   EnvironmentId,
   type ModelSelection,
   type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -277,6 +276,7 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     readonly liveStatus?: (openOrdinal: number) => OrchestrationV2ProviderSession["status"];
     readonly mcpSessionInjection?: boolean | "undeclared";
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
+    readonly getCapabilities?: ProviderAdapterV2["Service"]["getCapabilities"];
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
@@ -310,7 +310,8 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     ...(options.mcpSessionInjection === "undeclared"
       ? {}
       : { mcpSessionInjection: options.mcpSessionInjection ?? true }),
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities:
+      options.getCapabilities ?? (() => Effect.succeed(options.capabilities ?? CodexCapabilities)),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: Effect.fn("ProviderSessionManagerTestHarness.openSession")(function* (input) {
       if (options.spawnBeforeOpen !== true && options.beforeOpen !== undefined) {
@@ -456,6 +457,7 @@ function makeTestLayer(input: {
   readonly mcpInjectionEnabled?: Ref.Ref<boolean>;
   readonly configureMcp?: boolean;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
+  readonly getCapabilities?: ProviderAdapterV2["Service"]["getCapabilities"];
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
@@ -504,6 +506,7 @@ function makeTestLayer(input: {
       ? {}
       : { mcpSessionInjection: input.mcpSessionInjection }),
     ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+    ...(input.getCapabilities === undefined ? {} : { getCapabilities: input.getCapabilities }),
     ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
     ...(input.beforeOpen === undefined ? {} : { beforeOpen: input.beforeOpen }),
     ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),
@@ -647,6 +650,7 @@ function makeBrowserAccessProject(projectId: ProjectId): Project {
 const runBrowserAccessScenario = Effect.fn("runBrowserAccessScenario")(function* (input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly enableAgentDeviceAccess?: boolean;
+  readonly enableDeviceSupport?: boolean;
   readonly projectOverride?: boolean;
   readonly deviceOverride?: boolean;
   readonly createThread?: boolean;
@@ -727,6 +731,9 @@ const runBrowserAccessScenario = Effect.fn("runBrowserAccessScenario")(function*
           ...(input.enableAgentDeviceAccess === undefined
             ? {}
             : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+          ...(input.enableDeviceSupport === undefined
+            ? {}
+            : { enableDeviceSupport: input.enableDeviceSupport }),
           projectSettingsOverrides: {
             [projectId]: {
               ...(input.projectOverride === undefined
@@ -744,133 +751,6 @@ const runBrowserAccessScenario = Effect.fn("runBrowserAccessScenario")(function*
 
   return (yield* Ref.get(mcpConfigs))[0];
 });
-
-const makePendingRuntimeRequestEvents = Effect.fn("makePendingRuntimeRequestEvents")(
-  function* (input: {
-    readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly now: DateTime.Utc;
-  }) {
-    const requestId = yield* input.idAllocator.allocate.runtimeRequest({
-      driver: CODEX_DRIVER,
-      nativeRequestId: "pending-approval",
-    });
-    const nodeId = input.idAllocator.derive.approvalNode({ requestId });
-    const node = {
-      id: nodeId,
-      threadId: input.threadId,
-      runId: null,
-      parentNodeId: null,
-      rootNodeId: nodeId,
-      kind: "approval_request" as const,
-      status: "waiting" as const,
-      countsForRun: false,
-      providerThreadId: input.providerThread.id,
-      providerTurnId: null,
-      nativeItemRef: null,
-      runtimeRequestId: requestId,
-      checkpointScopeId: null,
-      startedAt: input.now,
-      completedAt: null,
-    };
-    const request = {
-      id: requestId,
-      nodeId,
-      providerTurnId: null,
-      nativeRequestRef: {
-        driver: CODEX_DRIVER,
-        nativeId: "pending-approval",
-        strength: "strong" as const,
-      },
-      kind: "command" as const,
-      status: "pending" as const,
-      responseCapability: {
-        type: "live" as const,
-        providerSessionId: input.providerSessionId,
-      },
-      createdAt: input.now,
-      resolvedAt: null,
-    };
-    const turnItem = {
-      id: input.idAllocator.derive.approvalTurnItem({ requestId }),
-      threadId: input.threadId,
-      runId: null,
-      nodeId,
-      providerThreadId: input.providerThread.id,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "waiting" as const,
-      title: null,
-      startedAt: input.now,
-      completedAt: null,
-      updatedAt: input.now,
-      type: "approval_request" as const,
-      requestId,
-      requestKind: "command" as const,
-    };
-    const events = [
-      {
-        id: yield* input.idAllocator.allocate.event({
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-        }),
-        type: "node.updated" as const,
-        threadId: input.threadId,
-        nodeId,
-        driver: CODEX_DRIVER,
-        occurredAt: input.now,
-        payload: node,
-      },
-      {
-        id: yield* input.idAllocator.allocate.event({
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-        }),
-        type: "runtime-request.updated" as const,
-        threadId: input.threadId,
-        nodeId,
-        driver: CODEX_DRIVER,
-        occurredAt: input.now,
-        payload: request,
-      },
-      {
-        id: yield* input.idAllocator.allocate.event({
-          threadId: input.threadId,
-          providerSessionId: input.providerSessionId,
-        }),
-        type: "turn-item.updated" as const,
-        threadId: input.threadId,
-        nodeId,
-        driver: CODEX_DRIVER,
-        occurredAt: input.now,
-        payload: turnItem,
-      },
-    ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
-    const providerEvents = [
-      {
-        type: "runtime_request.updated" as const,
-        driver: CODEX_DRIVER,
-        threadId: input.threadId,
-        runtimeRequest: request,
-      },
-      {
-        type: "node.updated" as const,
-        driver: CODEX_DRIVER,
-        node,
-      },
-      {
-        type: "turn_item.updated" as const,
-        driver: CODEX_DRIVER,
-        turnItem,
-      },
-    ] satisfies ReadonlyArray<ProviderAdapterV2Event>;
-    return { events, providerEvents, requestId, nodeId };
-  },
-);
 export {
   CodexCapabilities,
   ExclusiveCapabilities,
@@ -885,6 +765,5 @@ export {
   makeTestLayer,
   TestLegacyImporterLayer,
   runBrowserAccessScenario,
-  makePendingRuntimeRequestEvents,
 };
 export type { TestProviderRuntimeState };

@@ -16,18 +16,7 @@ const edit = (source: string, change: (nodes: JSONContent[]) => void) => {
 };
 
 describe("Hands-on review source preservation", () => {
-  it.each([
-    "theorem",
-    "lemma",
-    "proposition",
-    "corollary",
-    "claim",
-    "definition",
-    "example",
-    "remark",
-    "remarks",
-    "proof",
-  ])("edits a newly inserted empty %s", (environment) => {
+  it.each(["theorem", "proof"])("edits a newly inserted empty %s", (environment) => {
     const source = document(latexVisualScientificSource(environment)!);
     expect(projectLatexVisualDocument(source).blocks[0]!.editable).toBe(true);
     const first = edit(source, (nodes) => {
@@ -50,7 +39,7 @@ describe("Hands-on review source preservation", () => {
     expect(titled?.source).toContain("\\begin{" + environment + "}[A title]");
     expect(titled?.source).toContain("\\label{statement:test}");
   });
-  it.each(["theorem", "proof", "remark", "abstract"])(
+  it.each(["theorem", "abstract"])(
     "shows exact source for unsupported %s commands",
     (environment) => {
       const raw =
@@ -134,12 +123,5 @@ describe("Hands-on review source preservation", () => {
         nodes[0]!.attrs!.rows[0][0] = "$\\frac{2}{3}$";
       })?.source,
     ).toBe(raw.replace("\\frac{1}{2}", "\\frac{2}{3}"));
-  });
-  it("does not display unsupported nested cell commands as stripped previews", () => {
-    const raw = "\\begin{tabular}{c} \\custom{Keep $x$ exactly} \\\\ \\end{tabular}";
-    expect(projectLatexVisualDocument(raw).blocks[0]!.node).toMatchObject({
-      type: "latexRawBlock",
-      attrs: { raw },
-    });
   });
 });

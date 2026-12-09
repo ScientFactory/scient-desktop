@@ -158,7 +158,7 @@ const documentOperation = (id: string): OperationDefinition => ({
   requiredCapabilities: ["documents:build"],
 });
 
-export const ScientPdfBuildTool = Tool.make("scient_pdf_build", {
+const ScientPdfBuildTool = Tool.make("scient_pdf_build", {
   description:
     "Build a project HTML file into a PDF at the project path you give, and open it in Scient. Needs a connected Scient desktop. It does not check how the pages look.",
   parameters: ScientPdfBuildInput,
@@ -173,7 +173,7 @@ export const ScientPdfBuildTool = Tool.make("scient_pdf_build", {
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, documentOperation("documents.html.build"));
 
-export const ScientLatexBuildTool = Tool.make("scient_latex_build", {
+const ScientLatexBuildTool = Tool.make("scient_latex_build", {
   description:
     "Build a project LaTeX file into a PDF at the project path you give, and open it in Scient's Split view. Scient finds the main document; pass rootSourcePath when the file belongs to several. Returns compiler diagnostics, and may download missing TeX packages. If the result is in-progress, wait retryAfterMs, then call again with the same paths. It does not check how the pages look.",
   parameters: ScientLatexPdfBuildInput,
@@ -212,6 +212,7 @@ const ScientDocumentRuntimeTool = Tool.make("scient_document_runtime", {
 })
   .annotate(Tool.Title, "Find the Document Lab preview runtime")
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, documentOperation("documents.runtime"));

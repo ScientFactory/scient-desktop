@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
   MarkedText,
@@ -156,6 +157,13 @@ export class EnvironmentRpcSubscriptionObserver extends Context.Reference<{
 }) {}
 
 export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
+
+/** The socket dropped before the reply arrived, so the server may or may not have applied it. */
+export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
+  // Closing the session interrupts the request, which can beat the protocol error.
+  Cause.hasInterruptsOnly(cause) ||
+  cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
+
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
@@ -205,7 +213,9 @@ export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
     ? E
     : never;
 
-export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(function* () {
+export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
+  attributes: routineSpan,
+})(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   return yield* SubscriptionRef.get(supervisor.session).pipe(
     Effect.flatMap(
@@ -256,41 +266,45 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
-export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
-  TTag extends EnvironmentUnaryRpcTag,
->(session: RpcSession, tag: TTag, input: EnvironmentRpcInput<TTag>) {
-  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  yield* Effect.annotateCurrentSpan({
-    "environment.id": supervisor.target.environmentId,
-    "rpc.method": tag,
-  });
-  yield* authorizeRequest(tag, input);
-  const observer = yield* EnvironmentRpcRequestObserver;
-  const method = session.client[tag] as (
+export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
+  function* <TTag extends EnvironmentUnaryRpcTag>(
+    session: RpcSession,
+    tag: TTag,
     input: EnvironmentRpcInput<TTag>,
-  ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
-  const completeObservation = yield* observer.observe({
-    environmentId: supervisor.target.environmentId,
-    environmentLabel: supervisor.target.label,
-    method: tag,
-    // SCIENT-FORK:START — Julia startup and result verification have their own status.
-    ...(tag === WS_METHODS.computeResultsVerify ||
-    ((tag === WS_METHODS.projectsFolderCopyRead || tag === WS_METHODS.projectsFolderCopyWrite) &&
-      typeof input === "object" &&
-      input !== null &&
-      "_tag" in input &&
-      (input._tag === "prepare" || input._tag === "finish")) ||
-    (tag === WS_METHODS.computeStartSession &&
-      typeof input === "object" &&
-      input !== null &&
-      "languageId" in input &&
-      input.languageId === "julia")
-      ? { suppressSlowWarning: true }
-      : {}),
-    // SCIENT-FORK:END
-  });
-  return yield* method(input).pipe(Effect.ensuring(completeObservation));
-});
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    yield* Effect.annotateCurrentSpan({
+      "environment.id": supervisor.target.environmentId,
+      "rpc.method": tag,
+    });
+    yield* authorizeRequest(tag, input);
+    const observer = yield* EnvironmentRpcRequestObserver;
+    const method = session.client[tag] as (
+      input: EnvironmentRpcInput<TTag>,
+    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+    const completeObservation = yield* observer.observe({
+      environmentId: supervisor.target.environmentId,
+      environmentLabel: supervisor.target.label,
+      method: tag,
+      // SCIENT-FORK:START — Julia startup and result verification have their own status.
+      ...(tag === WS_METHODS.computeResultsVerify ||
+      ((tag === WS_METHODS.projectsFolderCopyRead || tag === WS_METHODS.projectsFolderCopyWrite) &&
+        typeof input === "object" &&
+        input !== null &&
+        "_tag" in input &&
+        (input._tag === "prepare" || input._tag === "finish")) ||
+      (tag === WS_METHODS.computeStartSession &&
+        typeof input === "object" &&
+        input !== null &&
+        "languageId" in input &&
+        input.languageId === "julia")
+        ? { suppressSlowWarning: true }
+        : {}),
+      // SCIENT-FORK:END
+    });
+    return yield* method(input).pipe(Effect.ensuring(completeObservation));
+  },
+);
 
 // The session-bound request owns the existing EnvironmentRpc.request span.
 export const requestGuarded = Effect.fnUntraced(function* <TTag extends EnvironmentUnaryRpcTag>(
@@ -342,6 +356,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
+  /** Runs when the inner subscription stream ends cleanly without failing or being interrupted. */
+  readonly onComplete?: (session: RpcSession) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   /**
    * Delay before resubscribing on the same session after the server completes
@@ -434,7 +450,14 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           }),
                         ),
                       );
-                      return stream.pipe(Stream.ensuring(completeObservation));
+                      const completedStream =
+                        options?.onComplete === undefined
+                          ? stream
+                          : Stream.concat(
+                              stream,
+                              Stream.fromEffect(options.onComplete(session)).pipe(Stream.drain),
+                            );
+                      return completedStream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
                     (attempt) =>
@@ -562,7 +585,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   );
 }
 
-export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
+function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
   tag: TTag,
   makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
   options?: SubscriptionOptions<TTag>,

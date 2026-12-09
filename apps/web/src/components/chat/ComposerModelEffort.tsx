@@ -44,6 +44,10 @@ import {
   useTraitsSelection,
 } from "./TraitsPicker";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
@@ -198,7 +202,7 @@ export function describeComposerEffort(
 }
 
 const COLUMN_ROW =
-  "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm text-foreground outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] disabled:cursor-not-allowed disabled:opacity-64";
+  "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start text-sm text-foreground outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] disabled:cursor-not-allowed disabled:opacity-64";
 const COLUMN_LABEL = "px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs";
 
 function ColumnRow(props: {
@@ -248,7 +252,7 @@ function ColumnRow(props: {
     <SharedTooltipTrigger
       render={<button {...rowProps} />}
       label={props.description}
-      side="right"
+      side="inline-end"
       className="max-w-56"
     >
       {content}
@@ -415,6 +419,7 @@ function OptionMenuRow(props: {
   const gt = useGT();
   const { descriptor, traits } = props;
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
   const value = traits.selectValue(descriptor);
@@ -438,13 +443,16 @@ function OptionMenuRow(props: {
       <MenuTrigger
         render={
           <button
+            ref={triggerRef}
             type="button"
             data-effort-row
             tabIndex={props.tabStop ? 0 : -1}
             aria-label={`${descriptor.label}: ${current}`}
             className={cn(OPTION_ROW, "data-popup-open:bg-foreground/[0.09]")}
             onKeyDown={(event) => {
-              if (event.key !== "ArrowRight") return;
+              // SCIENT-FORK:START — the submenu opens on the interface's end side.
+              if (readingArrowKey(event.key, event.currentTarget) !== "ArrowRight") return;
+              // SCIENT-FORK:END
               event.preventDefault();
               event.stopPropagation();
               setOpen(true);
@@ -460,7 +468,7 @@ function OptionMenuRow(props: {
       </MenuTrigger>
       <MenuPopup
         ref={popupRef}
-        side="right"
+        side="inline-end"
         align="start"
         sideOffset={6}
         // A full-width column on phones leaves no room beside it, so fall below or above.
@@ -468,8 +476,22 @@ function OptionMenuRow(props: {
         className="max-w-72"
         data-model-picker-option-menu
         {...composerFloatingLayerProps}
+        onBlur={(event) => {
+          // Base UI skips focus-out dismissal when a shortcut moves focus programmatically.
+          // Check the positioner, not the popup, so Tab through its focus guards still works.
+          const container = event.currentTarget.parentElement ?? event.currentTarget;
+          if (
+            event.relatedTarget instanceof Node &&
+            !container.contains(event.relatedTarget) &&
+            !triggerRef.current?.contains(event.relatedTarget)
+          ) {
+            setOpen(false);
+          }
+        }}
         onKeyDown={(event) => {
-          if (event.key !== "ArrowLeft") return;
+          // SCIENT-FORK:START
+          if (readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft") return;
+          // SCIENT-FORK:END
           event.preventDefault();
           event.stopPropagation();
           setOpen(false);
@@ -570,7 +592,10 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 : gt({ context: "heading for reasoning effort levels" })`Effort`}
           </span>
           {/* SCIENT-FORK:END */}
-          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+          <span
+            className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+            {...ownDirectionProps(picker.modelLabel)}
+          >
             {picker.modelLabel}
           </span>
         </div>
@@ -588,7 +613,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
 }
 
 const FOOTER_SEGMENT =
-  "flex h-5 cursor-pointer items-center justify-center gap-1 px-1.5 text-muted-foreground text-2xs outline-none first:rounded-l-md last:rounded-r-md hover:text-foreground data-checked:bg-input/72 data-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex h-5 cursor-pointer items-center justify-center gap-1 px-1.5 text-muted-foreground text-2xs outline-none first:rounded-s-md last:rounded-e-md hover:text-foreground data-checked:bg-input/72 data-checked:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 function SpeedLabel(props: {
   label: string;

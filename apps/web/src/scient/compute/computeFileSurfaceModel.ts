@@ -7,6 +7,7 @@ import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+import type { ComputeContextLifecycle } from "./computeContextStore";
 import { computeScientPart } from "./computeInstallationSettingsModel";
 
 type ComputeRuntimeProfile = ComputeLanguageRuntimeInspection["runtimes"][number]["profile"];
@@ -35,8 +36,7 @@ export function computeRuntimeDisplayLabel(
   languageName = "Python",
   resolve: MessageResolver = m,
 ): string {
-  const version = profile.languageVersion.trim();
-  return `${version.length > 0 && version !== "unknown" ? `${languageName} ${version}` : languageName} · ${computeRuntimeSourceLabel(profile.source, resolve)}`;
+  return `${computeRuntimeVersionLabel(languageName, profile.languageVersion)} · ${computeRuntimeSourceLabel(profile.source, resolve)}`;
 }
 
 /** A runtime as the Console's picker names it; where it came from only tells two apart. */
@@ -201,8 +201,8 @@ export const COMPUTE_FILE_VIEW_LABELS: Readonly<Record<ComputeFileView, string |
   results: msg({ context: "file view: the results only" })`Results`,
 };
 
-export const DEFAULT_COMPUTE_FILE_RESULTS_VIEW: ComputeFileResultsView = "split";
-export const DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT: ComputeFileSplitLayout = "side-by-side";
+const DEFAULT_COMPUTE_FILE_RESULTS_VIEW: ComputeFileResultsView = "split";
+const DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT: ComputeFileSplitLayout = "side-by-side";
 export const DEFAULT_COMPUTE_FILE_SPLIT = 0.5;
 export const MIN_COMPUTE_FILE_SPLIT = 0.3;
 export const COMPUTE_FILE_SPLIT_KEYBOARD_STEP = 0.02;
@@ -293,7 +293,7 @@ export function normalizeComputeFileSplitLayout(
   );
 }
 
-export function clampComputeFileSplit(value: number): number {
+function clampComputeFileSplit(value: number): number {
   return clampScientSplitFraction(value, COMPUTE_FILE_SPLIT_BOUNDS);
 }
 
@@ -327,13 +327,7 @@ export function resolveComputeRuntimeToolbarState(
     readonly runtimeBlocker?: ReturnType<typeof computeRuntimeBlocker>;
     readonly capacityRecoveryAvailable?: boolean;
     readonly startingRetryAvailable?: boolean;
-    readonly contextLifecycle?:
-      | "unbound"
-      | "starting"
-      | "live"
-      | "closing"
-      | "close-failed"
-      | "terminal";
+    readonly contextLifecycle?: ComputeContextLifecycle;
   },
   resolve: MessageResolver = m,
 ): ComputeRuntimeToolbarState {

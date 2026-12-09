@@ -3,8 +3,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
@@ -14,18 +12,15 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -195,138 +190,15 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
-
-  it("still compacts while a delegated child thread runs on its own", () => {
-    const delegating = records({ cacheExpiresInMs: 60 * MINUTE_MS });
-    delegating.turnItems = [
-      {
-        id: TurnItemId.make("delegate-item"),
-        threadId,
-        runId,
-        nodeId: NodeId.make("delegate-node"),
-        providerThreadId,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        status: "running",
-        title: "Implement the feature",
-        startedAt: at(-MINUTE_MS),
-        completedAt: null,
-        updatedAt: at(-MINUTE_MS),
-        type: "subagent",
-        subagentId: NodeId.make("delegate-node"),
-        origin: "app_owned",
-        driver: ProviderDriverKind.make("codex"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        childThreadId: ThreadId.make("delegate-child"),
-        prompt: "Implement the feature",
-        result: null,
-      },
-    ];
-    expect(idleCompactionWindow(delegating, NOW_MS)?.runId).toBe(runId);
-  });
 });
-
-const seed = Effect.fn("seedIdleThread")(function* (value: IdleCompactionRecords) {
-  const store = yield* ProjectionStore.ProjectionStoreV2;
-  const event = { threadId, occurredAt: at() };
-  yield* store.apply({
-    ...event,
-    id: EventId.make("e1"),
-    type: "thread.created",
-    payload: value.thread,
-  });
-  yield* store.apply({
-    ...event,
-    id: EventId.make("e2"),
-    type: "run.created",
-    payload: value.runs[0]!,
-  });
-  yield* store.apply({
-    ...event,
-    id: EventId.make("e3"),
-    type: "message.updated",
-    payload: value.messages[0]!,
-  });
-  yield* store.apply({
-    ...event,
-    id: EventId.make("e4"),
-    type: "provider-thread.updated",
-    payload: value.providerThreads[0]!,
-  });
-  yield* store.apply({
-    ...event,
-    id: EventId.make("e5"),
-    type: "provider-turn.updated",
-    payload: value.providerTurns[0]!,
-  });
-});
-
-it.effect("sends /compact as T3 Code once the cache is about to expire", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(NOW_MS);
-    const value = records({ cacheExpiresInMs: 5 * MINUTE_MS });
-    yield* seed(value);
-    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-    const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
-    const reads = yield* Queue.unbounded<void>();
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const dependencies = Layer.mergeAll(
-      Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-        ...store,
-        getThreadRecords: (...args) =>
-          store.getThreadRecords(...args).pipe(Effect.tap(() => Queue.offer(reads, undefined))),
-      }),
-      Layer.mock(ServerSettings.ServerSettingsService)({
-        getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true }),
-      }),
-      Layer.mock(Orchestrator.OrchestratorV2)({
-        streamDomainEvents: Stream.fromQueue(events),
-        dispatch: (command) =>
-          Queue.offer(commands, command).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-      }),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* IdleCompactionService.make;
-      yield* service.start();
-      yield* Queue.offer(events, {
-        id: EventId.make("completed"),
-        type: "run.updated",
-        threadId,
-        occurredAt: at(),
-        payload: value.runs[0]!,
-      });
-      yield* Queue.take(reads);
-      yield* TestClock.adjust("2 minutes");
-      expect(yield* Queue.size(commands)).toBe(0);
-      yield* TestClock.adjust("1 minute");
-      expect(yield* Queue.take(commands)).toMatchObject({
-        type: "message.dispatch",
-        threadId,
-        text: "/compact",
-        createdBy: "agent",
-        creationSource: "server",
-      });
-    }).pipe(Effect.provide(dependencies));
-  }).pipe(
-    Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
-    Effect.scoped,
-  ),
-);
 
 describe("IdleCompactionService", () => {
   it.effect.each([
     { mode: "onReturn", reads: 0 },
-    { mode: "off", reads: 0 },
     { mode: "beforeCacheExpires", reads: 1 },
     { mode: "beforeCacheExpires", override: "off", reads: 0 },
-    { mode: "onReturn", override: "beforeCacheExpires", reads: 1 },
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
-    { mode: "beforeCacheExpires", enabled: false, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
-    { mode: "beforeCacheExpires", driver: "codex", instance: "custom-codex", reads: 0 },
-    { mode: "beforeCacheExpires", driver: "claudeAgent", instance: "custom-claude", reads: 1 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
   ] as const)(
     "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",

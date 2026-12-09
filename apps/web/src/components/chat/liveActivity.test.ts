@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { currentLiveActivityRowId, liveActivitySweepSeconds } from "./liveActivity";
+import { currentLiveActivityRowId } from "./liveActivity";
 
 const row = (value: Record<string, unknown>) => value as unknown as MessagesTimelineRow;
 
@@ -42,31 +42,12 @@ describe("currentLiveActivityRowId", () => {
   });
 });
 
-describe("liveActivitySweepSeconds", () => {
-  it("keeps one pace for any label length, looping without a pause", () => {
-    const short = liveActivitySweepSeconds(60, 16);
-    const long = liveActivitySweepSeconds(300, 16);
-    // The light moves at the same speed: the extra time is the extra distance.
-    expect(long - short).toBeCloseTo((300 - 60) / 160, 5);
-    // A short label: 60px plus one 7rem band width, at 160px/s, nothing else.
-    expect(short).toBeCloseTo((60 + 112) / 160, 5);
-  });
-});
-
 describe("currentLiveActivityRowId while compacting or preparing a worktree", () => {
   const working = row({ kind: "working", id: "working-indicator-row" });
   const thinking = row({ kind: "thinking", id: "live-activity-row" });
   it("gives the activity to the header while the Thinking row stands empty", () => {
     expect(currentLiveActivityRowId([working, thinking], true)).toBe("working-indicator-row");
     expect(currentLiveActivityRowId([working, thinking], false)).toBe("live-activity-row");
-  });
-  it("gives it to the setup or compaction row once that exists", () => {
-    const setup = row({
-      kind: "worktree-setup",
-      id: "setup",
-      snapshot: { phase: "running", stages: [{ id: "fetch", status: "running" }] },
-    });
-    expect(currentLiveActivityRowId([working, setup, thinking], true)).toBe("setup");
   });
   it("gives it to the header while a compaction owns the working row", () => {
     const compacting = row({

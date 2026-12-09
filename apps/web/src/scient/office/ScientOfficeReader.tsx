@@ -211,6 +211,8 @@ export function ScientOfficeReader(props: {
     if (!quoted || revealed.current === quoted) return;
     revealed.current = quoted;
     restoring.current = null;
+    // A jump's own scroll does not move the page number; the reader names the page it chose.
+    setPage(quoted.page - 1);
     scrollRef.current?.(quoted.page - 1);
   }, [quoted, scrollRef]);
 
@@ -295,6 +297,9 @@ export function ScientOfficeReader(props: {
         sidebarOpen={sidebarOpen}
         searchOpen={query !== ""}
         onPage={(next) => goTo(next - 1)}
+        focusDocument={() =>
+          content?.querySelector<HTMLElement>("[data-office-pages]")?.focus({ preventScroll: true })
+        }
         onZoom={zoomTo}
         onActualSize={() => zoomTo(1)}
         onFitWidth={fitWidth}

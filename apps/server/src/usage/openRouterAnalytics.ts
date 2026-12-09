@@ -37,22 +37,18 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function finiteNumber(value: unknown): number | null {
+  const parsed =
+    typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function number(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return Math.max(0, parsed);
-  }
-  return 0;
+  return Math.max(0, finiteNumber(value) ?? 0);
 }
 
 function signedNumber(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
+  return finiteNumber(value) ?? 0;
 }
 
 function integer(value: unknown): number {
@@ -60,14 +56,25 @@ function integer(value: unknown): number {
 }
 
 function nullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
-  const parsed =
-    typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
+  const parsed = finiteNumber(value);
+  return parsed === null ? null : Math.max(0, parsed);
 }
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/** Names from a list whose entries are strings or `{ name }` / `{ id }` objects. */
+function listedNames(value: unknown): Set<string> {
+  if (!Array.isArray(value)) return new Set<string>();
+  return new Set(
+    value.flatMap((entry) => {
+      if (typeof entry === "string") return [entry];
+      const record = object(entry);
+      const name = text(record?.["name"]) ?? text(record?.["id"]);
+      return name === null ? [] : [name];
+    }),
+  );
 }
 
 function limitReset(value: unknown): "daily" | "weekly" | "monthly" | null {
@@ -286,14 +293,7 @@ export const makeOpenRouterAnalytics = Effect.gen(function* () {
     const data = object(response?.["data"]);
     const raw = data?.["metrics"];
     if (!Array.isArray(raw)) return { metrics: [...DESIRED_METRICS], supportsGroupedQuery: false };
-    const available = new Set(
-      raw.flatMap((value) => {
-        if (typeof value === "string") return [value];
-        const entry = object(value);
-        const name = text(entry?.["name"]) ?? text(entry?.["id"]);
-        return name === null ? [] : [name];
-      }),
-    );
+    const available = listedNames(raw);
     const selected = DESIRED_METRICS.filter((metric) => available.has(metric));
     // These three metrics are the minimum useful accounting contract. Let the
     // query produce a clear provider error rather than silently show zero.
@@ -304,17 +304,7 @@ export const makeOpenRouterAnalytics = Effect.gen(function* () {
         });
       }
     }
-    const rawDimensions = data?.["dimensions"];
-    const dimensions = new Set(
-      Array.isArray(rawDimensions)
-        ? rawDimensions.flatMap((value) => {
-            if (typeof value === "string") return [value];
-            const entry = object(value);
-            const name = text(entry?.["name"]) ?? text(entry?.["id"]);
-            return name === null ? [] : [name];
-          })
-        : [],
-    );
+    const dimensions = listedNames(data?.["dimensions"]);
     return {
       metrics: selected,
       supportsGroupedQuery: dimensions.has("api_key_id") && dimensions.has("model"),

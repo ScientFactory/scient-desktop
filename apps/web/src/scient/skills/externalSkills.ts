@@ -33,9 +33,7 @@ const EXTERNAL_SKILL_DESCRIPTION_LIMIT = 160;
  * snapshot while presenting a compact summary in Settings. Some providers use
  * `description` for both a human summary and detailed invocation guidance.
  */
-export function compactExternalSkillDescription(
-  description: string | undefined,
-): string | undefined {
+function compactExternalSkillDescription(description: string | undefined): string | undefined {
   const normalized = description?.replace(/\s+/g, " ").trim();
   if (!normalized) return undefined;
 

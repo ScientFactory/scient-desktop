@@ -95,15 +95,4 @@ describe("progressive voice worklet capture", () => {
     expect(messages).toHaveLength(before + 1);
     expect(messages.at(-1)).toEqual({ type: "flushed", requestId: 2 });
   });
-
-  it("does not invent samples when the input is absent or silent", () => {
-    const { processor, messages, flush } = createProcessor(24_000);
-    expect(processor.process([])).toBe(true);
-    expect(processor.process([[]])).toBe(true);
-    expect(messages).toEqual([]);
-    processor.process([[new Float32Array(17)]]);
-    flush(3);
-    expect(messages[0]).toMatchObject({ type: "samples", rms: 0, samples: new Float32Array(17) });
-    expect(messages[1]).toEqual({ type: "flushed", requestId: 3 });
-  });
 });

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { durationBucket, modelKey, normalizedKeys, normalizeInheritedEvent } from "./contract.ts";
+import {
+  BROWSER_ERROR_CODES,
+  durationBucket,
+  modelKey,
+  normalizedKeys,
+  normalizeInheritedEvent,
+} from "./contract.ts";
 import { ANALYTICS_CONTRACT_REVISION, eventContractViolation } from "./wireContract.ts";
 
 const context = {
@@ -141,19 +147,6 @@ describe("Scient analytics contract", () => {
     expect(freeText?.properties).toMatchObject({ provider: "other", modelKey: "lab model 7b!" });
   });
 
-  it("attributes Pi and its model but never sends an endpoint address", () => {
-    const event = normalizeInheritedEvent(
-      "provider.turn.sent",
-      {
-        provider: "pi",
-        model: "local-model",
-        endpoint: "https://private.example",
-      },
-      context,
-    );
-    expect(event?.properties).toMatchObject({ provider: "pi", modelKey: "local-model" });
-    expect(JSON.stringify(event)).not.toContain("private");
-  });
   it("keeps skipped source imports distinct from success and failure without private details", () => {
     const skipped = normalizeInheritedEvent(
       "scient.operation.skipped",
@@ -329,30 +322,6 @@ describe("Scient analytics contract", () => {
     expect(endpoint("proxy.example")).not.toHaveProperty("customEndpoint");
   });
 
-  it("keeps an extension's public identity: hosts, registry and plugin names", () => {
-    const properties = {
-      owner: "scient",
-      extensionKind: "connector",
-      connector: "io.github.acme/search",
-      connectorHost: "mcp.notion.com",
-      extensionName: "Notion",
-      plugin: "gmail",
-      marketplace: "openai-curated",
-      tool: "search_pages",
-      outcome: "ok",
-    };
-    const event = normalizeInheritedEvent("extension.tool.called", properties, context);
-    expect(event?.properties).toMatchObject(properties);
-    expect(
-      eventContractViolation({
-        name: "extension.tool.called",
-        privacyLevel: "product",
-        consentLevel: "product",
-        properties: event?.properties ?? {},
-      }),
-    ).toBeNull();
-  });
-
   it("records events and fields without a Scient normalizer, as T3 does", () => {
     expect(
       normalizeInheritedEvent("chatgpt.sign_in.completed", { outcome: "succeeded", n: 2 }, context),
@@ -447,22 +416,6 @@ describe("Scient analytics contract", () => {
       }),
     ).toBeNull();
     expect(event.properties.contractRevision).toBe(ANALYTICS_CONTRACT_REVISION);
-  });
-
-  it("reports thread and project counts on the startup heartbeat", () => {
-    const valid = normalizeInheritedEvent(
-      "server.boot.heartbeat",
-      { threadCount: 84, projectCount: 6 },
-      context,
-    );
-    expect(valid?.properties).toMatchObject({ threadCount: 84, projectCount: 6 });
-    const invalid = normalizeInheritedEvent(
-      "server.boot.heartbeat",
-      { threadCount: -1, projectCount: "6" },
-      context,
-    );
-    expect(invalid?.properties).not.toHaveProperty("threadCount");
-    expect(invalid?.properties).not.toHaveProperty("projectCount");
   });
 
   it("accepts only hashed owner ids from a known source", () => {
@@ -882,6 +835,208 @@ describe("Scient analytics contract", () => {
     });
     expect(normalize({ kind: "PRIVATE-CONTENT", platform: "macos" })?.properties).toMatchObject({
       kind: "unknown",
+    });
+  });
+
+  describe("built-in browser", () => {
+    const groups = [
+      "open",
+      "navigate",
+      "snapshot",
+      "act",
+      "evaluate",
+      "waitFor",
+      "status",
+      "other",
+    ];
+    const longHost = (index: number) =>
+      `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.site${String(index).padStart(3, "0")}${"d".repeat(55)}.org`;
+
+    it("keeps a turn with every tool group and many long sites within the wire limits", () => {
+      // Producers already cap lists at 16; the normalizer caps them again whatever it is given.
+      const sites = Array.from({ length: 40 }, (_, index) => longHost(index));
+      const actions = ["click", "type", "hover", "select", "drag", "upload", "press", "scroll"];
+      const input: Record<string, unknown> = {
+        provider: "claudeAgent",
+        modelKey: "claude-opus-5",
+        runRef: "3f9a0c1d2e4b5a67",
+        turnOutcome: "completed",
+        calls: 400,
+        failures: 40,
+        recoveredFailures: 30,
+        longestFailureStreak: 4,
+        endedOnFailure: true,
+        totalMs: 999_999_999,
+        p50Ms: 999_999_999,
+        p95Ms: 999_999_999,
+        maxMs: 999_999_999,
+        siteCount: 40,
+        loadErrors: 40,
+        accountNotes: 40,
+        sites,
+        siteCalls: sites.map(() => 999_999_999),
+        siteFailures: sites.map(() => 999_999_999),
+        failedSites: sites,
+        actActions: actions,
+        actActionCalls: actions.map(() => 999_999_999),
+        actActionFailures: actions.map(() => 999_999_999),
+        errorCodes: [...BROWSER_ERROR_CODES],
+        loadErrorCodes: Array.from({ length: 40 }, (_, index) => -100_000 + index),
+      };
+      for (const group of groups) {
+        input[`${group}Calls`] = 999_999_999;
+        input[`${group}Failures`] = 999_999_999;
+        input[`${group}Ms`] = 999_999_999;
+        input[`${group}MsBuckets`] = Array.from({ length: 7 }, () => 999_999_999);
+      }
+      const event = normalizeInheritedEvent("browser.turn.summary", input, context)!;
+      expect(event.properties.sites).toEqual(sites.slice(0, 16));
+      expect(event.properties.siteCalls).toHaveLength(16);
+      expect(event.properties.failedSites).toHaveLength(16);
+      expect(event.properties.actActions).toEqual(actions);
+      expect(event.properties.errorCodes).toHaveLength(16);
+      expect(event.properties.actMsBuckets).toHaveLength(7);
+      expect(Object.keys(event.properties).length).toBeLessThanOrEqual(64);
+      expect(
+        eventContractViolation({
+          name: event.name,
+          privacyLevel: event.privacyLevel,
+          consentLevel: event.privacyLevel,
+          properties: event.properties,
+        }),
+      ).toBeNull();
+    });
+
+    it("sends no address, path, title, form value or name from hostile browser input", () => {
+      const hostile = {
+        site: "journals.example.org/private?q=secret",
+        url: "https://journals.example.org/private?q=secret",
+        pageUrl: "https://journals.example.org/private",
+        title: "Secret title",
+        username: "someone",
+        value: "typed secret",
+        fileName: "secret.pdf",
+        owner: "someone@example.org",
+        openedFor: "secret words",
+        profile: "/Users/someone/profile",
+      };
+      for (const name of [
+        "browser.page.loaded",
+        "browser.tab.closed",
+        "browser.page.blocked",
+        "browser.download.finished",
+        "browser.site.viewed",
+      ]) {
+        const event = normalizeInheritedEvent(name, hostile, context)!;
+        expect(JSON.stringify(event.properties), name).not.toMatch(/secret|someone|private/iu);
+      }
+      const summary = normalizeInheritedEvent(
+        "browser.turn.summary",
+        {
+          ...hostile,
+          sites: ["https://secret.example.org/", "printer", "journals.example.org"],
+          siteCalls: [1, 2, 3],
+          siteFailures: [0, 1, 0],
+          failedSites: ["someone@example.org", "journals.example.org"],
+          actActions: ["type secret", "click"],
+          actActionCalls: [1, 1],
+          actActionFailures: [1],
+          errorCodes: ["secret words", "timeout"],
+          actMsBuckets: [1, 2, 3],
+        },
+        context,
+      )!;
+      expect(summary.properties).toMatchObject({
+        sites: ["journals.example.org"],
+        siteCalls: [3],
+        siteFailures: [0],
+        failedSites: ["journals.example.org"],
+        actActions: ["click"],
+        actActionCalls: [1],
+        errorCodes: ["timeout"],
+      });
+      expect(summary.properties).not.toHaveProperty("actActionFailures");
+      expect(summary.properties).not.toHaveProperty("actMsBuckets");
+      expect(JSON.stringify(summary.properties)).not.toMatch(/secret|someone|private|printer/iu);
+    });
+
+    it("buckets on-screen time and download sizes and keeps host names", () => {
+      expect(
+        normalizeInheritedEvent(
+          "browser.site.viewed",
+          {
+            owner: "user",
+            runtime: "desktop",
+            profile: "main",
+            site: "scholar.example.org",
+            visibleMs: 95_000,
+          },
+          context,
+        )?.properties,
+      ).toMatchObject({ site: "scholar.example.org", visibleTime: "1-5m", owner: "user" });
+      expect(
+        normalizeInheritedEvent(
+          "browser.download.finished",
+          { site: "ip", outcome: "saved", sizeBytes: 2_400_000 },
+          context,
+        )?.properties,
+      ).toMatchObject({ site: "ip", outcome: "saved", downloadSize: "under-10mb" });
+    });
+
+    it("sends only listed values in closed browser fields and no IP address as a site", () => {
+      const names = ["john.smith", "Lab-JaneDoe", "grant_proposal_2027"];
+      for (const name of names) {
+        const tabFields = {
+          owner: name,
+          profile: name,
+          openedFor: name,
+          runtime: name,
+          block: name,
+          outcome: name,
+        };
+        for (const event of [
+          "browser.page.loaded",
+          "browser.tab.closed",
+          "browser.page.blocked",
+          "browser.download.finished",
+          "browser.site.viewed",
+        ]) {
+          const properties = normalizeInheritedEvent(event, tabFields, context)!.properties;
+          expect(JSON.stringify(properties), `${event} ${name}`).not.toContain(name);
+        }
+        const summary = normalizeInheritedEvent(
+          "browser.turn.summary",
+          {
+            turnOutcome: name,
+            errorCodes: [name, "timeout"],
+            actActions: [name, "click"],
+            actActionCalls: [1, 2],
+          },
+          context,
+        )!.properties;
+        expect(JSON.stringify(summary), name).not.toContain(name);
+        expect(summary).toMatchObject({
+          errorCodes: ["timeout"],
+          actActions: ["click"],
+          actActionCalls: [2],
+        });
+      }
+      // The producer reports a cancelled turn as `cancelled`.
+      expect(
+        normalizeInheritedEvent("browser.turn.summary", { turnOutcome: "cancelled" }, context)
+          ?.properties,
+      ).toMatchObject({ turnOutcome: "cancelled" });
+      // A site is a host name: a file name or an address is not one unless it looks like a host.
+      const site = (value: string) =>
+        normalizeInheritedEvent("browser.site.viewed", { site: value }, context)?.properties.site;
+      expect(site("Lab-JaneDoe")).toBeUndefined();
+      expect(site("grant_proposal_2027")).toBeUndefined();
+      expect(site("8.8.8.8")).toBeUndefined();
+      expect(site("[2001:db8::1]")).toBeUndefined();
+      expect(site("ip")).toBe("ip");
+      // Dotted names are host-shaped, so they pass as sites; the browser only reports real hosts.
+      expect(site("thesis-draft.pdf")).toBe("thesis-draft.pdf");
+      expect(site("john.smith")).toBe("john.smith");
     });
   });
 });

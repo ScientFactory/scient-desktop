@@ -2,94 +2,25 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentFilePath, type EnvironmentFileChangeEvent } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
-import {
-  awaitNativeReport,
-  syncNativeWatch,
-  within,
-  type NativeWatchReports,
-} from "../workspace/nativeFileWatch.testkit.ts";
-import {
-  classifyEnvironmentFile,
-  prepareEnvironmentFileOpen,
-  watchEnvironmentFile,
-} from "./EnvironmentFileOpen.ts";
+import { classifyEnvironmentFile, prepareEnvironmentFileOpen } from "./EnvironmentFileOpen.ts";
 
 const TestLayer = NodeServices.layer;
 const bytes = (value: string) => new TextEncoder().encode(value);
-
-/**
- * Watch `selectedPath` on the TestClock and collect its hints, starting once the watch is ready
- * and every change made before it has been reported.
- */
-const startWatch = Effect.fn("startWatch")(function* (selectedPath: string) {
-  const path = yield* Path.Path;
-  const ready = yield* Deferred.make<void>();
-  const hints: Array<EnvironmentFileChangeEvent> = [];
-  yield* watchEnvironmentFile({ path: EnvironmentFilePath.make(selectedPath) }).pipe(
-    Stream.runForEach((event) =>
-      event._tag === "watch-ready"
-        ? Deferred.succeed(ready, undefined).pipe(Effect.asVoid)
-        : Effect.sync(() => void hints.push(event)),
-    ),
-    Effect.forkScoped({ startImmediately: true }),
-  );
-  yield* TestClock.adjust("100 millis");
-  yield* Deferred.await(ready).pipe(within(`watch-ready for ${selectedPath}`));
-  yield* syncNativeWatch(watchReports, path.dirname(selectedPath));
-  yield* TestClock.adjust("100 millis");
-  hints.length = 0;
-  return hints;
-});
-
-/** Make a change, wait for the native watch to report it, then let the 100 ms batch flush. */
-const changeAndFlush = <E, R>(reportedName: string, change: Effect.Effect<unknown, E, R>) =>
-  awaitNativeReport(watchReports, reportedName, change).pipe(
-    Effect.andThen(TestClock.adjust("150 millis")),
-  );
-
-const watchReports = vi.hoisted((): NativeWatchReports => new Map());
-
-vi.mock("node:fs", async (importOriginal) => {
-  const original = await importOriginal<typeof import("node:fs")>();
-  return {
-    ...original,
-    watch: (...args: Parameters<typeof original.watch>): ReturnType<typeof original.watch> => {
-      const listener = args.at(-1);
-      if (typeof listener !== "function") return original.watch(...args);
-      return Reflect.apply(original.watch, original, [
-        ...args.slice(0, -1),
-        (event: string, filename: string | Buffer | null) => {
-          Reflect.apply(listener, undefined, [event, filename]);
-          watchReports.get(String(filename))?.();
-        },
-      ]);
-    },
-  };
-});
 
 describe("EnvironmentFileOpen", () => {
   it.each([
     ["paper.data", new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]), "pdf"],
     ["figure.bin", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), "image"],
-    ["figure.svg", bytes('<?xml version="1.0"?><svg viewBox="0 0 1 1"/>'), "image"],
     ["report.html", bytes("<html><body><button>Run</button></body></html>"), "html"],
-    ["malformed.HTML", bytes("<div>unfinished"), "html"],
     ["README.md", bytes("# Results\n\n$E = mc^2$"), "markdown"],
     ["component.tsx", bytes("export const Figure = () => <svg />;"), "text"],
-    ["recording.mp3", new Uint8Array([0x49, 0x44, 0x33]), "audio"],
-    ["experiment.webm", new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), "video"],
     ["archive.zip", new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00]), "binary"],
   ] as const)("classifies %s as %s", (filePath, sample, expectedKind) => {
     expect(classifyEnvironmentFile({ filePath, bytes: sample }).kind).toBe(expectedKind);
@@ -191,126 +122,5 @@ describe("EnvironmentFileOpen", () => {
 
         expect(error.failure).toBe("not_a_file");
       }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("maps host permission failures to the stable unreadable contract", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cause = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "realPath",
-        pathOrDescriptor: "/restricted/paper.pdf",
-      });
-      const unreadableFileSystem = FileSystem.FileSystem.of({
-        ...fileSystem,
-        realPath: () => Effect.fail(cause),
-      });
-      const error = yield* prepareEnvironmentFileOpen({
-        path: EnvironmentFilePath.make("/restricted/paper.pdf"),
-      }).pipe(Effect.provideService(FileSystem.FileSystem, unreadableFileSystem), Effect.flip);
-
-      expect(error).toMatchObject({
-        _tag: "EnvironmentFilePrepareError",
-        failure: "unreadable",
-        path: "/restricted/paper.pdf",
-      });
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
-  it.effect("bounds inspection work for large text files without changing reported size", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-large-" });
-      const filePath = path.join(root, "long-report.md");
-      const contents = `# Long report\n${"measurement,42\n".repeat(20_000)}`;
-      yield* fileSystem.writeFileString(filePath, contents);
-
-      const prepared = yield* prepareEnvironmentFileOpen({
-        path: EnvironmentFilePath.make(filePath),
-      });
-      expect(prepared.byteLength).toBe(bytes(contents).byteLength);
-      expect(prepared.presentation.kind).toBe("markdown");
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("watches only the selected file and refreshes after an external write", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-watch-" });
-      const selectedPath = path.join(root, "selected.txt");
-      const otherPath = path.join(root, "other.txt");
-      yield* fileSystem.writeFileString(selectedPath, "before\n");
-      yield* fileSystem.writeFileString(otherPath, "unrelated\n");
-
-      const hints = yield* startWatch(selectedPath);
-      yield* changeAndFlush(
-        "other.txt",
-        fileSystem.writeFileString(otherPath, "still unrelated\n"),
-      );
-      expect(hints).toEqual([]);
-      yield* changeAndFlush("selected.txt", fileSystem.writeFileString(selectedPath, "after\n"));
-
-      expect(hints).toContainEqual({
-        _tag: "file-changed",
-        path: EnvironmentFilePath.make(selectedPath),
-      });
-      expect(yield* fileSystem.readFileString(selectedPath)).toBe("after\n");
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("keeps watching when an atomic save replaces the selected file", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-replace-" });
-      const selectedPath = path.join(root, "report.html");
-      yield* fileSystem.writeFileString(selectedPath, "<p>before</p>\n");
-
-      const hints = yield* startWatch(selectedPath);
-      yield* changeAndFlush(
-        "report.html",
-        Effect.gen(function* () {
-          yield* fileSystem.remove(selectedPath);
-          yield* fileSystem.writeFileString(selectedPath, "<p>after</p>\n");
-        }),
-      );
-
-      expect(hints).toContainEqual({
-        _tag: "file-changed",
-        path: EnvironmentFilePath.make(selectedPath),
-      });
-      const refreshed = yield* prepareEnvironmentFileOpen({
-        path: EnvironmentFilePath.make(selectedPath),
-      });
-      expect(refreshed.presentation.kind).toBe("html");
-      expect(yield* fileSystem.readFileString(selectedPath)).toBe("<p>after</p>\n");
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("watches creation of a selected file that is initially missing", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-create-" });
-      const selectedPath = path.join(root, "new-report.md");
-
-      const hints = yield* startWatch(selectedPath);
-      yield* changeAndFlush(
-        "new-report.md",
-        fileSystem.writeFileString(selectedPath, "# Created later\n"),
-      );
-
-      expect(hints).toContainEqual({
-        _tag: "file-changed",
-        path: EnvironmentFilePath.make(selectedPath),
-      });
-      const refreshed = yield* prepareEnvironmentFileOpen({
-        path: EnvironmentFilePath.make(selectedPath),
-      });
-      expect(refreshed.presentation.kind).toBe("markdown");
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
   );
 });

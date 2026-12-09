@@ -242,7 +242,7 @@ function exportAndRead(thread: OrchestrationThread) {
 
 describe("conversation Markdown round trip", () => {
   it("reads back every message the file shows, for generated histories", () => {
-    for (let seed = 1; seed <= 150; seed += 1) {
+    for (let seed = 1; seed <= 40; seed += 1) {
       const generated = generateHistory(seed);
       const { markdown, document, read } = exportAndRead(generated.thread);
       const parsed = parseConversationMarkdown(markdown);

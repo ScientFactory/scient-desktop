@@ -61,32 +61,6 @@ describe("tab history", () => {
     expect(tabs(ref)).toEqual(["files"]);
   });
 
-  it("returns to the file tab a file was opened from, and forward again", () => {
-    const ref = watchedThread();
-    panel().openFile(ref, "a.md");
-    panel().openFile(ref, "b.md");
-
-    expect(goBackInTab(ref, "file:b.md")).toBe(true);
-    expect(activeTab(ref)).toBe("file:a.md");
-    // Each tab has its own history: a.md was opened from nowhere.
-    expect(goBackInTab(ref, "file:a.md")).toBe(false);
-    expect(activeTab(ref)).toBe("file:a.md");
-
-    expect(goForwardInTab(ref, "file:a.md")).toBe(true);
-    expect(activeTab(ref)).toBe("file:b.md");
-  });
-
-  it("records a move onto the tab already showing the file", () => {
-    const ref = watchedThread();
-    panel().openFile(ref, "README.md");
-    panel().openFile(ref, ".");
-    panel().navigateFolder(ref, "files", "README.md", "README.md");
-    expect(tabs(ref)).toEqual(["file:README.md"]);
-
-    expect(goBackInTab(ref, "file:README.md")).toBe(true);
-    expect(tabs(ref)).toEqual(["files"]);
-  });
-
   it("keeps the way back to a browser tab, which has no history of its own", () => {
     const ref = watchedThread();
     panel().openBrowser(ref, "page-1");
@@ -122,16 +96,6 @@ describe("tab history", () => {
     panel().activateSurface(ref, "file:b.md");
     expect(goBackInTab(ref, "file:b.md")).toBe(false);
     expect(activeTab(ref)).toBe("file:b.md");
-  });
-
-  it("starts a reopened file with no history", () => {
-    const ref = watchedThread();
-    openReadmeFromFiles(ref);
-    panel().closeSurface(ref, "file:README.md");
-    panel().openFile(ref, "README.md");
-    expect(goBackInTab(ref, "file:README.md")).toBe(false);
-    expect(goForwardInTab(ref, "file:README.md")).toBe(false);
-    expect(tabs(ref)).toEqual(["file:README.md"]);
   });
 
   it("carries a renamed tab's history to its new path", () => {

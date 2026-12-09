@@ -242,11 +242,21 @@ export interface RevokedWorkflowOwnership {
   readonly threadIds: ReadonlySet<ThreadId>;
 }
 
+const NOTHING_REVOKED: RevokedWorkflowOwnership = { ids: new Set(), threadIds: new Set() };
+
 /** Workflow rows and child threads one routing step stopped owning. */
 export function revokedWorkflowOwnership(
   state: ProviderEventRoutingState,
   next: ProviderEventRoutingState,
 ): RevokedWorkflowOwnership {
+  // Most routed events, such as each streaming delta, keep these collections as they are.
+  if (
+    state.workflowCoordinators === next.workflowCoordinators &&
+    state.workflowMembers === next.workflowMembers &&
+    state.ownedThreadIds === next.ownedThreadIds
+  ) {
+    return NOTHING_REVOKED;
+  }
   const revokedIds = new Set<NodeId>([
     ...Array.from(state.workflowCoordinators.keys()).filter(
       (id) => !next.workflowCoordinators.has(id),

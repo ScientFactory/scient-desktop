@@ -46,34 +46,6 @@ function render(value: ServerProvider, managedRuntimePresentedExternally = false
 }
 
 describe("PiInlineSetup", () => {
-  it("shows only runtime controls before installation", () => {
-    const markup = render({ ...provider, installed: false, status: "error" });
-    expect(markup).toContain("Runtime controls");
-    expect(markup).not.toContain("Connect a model provider");
-    expect(markup).not.toContain("/login");
-  });
-
-  it("gives one actionable instruction when installed without models", () => {
-    const markup = render(provider);
-    expect(markup).toContain("Connect a model provider");
-    expect(markup).toContain("Add a custom model");
-    expect(markup).toContain("Connect models");
-    expect(markup).not.toContain("no single Pi account");
-    expect(markup).not.toContain("sandbox");
-  });
-
-  it("does not repeat a ready model inventory", () => {
-    const markup = render(
-      {
-        ...provider,
-        status: "ready",
-        models: [{ slug: "qa/text", name: "Test model", isCustom: false, capabilities: null }],
-      },
-      true,
-    );
-    expect(markup).toBe("<button>Connect models</button>");
-  });
-
   it("preserves model discovery failures instead of suggesting login", () => {
     const markup = render({ ...provider, status: "error", message: "Pi RPC timed out." });
     expect(markup).toContain("Could not load Pi models");

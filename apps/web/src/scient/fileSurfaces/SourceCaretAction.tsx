@@ -47,13 +47,21 @@ export function SourceCaretAction<T>(props: {
   useEffect(() => {
     if (viewport === null) return;
     const clear = () => setOffer(null);
+    // The action opens where the click that placed the caret was released.
+    const view = viewport.ownerDocument.defaultView!;
+    let pointer: { readonly x: number; readonly y: number } | null = null;
+    const trackPointer = (event: MouseEvent) => {
+      pointer = { x: event.clientX, y: event.clientY };
+    };
+    view.addEventListener("mouseup", trackPointer, true);
     const actions = observeSelectionActions({
       element: viewport,
       getActionElement: () => place.current,
       allowPreventedSelectionStart: allowEditorClick,
-      onSelection: (pointer) => {
-        const captured = pointer === null ? null : capture();
-        if (pointer === null || captured === null) {
+      onSelection: () => {
+        const at = pointer;
+        const captured = at === null ? null : capture();
+        if (at === null || captured === null) {
           clear();
           return;
         }
@@ -65,8 +73,8 @@ export function SourceCaretAction<T>(props: {
             ...captured.sourceAnchor,
             resolveRects: () => visibleRows(captured.sourceAnchor, viewport),
           },
-          left: pointer.x - bounds.left,
-          top: pointer.y - bounds.top,
+          left: at.x - bounds.left,
+          top: at.y - bounds.top,
         });
       },
       onDismiss: clear,
@@ -79,6 +87,7 @@ export function SourceCaretAction<T>(props: {
     window.addEventListener("keydown", leave, true);
     return () => {
       window.removeEventListener("keydown", leave, true);
+      view.removeEventListener("mouseup", trackPointer, true);
       actions.dispose();
     };
   }, [capture, viewport]);

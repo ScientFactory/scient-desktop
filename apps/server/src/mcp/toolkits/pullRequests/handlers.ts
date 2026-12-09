@@ -12,15 +12,20 @@ import {
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
+  type SourceControlFailureReason,
+  SourceControlProviderError,
   type ThreadId,
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitManager from "../../../git/GitManager.ts";
@@ -46,6 +51,7 @@ import {
 } from "../../../sourceControl/threadPullRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -218,7 +224,7 @@ function pullRequestListPosition(link: ThreadPullRequestLink): string {
   );
 }
 
-export function listThreadPullRequests(
+function listThreadPullRequests(
   thread: Pick<OrchestrationV2ThreadShell, "pullRequests">,
   cursor?: string,
   states?: ReadonlyArray<PullRequestState>,
@@ -273,6 +279,27 @@ function projectForPullRequest(
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
+const isPullRequestProviderError = Schema.is(PullRequestProviderError);
+const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+
+/**
+ * The closed reason the forge layer gave for a failure, for analytics to tell causes apart. The
+ * services wrap the provider's error as `cause`, at most a few levels down.
+ */
+const forgeFailureReason = (
+  error: unknown,
+  depth = 0,
+): { readonly reason?: SourceControlFailureReason } => {
+  if (isPullRequestProviderError(error)) {
+    return error.reason === "failed" ? {} : { reason: error.reason };
+  }
+  if (isSourceControlProviderError(error) && error.reason !== undefined) {
+    return { reason: error.reason };
+  }
+  return depth < 3 && typeof error === "object" && error !== null && "cause" in error
+    ? forgeFailureReason(error.cause, depth + 1)
+    : {};
+};
 const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
 
 const PUSH_HOOKS_DECLINED =
@@ -352,6 +379,9 @@ const make = Effect.gen(function* () {
   const watches = yield* PullRequestWatchService.PullRequestWatchService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -382,11 +412,7 @@ const make = Effect.gen(function* () {
       Effect.map(Option.fromNullishOr),
       Effect.mapError((cause) => new Failure({ cause })),
     );
-    if (
-      Option.isNone(thread) ||
-      thread.value.deletedAt !== null ||
-      thread.value.projectId === null
-    ) {
+    if (Option.isNone(thread) || thread.value.deletedAt !== null) {
       return yield* threadNotFound(engine, scope, threadId, `Thread ${threadId} was not found.`);
     }
     return thread.value;
@@ -402,6 +428,31 @@ const make = Effect.gen(function* () {
     pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
+
+  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
+  // the one repository the thread works in there.
+  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+  ) {
+    const own = thread.worktreePath ?? project.workspaceRoot;
+    if (project.repositoryIdentity != null) return own;
+    // A repository with no remote also has no identity; its PR must not go to a nested one.
+    const ownIsRepository = yield* fileSystem
+      .exists(path.join(own, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (ownIsRepository) return own;
+    const { folders } = yield* workspaceFolders
+      .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
+      .pipe(Effect.mapError(forgeFailure));
+    const repositories = folders.filter((folder) => folder.isGitRepository);
+    if (repositories.length <= 1) return repositories[0]?.path ?? own;
+    return yield* new PullRequestForgeError({
+      detail: `This project's folder is not a repository and holds several (${repositories
+        .map((folder) => folder.name)
+        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+    });
+  });
 
   const dispatchFailure =
     (Failure: typeof PullRequestLinkFailedError | typeof PullRequestUnlinkFailedError) =>
@@ -437,31 +488,26 @@ const make = Effect.gen(function* () {
       );
   });
 
-  /**
-   * Resolves each requested pull request and the project it is read through. The caller's own
-   * project is the only checkout a native thread credential may use; an external client can use
-   * any project its environment grant allows.
-   */
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-    // SCIENT-FORK:START — a native thread credential reads only its own project.
-    let callerProject: OrchestrationProjectShell | undefined;
-    let known: ReadonlyArray<OrchestrationProjectShell>;
-    if (scope.thread !== undefined) {
-      const caller = yield* requireThread(PullRequestListFailedError, scope.thread.threadId);
-      // The refined forge the caller's tools are exposed for addresses its pull requests.
-      callerProject = yield* pullRequests
-        .addressedProject(caller.projectId)
-        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-      known = callerProject === undefined ? [] : [callerProject];
-    } else {
-      known = yield* projects
-        .listShells()
-        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    }
-    // SCIENT-FORK:END
+    const callerThread =
+      scope.thread === undefined
+        ? undefined
+        : yield* engine.getThreadShell(scope.thread.threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((shell) => shell ?? undefined),
+          );
+    const known = yield* projects
+      .listShells()
+      .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const callerProject =
+      callerThread === undefined
+        ? undefined
+        : yield* pullRequests
+            .addressedProject(callerThread.projectId)
+            .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
     // A pull request named by host and repository builds its URL through the project that holds
     // it, which need not be the caller's.
     const urlProject = (input: PullRequestTargetInput) =>
@@ -512,7 +558,11 @@ const make = Effect.gen(function* () {
   ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
   const forgeFailure = (error: { readonly message: string }) =>
-    new PullRequestForgeError({ detail: error.message, cause: error });
+    new PullRequestForgeError({
+      detail: error.message,
+      ...forgeFailureReason(error),
+      cause: error,
+    });
 
   // Layers below the target are pinned to the heads read here; the host refuses if any moved.
   const stackMergeScope = Effect.fnUntraced(function* (
@@ -582,17 +632,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(forgeFailure));
       for (const comment of unplaced()) {
         const side = comment.side ?? "new";
-        const position = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
+        const end = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
         const start =
           comment.startLine === undefined
             ? undefined
             : reviewPositionInPatch(diff.patch, comment.path, comment.startLine, side);
-        if (position !== null) lineShown.add(comment);
-        if (position === null || start === null) continue;
+        if (end !== null) lineShown.add(comment);
+        if (end === null || start === null) continue;
         placed.set(comment, {
           path: comment.path,
-          position,
-          ...(start === undefined ? {} : { startPosition: start }),
+          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
+          position: end.position,
+          ...(start === undefined ? {} : { startPosition: start.position }),
           body: comment.body,
         });
       }
@@ -1156,7 +1207,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(forgeFailure));
         const failure = listed.errors[0];
         if (listed.entries.length === 0 && failure !== undefined) {
-          return yield* new PullRequestForgeError({ detail: failure.message });
+          return yield* new PullRequestForgeError({
+            detail: failure.message,
+            ...(failure.reason === undefined ? {} : { reason: failure.reason }),
+          });
         }
         return {
           pullRequests: listed.entries.map((entry) => ({
@@ -1187,7 +1241,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = thread.worktreePath ?? project.workspaceRoot;
+        const cwd = yield* pullRequestCwd(thread, project);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1213,6 +1267,7 @@ const make = Effect.gen(function* () {
                   : isPullRequestNotOpened(error)
                     ? new PullRequestForgeError({
                         detail: `${error.message} ${error.cause.message}`,
+                        ...forgeFailureReason(error),
                         cause: error,
                       })
                     : forgeFailure(error),
@@ -1397,6 +1452,7 @@ const make = Effect.gen(function* () {
                   : new PullRequestForgeError({
                       // A retry with the body would post the reply twice.
                       detail: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
+                      ...forgeFailureReason(error),
                       cause: error,
                     }),
               ),
@@ -1446,10 +1502,18 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        const after = yield* pullRequests
-          .summary({ ...ref, allowStale: false })
-          .pipe(Effect.mapError(forgeFailure));
-        return { ...identityOf(target), state: after.state };
+        // The host has acted by now, so a failed read is not a failed merge: an error here
+        // would invite a second merge.
+        return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
+          Effect.match({
+            onSuccess: (after) => ({ ...identityOf(target), state: after.state }),
+            onFailure: (error) => ({
+              ...identityOf(target),
+              state: null,
+              note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
+            }),
+          }),
+        );
       }),
     ),
     ci_logs: McpToolAccess.reads((input) =>

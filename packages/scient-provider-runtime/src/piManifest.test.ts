@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveReviewedPiArtifact } from "./piManifest.ts";
-import { ManagedPiRuntime } from "./managedPiRuntime.ts";
+import { ManagedPiRuntime } from "./managedRuntimes.ts";
 
 describe("reviewed Pi runtime", () => {
   it.each([
@@ -50,14 +50,5 @@ describe("reviewed Pi runtime", () => {
         digest: "d5f70e3c0cf7398eac239fd0261ee074d98b7ba7f6b43fe3617f052ed5b79d06",
       },
     });
-  });
-
-  it("does not offer unqualified native targets", () => {
-    expect(
-      resolveReviewedPiArtifact({ platform: "linux", arch: "arm64", libc: "musl" }),
-    ).toBeUndefined();
-    expect(
-      resolveReviewedPiArtifact({ platform: "linux", arch: "x64", libc: "musl" }),
-    ).toBeUndefined();
   });
 });

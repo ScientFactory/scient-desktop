@@ -317,18 +317,7 @@ export interface ManagedProviderRuntimeDependencies {
   readonly materialize: typeof materializeManagedRuntimeArtifact;
   /** Absent where this Node cannot unpack zstd; the raw binary is downloaded then. */
   readonly unpackZstd: typeof unpackManagedRuntimeZstd | undefined;
-  readonly smoke: (
-    executable: string,
-    args: ReadonlyArray<string>,
-    displayName: string,
-    environment?: Readonly<Record<string, string>>,
-    options?: {
-      readonly cwd?: string | undefined;
-      readonly signal?: AbortSignal | undefined;
-      readonly expectedVersion?: string | undefined;
-      readonly versionFormat?: "cursor" | "muse" | undefined;
-    },
-  ) => Promise<void>;
+  readonly smoke: typeof smokeManagedRuntimeExecutable;
   readonly commitState: (
     statePath: string,
     state: ManagedProviderRuntimeState,
@@ -346,18 +335,22 @@ export interface ManagedProviderRuntimeIdentity {
   readonly displayName: string;
 }
 
-async function commitManagedRuntimeState(
-  statePath: string,
-  state: ManagedProviderRuntimeState,
-  nonce: number,
-): Promise<void> {
-  await NodeFSP.mkdir(NodePath.dirname(statePath), { recursive: true, mode: 0o700 });
-  const temporary = `${statePath}.${process.pid}.${nonce}.tmp`;
-  await NodeFSP.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, {
+/** Writes pretty JSON through an exclusive temporary file, then renames it over `path`. */
+async function writeJsonAtomic(path: string, value: unknown, nonce: number): Promise<void> {
+  await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.${nonce}.tmp`;
+  await NodeFSP.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
     mode: 0o600,
     flag: "wx",
   });
-  await NodeFSP.rename(temporary, statePath);
+  await NodeFSP.rename(temporary, path);
+}
+
+function pathExists(path: string): Promise<boolean> {
+  return NodeFSP.access(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 const DEFAULT_DEPENDENCIES: ManagedProviderRuntimeDependencies = {
@@ -367,7 +360,7 @@ const DEFAULT_DEPENDENCIES: ManagedProviderRuntimeDependencies = {
   materialize: materializeManagedRuntimeArtifact,
   unpackZstd: canUnpackManagedRuntimeZstd() ? unpackManagedRuntimeZstd : undefined,
   smoke: smokeManagedRuntimeExecutable,
-  commitState: commitManagedRuntimeState,
+  commitState: writeJsonAtomic,
   now: Date.now,
   activationId: NodeCrypto.randomUUID,
   acquireMutationLock: tryAcquireManagedRuntimeMutationLock,
@@ -479,6 +472,17 @@ function decodeState(value: unknown): ManagedProviderRuntimeState | undefined {
   return state as unknown as ManagedProviderRuntimeState;
 }
 
+/** A non-empty relative path under `versions/` with no `..` segment. */
+function isVersionsRelativePath(path: string): boolean {
+  const segments = path.split(/[\\/]/u);
+  return (
+    path.length > 0 &&
+    segments[0] === "versions" &&
+    !NodePath.isAbsolute(path) &&
+    !segments.includes("..")
+  );
+}
+
 function decodeActivation(value: unknown): ManagedProviderRuntimeActivation | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const activation = value as Record<string, unknown>;
@@ -487,17 +491,11 @@ function decodeActivation(value: unknown): ManagedProviderRuntimeActivation | un
     typeof activation.activationId !== "string" ||
     activation.activationId.length === 0 ||
     typeof activation.destinationRelativePath !== "string" ||
-    activation.destinationRelativePath.length === 0 ||
-    activation.destinationRelativePath.split(/[\\/]/u)[0] !== "versions" ||
-    NodePath.isAbsolute(activation.destinationRelativePath) ||
-    activation.destinationRelativePath.split(/[\\/]/u).includes("..") ||
+    !isVersionsRelativePath(activation.destinationRelativePath) ||
     !(
       activation.replacedRelativePath === null ||
       (typeof activation.replacedRelativePath === "string" &&
-        activation.replacedRelativePath.length > 0 &&
-        activation.replacedRelativePath.split(/[\\/]/u)[0] === "versions" &&
-        !NodePath.isAbsolute(activation.replacedRelativePath) &&
-        !activation.replacedRelativePath.split(/[\\/]/u).includes(".."))
+        isVersionsRelativePath(activation.replacedRelativePath))
     )
   ) {
     return undefined;
@@ -589,17 +587,10 @@ export class ManagedProviderRuntime {
     ];
     const unleased: Array<string> = [];
     for (const version of versions) {
-      const leased = await NodeFSP.access(this.#leasePath(version)).then(
-        () => true,
-        () => false,
-      );
+      const leased = await pathExists(this.#leasePath(version));
       if (!leased) unleased.push(version);
     }
-    const isInstalled = () =>
-      NodeFSP.access(launchPath).then(
-        () => true,
-        () => false,
-      );
+    const isInstalled = () => pathExists(launchPath);
     // A new lease and the look that follows it are atomic with a prune's scan.
     const installed =
       unleased.length === 0
@@ -909,10 +900,7 @@ export class ManagedProviderRuntime {
       onProgress?.({ stage: "activating" });
       await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true, mode: 0o700 });
       const replaced = `${destination}.replaced-${this.#dependencies.now()}`;
-      const hadExisting = await NodeFSP.access(destination).then(
-        () => true,
-        () => false,
-      );
+      const hadExisting = await pathExists(destination);
       const activationId = this.#dependencies.activationId();
       await this.#writeActivation({
         schemaVersion: 1,
@@ -1007,10 +995,7 @@ export class ManagedProviderRuntime {
    */
   async remove(options: { readonly signal?: AbortSignal | undefined } = {}): Promise<void> {
     options.signal?.throwIfAborted();
-    const exists = await NodeFSP.access(this.#root).then(
-      () => true,
-      () => false,
-    );
+    const exists = await pathExists(this.#root);
     if (!exists) return;
     const lock = await this.#acquireMutation();
     try {
@@ -1068,13 +1053,7 @@ export class ManagedProviderRuntime {
   }
 
   async #writeActivation(activation: ManagedProviderRuntimeActivation): Promise<void> {
-    await NodeFSP.mkdir(this.#root, { recursive: true, mode: 0o700 });
-    const temporary = `${this.#activationPath}.${process.pid}.${this.#dependencies.now()}.tmp`;
-    await NodeFSP.writeFile(temporary, `${JSON.stringify(activation, null, 2)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    await NodeFSP.rename(temporary, this.#activationPath);
+    await writeJsonAtomic(this.#activationPath, activation, this.#dependencies.now());
   }
 
   async #reconcileActivation(): Promise<void> {
@@ -1101,10 +1080,7 @@ export class ManagedProviderRuntime {
     if (committed) {
       if (replaced) await this.#dependencies.filesystem.remove(replaced);
     } else if (replaced) {
-      const replacedExists = await NodeFSP.access(replaced).then(
-        () => true,
-        () => false,
-      );
+      const replacedExists = await pathExists(replaced);
       if (replacedExists) {
         await this.#dependencies.filesystem.remove(destination);
         await this.#dependencies.filesystem.rename(replaced, destination);
@@ -1253,19 +1229,23 @@ export class ManagedProviderRuntime {
       .toReversed();
     if (replacements.length === 0) return;
 
-    const destinationExists = await NodeFSP.access(destination).then(
-      () => true,
-      () => false,
-    );
-    if (!destinationExists) {
-      const [newest, ...older] = replacements;
-      if (newest)
-        await this.#dependencies.filesystem.rename(NodePath.join(parent, newest), destination);
-      await Promise.all(
-        older.map((entry) =>
+    const removeEntries = (names: ReadonlyArray<string>) =>
+      Promise.all(
+        names.map((entry) =>
           NodeFSP.rm(NodePath.join(parent, entry), { recursive: true, force: true }),
         ),
       );
+    // Put the newest replaced copy back and drop the older ones.
+    const restoreNewest = async () => {
+      const [newest, ...older] = replacements;
+      if (newest)
+        await this.#dependencies.filesystem.rename(NodePath.join(parent, newest), destination);
+      await removeEntries(older);
+    };
+
+    const destinationExists = await pathExists(destination);
+    if (!destinationExists) {
+      await restoreNewest();
       return;
     }
 
@@ -1275,22 +1255,11 @@ export class ManagedProviderRuntime {
       state.targetKey === managedRuntimeTargetKey(artifact.target) &&
       state.activeArtifact.catalogRevision === artifact.catalogRevision;
     if (candidateWasCommitted) {
-      await Promise.all(
-        replacements.map((entry) =>
-          NodeFSP.rm(NodePath.join(parent, entry), { recursive: true, force: true }),
-        ),
-      );
+      await removeEntries(replacements);
       return;
     }
 
-    const [newest, ...older] = replacements;
     await this.#dependencies.filesystem.remove(destination);
-    if (newest)
-      await this.#dependencies.filesystem.rename(NodePath.join(parent, newest), destination);
-    await Promise.all(
-      older.map((entry) =>
-        NodeFSP.rm(NodePath.join(parent, entry), { recursive: true, force: true }),
-      ),
-    );
+    await restoreNewest();
   }
 }

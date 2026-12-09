@@ -6,12 +6,16 @@ import {
   scientAcpApplicationBridge,
   scientAcpAwarenessBridge,
   scientAcpProviderBridge,
-  scientAntigravityBridge,
 } from "./ScientAcpApplicationBridge.ts";
 
 describe("Scient ACP application bridge", () => {
   it("puts the session's awareness in the first prompt of providers with no private seam", () => {
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true } as const;
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: true,
+      hasBrowserTools: true,
+    } as const;
     const granted = scientAcpProviderBridge.composePrompt({
       prompt: "Continue.",
       state: { ...state, capabilities: new Set(["preview", "device", "compute"]) },
@@ -34,26 +38,18 @@ describe("Scient ACP application bridge", () => {
     assert.notInclude(runtime, "T3 Code");
   });
 
-  it("tells Antigravity to write project files with workspace tools", () => {
-    const prompt = scientAntigravityBridge.composePrompt({
-      prompt: "Continue.",
-      state: {
-        interactionMode: "default",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        capabilities: new Set(),
-      },
-    });
-    assert.include(prompt, "## Scient\nYou are in Scient");
-    assert.include(prompt, "Do not use Antigravity's `write_to_file` tool for project files");
-  });
-
   it("leaves the device block to awareness on the awareness bridge", () => {
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true } as const;
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasDeviceTools: true,
+      hasBrowserTools: true,
+    } as const;
     const prompt = scientAcpApplicationBridge.composePrompt({ prompt: "Continue.", state });
     const awareness = scientAcpApplicationBridge.scientAwareness(new Set(["device"]));
 
     assert.notInclude(prompt, "## Scient devices");
+    assert.notInclude(prompt, "## Scient browser");
     assert.notInclude(prompt, "## Scient\nYou are in Scient");
     assert.include(prompt, "Scient orchestration");
     assert.include(awareness, "## Scient devices");

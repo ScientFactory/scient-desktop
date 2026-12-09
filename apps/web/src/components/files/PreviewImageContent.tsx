@@ -11,20 +11,26 @@ import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { TiffPreviewSummary } from "~/scient/fileSurfaces/tiffPreview/TiffPreviewSummary";
 import { isTiffPreview, useTiffPreview } from "~/scient/fileSurfaces/tiffPreview/useTiffPreview";
 // SCIENT-FORK:END
+import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
+import { previewErrorText } from "./previewFailureMessages";
 
 export default function PreviewImageContent(props: {
   readonly src: string;
   readonly name: string;
   readonly mimeType?: string;
-  readonly onError?: () => void;
+  readonly onError?: (message: string) => void;
+  readonly isLocalFile?: boolean;
 }) {
   const gt = useGT();
   // SCIENT-FORK: failure copy in the active language.
   const messages = useMessages();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
+  const [loadAnyway, setLoadAnyway] = useState(false);
+  const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
   const [expanded, setExpanded] = useState(false);
-  const [natural, setNatural] = useState({ width: 0, height: 0 });
+  const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -33,13 +39,15 @@ export default function PreviewImageContent(props: {
     src: props.src,
     enabled: isTiffPreview(props.name, props.mimeType),
     onLoadError: () => {
-      setFailed(true);
-      props.onError?.();
+      const message = gt`Unable to load image.`;
+      setError(message);
+      props.onError?.(message);
     },
   });
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
+    if (error) return;
     const node = ref.current;
     if (!node) return;
     // clientWidth rounds a fractional pane size up, and an image fitted to it overflows the pane.
@@ -53,7 +61,7 @@ export default function PreviewImageContent(props: {
     };
     update();
     return observeResize(node, update);
-  }, []);
+  }, [error]);
   const fit = natural.width
     ? Math.min(
         1,
@@ -67,8 +75,26 @@ export default function PreviewImageContent(props: {
   if (tiff?.failure)
     return <FileSurfaceFailure {...mediaFailureCopy("image", messages)} details={tiff.failure} />;
   // SCIENT-FORK:END
-  // SCIENT-FORK: failure copy in the active language.
-  if (failed) return <FileSurfaceFailure {...mediaFailureCopy("image", messages)} />;
+  if (error)
+    return (
+      <FileSurfaceFailure
+        // SCIENT-FORK: failure copy in the active language; a decoder's reason sits behind Details.
+        {...mediaFailureCopy("image", messages)}
+        {...(downloadTooLarge
+          ? { description: error }
+          : { details: error === gt`Unable to load image.` ? null : error })}
+        downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
+        onLoadAnyway={
+          downloadTooLarge && !allowLargeFile
+            ? () => {
+                setError(null);
+                setDownloadTooLarge(null);
+                setLoadAnyway(true);
+              }
+            : undefined
+        }
+      />
+    );
   return (
     <>
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
@@ -77,7 +103,8 @@ export default function PreviewImageContent(props: {
           {tiff?.info ? (
             <TiffPreviewSummary info={tiff.info} preview={tiff} />
           ) : /* SCIENT-FORK:END */ natural.width ? (
-            `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
+            // SCIENT-FORK: a size reads width first, left to right, in every interface direction.
+            <span dir="ltr">{`${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`}</span>
           ) : (
             gt`Loading image…`
           )}
@@ -141,7 +168,12 @@ export default function PreviewImageContent(props: {
                       : { maxWidth: "100%" }
                   }
                   onLoad={() => {
-                    if (tiff.info) setNatural({ width: tiff.info.width, height: tiff.info.height });
+                    if (tiff.info && tiff.url)
+                      setNatural({
+                        width: tiff.info.width,
+                        height: tiff.info.height,
+                        src: tiff.url,
+                      });
                   }}
                 />
               ) : null
@@ -151,6 +183,7 @@ export default function PreviewImageContent(props: {
                 name={props.name}
                 mimeType={props.mimeType}
                 src={props.src}
+                allowLargeFile={allowLargeFile}
                 alt={props.name}
                 className="block max-w-none"
                 // A cached image has its natural size before onLoad runs, so it stays at 0x0 until the
@@ -164,11 +197,20 @@ export default function PreviewImageContent(props: {
                   setNatural({
                     width: event.currentTarget.naturalWidth,
                     height: event.currentTarget.naturalHeight,
+                    src: event.currentTarget.currentSrc,
                   })
                 }
                 onError={() => {
-                  setFailed(true);
-                  props.onError?.();
+                  const message = gt`Unable to load image.`;
+                  setError(message);
+                  props.onError?.(message);
+                }}
+                onDecodeError={(cause) => {
+                  const tooLarge = previewDownloadFailure(cause);
+                  const message = previewErrorText(cause, gt`Unable to load image.`);
+                  setDownloadTooLarge(tooLarge);
+                  setError(message);
+                  if (!tooLarge) props.onError?.(message);
                 }}
               />
             )}
@@ -181,12 +223,28 @@ export default function PreviewImageContent(props: {
             images: [
               // SCIENT-FORK:START — the dialog shows the plane already decoded.
               tiff?.url
-                ? { src: tiff.url, name: props.name, mimeType: "image/png" }
+                ? {
+                    src: tiff.url,
+                    name: props.name,
+                    mimeType: "image/png",
+                    actionsSource: {
+                      kind: "image",
+                      name: props.name,
+                      src: props.src,
+                      copyImageSrc: tiff.url,
+                    },
+                  }
                 : // SCIENT-FORK:END
                   {
-                    src: props.src,
+                    src: natural.src,
                     name: props.name,
                     ...(props.mimeType ? { mimeType: props.mimeType } : {}),
+                    actionsSource: {
+                      kind: "image",
+                      name: props.name,
+                      src: props.src,
+                      copyImageSrc: natural.src,
+                    },
                   },
             ],
             index: 0,

@@ -31,11 +31,11 @@ import {
   ScientConversationImportResult,
   Sha256Digest,
   TrimmedNonEmptyString,
-  type ConversationAttachment,
   type ConversationProvenance,
   type EnvironmentSessionPrincipalShape,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { snapshotAttachments } from "@scientfactory/conversation";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 
 /** Under `<stateDir>/scient/`, beside the export files. */
@@ -70,7 +70,11 @@ export function conversationImportRecordCount(snapshot: ConversationSnapshotV1):
  * Reject received canonical content that decoding would discard; newer minor manifest-only
  * additions can still import with a warning.
  */
-export function conversationContentDigest(snapshot: ConversationSnapshotV1): Sha256Digest {
+export function conversationContentDigest(
+  snapshot: Omit<ConversationSnapshotV1, "contentDigest"> & {
+    readonly contentDigest?: Sha256Digest;
+  },
+): Sha256Digest {
   const { contentDigest: _contentDigest, captured: _captured, ...content } = snapshot;
   // Hashed as it is written, so a large snapshot is never copied into one string.
   const hash = NodeCrypto.createHash("sha256");
@@ -213,17 +217,6 @@ export function conversationImportOmissions(
   }
   for (const warning of snapshot.warnings) omissions.push({ _tag: "snapshot-warning", warning });
   return omissions;
-}
-
-function snapshotAttachments(
-  snapshot: ConversationSnapshotV1,
-): ReadonlyArray<ConversationAttachment> {
-  return [
-    ...snapshot.messages.flatMap((message) => message.attachments),
-    ...snapshot.questionAnswers.flatMap((answer) =>
-      answer.items.flatMap((item) => item.attachments),
-    ),
-  ];
 }
 
 function firstDuplicate(values: Iterable<string>): string | null {
@@ -639,6 +632,9 @@ export class ConversationImporterError extends Schema.TaggedError<ConversationIm
     return this.detail;
   }
 }
+
+export const importerError = (reason: ConversationImporterError["reason"], detail: string) =>
+  new ConversationImporterError({ reason, detail });
 
 export class ConversationImportSettleError extends Schema.TaggedError<ConversationImportSettleError>()(
   "ConversationImportSettleError",

@@ -1,5 +1,9 @@
 import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
+// SCIENT-FORK:START — every loopback alias, such as 127.0.0.2, routes through the environment;
+// MCP elicitation links are validated by the same host test.
+import { listensOnLoopback } from "@t3tools/shared/hostClassification";
+// SCIENT-FORK:END
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
@@ -23,12 +27,14 @@ import {
 
 const isSameMachineError = Schema.is(PortForwardSameMachineError);
 
-/** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
+/** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!isLoopbackHost(parsed.hostname)) return null;
+    // SCIENT-FORK:START — every loopback alias routes through the environment.
+    if (!listensOnLoopback(parsed.hostname)) return null;
+    // SCIENT-FORK:END
     return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
   } catch {
     return null;
@@ -78,7 +84,9 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(url);
       return;
     }
-    if (!forwardable) throw unreachable();
+    // SCIENT-FORK:START — a forward keeps only the port, not a loopback alias's own address.
+    if (!forwardable || !isLoopbackHost(new URL(url).hostname)) throw unreachable();
+    // SCIENT-FORK:END
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     // SCIENT-FORK:START — the desktop can finish the locality probe during this click.
     const forward = await forwardPort(environmentId, port).catch((error: unknown) => {

@@ -21,6 +21,7 @@ import { type MouseEvent, type ReactNode, useContext, useRef, useState } from "r
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { readLocalApi } from "~/localApi";
+import { withoutBidiControls } from "~/textDirection";
 
 import {
   type TemplateAction,
@@ -210,7 +211,7 @@ export function TemplateRow(props: {
         title={naming === "new" ? gt`New template` : gt`Rename template`}
         initialName={
           naming === null || naming === "new"
-            ? gt`${{ name: nameOf(props.selected) }} copy`
+            ? withoutBidiControls(gt`${{ name: nameOf(props.selected) }} copy`)
             : nameOf(naming.rename)
         }
         actionFor={() =>

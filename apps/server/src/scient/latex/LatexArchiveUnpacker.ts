@@ -50,7 +50,7 @@ const UNPACK_MAX_OUTPUT_BYTES = 64 * 1024;
  * `tar` sniffs the container, so both pinned formats take the same flags.
  * Extraction is refused for anything the manifest has not declared.
  */
-export function tinyTexUnpackArguments(input: LatexArchiveUnpackInput): ReadonlyArray<string> {
+function tinyTexUnpackArguments(input: LatexArchiveUnpackInput): ReadonlyArray<string> {
   return ["-x", "-f", input.archivePath, "-C", input.destination];
 }
 
@@ -77,7 +77,7 @@ const boundedDetail = (detail: string): string => {
  * command line, 8 out of memory). 7-Zip reports errors on stderr and keeps
  * its banner and progress on stdout, so stderr's last line is preferred.
  */
-export function selfExtractorComplaint(result: {
+function selfExtractorComplaint(result: {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;

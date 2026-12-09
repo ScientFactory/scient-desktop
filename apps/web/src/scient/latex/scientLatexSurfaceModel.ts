@@ -108,7 +108,7 @@ export function normalizeLatexPreviewMode(
   return LATEX_PREVIEW_MODES.find((mode) => mode === value) ?? DEFAULT_LATEX_PREVIEW_MODE;
 }
 
-export function clampLatexSplitFraction(value: number): number {
+function clampLatexSplitFraction(value: number): number {
   return clampScientSplitFraction(value, LATEX_SPLIT_BOUNDS);
 }
 
@@ -188,7 +188,7 @@ export function isActiveLatexBuildState(state: ScientLatexBuildState): boolean {
   return ACTIVE_LATEX_BUILD_STATES.has(state);
 }
 
-export function latexDiagnosticCounts(diagnostics: ReadonlyArray<ScientLatexDiagnostic>): {
+function latexDiagnosticCounts(diagnostics: ReadonlyArray<ScientLatexDiagnostic>): {
   readonly errors: number;
   readonly warnings: number;
 } {

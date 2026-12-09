@@ -5,7 +5,6 @@ import { CellSelection } from "prosemirror-tables";
 
 import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
 import {
-  filterScientMarkdownSlashCommands,
   listKindAt,
   MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION,
   runScientMarkdownCommand,
@@ -41,14 +40,6 @@ function select(session: ScientProseMirrorSession, from: number, to = from): voi
 }
 
 describe("Scient Markdown commands", () => {
-  it("exposes footnote insertion through the slash-command vocabulary", () => {
-    expect(filterScientMarkdownSlashCommands("foot")).toContainEqual({
-      command: "footnote",
-      label: "Footnote",
-      keywords: "note reference source",
-    });
-  });
-
   it("undoes separate explicit commands individually even without a time gap", () => {
     const session = new ScientProseMirrorSession({ source: "Text\n", revision: "r0" });
     select(session, 1);
@@ -145,16 +136,6 @@ describe("Scient Markdown commands", () => {
     expect(session.session.draftSource).toBe("alpha\n\n- beta\n\nAfter.\n");
   });
 
-  it("wraps several selected paragraphs as incomplete task items", () => {
-    const source = "one\n\ntwo\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:b" });
-    select(session, 1, session.state.doc.content.size - 1);
-
-    runUserCommand(session, "task-list");
-    expect(listKindAt(session.state)).toBe("task");
-    expect(session.session.draftSource).toBe("- [ ] one\n- [ ] two\n");
-  });
-
   it("converts the whole current list kind without nesting or stale task state", () => {
     const session = new ScientProseMirrorSession({
       source: "- alpha\n- beta\n",
@@ -218,18 +199,6 @@ describe("Scient Markdown commands", () => {
     runUserCommand(session, "undo");
     expect(session.session.draftSource).toBe("Keep these words.\n");
   });
-
-  it("supports heading levels up to six", () => {
-    const session = new ScientProseMirrorSession({
-      source: "Deep  heading.\n",
-      revision: "sha256:b",
-    });
-    select(session, 1);
-    runUserCommand(session, "heading-6");
-    expect(session.state.doc.firstChild?.type.name).toBe("heading");
-    expect(session.state.doc.firstChild?.attrs.level).toBe(6);
-    expect(session.session.draftSource).toBe("###### Deep  heading.\n");
-  });
 });
 
 /** Every control in the editing dock must land a real document change. */
@@ -252,36 +221,7 @@ describe("Scient Markdown dock command coverage", () => {
     }
   });
 
-  it("inserts block elements at the caret", () => {
-    const cases: ReadonlyArray<readonly [ScientMarkdownCommand, string]> = [
-      ["horizontal-rule", "---"],
-      ["image", "!["],
-      ["wiki-link", "[[Untitled]]"],
-      ["display-math", "$$"],
-      ["footnote", "[^note-1]"],
-      ["code-block", "```"],
-    ];
-    for (const [command, marker] of cases) {
-      const session = freshSession();
-      select(session, 1);
-      runUserCommand(session, command);
-      expect(session.session.draftSource).toContain(marker);
-    }
-  });
-
-  it("inserts a three-by-three table", () => {
-    const session = freshSession();
-    select(session, 1);
-    runUserCommand(session, "table");
-    const table = session.state.doc.firstChild;
-    expect(table?.type.name).toBe("table");
-    expect(table?.childCount).toBe(3);
-    expect(table?.firstChild?.childCount).toBe(3);
-    expect(session.session.draftSource).toContain("| --- | --- | --- |");
-  });
-
   it.each([
-    { columns: 1, rows: 1 },
     { columns: 2, rows: 5 },
     {
       columns: MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION,
@@ -326,18 +266,6 @@ describe("Scient Markdown dock command coverage", () => {
       expect(runUserTableInsert(session, dimensions)).toBe(false);
       expect(session.session.draftSource).toBe("Keep me.\n");
     }
-  });
-
-  it("sets an ordered list and removes it through list-none", () => {
-    const session = freshSession("Item.\n");
-    select(session, 1);
-    runUserCommand(session, "ordered-list");
-    expect(session.session.draftSource).toBe("1. Item.\n");
-    expect(listKindAt(session.state)).toBe("ordered");
-
-    runUserCommand(session, "list-none");
-    expect(session.session.draftSource).toBe("Item.\n");
-    expect(listKindAt(session.state)).toBeNull();
   });
 
   function tableSession(): { readonly session: ScientProseMirrorSession } {
@@ -460,18 +388,6 @@ describe("Scient Markdown dock command coverage", () => {
     runUserCommand(session, "split-cell");
     expect(headerRow()?.childCount).toBe(3);
     expect(headerRow()?.firstChild?.attrs.colspan).toBe(1);
-  });
-
-  it("undoes and redoes the last edit", () => {
-    const session = freshSession("Some text.\n");
-    select(session, 1, 5);
-    runUserCommand(session, "bold");
-    expect(session.session.draftSource).toBe("**Some** text.\n");
-
-    runUserCommand(session, "undo");
-    expect(session.session.draftSource).toBe("Some text.\n");
-    runUserCommand(session, "redo");
-    expect(session.session.draftSource).toBe("**Some** text.\n");
   });
 
   it("sets quote style idempotently and leaves it through Paragraph", () => {

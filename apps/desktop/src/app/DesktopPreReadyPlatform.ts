@@ -15,6 +15,10 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
+  appImageUrlHandlerPath,
+  // SCIENT-FORK: linux-app-menu-entry.
+  isListedDesktopEntry,
+  renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
@@ -162,6 +166,35 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
+        let execTarget =
+          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+          const handlerPath = appImageUrlHandlerPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          // Only the instance holding the single-instance lock records itself, after startup.
+          if (!NodeFS.existsSync(handlerPath)) {
+            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+            NodeFS.writeFileSync(
+              handlerPath,
+              renderAppImageUrlHandler({
+                appImagePath: appImagePath.value,
+                executablePath: process.execPath,
+                pid: process.pid,
+              }),
+              { encoding: "utf8", mode: 0o755 },
+            );
+          }
+          execTarget = handlerPath;
+        }
+        // SCIENT-FORK:START linux-app-menu-entry — read before this launch rewrites the entry.
+        let previousEntryListed = false;
+        try {
+          previousEntryListed = isListedDesktopEntry(NodeFS.readFileSync(desktopEntryPath, "utf8"));
+        } catch {}
+        // SCIENT-FORK:END
         NodeFS.writeFileSync(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
@@ -169,15 +202,13 @@ export const make = Effect.gen(function* () {
               isDevelopment: linux.isDevelopment,
               appVersion: Electron.app.getVersion(),
             }).displayName,
-            execTarget:
-              Option.getOrUndefined(
-                Option.orElse(
-                  linuxDesktopEntryConfig.launcherPath,
-                  () => linuxDesktopEntryConfig.appImagePath,
-                ),
-              ) ?? process.execPath,
+            execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
+            // SCIENT-FORK:START linux-app-menu-entry — a second launch exits before startup
+            // rewrites the entry, so it keeps the menu listing the primary instance chose.
+            listed: previousEntryListed,
+            // SCIENT-FORK:END
           }),
           "utf8",
         );

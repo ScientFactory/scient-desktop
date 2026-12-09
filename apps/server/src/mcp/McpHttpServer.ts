@@ -45,7 +45,6 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { dispatchScientOperation } from "../scient/operations/AgentOperationDispatcher.ts";
 import { AgentInvocationContext } from "../scient/operations/AgentInvocationContext.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import {
   scientOperationCatalog,
   scientTools,
@@ -61,6 +60,7 @@ import {
   ScientMcpProtocol,
   ScientMcpProtocol2026,
 } from "./ScientMcpProtocol.ts";
+import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -103,6 +103,9 @@ import * as McpClientInput from "./McpClientInput.ts";
 import { liftScientToolImages } from "./scientToolImages.ts";
 // SCIENT-FORK:END
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+// SCIENT-FORK:START — derive MCP annotations and eager-load metadata from ScientToolFacts.
+import { applyToolFactsToMcpTool } from "./ScientToolFacts.ts";
+// SCIENT-FORK:END
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -116,6 +119,8 @@ import {
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  CODEX_DIRECT_ONLY_T3_TOOL_SET,
+  MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
@@ -345,6 +350,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   );
 });
 
+const isInputRequired = Schema.is(McpSchema.InputRequired);
+
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
 
@@ -405,6 +412,27 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+/** Same bound as a client name at registration (`McpOAuth`). */
+const LINK_LABEL_MAX_LENGTH = 100;
+
+/** Names a linked environment as it is called now; a malformed header keeps the paired name. */
+const withLinkLabel = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.LINK_LABEL_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  let label: string;
+  try {
+    label = Array.from(decodeURIComponent(header).trim()).slice(0, LINK_LABEL_MAX_LENGTH).join("");
+  } catch {
+    return invocation;
+  }
+  return label.length === 0
+    ? invocation
+    : { ...invocation, client: { ...invocation.client, label } };
+};
+
 // The Linked environments beta is off here: links wait until it is on again.
 const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
   {
@@ -427,11 +455,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      threadGroups: settings.threadGroupsEnabled,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      threadGroups: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -504,10 +534,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
-    const asked = withModeLimit(withSenderThread(invocation, request), request);
+    const asked = withModeLimit(
+      withLinkLabel(withSenderThread(invocation, request), request),
+      request,
+    );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -527,6 +560,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+      threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -846,9 +880,6 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  // SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-  const sessions = yield* ProviderSessionManagerV2;
-  // SCIENT-FORK:END
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
@@ -883,9 +914,6 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           Effect.flatMap(Effect.fromOption),
           Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
           Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-          // SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-          Effect.provideService(ProviderSessionManagerV2, sessions),
-          // SCIENT-FORK:END
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.flatMap(({ encodedResult }) =>
             Effect.gen(function* () {
@@ -1271,21 +1299,26 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: tool.name,
-      description: Tool.getDescription(tool),
-      inputSchema: advertisedJsonSchema(tool),
-      annotations: {
-        ...Context.getOption(tool.annotations, Tool.Title).pipe(
-          Option.map((title) => ({ title })),
-          Option.getOrUndefined,
-        ),
-        readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-        destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-        idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
-        openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
-      },
-    }),
+    // SCIENT-FORK:START — derive annotations and alwaysLoad metadata from ScientToolFacts.
+    tool: applyToolFactsToMcpTool(
+      new McpSchema.Tool({
+        name: tool.name,
+        description: Tool.getDescription(tool),
+        inputSchema: advertisedJsonSchema(tool),
+        annotations: {
+          ...Context.getOption(tool.annotations, Tool.Title).pipe(
+            Option.map((title) => ({ title })),
+            Option.getOrUndefined,
+          ),
+          readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+          destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+          idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+          openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+        },
+      }),
+      tool,
+    ),
+    // SCIENT-FORK:END
     annotations: tool.annotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {
@@ -1331,7 +1364,6 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const sessions = yield* ProviderSessionManagerV2;
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
   yield* registerImageTool(
     DeviceScreenshotTool,
@@ -1342,7 +1374,6 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
     (effect) =>
       effect.pipe(
         Effect.provideService(DeviceService.DeviceService, devices),
-        Effect.provideService(ProviderSessionManagerV2, sessions),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
     "screenshot",
@@ -1364,7 +1395,6 @@ const isDeviceToolError = Schema.is(DeviceToolError);
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
-  const sessions = yield* ProviderSessionManagerV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(HtmlPreviewToolkit);
   yield* registerImageTool(
@@ -1376,7 +1406,6 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
     (effect) =>
       effect.pipe(
         Effect.provideService(HtmlRender.HtmlRender, htmlRender),
-        Effect.provideService(ProviderSessionManagerV2, sessions),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
     "preview",
@@ -1450,6 +1479,10 @@ const handoffTargetIds = (
   return typeof threadId === "string" ? [threadId] : [];
 };
 
+const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
+
+// SCIENT-FORK: unresultedToolFailure (ScientMcpAnalytics) names refused and cancelled calls.
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1522,7 +1555,11 @@ const withToolAnalytics =
           const invocation = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
-          if (invocation !== undefined && "errorCode" in outcome) {
+          if (
+            invocation !== undefined &&
+            "errorCode" in outcome &&
+            outcome.errorCode !== "cancelled"
+          ) {
             failures.note(
               invocation.threadId,
               tool,
@@ -1601,7 +1638,7 @@ const withToolAnalytics =
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
-                  if (result instanceof McpSchema.InputRequired) return Effect.void;
+                  if (isInputRequired(result)) return Effect.void;
                   // SCIENT-FORK: refused arguments and cancellations are not Scient failures.
                   if (exit._tag === "Failure")
                     failure.unresulted = unresultedToolFailure(exit.cause);
@@ -1713,7 +1750,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
             Effect.onExit(
               Effect.fnUntraced(function* (exit) {
                 if (thread === undefined) return;
-                if (exit._tag === "Success" && exit.value instanceof McpSchema.InputRequired) {
+                if (exit._tag === "Success" && isInputRequired(exit.value)) {
                   return;
                 }
                 if (exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)) {
@@ -1827,10 +1864,15 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              tool: new McpSchema.Tool({
-                ...options.tool,
-                inputSchema: advertisedJsonSchema(tool),
-              }),
+              // SCIENT-FORK:START — derive annotations and alwaysLoad metadata from ScientToolFacts.
+              tool: applyToolFactsToMcpTool(
+                new McpSchema.Tool({
+                  ...options.tool,
+                  inputSchema: advertisedJsonSchema(tool),
+                }),
+                tool,
+              ),
+              // SCIENT-FORK:END
             },
       );
     }),
@@ -1921,7 +1963,7 @@ const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
 );
 
 // SCIENT-FORK:START — PDF annotation agent tools.
-export const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
+const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
   ScientAnnotationsToolkit,
 ).pipe(Layer.provide(ScientAnnotationsToolkitHandlersLive), Layer.provide(ScientAnnotationsLive));
 // SCIENT-FORK:END
@@ -2038,7 +2080,7 @@ const layerFeedbackToolkit = toolkitRegistration(FeedbackToolkit, FeedbackHandle
 export const layerAttachmentToolkit = toolkitRegistration(
   AttachmentToolkit,
   AttachmentHandlers.layer,
-);
+).pipe(Layer.provide(PendingUploadOwners.layer));
 
 export const layerPullRequestsToolkit = toolkitRegistration(
   PullRequestsToolkit,
@@ -2096,7 +2138,7 @@ const worktreeTools = [
 const deviceTools = Object.values(DeviceToolkit.tools);
 // Every issue tool route checks the `issues` grant, and none forwards to a linked environment.
 const issueTools = Object.values(IssuesToolkit.tools);
-// Every WhatsApp tool checks the `whatsapp` grant, and none forwards to a linked environment.
+// Every WhatsApp tool checks the `whatsapp` grant here, also when forwarded to a linked environment.
 const whatsappTools = Object.values(WhatsAppToolkit.tools);
 const toolCallProxy = Tool.make(McpToolExposure.TOOL_CALL, {
   description: "Invoke a Scient MCP tool by exact name. Use tool_search to find its schema.",
@@ -2163,18 +2205,13 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
-// SCIENT-FORK:START — Scient's server name and request-scoped tool discovery.
-/** One line clients show for this server: Codex as its namespace, Scient Agent as its catalog row. */
-const SCIENT_MCP_INSTRUCTIONS =
-  "Scient workspace tools: papers and sources, Compute, notebooks, documents and PDF builds, Overleaf, browser preview, devices, WhatsApp, skills, connectors, accounts, projects, threads and delegation.";
-
+// SCIENT-FORK:START — Scient's server name, request-scoped tool discovery and per-session greeting.
 export const makeLayerMcpTransport =
   (toolList: ReturnType<typeof makeScientToolListLayer>) =>
   <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
     McpServer.layerHttp({
       name: "Scient",
       version: packageJson.version,
-      instructions: SCIENT_MCP_INSTRUCTIONS,
       path: MCP_HTTP_PATH,
       protocols: mcpProtocols,
       allowSessionTermination: true,
@@ -2292,7 +2329,6 @@ const layerToolExposure = Layer.effect(
   }),
 );
 
-const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**
@@ -2307,15 +2343,20 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     McpInvocationContext.hiddenFromOutsideClients,
   );
   yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: toolCallProxy.name,
-      description: Tool.getDescription(toolCallProxy),
-      inputSchema: advertisedJsonSchema(toolCallProxy),
-      annotations: {
-        readOnlyHint: false,
-        openWorldHint: false,
-      },
-    }),
+    // SCIENT-FORK:START — derive proxy tool annotations from ScientToolFacts.
+    tool: applyToolFactsToMcpTool(
+      new McpSchema.Tool({
+        name: toolCallProxy.name,
+        description: Tool.getDescription(toolCallProxy),
+        inputSchema: advertisedJsonSchema(toolCallProxy),
+        annotations: {
+          readOnlyHint: false,
+          openWorldHint: false,
+        },
+      }),
+      toolCallProxy,
+    ),
+    // SCIENT-FORK:END
     annotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {
@@ -2433,6 +2474,13 @@ const layerDeferredListing = McpServer.visibility(
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      if (
+        providerSessionId !== undefined &&
+        headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
+        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
+      ) {
+        return false;
+      }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;

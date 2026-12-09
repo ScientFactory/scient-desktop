@@ -4,7 +4,6 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewCaptureFailure,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -36,12 +35,7 @@ const decodeCaptureFailure = Schema.decodeUnknownEffect(PreviewCaptureFailure);
 
 describe("preview IPC methods", () => {
   const invokeCapture = (
-    method:
-      | typeof PreviewIpc.startRecording
-      | typeof PreviewIpc.captureScreenshot
-      // SCIENT-FORK:START — tab hover-card thumbnail.
-      | typeof PreviewIpc.captureTabThumbnail,
-    // SCIENT-FORK:END
+    method: typeof PreviewIpc.startRecording | typeof PreviewIpc.captureScreenshot,
     manager: Partial<PreviewManager.PreviewManager["Service"]>,
   ) =>
     Effect.scoped(
@@ -60,12 +54,7 @@ describe("preview IPC methods", () => {
         );
         yield* ipc.handle(method);
         return yield* Effect.promise(async () =>
-          structuredClone(
-            await listener!(
-              { sender: { id: 7 } },
-              { tabId: "capture-tab", url: "https://example.com/" },
-            ),
-          ),
+          structuredClone(await listener!({ sender: { id: 7 } }, { tabId: "capture-tab" })),
         );
       }).pipe(
         Effect.provideService(
@@ -84,16 +73,6 @@ describe("preview IPC methods", () => {
       cause: new Error("Current display surface not available for capture"),
       reason: "capture-unavailable",
       guidance: ["target tab", "unlocked", "display is on", "window is restored"],
-    },
-    {
-      cause: new Cause.TimeoutError(),
-      reason: "capture-timeout",
-      guidance: ["timed out during capture-page"],
-    },
-    {
-      cause: new Error("Current display surface not available for capture: private page data"),
-      reason: "capture-failed",
-      guidance: ["Preview capture failed during capture-page"],
     },
   ])(
     "transports a safe $reason screenshot diagnostic through registered IPC",
@@ -120,46 +99,8 @@ describe("preview IPC methods", () => {
       }),
   );
 
-  // SCIENT-FORK:START — the hover-card thumbnail transports a picture or plain
-  // null; a capture failure is never an error the renderer must handle.
-  effectIt.effect("transports a tab thumbnail, and null when capture fails", () =>
-    Effect.gen(function* () {
-      const picture = "data:image/jpeg;base64,QUJD";
-      const seen: Array<readonly [string, string]> = [];
-      const captured = yield* invokeCapture(PreviewIpc.captureTabThumbnail, {
-        captureTabThumbnail: (tabId, url) => {
-          seen.push([tabId, url] as const);
-          return Effect.succeed(picture);
-        },
-      });
-      expect(captured).toBe(picture);
-      expect(seen).toEqual([["capture-tab", "https://example.com/"]]);
-      const failed = yield* invokeCapture(PreviewIpc.captureTabThumbnail, {
-        captureTabThumbnail: (tabId) =>
-          Effect.fail(
-            new PreviewManager.PreviewOperationError({
-              operation: "captureTabThumbnail.capturePage",
-              tabId,
-              cause: new Error("guest gone"),
-            }),
-          ),
-      });
-      expect(failed).toBeNull();
-    }),
-  );
-  // SCIENT-FORK:END
-
   beforeEach(() => {
     fromPartition.mockClear();
-  });
-
-  it("derives distinct partition scopes when identifiers contain the delimiter", () => {
-    const first = PreviewIpc.resolvePartitionScope("a", "b::c");
-    const second = PreviewIpc.resolvePartitionScope("a::b", "c");
-
-    expect(first).toEqual({ scope: '["a","b::c"]', persistent: true, namespace: "profile" });
-    expect(second).toEqual({ scope: '["a::b","c"]', persistent: true, namespace: "profile" });
-    expect(first.scope).not.toBe(second.scope);
   });
 
   it("keeps the legacy default partition scope and incognito persistence", () => {

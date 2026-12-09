@@ -31,6 +31,7 @@ import {
   type SnapshotWorkStep,
 } from "./snapshotTimeline";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 /** Bytes behind a blob the conversation names: an attachment or a rendered visual. */
 export type SnapshotBlobLoader = (sha256: string) => Promise<Blob>;
@@ -272,6 +273,7 @@ function AttachmentChip({
 }) {
   const sha256 = attachmentBlobSha256(context.conversation, attachment);
   const url = useBlobUrl(attachment.available ? sha256 : null, context.loadBlob);
+  const locale = useFormattingLocale();
   if (attachment.kind === "image" && url !== null) {
     return (
       <a
@@ -293,7 +295,7 @@ function AttachmentChip({
       <FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate">{attachment.name}</span>
       <span className="shrink-0 text-muted-foreground tabular-nums">
-        {formatAttachmentSize(attachment.sizeBytes)}
+        {formatAttachmentSize(attachment.sizeBytes, m, locale)}
       </span>
     </>
   );
@@ -393,7 +395,10 @@ function Disclosure({
         )}
       >
         <span className="min-w-0 truncate">{summary}</span>
-        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 group-open/fold:rotate-90" />
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 group-open/fold:rotate-90 rtl:-scale-x-100 rtl:group-open/fold:scale-x-100"
+        />
       </summary>
       <div className="mt-1.5 ms-1 border-s border-border ps-3">{children}</div>
     </details>

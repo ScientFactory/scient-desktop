@@ -91,7 +91,8 @@ command catalog lists them while bash is active. When Scient Agent groups tools 
 read the advertised `help://services/<key>` link for the exact commands. Runtimes
 below the discovery threshold receive all schemas directly.
 Each service's description is the first line of its MCP server's `instructions`. Scient's
-own server sends `SCIENT_MCP_INSTRUCTIONS`, which Codex also shows for its namespace.
+own server sends `scientMcpInstructions`, which names only the domains the session is granted;
+Codex also shows it for its namespace.
 
 Pi's `tool_search` finds only tools that are not loaded yet. On completion gateways the
 bridge loads every schema, so its guidance says that loaded tools are called directly
@@ -239,7 +240,9 @@ vendor MCP endpoint (https)
 
 - One endpoint per connector, so each provider shows the vendor's own server name
   and tool names, and provider-native approval applies per server. Connector tools
-  never inherit the pre-approval Scient grants to its own server.
+  are not in the list of Scient's own tools that start pre-approved. An ACP agent's
+  MCP approval request does not name its server, so it follows T3's rule for every
+  server: only a mode that requires approval asks.
 - The same per-session bearer that authenticates `/mcp` authenticates connector
   endpoints. No new agent-facing secret exists.
 - Vendor tokens never cross the agent boundary: requests forward only
@@ -336,7 +339,9 @@ backed by the credential port, following MCP authorization 2025-11-25:
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
    are kept in memory if persisting fails.
-7. Disconnect commits removal first, then best-effort RFC 7009 revocation.
+7. Disconnect commits removal first. The person's or an agent's removal keeps the grant for
+   Undo (see Removed connectors); plugin uninstall and a failed authoring rollback revoke at once,
+   best-effort under RFC 7009.
 
 **Redirect URI (local and remote).** The callback is served by the Scient server
 at `<origin>/oauth/connectors/callback`, where `<origin>` is the server origin
@@ -356,21 +361,52 @@ Synara's port-change breakage).
 All connector egress (probe, discovery, token, registration, revocation, proxy)
 uses one policy:
 
-- `https` only. The one exception is the exact loopback origin the user typed as
-  a connector address (never from the registry or a plugin); it never extends to
-  metadata, authorization-server or redirect URLs, even on another loopback port.
-- Every other host must resolve to globally routable unicast addresses, checked
-  inside the socket's DNS lookup (no rebinding window). IPv6 is allow-listed to
-  `2000::/3` minus special-use blocks; mapped and 6to4 addresses are judged by
-  their embedded IPv4 address; NAT64, ULA, link/site-local, Teredo and
-  documentation ranges are refused.
+- `https` to public hosts. The exception is the exact origin a user or agent
+  typed (`url` source; never the registry, a plugin, or the Scient catalog,
+  whose strict `catalog` source takes its address from the server's catalog).
+  Its class is pinned on the server before the first request and stored as
+  `addressClass`: `loopback` for `localhost` or a loopback literal, `private`
+  for an RFC 1918, `100.64/10` or ULA literal or a name whose every answer was
+  private or loopback, and `public` otherwise. A private or loopback origin may
+  use plain http. A record without a class is strict, except loopback syntax,
+  which keeps its exact origin.
+- Each socket lookup rechecks the answers against that class (no rebinding
+  window), so a public name never flips private and a private name that starts
+  resolving public is refused. Link-local, cloud metadata (`169.254.169.254`,
+  `fd00:ec2::254`) and other special-use ranges are refused even when typed.
+  IPv6 public space is `2000::/3` minus special-use blocks; mapped and 6to4
+  addresses are judged by their embedded IPv4 address.
+- URLs a connector supplies (metadata, authorization, token, redirects) get no
+  exception, except that a classified loopback connector's own OAuth flow may
+  use another port on the same host and scheme. MCP traffic and redirects never
+  do, and the browser's authorization page passes the same rule.
 - Only unauthenticated metadata `GET`s follow redirects (each hop re-checked).
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,
   refresh token or client secret is replayed to another origin.
-- Request ≤ 4 MiB, response ≤ 32 MiB, 5-minute proxy timeout, and at most 32
+  A proxied bare `GET` (no session, resume, cookie, auth or custom header)
+  follows only same-origin 307/308. Any other request answered by a same-origin
+  307/308 to a new path, with the request's own query and no user info or
+  fragment, fails as `ConnectorMoved` (origin and path only, never followed,
+  dropped when it contains a credential that was sent): `movedTo` on Add's
+  error and on Test's result, text for an agent's call. Only the person saves
+  it (`ConnectorUpdateInput.url`, same origin, record query kept); nothing is
+  sent there on save, and a sign-in whose RFC 8707 resource does not cover the
+  new address needs a new sign-in, so its token never goes there.
+- Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector, each held until its response body ends; a
   full connector answers busy instead of queueing.
+- A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
+  upstream body bytes, before headers too. A GET stream has a 30-minute lease,
+  then ends so the client reconnects. Any other request keeps a 5-minute
+  deadline. The clocks start when the exchange takes its permit, so auth,
+  refresh and replay spend the same budget; `ConnectorExchangeDeadline` aborts
+  the exchange, which frees its permit. A cut before headers is the usual
+  shaped error; a cut JSON answer becomes a JSON-RPC error with the agent's id;
+  a cut SSE answer gets one correlated error event only while the agent's
+  request is unanswered, otherwise it just ends (logged). The message never
+  says the call had no effect. A local program's exchange is not on these
+  clocks.
 
 ### Proxy
 
@@ -382,15 +418,23 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.
-- Buffers the request body (POST bodies are single JSON-RPC messages, ≤ 4 MiB)
+- Buffers the request body (POST bodies are single JSON-RPC messages, ≤ 8 MiB)
   so it can be replayed once after a refresh. Responses are redacted by a
   token-level JSON rewriter that builds no objects: every token is copied byte
   for byte, and only a string (value or key) carrying a credential Scient
-  applied becomes `"[redacted by Scient]"`. Strings are checked after JSON
-  unescaping, tolerant percent decoding (up to three rounds, plain and form) and
-  base64/base64url decoding at every alignment (runs found by a linear scan).
-  A tainted number refuses the message rather than changing its type, and a
-  message's top-level `id` is never altered: kept exactly when it equals an id
+  applied becomes `"[redacted by Scient]"`. Any nonempty credential
+  counts, however short, as a substring anywhere (inside words too); a very
+  short one can garble output, which is the user's choice. Strings are checked
+  after JSON unescaping, tolerant percent decoding (up to three rounds, plain and
+  form; text still encoded after the third round is withheld as unchecked) and
+  base64/base64url decoding, of the plain and each percent-decoded form, at
+  every alignment (runs found by a linear scan). Base64's decoded bytes are not
+  decoded again. The marker itself is not checked, but text that splits a
+  credential around a copy of it is. JSON-RPC framing stays: the envelope's
+  keys, those of its `error`, and `"2.0"`. What cannot be replaced and keep its
+  shape refuses the message: a tainted number, `method` name, or a second key
+  in one object that would also become the marker.
+  A message's top-level `id` is never altered: kept exactly when it equals an id
   the agent sent in this exchange, otherwise the message is refused. Refusals
   are Scient JSON-RPC errors carrying the agent's request id exactly as the
   agent wrote it (never a re-serialized number). Untainted JSON is
@@ -408,14 +452,10 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   Response headers are rebuilt by Scient: content type, a protocol version only
   when it is a known MCP version (2024-11-05, 2025-03-26, 2025-06-18,
   2025-11-25), and the proxy session id; nothing else is forwarded.
-- Every credential Scient holds or applies is at least 16 characters (entered
-  keys, the Basic password half, issued access and refresh tokens, DCR and
-  user client secrets). Shorter ones are refused at entry; issued ones are
-  revoked and the connector marked needs-auth, whatever its previous status;
-  stored legacy material is never applied (a short own client secret must be
-  replaced; a successful sign-in retires short stored DCR registrations at
-  every issuer and redirect URI). They could not be told apart from ordinary
-  text.
+- Scient holds and applies credentials of any nonempty length (entered keys,
+  the Basic password half, bound keys, issued access and refresh tokens, DCR
+  and user client secrets, borrowed tokens, local keys and cookies) and hides
+  each one as above. An empty entered value or Basic password half is refused.
 - Only MCP results pass through. 202/204, `GET` 405 and session 404 keep their
   status with server-owned bodies; every other upstream status or content type
   becomes a server-owned error, so vendor error text never reaches the agent.
@@ -453,6 +493,24 @@ platforms that cannot sync a directory (Windows) skip that step. A removal also
 purges preserved duplicate entries with the same id so they never become live
 after a restart.
 
+### Removed connectors
+
+Decision 9: the person's and agents' removals keep the connector for 30 days. The removal and its
+`removed` entry (the record, `removedAt`, `removedBy`) commit in one write, so the connector's own
+vault entry is never orphaned; Accounts and Source Control credentials were never its to delete.
+The fence above still applies at once: sign-ins, streams and delivery end with the removal. Undo
+(`extensions.connectors.undo`) checks the deadline itself, under the lifecycle lock, refuses a
+destination connected again since (no newer install is overwritten) and a plugin that is off,
+then restores the record with its on/off state, a new `authRevision` and no session from before.
+Its status is what its stored sign-in or key still supports. The sweep runs at startup and daily:
+under the same lock it marks the entry `cleanup: "pending"`, deletes the vault entry, revokes the
+OAuth session best-effort unless the same service is connected again (some services end the whole
+grant), then drops the entry. A failed delete leaves it pending for the next sweep, and Undo of a
+pending entry finishes the cleanup instead. Plugin uninstall cleans up that plugin's entries at
+once. Older builds ignore `removed`; a downgraded build that saves the file drops it, leaving the
+vault entries unreferenced. A local connector's entry lists it; its folder comes back from
+connector history as before.
+
 ### Grants and delivery
 
 At MCP credential issuance (`ProviderSessionManager.prepareMcpSession`) the server
@@ -487,6 +545,36 @@ Adapters map the list into their native formats:
 | Pi                                                  | JSON list in the extension bootstrap; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                         |
 | OMP                                                 | bootstrap list; extension registers each server's tools as `<server>__<tool>`                                                                                                                                                                               |
 
+Settings servers reach agents through the same per-thread resolution as the
+others (`resolveAgentTools`: project settings, then the thread's own switches,
+switched-off servers dropped, `${NAME}` values filled in).
+`settingsServerReachesDriver` (`packages/shared/src/settingsServerDelivery.ts`)
+decides which servers a driver takes; Installed's Works with filter and the
+connector planner both read it, and the planner reserves those servers' names
+(a same-name connector is skipped as `name-collision`) and connection identities
+only for a driver that takes them. Claude, Codex, Cursor and OpenCode take every
+server natively; ACP agents take stdio servers, and HTTP ones only once the agent
+negotiates HTTP MCP. Scient Agent and OMP get theirs in the private bootstrap
+beside the connectors. The extension reaches an HTTP server directly with that
+server's own headers, never the session bearer, and starts a stdio server itself
+(its arguments as given, its variables added to OMP's environment, JSON-RPC one
+message per line), ending it with the OMP process. It cannot sign in, so a server
+with OAuth settings is not sent. Its tools are named like a connector's. The
+bootstrap is read once per OMP process, so a settings change reaches a running
+Scient Agent session only when that session starts again. Pi takes the same
+servers, filtered and filled in by the same code, through its Scient extension:
+the launch puts them in `T3_MCP_SETTINGS_SERVERS` only when Scient's MCP is on,
+and the extension removes that variable as it reads it, so commands Pi runs never
+inherit the keys. Unlike OMP's 0600 file, the values sit in Pi's launch
+environment until then. The extension reaches HTTP servers with their own headers
+and starts stdio servers as OMP's does, and the list also applies from the next
+Pi process. Muse takes HTTP servers natively in its session configuration,
+each optional and with its own headers, never the thread's bearer; a server
+with OAuth settings is left out because Muse cannot sign in. Muse gets no stdio
+servers: its session wire for one carries no arguments, requires an absolute
+command path and sits behind experimental admission, so Scient does not promise
+it.
+
 Pi and OMP register connector tools under names every supported model API
 accepts (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`): the tool name's other characters
 become `_`, a leading digit gains a `_` prefix, and a name that is too long or
@@ -502,6 +590,25 @@ On device runtimes, use `read` for the schema and `write` for JSON arguments.
 On command runtimes, use bash to run `<command> --help` and then
 `<command> <args>` or `<command> -j '<json>'`. Disabling tool commands or
 running without bash exposes the enabled tools directly.
+
+Claude and Codex format connectors with T3's formatter for settings servers
+(`connectorMcpServers`). Installed also lists the environment's
+`settings.mcpServers`, which `takesSettingsServers` shows only for the agents
+that receive them. The top-bar Add makes a connector; Yours' Add server opens
+T3's `McpServerDialog`, the Settings → Tools form, and saves a settings server.
+Settings servers have no Scient egress rules: they reach whatever address or
+command the user typed, as in T3. Each change there sends the entry the client
+saw (`mcpServersExpected`; an add sends none for its name), and the server
+refuses it inside the settings write lock (`mcp-server-changed`) when that entry
+has changed. Otherwise an old copy could pair a new key with an old address. A
+server whose config lacks `mcpServersExpected` ignores the check, so its rows
+are read-only and Add server is hidden, as is a row whose server a managed
+policy locks in whole or in part (a lock on all of `mcpServers` also hides Add
+server). Edit opens the one-line form when only the address or command can
+change; a server with headers, sign-in settings or environment values opens the
+full form, which keeps saved secrets unless retyped. Moving an HTTP server signs
+T3's gateway grant out first, as on Settings → Tools; sign-out works with the
+gateway forced off, so the move saves.
 
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
@@ -550,6 +657,15 @@ Streamable HTTP:
   messages go to the oldest open POST stream, else the GET stream, else a backlog of
   100 replayed to the next GET. Non-JSON stdout lines are dropped; a line over 32 MiB
   stops the session.
+- An agent that lists its tools again on `notifications/tools/list_changed` (by
+  `clientInfo`: Claude Code, OpenCode, and Codex 0.174 or later, whose
+  `mcp_tool_list_changed` feature Scient turns on for threads with connectors) waits at most 4 s
+  for the program's own answer to `initialize` or `tools/list`, counted from its
+  request; resolving keys and preparing a website sign-in before the program starts
+  are not bounded. Scient then answers for it (a tools-only handshake, an empty
+  list), holds the agent's other messages until the program accepts the handshake,
+  and sends `list_changed` once it answers; a late tool list is kept for the agent's
+  next `tools/list`. Every other agent, including Test, waits as before.
 - `DELETE`, a crash, 30 minutes without requests (swept every minute), Remove, Turn
   off, Restart (`extensions.connectors.update` with `restart: true`) and shutdown stop
   the process tree (Scient's `DuplexProcess`). Pending requests are answered with a
@@ -606,8 +722,8 @@ unanswered key links an existing account whose `envName` matches. At start each 
 resolves through `AccountsService.resolveBound` with the `local-connector` consumer
 (no site; Off switches and the account's project scope apply against the thread's
 project; uses appear in Accounts activity). Values reach the program only through its
-environment: a manifest that puts a key in `args` is refused at Add. Values of at
-least 16 characters join the proxy's redaction set. Removing a connector keeps its
+environment: a manifest that puts a key in `args` is refused at Add. Every nonempty
+value joins the proxy's redaction set. Removing a connector keeps its
 Accounts keys.
 
 **Needs setup.** A missing required answer or key (or a linked key Accounts refuses)
@@ -677,12 +793,13 @@ connectors alike through the calls the Extensions page makes:
   the key becomes an Accounts key bound to the connector, the app's client ID and secret go to
   the connector; nothing passes through the chat. Entries that need an address or GitHub's
   Source Control account are refused with that reason. A local add records `changedBy: agent`.
-- `scient_connector_control {connector, action}`: `on`/`off` and `restart` through
-  `connectors.update`; `sign-in` for a hosted OAuth connector starts `startSignIn` with Scient's
+- `scient_connector_control {connector, action}`: refused for a connector the chat's project
+  doesn't receive (delivery's rule). `on`/`off` and `restart` through `connectors.update`;
+  `remove` through `connectors.remove` as the agent's (Removed connectors); `sign-in` for a hosted OAuth connector starts `startSignIn` with Scient's
   own loopback origin and opens the authorization page as the user's own tab in the chat's
   browser (no agent holds it, so there is nothing to take over), or returns the link when the
   chat has no browser. A local connector's sign-in points
-  at `scient_account_sign_in` with its linked account. Removing stays the user's.
+  at `scient_account_sign_in` with its linked account.
 
 `scient_connector_check {connector, calls?}` without a folder runs `connectors.test` on the
 installed connector, hosted ones too, with the chat's project, so a sign-in or key scoped to another
@@ -769,9 +886,8 @@ sign-in's browser profile in a hidden tab, writes them as owner-only files under
 
 The program never gets the password. Every response event is checked against the connector's
 current credentials, so cookies from a new sign-in during a call are covered too, and earlier
-values stay. Keys are redacted from 16 characters wherever they appear. Cookie values are
-redacted from 6 characters, but only as whole tokens, so ordinary output is never mangled. Base64 of
-either is redacted too, and for cookies the whole-token test is applied after decoding. Every exchange checks the sign-in again: whether it exists, covers the site,
+values stay. Keys and cookie values of any length are redacted wherever they appear, in the
+encodings the proxy checks. Every exchange checks the sign-in again: whether it exists, covers the site,
 is on, has global agent access and is in the project's scope. If not, the running copies stop and
 the session files are deleted. A university's own sign-in service stays in the browser.
 
@@ -993,8 +1109,28 @@ installed and enabled in `~/.codex/config.toml`, except OpenAI's host-coupled
 ones. Each check of an enabled, installed Scient Agent reads `--runtime-info`
 once (`scientAgentCapabilities`): `hostCommands` containing `apps` means it runs
 ChatGPT apps, and `enableSources` containing `codex-plugins`, unless the agent's
-`disabledProviders` names it, sets the provider's `usesCodexPlugins`. A failed
-read keeps what the same build last reported.
+`disabledProviders` names it, sets the provider's `usesCodexPlugins`;
+`hostEnvironment` containing `SCIENT_AGENT_CODEX_REMOTE_PLUGINS` as well sets
+`usesCodexRemotePlugins`. A failed read keeps what the same build last reported.
+
+Codex keeps the plugins it installs from OpenAI's online catalogs
+(`openai-curated-remote`, `created-by-me-remote` and the `workspace-*`
+marketplaces; `isCodexRemoteCatalogPlugin`) with the ChatGPT account, not in
+`config.toml`, and only Codex can read that account's list. When a session for
+a Scient Agent with `usesCodexRemotePlugins` is prepared,
+`scientAgentCodexRemotePlugins` asks every Codex instance with the same
+`pluginHomes.codex` (`listPluginRoots`, which may answer from the last listing,
+as plugin keys do) for those that are installed, turned on and unpacked in its
+cache, and joins the lists: accounts sharing a home share its cache. The MCP
+session carries them as `codexRemotePlugins`, and the OMP adapter sets
+`SCIENT_AGENT_CODEX_REMOTE_PLUGINS` (a JSON list of ids) on the agent process,
+replacing any inherited value; the agent loads them from Codex's cache like the
+plugins `config.toml` lists, even when there is no `config.toml`. An instance
+that cannot list them within 10 s is left out. Removing one uses its catalog id
+from a complete `plugin/installed` listing, and fails rather than fall back to
+its `name@marketplace` id, which Codex would accept without removing it. Their
+`codex` audience carries
+`remoteCatalog`, so it reaches only Scient Agents with `usesCodexRemotePlugins`.
 
 Plugins reach an agent only through the home it reads. Claude instances report
 `pluginHomes.claude` (their resolved Claude home); Scient Agent reports

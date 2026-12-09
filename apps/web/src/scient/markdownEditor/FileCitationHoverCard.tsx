@@ -28,7 +28,7 @@ export function FileCitationHoverCard({
     <Tooltip>
       <TooltipTrigger render={trigger} />
       <TooltipPopup side="top" className="max-w-72">
-        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-left">
+        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-start">
           <span className="font-medium text-foreground">{fileName || citation.path}</span>
           {directory ? (
             <span className="line-clamp-3 font-mono text-2xs text-muted-foreground">
@@ -47,7 +47,7 @@ export function FileCitationHoverCard({
               : gt`Lines ${{ start: citation.startLine }}–${{ end: citation.endLine }}`}
           </span>
           {excerpt ? (
-            <span className="mt-0.5 line-clamp-2 border-l-2 border-border pl-1.5 text-muted-foreground">
+            <span className="mt-0.5 line-clamp-2 border-s-2 border-border ps-1.5 text-muted-foreground">
               {excerpt}
             </span>
           ) : null}

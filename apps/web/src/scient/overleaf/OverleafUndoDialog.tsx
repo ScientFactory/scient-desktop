@@ -31,6 +31,7 @@ import {
   undoChangeLabel,
 } from "./overleafModel";
 import type { OverleafConnection } from "./overleafStore";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 type Send = ScientOverleafUndoableSends["sends"][number];
 
@@ -42,7 +43,7 @@ type Phase =
   | { readonly _tag: "failed"; readonly message: string };
 
 function changeName(change: Send["changes"][number]): string {
-  return change.kind === "renamed" ? `${change.to} → ${change.from}` : change.path;
+  return change.kind === "renamed" ? arrowSequence([change.to, change.from]) : change.path;
 }
 
 // Outside the component: the React Compiler does not compile try/catch.

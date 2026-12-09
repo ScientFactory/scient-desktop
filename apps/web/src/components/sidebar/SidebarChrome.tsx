@@ -18,6 +18,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -107,12 +108,12 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       data-sidebar-chrome-header=""
       // SCIENT-FORK:END
       className={cn(
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pe-3",
         isElectron && "drag-region",
       )}
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ms-[calc(var(--workspace-controls-start)-env(safe-area-inset-left))] rtl:ms-[calc(var(--workspace-controls-start)-env(safe-area-inset-right))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
           className="relative top-auto translate-y-0"
@@ -151,7 +152,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           ) : null}
         </div>
         {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
+          <div className="ms-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
             </Badge>
@@ -178,10 +179,10 @@ export function SidebarBrandWidthProbe({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
+      className="pointer-events-none invisible fixed top-0 start-0 flex w-max border-e border-transparent pe-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+      <div className="ms-[var(--workspace-titlebar-content-start)] flex gap-1">
         <SidebarBrandMark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
@@ -245,10 +246,13 @@ function SidebarBrand({
     <Link
       aria-label={gt`${{ name: APP_BASE_NAME }} home`}
       className={cn(
-        "sidebar-brand relative z-10 ml-[var(--workspace-titlebar-content-left)] h-7 w-fit min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset group-data-[collapsible=icon]:hidden",
+        "sidebar-brand relative z-10 ms-[var(--workspace-titlebar-content-start)] h-7 w-fit min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset group-data-[collapsible=icon]:hidden",
         onBackdrop ? "sidebar-brand-on-stage" : "text-foreground",
       )}
       data-stage-variant={stageVariant ?? undefined}
+      // SCIENT-FORK:START — a mark keeps its order right to left.
+      data-brand-lockup=""
+      // SCIENT-FORK:END
       to="/"
     >
       <ScientSymbol className="size-4" />
@@ -268,7 +272,7 @@ function SidebarBrand({
 
 function SidebarBrandMark({ onBackdrop: _onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
+    <span className="inline-flex min-w-0 items-center gap-1.5" data-brand-lockup="">
       <ScientSymbol className="size-4" />
       <span className="text-base font-semibold tracking-tight">{APP_BASE_NAME}</span>
     </span>
@@ -304,7 +308,7 @@ function SidebarUtilityItem({
 }
 
 // SCIENT-FORK: exported for Scient's update-pill and utility-row tests.
-export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   // SCIENT-FORK:START — the footer row and the Scient icon rail share the utility actions.
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -327,6 +331,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
+  const [hiddenEntries] = useHiddenNavigationEntries();
 
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -335,7 +340,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   return (
     // Container width follows the sidebar resize, rather than the app window.
-    <div className="@container/sidebar-utilities pl-1">
+    <div className="@container/sidebar-utilities ps-1">
       <SidebarMenu className="flex-row items-center @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=secondary]]:hidden @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=overflow]]:block">
         {isOnUtilityPage ? (
           <SidebarMenuItem className="min-w-0 flex-1">
@@ -359,26 +364,28 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               label={gt`Settings`}
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported ? (
+            {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest />}
                 label={gt`Pull Requests`}
                 onClick={handlePullRequestsClick}
               />
             ) : null}
-            {issuesSupported ? (
+            {issuesSupported && !hiddenEntries.includes("issues") ? (
               <SidebarUtilityItem
                 icon={<IssueGlyph.issue />}
                 label={gt({ context: "sidebar link to the list of issues" })`Issues`}
                 onClick={handleIssuesClick}
               />
             ) : null}
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt`Usage`}
-              onClick={handleUsageClick}
-              secondary
-            />
+            {!hiddenEntries.includes("usage") ? (
+              <SidebarUtilityItem
+                icon={<ChartNoAxesColumnIcon />}
+                label={gt`Usage`}
+                onClick={handleUsageClick}
+                secondary
+              />
+            ) : null}
             {/* SCIENT-FORK:START — Scient Cloud conversations. */}
             {cloudAvailable ? (
               <SidebarUtilityItem
@@ -411,10 +418,12 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                     <ImportIcon />
                     <T>Import conversation</T>
                   </MenuItem>
-                  <MenuItem onClick={handleUsageClick}>
-                    <ChartNoAxesColumnIcon />
-                    <T>Usage</T>
-                  </MenuItem>
+                  {!hiddenEntries.includes("usage") ? (
+                    <MenuItem onClick={handleUsageClick}>
+                      <ChartNoAxesColumnIcon />
+                      <T>Usage</T>
+                    </MenuItem>
+                  ) : null}
                   {/* SCIENT-FORK:START — Scient Cloud conversations. */}
                   {cloudAvailable ? (
                     <MenuItem onClick={handleCloudClick}>
@@ -465,7 +474,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       {utilities ? (
         <SidebarUtilityMenu />
       ) : (
-        <div className="pl-1">
+        <div className="ps-1">
           <SidebarMenu className="flex-row items-center">
             <SidebarThreadUndoNotice />
           </SidebarMenu>

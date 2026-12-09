@@ -7,18 +7,15 @@ import {
   PREFERRED_DEFAULT_ANTIGRAVITY_MODELS,
   type AntigravitySettings,
   type ModelCapabilities,
-  type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderState,
 } from "@t3tools/contracts";
-import { causeErrorTag } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -31,13 +28,9 @@ import {
   parseGenericCliVersion,
   providerModelsFromSettings,
   type CommandResult,
+  type ProviderProbeResult,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 
 type LegacyAntigravitySettings = Pick<
   AntigravitySettings,
@@ -52,6 +45,12 @@ const ANTIGRAVITY_PRESENTATION = {
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
+const GOOGLE_ACCOUNT_AUTH: ServerProviderAuth = {
+  status: "unknown",
+  required: true,
+  type: "oauth",
+  label: "Google account",
+};
 
 const VERSION_PROBE_TIMEOUT_MS = 8_000;
 const MODEL_DISCOVERY_TIMEOUT_MS = 15_000;
@@ -93,35 +92,19 @@ export const buildInitialAntigravityProviderSnapshot = Effect.fn(
   antigravitySettings: LegacyAntigravitySettings,
 ): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = antigravityModelsFromSettings(antigravitySettings.customModels);
-
-  if (!antigravitySettings.enabled) {
-    return buildServerProvider({
-      presentation: ANTIGRAVITY_PRESENTATION,
-      enabled: false,
-      checkedAt,
-      models,
-      probe: {
-        installed: false,
-        version: null,
-        status: "warning",
-        auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-        message: "Antigravity is disabled in Scient settings.",
-      },
-    });
-  }
-
   return buildServerProvider({
     presentation: ANTIGRAVITY_PRESENTATION,
-    enabled: true,
+    enabled: antigravitySettings.enabled,
     checkedAt,
-    models,
+    models: antigravityModelsFromSettings(antigravitySettings.customModels),
     probe: {
-      installed: true,
+      installed: antigravitySettings.enabled,
       version: null,
       status: "warning",
-      auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-      message: "Checking Antigravity CLI availability...",
+      auth: GOOGLE_ACCOUNT_AUTH,
+      message: antigravitySettings.enabled
+        ? "Checking Antigravity CLI availability..."
+        : "Antigravity is disabled in Scient settings.",
     },
   });
 });
@@ -334,13 +317,6 @@ const runAgyCommand = Effect.fn("LegacyAntigravityProvider.runAgyCommand")(funct
   return { stdout, stderr, code: exitCode } satisfies CommandResult;
 }, Effect.scoped);
 
-export interface AntigravityProbeResult {
-  readonly version: string | null;
-  readonly status: Exclude<ServerProviderState, "disabled">;
-  readonly auth: ServerProviderAuth;
-  readonly message?: string;
-}
-
 function buildAntigravityCliCommandMissingMessage(binaryPath: string): string {
   return [
     `Antigravity CLI command \`${binaryPath}\` was not found.`,
@@ -355,20 +331,22 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
   ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const fallbackModels = antigravityModelsFromSettings(antigravitySettings.customModels);
+    const result = (probe: ProviderProbeResult, models = fallbackModels) =>
+      buildServerProvider({
+        presentation: ANTIGRAVITY_PRESENTATION,
+        enabled: antigravitySettings.enabled,
+        checkedAt,
+        models,
+        probe,
+      });
 
     if (!antigravitySettings.enabled) {
-      return buildServerProvider({
-        presentation: ANTIGRAVITY_PRESENTATION,
-        enabled: false,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: false,
-          version: null,
-          status: "warning",
-          auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-          message: "Antigravity is disabled in Scient settings.",
-        },
+      return result({
+        installed: false,
+        version: null,
+        status: "warning",
+        auth: GOOGLE_ACCOUNT_AUTH,
+        message: "Antigravity is disabled in Scient settings.",
       });
     }
 
@@ -384,53 +362,35 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
       yield* Effect.logWarning("Antigravity CLI health check failed.", {
         errorTag: error._tag,
       });
-      return buildServerProvider({
-        presentation: ANTIGRAVITY_PRESENTATION,
-        enabled: antigravitySettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: !isCommandMissingCause(error),
-          version: null,
-          status: "error",
-          auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-          message: isCommandMissingCause(error)
-            ? buildAntigravityCliCommandMissingMessage(antigravitySettings.binaryPath || "agy")
-            : "Failed to execute Antigravity CLI health check.",
-        },
+      return result({
+        installed: !isCommandMissingCause(error),
+        version: null,
+        status: "error",
+        auth: GOOGLE_ACCOUNT_AUTH,
+        message: isCommandMissingCause(error)
+          ? buildAntigravityCliCommandMissingMessage(antigravitySettings.binaryPath || "agy")
+          : "Failed to execute Antigravity CLI health check.",
       });
     }
 
     if (Option.isNone(versionResult.success)) {
-      return buildServerProvider({
-        presentation: ANTIGRAVITY_PRESENTATION,
-        enabled: antigravitySettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version: null,
-          status: "error",
-          auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-          message: "Antigravity CLI is installed but timed out while running `agy --version`.",
-        },
+      return result({
+        installed: true,
+        version: null,
+        status: "error",
+        auth: GOOGLE_ACCOUNT_AUTH,
+        message: "Antigravity CLI is installed but timed out while running `agy --version`.",
       });
     }
 
     const versionOutput = versionResult.success.value;
     if (versionOutput.code !== 0) {
-      return buildServerProvider({
-        presentation: ANTIGRAVITY_PRESENTATION,
-        enabled: antigravitySettings.enabled,
-        checkedAt,
-        models: fallbackModels,
-        probe: {
-          installed: true,
-          version: null,
-          status: "error",
-          auth: { status: "unknown", required: true, type: "oauth", label: "Google account" },
-          message: "Antigravity CLI is installed, but `agy --version` failed.",
-        },
+      return result({
+        installed: true,
+        version: null,
+        status: "error",
+        auth: GOOGLE_ACCOUNT_AUTH,
+        message: "Antigravity CLI is installed, but `agy --version` failed.",
       });
     }
     const version = parseGenericCliVersion(`${versionOutput.stdout}\n${versionOutput.stderr}`);
@@ -443,12 +403,7 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
     let discoveryWarning: string | undefined = version
       ? undefined
       : "Antigravity CLI did not report a recognizable version.";
-    let auth: ServerProviderAuth = {
-      status: "unknown",
-      required: true,
-      type: "oauth",
-      label: "Google account",
-    };
+    let auth = GOOGLE_ACCOUNT_AUTH;
     let authenticationWarning: string | undefined;
     const discoveryOutcome = yield* runAgyCommand(
       antigravitySettings,
@@ -503,52 +458,9 @@ export const checkAntigravityProviderStatus = Effect.fn("checkAntigravityProvide
         .filter((v): v is string => v !== undefined)
         .join(" ") || undefined;
 
-    return buildServerProvider({
-      presentation: ANTIGRAVITY_PRESENTATION,
-      enabled: antigravitySettings.enabled,
-      checkedAt,
+    return result(
+      { installed: true, version, status, auth, ...(message ? { message } : {}) },
       models,
-      probe: {
-        installed: true,
-        version,
-        status,
-        auth,
-        ...(message ? { message } : {}),
-      },
-    });
+    );
   },
 );
-
-/**
- * Background maintenance enrichment for an Antigravity snapshot.
- *
- * Used by `AntigravityDriver` as the `makeManagedServerProvider.enrichSnapshot`
- * hook: republishes update/version advisory metadata without performing any
- * model or capability discovery.
- */
-export const enrichAntigravitySnapshot = (input: {
-  readonly snapshot: ServerProvider;
-  readonly maintenanceCapabilities: ProviderMaintenanceCapabilities;
-  readonly enableProviderUpdateChecks?: boolean;
-  readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
-  readonly stampIdentity?: (snapshot: ServerProvider) => ServerProvider;
-  readonly httpClient: HttpClient.HttpClient;
-  readonly latestVersions: ProviderLatestVersions.ProviderLatestVersions["Service"];
-}): Effect.Effect<void> => {
-  const { snapshot, publishSnapshot } = input;
-  const stampIdentity = input.stampIdentity ?? ((value) => value);
-
-  return enrichProviderSnapshotWithVersionAdvisory(snapshot, input.maintenanceCapabilities, {
-    enableProviderUpdateChecks: input.enableProviderUpdateChecks,
-  }).pipe(
-    Effect.provideService(HttpClient.HttpClient, input.httpClient),
-    Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, input.latestVersions),
-    Effect.tap((enrichedSnapshot) => publishSnapshot(stampIdentity(enrichedSnapshot))),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Antigravity version advisory enrichment failed", {
-        errorTag: causeErrorTag(cause),
-      }).pipe(Effect.asVoid),
-    ),
-    Effect.asVoid,
-  );
-};

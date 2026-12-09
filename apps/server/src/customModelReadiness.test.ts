@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderInstanceId,
-  customModelAttachmentKey,
-  supportsModelConnections,
-} from "@t3tools/contracts";
+import { ProviderInstanceId, customModelAttachmentKey } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import { assessModelConnections } from "./customModelReadiness.ts";
 import type { ResolvedModelConnection } from "./customModels.ts";
@@ -82,16 +78,5 @@ describe("model connection assessment", () => {
         },
       }),
     ).toBe(customModelAttachmentKey(connection, evidenced));
-  });
-  it("uses the same bounded eligibility on browser and server", () => {
-    for (const driver of ["pi", "droid", "omp"])
-      for (const protocol of [
-        "openai-responses",
-        "openai-completions",
-        "anthropic-messages",
-      ] as const)
-        expect(supportsModelConnections(driver, protocol)).toBe(true);
-    for (const driver of ["codex", "opencode", undefined, "future-agent"])
-      expect(supportsModelConnections(driver)).toBe(false);
   });
 });

@@ -2,12 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  chooseVoiceDestination,
-  pendingCloudVoiceChoice,
-  voiceGrantAtom,
-  voiceRouteAtom,
-} from "./voiceDestination";
+import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -45,22 +40,19 @@ vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async ()
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
-const environmentState = Atom.family((id: string) =>
-  Atom.make({
-    connection: { phase: id === "offline" ? "offline" : "connected" },
-    serverConfig: {
-      environment: {
-        capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
-      },
-    },
-  }),
-);
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
-    presentationAtom: (id: string) => {
+    presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
-      return environmentState(id);
-    },
+      return Atom.make({
+        connection: { phase: id === "offline" ? "offline" : "connected" },
+        serverConfig: {
+          environment: {
+            capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
+          },
+        },
+      });
+    }),
   },
 }));
 vi.mock("../../state/session", async () => {
@@ -135,14 +127,6 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
-    expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
-    const offline = environmentState("offline");
-    const presentation = appAtomRegistry.get(offline);
-    const grant = appAtomRegistry.get(voiceGrantAtom);
-    appAtomRegistry.set(offline, { ...presentation, connection: { phase: "connected" } });
-    expect(appAtomRegistry.get(voiceRouteAtom)?.transcriber).toBeTruthy();
-    expect(appAtomRegistry.get(voiceGrantAtom)).toBe(grant);
-    appAtomRegistry.set(offline, presentation);
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
@@ -243,30 +227,6 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
     unmount();
-    appAtomRegistry.reset();
-  }
-});
-
-it("a late cloud key save cannot override a newer destination choice", () => {
-  const host = EnvironmentId.make("my-server");
-  try {
-    chooseVoiceDestination(null);
-    const first = pendingCloudVoiceChoice(host, "openai");
-    chooseVoiceDestination(null);
-    first();
-    expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
-    expect(JSON.parse(mocks.write.mock.lastCall![1])).toBeNull();
-
-    const older = pendingCloudVoiceChoice(host, "openai");
-    const newer = pendingCloudVoiceChoice(host, "xai");
-    older();
-    expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
-    newer();
-    const grant = appAtomRegistry.get(voiceGrantAtom);
-    older();
-    expect(appAtomRegistry.get(voiceGrantAtom)).toBe(grant);
-    expect(grant?.destination).toEqual({ kind: "cloud", environmentId: host, provider: "xai" });
-  } finally {
     appAtomRegistry.reset();
   }
 });

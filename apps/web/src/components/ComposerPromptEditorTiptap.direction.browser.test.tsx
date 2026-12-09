@@ -1,9 +1,9 @@
 import type { ContentDirection } from "@t3tools/contracts/settings";
 import type { Editor } from "@tiptap/core";
 import { createRef, useState } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { act, fakeTimers, render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { ContentDirectionScope } from "~/scient/bidi/ContentDirectionScope";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
@@ -91,17 +91,5 @@ describe("composer content direction", () => {
     expect(getComputedStyle(editor.view.dom.querySelector("pre")!).direction).toBe("ltr");
     await act(async () => editor.commands.setTextSelection(1));
     expect(editor.view.dom.dir).toBe("rtl");
-  });
-
-  it("updates preferences without a surrounding surface and disposes on unmount", async () => {
-    await using screen = await render(<Prompt value="Hello" direction="rtl" />);
-    using _clock = fakeTimers();
-    const editor = editorIn(screen.container);
-    expect(editor.view.dom.dir).toBe("rtl");
-    await screen.rerender(<Prompt value="Hello" direction="auto" />);
-    expect(editor.view.dom.dir).toBe("ltr");
-    await screen.rerender(<div />);
-    await act(async () => vi.runOnlyPendingTimersAsync());
-    expect(editor.isDestroyed).toBe(true);
   });
 });

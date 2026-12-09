@@ -19,11 +19,11 @@ import {
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_FORMAT_MINOR_VERSION,
   SCIC_MEDIA_TYPE,
-  type ConversationAttachment,
   type ConversationImportId,
   type ConversationImportWarning,
   type Sha256Digest,
 } from "@t3tools/contracts";
+import { snapshotAttachments } from "@scientfactory/conversation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -466,17 +466,6 @@ function checkEntryDigest(read: ReadEntryResult, declared: ScicManifestEntry): v
   }
 }
 
-function snapshotAttachmentOccurrences(
-  snapshot: ConversationSnapshotV1,
-): ReadonlyArray<ConversationAttachment> {
-  return [
-    ...snapshot.messages.flatMap((message) => message.attachments),
-    ...snapshot.questionAnswers.flatMap((answer) =>
-      answer.items.flatMap((item) => item.attachments),
-    ),
-  ];
-}
-
 /**
  * Reads and verifies `conversation.json`, stages its bytes when asked, and
  * parses it. The bytes and their text go out of scope here, before the
@@ -657,7 +646,7 @@ async function readPackage(
     }
     const referenced = new Set<string>();
     const pastedText = new Map<string, boolean>();
-    for (const attachment of snapshotAttachmentOccurrences(snapshot)) {
+    for (const attachment of snapshotAttachments(snapshot)) {
       const resource = resources.get(attachment.localId);
       if (
         !resource ||

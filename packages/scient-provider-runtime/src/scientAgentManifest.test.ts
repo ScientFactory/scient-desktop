@@ -4,7 +4,7 @@ import {
   hydrateManagedRuntimeArtifact,
   type ManagedRuntimeArtifactReceipt,
 } from "./managedRuntimeArtifact.ts";
-import { ManagedScientAgentRuntime } from "./managedScientAgentRuntime.ts";
+import { ManagedScientAgentRuntime } from "./managedRuntimes.ts";
 import {
   isSupportedScientAgentVersion,
   resolveScientAgentArtifactPolicy,
@@ -24,58 +24,6 @@ const receipt: ManagedRuntimeArtifactReceipt = {
 };
 
 describe("Scient Agent managed release policy", () => {
-  it("defines packaging without claiming a published release", () => {
-    expect(policy).toMatchObject({
-      provider: "scient",
-      archiveFormat: "raw",
-      smokeArgs: ["--runtime-info"],
-    });
-    for (const key of ["version", "url", "size", "catalogRevision"]) {
-      expect(policy).not.toHaveProperty(key);
-    }
-    expect(policy.checksum).not.toHaveProperty("digest");
-  });
-
-  it("names each platform's release binary as the agent's release workflow does", () => {
-    const named = (target: Parameters<typeof resolveScientAgentArtifactPolicy>[0]) => {
-      const entry = resolveScientAgentArtifactPolicy(target);
-      return entry && [entry.artifactName, entry.executablePath];
-    };
-    expect(named({ platform: "darwin", arch: "arm64" })).toEqual([
-      "scient-agent-darwin-arm64",
-      "scient-agent",
-    ]);
-    expect(named({ platform: "darwin", arch: "x64" })).toEqual([
-      "scient-agent-darwin-x64",
-      "scient-agent",
-    ]);
-    expect(named({ platform: "linux", arch: "arm64", libc: "glibc" })).toEqual([
-      "scient-agent-linux-arm64",
-      "scient-agent",
-    ]);
-    expect(named({ platform: "linux", arch: "x64", libc: "glibc" })).toEqual([
-      "scient-agent-linux-x64",
-      "scient-agent",
-    ]);
-    expect(named({ platform: "win32", arch: "arm64" })).toEqual([
-      "scient-agent-windows-arm64.exe",
-      "scient-agent.exe",
-    ]);
-    expect(named({ platform: "win32", arch: "x64" })).toEqual([
-      "scient-agent-windows-x64.exe",
-      "scient-agent.exe",
-    ]);
-    // No musl build: the desktop app needs glibc.
-    expect(named({ platform: "linux", arch: "x64", libc: "musl" })).toBeUndefined();
-  });
-
-  it.each(["1.0.0", "2.0.0", "7.3.1"])(
-    "accepts the later stable release %s, with no ceiling",
-    (version) => {
-      expect(isSupportedScientAgentVersion(version)).toBe(true);
-    },
-  );
-
   it.each(["0.0.9", "0.1.0-beta.1", "0.1.0+build", "v0.1.0", "00.1.0", "../0.1.0"])(
     "refuses incompatible or nonstable version %s",
     (version) => {

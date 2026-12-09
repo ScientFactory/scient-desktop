@@ -63,7 +63,7 @@ export function FeedbackRequestCard(props: {
           }
         />
         <CollapsiblePanel>
-          <div className="pt-2 pb-1 pl-5">
+          <div className="pt-2 pb-1 ps-5">
             <FeedbackPreview preview={item.preview} />
           </div>
         </CollapsiblePanel>

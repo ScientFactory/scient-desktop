@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
-import timelineVideoUrl from "../../../test/fixtures/silent-video.mp4?url";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -173,10 +172,6 @@ describe("MessagesTimeline work rows", () => {
     ],
     ["first paragraph\n\nsecond paragraph", "first paragraph second paragraph", 0],
     ["- first\n- second", "first second", 0],
-    ["first  \nsecond", "first second", 0],
-    ["![image description](image.png)", "image description", 0],
-    ["![](image.png)", "Thought", 0],
-    ["---", "Thought", 0],
   ] as const)(
     "shows plain text for a V2 reasoning preview: %s",
     async (markdown, expected, strongCount) => {
@@ -208,15 +203,6 @@ describe("MessagesTimeline work rows", () => {
 const MESSAGE_CREATED_AT = CREATED_AT;
 
 const buildProps = baseProps;
-function buildLongUserMessageText(tail = "deep hidden detail only after expand") {
-  return Array.from(
-    {
-      length: 9,
-    },
-    (_, index) =>
-      index === 8 ? tail : `Line ${index + 1}: ${"verbose prompt content ".repeat(8).trim()}`,
-  ).join("\n");
-}
 function buildUserTimelineEntry(text: string) {
   return {
     id: "entry-1",
@@ -234,167 +220,6 @@ function buildUserTimelineEntry(text: string) {
   };
 }
 
-function buildSnapShotTimelineEntry(previewUrl?: string) {
-  const entry = buildUserTimelineEntry("First prompt.");
-  return {
-    ...entry,
-    message: {
-      ...entry.message,
-      attachments: [
-        {
-          type: "image" as const,
-          id: "attachment-1",
-          name: "screenshot.png",
-          mimeType: "image/png",
-          sizeBytes: 1,
-          ...(previewUrl
-            ? {
-                previewUrl,
-              }
-            : {}),
-          source: {
-            kind: "snap-shot" as const,
-            capturedAt: "2026-03-17T19:12:28.000Z",
-            appName: "Terminal",
-            windowTitle: "t3code — Tests",
-            appIconDataUrl: "data:image/png;base64,aWNvbg==",
-          },
-        },
-      ],
-    },
-  };
-}
-
-// regression: 299404a754 feat(desktop): add cross-platform window capture (#8103)
-it("does not render window details before the preview URL resolves", async () => {
-  await using screen = await renderElement(
-    <MessagesTimeline {...buildProps()} timelineEntries={[buildSnapShotTimelineEntry()]} />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain("screenshot.png");
-  expect(markup).not.toContain("Terminal");
-  expect(markup).not.toContain("t3code — Tests");
-  expect(markup).not.toContain('src="data:image/png;base64,aWNvbg=="');
-  expect(markup).not.toContain("h-28 w-52 max-w-full");
-});
-// regression: 7751299848 feat(web): preview document attachments in the file viewer (#9292)
-it("gives browser documents separate preview and download controls", async () => {
-  const entry = {
-    ...buildUserTimelineEntry("Read the report."),
-    message: {
-      ...buildUserTimelineEntry("Read the report.").message,
-      attachments: [
-        {
-          type: "file" as const,
-          id: "attachment-report-pdf",
-          name: "report.pdf",
-          mimeType: "application/pdf",
-          sizeBytes: 42,
-          previewUrl: "https://environment.test/api/assets/report.pdf",
-        },
-      ],
-    },
-  };
-  await using screen = await renderElement(
-    <MessagesTimeline {...buildProps()} timelineEntries={[entry]} />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain('aria-label="Preview report.pdf"');
-  expect(markup).toContain('aria-label="Download report.pdf"');
-  expect(markup).not.toContain('download="report.pdf"');
-  expect(markup).not.toContain('alt="report.pdf"');
-});
-// regression: 922bd69225 refactor(media): unify file and media previews across clients (#9253)
-it("renders video attachments with the shared video player", async () => {
-  const entry = {
-    ...buildUserTimelineEntry("Watch the demo."),
-    message: {
-      ...buildUserTimelineEntry("Watch the demo.").message,
-      attachments: [
-        {
-          type: "file" as const,
-          id: "attachment-demo-mp4",
-          name: "demo.mp4",
-          mimeType: "video/mp4",
-          sizeBytes: 42,
-          previewUrl: new URL(timelineVideoUrl, window.location.href).href,
-        },
-      ],
-    },
-  };
-  await using screen = await renderElement(
-    <MessagesTimeline {...buildProps()} timelineEntries={[entry]} />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain("<video");
-  expect(markup).toContain('aria-label="demo.mp4"');
-  expect(markup).not.toContain("Expand demo.mp4");
-});
-// regression: 922bd69225 refactor(media): unify file and media previews across clients (#9253)
-it("shows the filename while an optimistic video is unavailable", async () => {
-  const entry = {
-    ...buildUserTimelineEntry("Uploading the demo."),
-    message: {
-      ...buildUserTimelineEntry("Uploading the demo.").message,
-      attachments: [
-        {
-          type: "file" as const,
-          id: "optimistic-demo-mp4",
-          name: "pending-demo.mp4",
-          mimeType: "video/mp4",
-          sizeBytes: 42,
-          downloadable: false,
-        },
-      ],
-    },
-  };
-  await using screen = await renderElement(
-    <MessagesTimeline {...buildProps()} timelineEntries={[entry]} />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).not.toContain("<video");
-  expect(markup).toContain(">pending-demo.mp4</div>");
-});
-// regression: 4fed6cfb35 feat: add inline file previews and attachment chips across surfaces (#11265)
-it("renders an ordinary file with preview and download controls without creating its URL in advance", async () => {
-  const entry = {
-    ...buildUserTimelineEntry("Read the report."),
-    message: {
-      ...buildUserTimelineEntry("Read the report.").message,
-      attachments: [
-        {
-          type: "file" as const,
-          id: "attachment-report-pdf",
-          name: "archive.zip",
-          mimeType: "application/zip",
-          sizeBytes: 42,
-        },
-      ],
-    },
-  };
-  await using screen = await renderElement(
-    <MessagesTimeline {...buildProps()} timelineEntries={[entry]} />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain('aria-label="Preview archive.zip"');
-  expect(markup).toContain('aria-label="Download archive.zip"');
-  expect(markup).not.toContain("<a href=");
-});
 // regression: da7c4f234d test(web): chat markdown and timeline tests run in a real browser (#20905)
 it("renders unknown attachment types as inert rows instead of crashing", async () => {
   const entry = {
@@ -427,36 +252,6 @@ it("renders unknown attachment types as inert rows instead of crashing", async (
   expect(markup).not.toContain("<a href=");
 });
 
-// regression: 4a9edff4c1 feat(web): collapse tool activity into one line (#7152)
-it("summarizes changed files in one line", async () => {
-  await using screen = await renderElement(
-    <MessagesTimeline
-      {...buildProps()}
-      timelineEntries={[
-        {
-          id: "entry-1",
-          kind: "work",
-          createdAt: "2026-03-17T19:12:28.000Z",
-          entry: {
-            id: "work-1",
-            createdAt: "2026-03-17T19:12:28.000Z",
-            label: "Updated files",
-            tone: "tool",
-            changedFiles: ["C:/Users/mike/dev-stuff/t3code/apps/web/src/session-logic.ts"],
-          },
-        },
-      ]}
-      workspaceRoot="C:/Users/mike/dev-stuff/t3code"
-    />,
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-timeline-row-kind]")).not.toBeNull(),
-  );
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain("Changed 1 file");
-  expect(markup).not.toContain("C:/Users/mike/dev-stuff/t3code/apps/web/src/session-logic.ts");
-});
-
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — first-message framing and snapshot metadata survive actual image decoding.
@@ -465,31 +260,6 @@ it("summarizes changed files in one line", async () => {
 
 // SCIENT-FORK:START — disclosure preserves reader ownership after restoration (UPSTREAM.md).
 
-// regression: 99efaa0faa Collapse long user messages by default (#2180)
-it("renders collapse controls for long user messages", async () => {
-  await using screen = await renderElement(
-    <MessagesTimeline
-      {...buildProps()}
-      timelineEntries={[buildUserTimelineEntry(buildLongUserMessageText())]}
-    />,
-  );
-  // The browser restores first; static rendering never runs the list's onLoad effect.
-  await vi.waitFor(() => {
-    expect(
-      screen.container
-        .querySelector("[data-scient-list-probe]")
-        ?.getAttribute("data-maintain-visible-content-position-size"),
-    ).toBe("true");
-  });
-  const markup = screen.container.innerHTML;
-  expect(markup).toContain("Show full message");
-  // Prompt disclosure resizes the row without transferring reader ownership.
-  expect(markup).not.toContain('data-maintain-scroll-at-end="enabled"');
-  expect(markup).toContain('data-maintain-visible-content-position-size="true"');
-  expect(markup).toContain('data-user-message-collapsed="true"');
-  expect(markup).toContain('data-user-message-fade="true"');
-  expect(markup).toContain('data-user-message-footer="true"');
-});
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — attachment chips compose with upstream's nested work disclosures.

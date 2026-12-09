@@ -147,36 +147,21 @@ export function AuthoringKeybindingsSettings({
     setEditing({ id, index, draft, original: draft, captured: false, snapshot });
     setError("");
   };
+  const saveEditedKeys = (edit: NonNullable<typeof editing>, keys: readonly string[]) => {
+    const { preferences } = edit.snapshot;
+    const overrides = { ...preferences.overrides, [edit.id]: keys };
+    if (save({ ...preferences, overrides }, edit.snapshot)) setEditing(null);
+  };
   const saveEditing = (keys: readonly string[]) => {
     if (!editing?.draft.trim()) return;
     const next = [...keys];
     next.splice(editing.index, editing.index < keys.length ? 1 : 0, editing.draft.trim());
-    if (
-      save(
-        {
-          ...editing.snapshot.preferences,
-          overrides: { ...editing.snapshot.preferences.overrides, [editing.id]: next },
-        },
-        editing.snapshot,
-      )
-    ) {
-      setEditing(null);
-    }
+    saveEditedKeys(editing, next);
   };
   const removeEditing = (keys: readonly string[]) => {
     if (!editing || editing.index >= keys.length) return;
     const next = keys.filter((_, index) => index !== editing.index);
-    if (
-      save(
-        {
-          ...editing.snapshot.preferences,
-          overrides: { ...editing.snapshot.preferences.overrides, [editing.id]: next },
-        },
-        editing.snapshot,
-      )
-    ) {
-      setEditing(null);
-    }
+    saveEditedKeys(editing, next);
   };
   const captureInput = (
     id: string,
@@ -314,7 +299,7 @@ export function AuthoringKeybindingsSettings({
                       }
                     />
                   </div>
-                  <div className="border-t border-border/40 sm:border-t-0 sm:border-l sm:pl-3">
+                  <div className="border-t border-border/40 sm:border-t-0 sm:border-s sm:ps-3">
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
                       title={gt`Shift+Enter adds a matrix row`}

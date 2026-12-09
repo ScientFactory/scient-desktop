@@ -206,19 +206,6 @@ describe("qualified Compute recipes", () => {
     expect(restarted.latest()?.revision).toBe(candidate().revision);
     expect(restarted.state()).toBe("unavailable");
   });
-  it("uses bundled metadata offline and never claims a current check", async () => {
-    const request = vi.fn(async () => {
-      throw new Error("offline");
-    });
-    const catalog = source(request);
-    await catalog.refresh();
-    await catalog.refresh();
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(catalog.state()).toBe("unavailable");
-    expect(
-      (await catalog.prepare("install", null, new AbortController().signal)).recipe.revision,
-    ).toBe(baseline.revision);
-  });
   it("falls back to shipped files for a first offline install, but never for Update", async () => {
     const known = source(requestFor());
     await known.refresh();
@@ -365,24 +352,6 @@ describe("qualified Compute recipes", () => {
       expect(catalog.latest()?.revision).toBe(candidate().revision);
       expect(catalog.state()).toBe("unavailable");
     }
-  });
-  it("handles 304 without losing the cached recipe", async () => {
-    const request = requestFor()
-      .mockResolvedValueOnce(new Response(JSON.stringify(feed()), { headers: { etag: "v2" } }))
-      .mockResolvedValueOnce(new Response(null, { status: 304 }));
-    const catalog = source(request);
-    await catalog.refresh();
-    clock += 3_600_001;
-    await catalog.refresh();
-    expect(request.mock.calls[1]?.[1]?.headers).toEqual({ "If-None-Match": "v2" });
-    expect(catalog.latest()?.revision).toBe(candidate().revision);
-  });
-  it("does not materialize a cancelled request", async () => {
-    const catalog = source(requestFor());
-    const abort = new AbortController();
-    abort.abort();
-    await expect(catalog.prepare("install", null, abort.signal)).rejects.toThrow();
-    expect(await NodeFSP.readdir(root)).not.toContain(recipeIdentity(candidate()));
   });
   it("cancels immediately while a shared check remains in flight", async () => {
     let finish!: (response: Response) => void;

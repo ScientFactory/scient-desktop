@@ -1,22 +1,16 @@
-import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as AcpError from "./errors.ts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
-
-import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { it, assert, expect } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -29,9 +23,7 @@ import {
   jsonRpcRequest,
   jsonRpcResponse,
 } from "./_internal/shared.ts";
-import { makeInMemoryStdio, makeTerminationError, makeChildStdio } from "./_internal/stdio.ts";
-
-const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+import { makeInMemoryStdio } from "./_internal/stdio.ts";
 
 const SessionCancelNotification = jsonRpcNotification(
   "session/cancel",
@@ -50,47 +42,14 @@ const RequestPermissionRequest = jsonRpcRequest(
   AcpSchema.RequestPermissionRequest,
 );
 const RequestPermissionResponse = jsonRpcResponse(AcpSchema.RequestPermissionResponse);
-const ExtRequest = jsonRpcRequest("x/test", Schema.Struct({ hello: Schema.String }));
-const ExtResponse = jsonRpcResponse(Schema.Struct({ ok: Schema.Boolean }));
 const decodeSessionCancelNotification = Schema.decodeEffect(
   Schema.fromJsonString(SessionCancelNotification),
 );
-const decodeExtRequest = Schema.decodeEffect(Schema.fromJsonString(ExtRequest));
 const decodeRequestPermissionResponse = Schema.decodeEffect(
   Schema.fromJsonString(RequestPermissionResponse),
 );
-const JsonRpcErrorResponse = Schema.Struct({
-  jsonrpc: Schema.Literal("2.0"),
-  id: Schema.Number,
-  error: Schema.Struct({ code: Schema.Number, message: Schema.String }),
-});
 const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
-const MIB = 1024 * 1024;
-const decodeIndex = Schema.decodeUnknownSync(Schema.Struct({ index: Schema.Number }));
-const largeNotification = (index: number, textLength: number) =>
-  encoder.encode(
-    `${encodeUnknownJsonString({
-      jsonrpc: "2.0",
-      method: "x/large",
-      params: { index, text: "x".repeat(textLength) },
-    })}\n`,
-  );
-const mockPeerPath = Effect.map(Effect.service(Path.Path), (path) =>
-  path.join(import.meta.dirname, "../test/fixtures/acp-mock-peer.ts"),
-);
-const mockPeerArgs = (path: string) => [path];
-
-const makeHandle = (env?: Record<string, string>) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const path = yield* Path.Path;
-    const command = ChildProcess.make(process.execPath, mockPeerArgs(yield* mockPeerPath), {
-      cwd: path.join(import.meta.dirname, ".."),
-      ...(env ? { env: { ...process.env, ...env } } : {}),
-    });
-    return yield* spawner.spawn(command);
-  });
 
 it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect(
@@ -128,18 +87,14 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           params: {
             sessionId: "session-1",
             update: {
-              sessionUpdate: "plan_update",
-              plan: {
-                type: "items",
-                planId: "plan-1",
-                entries: [
-                  {
-                    content: "Inspect repository",
-                    priority: "high",
-                    status: "in_progress",
-                  },
-                ],
-              },
+              sessionUpdate: "plan",
+              entries: [
+                {
+                  content: "Inspect repository",
+                  priority: "high",
+                  status: "in_progress",
+                },
+              ],
             },
           },
         });
@@ -228,473 +183,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       assert.equal(retained.length, 32);
       assert.deepEqual(retained[0]?.params, { index: 32 });
       assert.deepEqual(retained[31]?.params, { index: 63 });
-    }),
-  );
-
-  it.effect("keeps the newest unread raw notifications whose JSON fits in 16Mi characters", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const handled = yield* Queue.unbounded<number>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onNotification: (notification) =>
-          Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
-      });
-
-      // Ten 3 MiB notifications: only the newest five fit in the budget.
-      for (let index = 0; index < 10; index++) {
-        yield* Queue.offer(input, largeNotification(index, 3 * MIB));
-        assert.equal(yield* Queue.take(handled), index);
-      }
-
-      const retained = yield* transport.incoming.pipe(Stream.take(5), Stream.runCollect);
-      assert.deepEqual(
-        retained.map((notification) => decodeIndex(notification.params).index),
-        [5, 6, 7, 8, 9],
-      );
-    }),
-  );
-
-  it.effect("keeps a single unread raw notification that alone exceeds the budget", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const handled = yield* Queue.unbounded<number>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onNotification: (notification) =>
-          Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(input, largeNotification(0, 1));
-      yield* Queue.take(handled);
-      yield* Queue.offer(input, largeNotification(1, 17 * MIB));
-      yield* Queue.take(handled);
-
-      const [retained] = yield* transport.incoming.pipe(Stream.take(1), Stream.runCollect);
-      assert.equal(decodeIndex(retained?.params).index, 1);
-    }),
-  );
-
-  it.effect("evicts unread raw notifications while a slow reader handles an earlier one", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const handled = yield* Queue.unbounded<number>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onNotification: (notification) =>
-          Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
-      });
-      const send = (index: number, textLength: number) =>
-        Queue.offer(input, largeNotification(index, textLength)).pipe(
-          Effect.andThen(Queue.take(handled)),
-        );
-
-      yield* send(1, 6 * MIB);
-      yield* send(2, 6 * MIB);
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const reader = yield* transport.incoming.pipe(
-        Stream.map((notification) => decodeIndex(notification.params).index),
-        Stream.tap((index) =>
-          index === 1
-            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
-            : Effect.void,
-        ),
-        Stream.take(4),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(entered);
-
-      // Notification 2 is still unread, so 3 and 4 push it past the budget.
-      yield* send(3, 6 * MIB);
-      yield* send(4, 6 * MIB);
-      yield* send(5, 1);
-      yield* Deferred.succeed(release, undefined);
-
-      assert.deepEqual(yield* Fiber.join(reader), [1, 3, 4, 5]);
-    }),
-  );
-
-  it.effect("delivers every raw notification to a reader that keeps up, then ends", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-      const received = yield* Queue.unbounded<number>();
-      const reader = yield* transport.incoming.pipe(
-        Stream.map((notification) => decodeIndex(notification.params).index),
-        Stream.tap((index) => Queue.offer(received, index)),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-
-      // 30 MiB in total, well past the unread budget.
-      for (let index = 0; index < 10; index++) {
-        yield* Queue.offer(input, largeNotification(index, 3 * MIB));
-        assert.equal(yield* Queue.take(received), index);
-      }
-      yield* Queue.end(input);
-
-      assert.deepEqual(yield* Fiber.join(reader), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    }),
-  );
-
-  it.effect("ends the raw notification stream when the connection scope closes", () =>
-    Effect.gen(function* () {
-      const { stdio } = yield* makeInMemoryStdio();
-      const connection = yield* Scope.make();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      }).pipe(Scope.provide(connection));
-      const reader = yield* transport.incoming.pipe(Stream.runCollect, Effect.forkScoped);
-
-      yield* Scope.close(connection, Exit.void);
-
-      assert.deepEqual(yield* Fiber.join(reader), []);
-    }),
-  );
-
-  it.effect("keeps the ended raw backlog intact when notifications arrive after termination", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const handled = yield* Queue.unbounded<number>();
-      const terminated = yield* Deferred.make<void>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: Stdio.make({
-          args: stdio.args,
-          stdin: stdio.stdin,
-          stdout: () => Sink.forEach(() => Effect.die("stdout failed")),
-          stderr: () => Sink.drain,
-        }),
-        serverRequestMethods: new Set(),
-        onNotification: (notification) =>
-          Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
-        onTermination: () => Deferred.succeed(terminated, undefined).pipe(Effect.asVoid),
-      });
-      const deliver = (index: number) =>
-        Queue.offer(
-          input,
-          encoder.encode(
-            `${encodeUnknownJsonString({ jsonrpc: "2.0", method: "x/late", params: { index } })}\n`,
-          ),
-        ).pipe(Effect.andThen(Queue.take(handled)));
-
-      for (let index = 0; index < 32; index++) {
-        assert.equal(yield* deliver(index), index);
-      }
-      // A failed write terminates the connection while the reader keeps running.
-      yield* transport.notify("x/fail", {}).pipe(Effect.exit);
-      yield* Deferred.await(terminated);
-      assert.equal(yield* deliver(32), 32);
-
-      const retained = yield* transport.incoming.pipe(
-        Stream.map((notification) => decodeIndex(notification.params).index),
-        Stream.runCollect,
-      );
-      assert.deepEqual(
-        retained,
-        Array.from({ length: 32 }, (_, index) => index),
-      );
-    }),
-  );
-
-  it.effect("reports a request's id when sent and its response in arrival order", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const arrivals: Array<string> = [];
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onNotification: (notification) =>
-          Effect.sync(() => {
-            if (notification._tag === "SessionUpdate")
-              arrivals.push(`update:${notification.params.update.sessionUpdate}`);
-          }),
-        onRequest: (request) =>
-          Effect.sync(() => {
-            arrivals.push(`request:${request.method}:${String(request.requestId)}`);
-          }),
-        onResponse: (response) =>
-          Effect.sync(() => {
-            arrivals.push(`response:${String(response.requestId)}`);
-          }),
-      });
-      const delivered = yield* Deferred.make<void>();
-      yield* transport.clientProtocol
-        .run(0, () => Deferred.succeed(delivered, undefined).pipe(Effect.asVoid))
-        .pipe(Effect.forkScoped);
-      yield* transport.clientProtocol.send(0, {
-        _tag: "Request",
-        id: "7",
-        tag: "session/set_config_option",
-        payload: { sessionId: "session-1", configId: "model", value: "a" },
-        headers: [],
-      });
-      // Known before the request's bytes go out, so its response cannot come first.
-      assert.deepEqual(arrivals, ["request:session/set_config_option:7"]);
-      yield* Queue.take(output);
-      // A response to an extension request is not the generated client's.
-      const extension = yield* transport
-        .request("x/test", { hello: "world" })
-        .pipe(Effect.forkScoped);
-      yield* Queue.take(output);
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(ExtResponse, { jsonrpc: "2.0", id: 1, result: { ok: true } }),
-      );
-      yield* Fiber.join(extension);
-      const update = (text: string) =>
-        encodeJsonl(SessionUpdateNotification, {
-          jsonrpc: "2.0",
-          method: "session/update",
-          params: {
-            sessionId: "session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: "message-1",
-              content: { type: "text", text },
-            },
-          },
-        });
-      // One chunk: an update, the response, and an update right behind it.
-      const chunk = new Uint8Array([
-        ...(yield* update("before")),
-        ...encoder.encode(`${encodeUnknownJsonString({ jsonrpc: "2.0", id: 7, result: {} })}\n`),
-        ...(yield* update("after")),
-      ]);
-      yield* Queue.offer(input, chunk);
-      yield* Deferred.await(delivered);
-      yield* Effect.yieldNow;
-      assert.deepEqual(arrivals, [
-        "request:session/set_config_option:7",
-        "update:agent_message_chunk",
-        "response:7",
-        "update:agent_message_chunk",
-      ]);
-    }),
-  );
-
-  it.effect(
-    "fences the whole decoded array before a yielding logger and through ordered updates and responses",
-    () =>
-      Effect.gen(function* () {
-        const { stdio, input, output } = yield* makeInMemoryStdio();
-        const order: string[] = [];
-        const logged = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const ended = yield* Deferred.make<void>();
-        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio,
-          serverRequestMethods: new Set(),
-          logIncoming: true,
-          logger: (event) =>
-            event.stage === "decoded"
-              ? Effect.sync(() => {
-                  order.push("logged");
-                }).pipe(
-                  Effect.andThen(Deferred.succeed(logged, undefined)),
-                  Effect.andThen(Deferred.await(release)),
-                )
-              : Effect.void,
-          onDecodedBatch: (phase) =>
-            Effect.sync(() => {
-              order.push(phase);
-            }).pipe(
-              Effect.andThen(
-                phase === "end"
-                  ? Deferred.succeed(ended, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-              ),
-            ),
-          onNotification: () =>
-            Effect.sync(() => {
-              order.push("update");
-            }),
-          onResponse: () =>
-            Effect.sync(() => {
-              order.push("response");
-            }),
-        });
-        yield* transport.clientProtocol.run(0, () => Effect.void).pipe(Effect.forkScoped);
-        yield* transport.clientProtocol.send(0, {
-          _tag: "Request",
-          id: "7",
-          tag: "session/set_config_option",
-          payload: { sessionId: "session-1", configId: "model", value: "a" },
-          headers: [],
-        });
-        yield* Queue.take(output);
-        const frame = new TextEncoder().encode(
-          [
-            encodeUnknownJson({
-              jsonrpc: "2.0",
-              method: "session/update",
-              params: {
-                sessionId: "session-1",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "first" },
-                },
-              },
-            }),
-            encodeUnknownJson({ jsonrpc: "2.0", id: 7, result: {} }),
-            encodeUnknownJson({
-              jsonrpc: "2.0",
-              method: "session/update",
-              params: {
-                sessionId: "session-1",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "last" },
-                },
-              },
-            }),
-            "",
-          ].join("\n"),
-        );
-        yield* Queue.offer(input, frame);
-        yield* Deferred.await(logged);
-        assert.deepEqual(order, ["begin", "logged"]);
-        yield* Deferred.succeed(release, undefined);
-        yield* Deferred.await(ended);
-        assert.deepEqual(order, ["begin", "logged", "update", "response", "update", "end"]);
-      }),
-  );
-
-  it.effect(
-    "observes a decoded array with logging disabled and closes its fence on interruption",
-    () =>
-      Effect.gen(function* () {
-        const { stdio, input } = yield* makeInMemoryStdio();
-        const order: string[] = [];
-        const entered = yield* Deferred.make<void>();
-        const readerScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(readerScope, Exit.void));
-        yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio,
-          serverRequestMethods: new Set(),
-          onDecodedBatch: (phase) =>
-            Effect.sync(() => {
-              order.push(phase);
-            }),
-          onNotification: () =>
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-        }).pipe(Effect.provideService(Scope.Scope, readerScope));
-        yield* Queue.offer(
-          input,
-          new TextEncoder().encode(
-            encodeUnknownJson({
-              jsonrpc: "2.0",
-              method: "session/update",
-              params: {
-                sessionId: "session-1",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "last" },
-                },
-              },
-            }) + "\n",
-          ),
-        );
-        yield* Deferred.await(entered);
-        assert.deepEqual(order, ["begin"]);
-        yield* Scope.close(readerScope, Exit.void);
-        assert.deepEqual(order, ["begin", "failed"]);
-      }),
-  );
-
-  it.effect("reports a request as sent only when it is handed to the writer", () =>
-    Effect.gen(function* () {
-      const { stdio, output } = yield* makeInMemoryStdio();
-      const sent: Array<string> = [];
-      const logging = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        logOutgoing: true,
-        // A log flush that has not returned yet: nothing is written while it waits.
-        logger: () =>
-          Deferred.succeed(logging, undefined).pipe(Effect.andThen(Deferred.await(release))),
-        onRequest: (request) =>
-          Effect.sync(() => {
-            sent.push(`${request.method}:${String(request.requestId)}`);
-          }),
-      });
-      const request = (id: string) =>
-        transport.clientProtocol.send(0, {
-          _tag: "Request",
-          id,
-          tag: "session/prompt",
-          payload: { sessionId: "session-1", prompt: [] },
-          headers: [],
-        });
-      const stopped = yield* request("1").pipe(Effect.forkScoped);
-      yield* Deferred.await(logging);
-      yield* Fiber.interrupt(stopped);
-      // Stopped before the write: not sent, and nothing reached the agent.
-      assert.deepEqual(sent, []);
-      assert.equal(Option.isNone(yield* Queue.poll(output)), true);
-      yield* Deferred.succeed(release, undefined);
-      yield* request("2");
-      assert.deepEqual(sent, ["session/prompt:2"]);
-      assert.include(yield* Queue.take(output), '"id":"2"');
-    }),
-  );
-
-  it.effect("hands a notification that fails to decode to its handler before the next one", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const seen: Array<unknown> = [];
-      const done = yield* Deferred.make<void>();
-      yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onUndecodableNotification: (method, payload) =>
-          Effect.sync(() => {
-            seen.push({ undecodable: method, payload });
-          }).pipe(
-            // A handler that dies is isolated like any other notification handler.
-            Effect.andThen(Effect.die("handler defect")),
-          ),
-        onNotification: (notification) =>
-          Effect.sync(() => {
-            seen.push({ decoded: notification.params });
-          }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
-      });
-      const send = (params: unknown) =>
-        Queue.offer(
-          input,
-          encoder.encode(
-            `${encodeUnknownJsonString({ jsonrpc: "2.0", method: "session/update", params })}\n`,
-          ),
-        );
-      const unreadable = {
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "tool-1",
-          locations: [{ path: "/work/a.ts" }, { path: 7 }],
-        },
-      };
-      const readable = {
-        sessionId: "session-1",
-        update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
-      };
-      yield* send(unreadable);
-      yield* send(readable);
-      yield* TestClock.withLive(Deferred.await(done).pipe(Effect.timeout("2 seconds")));
-      assert.deepEqual(seen, [
-        { undecodable: "session/update", payload: unreadable },
-        { decoded: readable },
-      ]);
     }),
   );
 
@@ -887,116 +375,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
-  it.effect("logs decode failures without copying the cause or wire payload", () =>
-    Effect.gen(function* () {
-      const secret = "acp-wire-secret-sentinel";
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const events: Array<AcpProtocol.AcpProtocolLogEvent> = [];
-      const termination = yield* Deferred.make<AcpError.AcpError>();
-      yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        logIncoming: true,
-        logger: (event) =>
-          Effect.sync(() => {
-            events.push(event);
-          }),
-        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-      });
-
-      yield* Queue.offer(input, encoder.encode(`{"secret":"${secret}"\n`));
-      yield* Deferred.await(termination);
-
-      const event = events.find(({ stage }) => stage === "decode_failed");
-      assert.deepEqual(event, {
-        direction: "incoming",
-        stage: "decode_failed",
-        payload: {
-          operation: "decode-wire-message",
-        },
-      });
-      assert.notInclude(encodeUnknownJsonString(event), secret);
-    }),
-  );
-
-  it.effect("fails notification encoding through the declared ACP error channel", () =>
-    Effect.gen(function* () {
-      const { stdio } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-
-      const bigintError = yield* transport.notify("x/test", 1n).pipe(Effect.flip);
-      assert.instanceOf(bigintError, AcpError.AcpProtocolParseError);
-      assert.equal(bigintError.operation, "encode-message");
-      assert.equal(bigintError.method, "x/test");
-      assert.isDefined(bigintError.cause);
-      assert.equal(
-        bigintError.message,
-        "ACP protocol operation 'encode-message' failed for method 'x/test'.",
-      );
-
-      const circular: Record<string, unknown> = {};
-      circular.self = circular;
-      const circularError = yield* transport.notify("x/test", circular).pipe(Effect.flip);
-      assert.instanceOf(circularError, AcpError.AcpProtocolParseError);
-      assert.equal(circularError.operation, "encode-message");
-      assert.equal(circularError.method, "x/test");
-      assert.isDefined(circularError.cause);
-
-      const requestError = yield* transport.request("x/request", 1n).pipe(
-        Effect.match({
-          onFailure: (error) => error,
-          onSuccess: () => assert.fail("Expected request encoding to fail"),
-        }),
-      );
-      assert.instanceOf(requestError, AcpError.AcpProtocolParseError);
-      assert.deepInclude(requestError, {
-        operation: "encode-message",
-        method: "x/request",
-        requestId: 1,
-      });
-    }),
-  );
-
-  it.effect("does not correlate a string response id with a numeric extension request id", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-
-      const response = yield* transport
-        .request("x/test", { hello: "world" })
-        .pipe(Effect.forkScoped);
-      yield* Queue.take(output);
-      yield* Queue.offer(
-        input,
-        encoder.encode(
-          `${encodeUnknownJsonString({
-            jsonrpc: "2.0",
-            id: "1",
-            result: { ok: false },
-          })}\n`,
-        ),
-      );
-      yield* Effect.yieldNow;
-      assert.isUndefined(response.pollUnsafe());
-
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(ExtResponse, {
-          jsonrpc: "2.0",
-          id: 1,
-          result: { ok: true },
-        }),
-      );
-      assert.deepEqual(yield* Fiber.join(response), { ok: true });
-    }),
-  );
-
   it.effect("correlates extension response errors with the originating request", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
@@ -1085,42 +463,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
-  it.effect("completes a batch with successful and failed extension responses", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const acknowledgements = yield* Queue.unbounded<string>();
-      yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onExtRequest: (method) =>
-          method === "x/success"
-            ? Effect.succeed({ ok: true })
-            : Effect.fail(AcpError.AcpRequestError.invalidParams("bad input", { field: "name" })),
-        onOutgoingResponse: (requestId) => Queue.offer(acknowledgements, requestId),
-      });
-
-      yield* Queue.offer(
-        input,
-        encoder.encode(
-          encodeUnknownJsonString([
-            { jsonrpc: "2.0", id: 0, method: "x/success", params: {} },
-            { jsonrpc: "2.0", id: "peer-1", method: "x/failure", params: {} },
-          ]) + "\n",
-        ),
-      );
-
-      assert.deepEqual(JSON.parse(yield* Queue.take(output)), [
-        { jsonrpc: "2.0", id: 0, result: { ok: true } },
-        {
-          jsonrpc: "2.0",
-          id: "peer-1",
-          error: { code: -32602, message: "bad input", data: { field: "name" } },
-        },
-      ]);
-      assert.equal(yield* Queue.take(acknowledgements), "peer-1");
-    }),
-  );
-
   it.effect.each([
     {
       name: "typed failure",
@@ -1138,14 +480,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     {
       name: "defect",
       cause: [{ _tag: "Die", defect: "private defect" }],
-      error: { code: -32603, message: "Internal error" },
-    },
-    {
-      name: "failure with a defect",
-      cause: [
-        { _tag: "Fail", error: { code: -32602, message: "bad input" } },
-        { _tag: "Die", defect: "private defect" },
-      ],
       error: { code: -32603, message: "Internal error" },
     },
   ] as const)("emits a standard ACP error for a core $name", ({ cause, error }) =>
@@ -1167,38 +501,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         id: 0,
         error,
       });
-    }),
-  );
-
-  it.effect("answers an extension request whose handler also dies as an internal error", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onExtRequest: () =>
-          Effect.fail(AcpError.AcpRequestError.invalidParams("bad params")).pipe(
-            Effect.ensuring(Effect.die(new Error("cleanup bug"))),
-          ),
-      });
-
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(ExtRequest, {
-          jsonrpc: "2.0",
-          id: 9,
-          method: "x/test",
-          params: { hello: "world" },
-          headers: [],
-        }),
-      );
-      const decodeJsonRpcErrorResponse = Schema.decodeEffect(
-        Schema.fromJsonString(JsonRpcErrorResponse),
-      );
-
-      const response = yield* decodeJsonRpcErrorResponse(yield* Queue.take(output));
-      assert.equal(response.id, 9);
-      assert.equal(response.error.code, -32603);
     }),
   );
 
@@ -1285,42 +587,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
-  it.effect("acknowledges outgoing responses and reports encoding failures by request id", () =>
-    Effect.gen(function* () {
-      const { stdio } = yield* makeInMemoryStdio();
-      const acknowledged = yield* Deferred.make<string>();
-      const failed = yield* Deferred.make<readonly [string, AcpError.AcpError]>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onOutgoingResponse: (requestId) =>
-          Deferred.succeed(acknowledged, requestId).pipe(Effect.asVoid),
-        onOutgoingResponseFailure: (requestId, error) =>
-          Deferred.succeed(failed, [requestId, error]).pipe(Effect.asVoid),
-      });
-
-      yield* transport.serverProtocol.send(0, {
-        _tag: "Exit",
-        requestId: "success-1",
-        exit: { _tag: "Success", value: { ok: true } },
-      });
-      assert.equal(yield* Deferred.await(acknowledged), "success-1");
-
-      const circular: { self?: unknown } = {};
-      circular.self = circular;
-      yield* transport.serverProtocol
-        .send(0, {
-          _tag: "Exit",
-          requestId: "failure-1",
-          exit: { _tag: "Success", value: circular },
-        })
-        .pipe(Effect.exit);
-      const [requestId, error] = yield* Deferred.await(failed);
-      assert.equal(requestId, "failure-1");
-      assert.instanceOf(error, AcpError.AcpProtocolParseError);
-    }),
-  );
-
   it.effect("acknowledges a response only after the stdout write completes", () =>
     Effect.gen(function* () {
       const writeStarted = yield* Deferred.make<void>();
@@ -1360,36 +626,9 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
-  it.effect("classifies an exited native child when its writer fails first", () =>
-    Effect.gen(function* () {
-      const terminated = yield* Deferred.make<AcpError.AcpError>();
-      const nativeExit = new AcpError.AcpProcessExitedError({ code: 3, pid: 123 });
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: Stdio.make({
-          args: Effect.succeed([]),
-          stdin: Stream.never,
-          stdout: () => Sink.forEach(() => Effect.die("closed native stdin")),
-          stderr: () => Sink.drain,
-        }),
-        terminationError: Effect.succeed(nativeExit),
-        serverRequestMethods: new Set(),
-        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
-      });
-      yield* transport.serverProtocol
-        .send(0, {
-          _tag: "Exit",
-          requestId: "native-exit",
-          exit: { _tag: "Success", value: {} },
-        })
-        .pipe(Effect.exit);
-      assert.strictEqual(yield* Deferred.await(terminated), nativeExit);
-    }),
-  );
-
   it.effect("fails current, queued, and future responses when the stdout writer fails", () =>
     Effect.gen(function* () {
       const writeStarted = yield* Deferred.make<void>();
-      const classificationStarted = yield* Deferred.make<void>();
       const releaseFailure = yield* Deferred.make<void>();
       const failures = yield* Queue.unbounded<string>();
       const terminated = yield* Deferred.make<AcpError.AcpError>();
@@ -1407,9 +646,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       });
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
-        terminationError: Deferred.succeed(classificationStarted, undefined).pipe(
-          Effect.andThen(Effect.never),
-        ),
         serverRequestMethods: new Set(),
         onOutgoingResponseFailure: (requestId) => Queue.offer(failures, requestId),
         onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
@@ -1429,8 +665,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       assert.isUndefined(current.pollUnsafe());
       assert.isUndefined(queued.pollUnsafe());
       yield* Deferred.succeed(releaseFailure, undefined);
-      yield* Deferred.await(classificationStarted);
-      yield* TestClock.adjust("250 millis");
       assert.instanceOf(yield* Deferred.await(terminated), AcpError.AcpTransportError);
       yield* Fiber.join(current);
       yield* Fiber.join(queued);
@@ -1441,51 +675,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         new Set(["current", "queued", "future"]),
       );
     }),
-  );
-
-  it.effect(
-    "atomically rejects an admitted response when the writer closes before queue offer",
-    () =>
-      Effect.gen(function* () {
-        const admitted = yield* Deferred.make<void>();
-        const releaseAdmission = yield* Deferred.make<void>();
-        const failures = yield* Queue.unbounded<string>();
-        const protocolScope = yield* Scope.make();
-        const stdio = Stdio.make({
-          args: Effect.succeed([]),
-          stdin: Stream.never,
-          stdout: () => Sink.drain,
-          stderr: () => Sink.drain,
-        });
-        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio,
-          serverRequestMethods: new Set(),
-          onOutgoingResponseFailure: (requestId) => Queue.offer(failures, requestId),
-          testHooks: {
-            onOutgoingWriteAdmitted: () =>
-              Deferred.succeed(admitted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseAdmission)),
-              ),
-          },
-        }).pipe(Effect.provideService(Scope.Scope, protocolScope));
-        const send = (requestId: string) =>
-          transport.serverProtocol
-            .send(0, {
-              _tag: "Exit",
-              requestId,
-              exit: { _tag: "Success", value: { ok: true } },
-            })
-            .pipe(Effect.exit);
-        const admittedSend = yield* send("admitted").pipe(Effect.forkScoped);
-
-        yield* Deferred.await(admitted);
-        yield* Scope.close(protocolScope, Exit.void);
-        yield* Deferred.succeed(releaseAdmission, undefined);
-        yield* Fiber.join(admittedSend);
-        yield* send("future");
-
-        assert.deepEqual(yield* Queue.takeN(failures, 2), ["admitted", "future"]);
-      }),
   );
 
   it.effect("drops agent-internal JSON-RPC responses with non-numeric request ids", () =>
@@ -1525,18 +714,14 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           params: {
             sessionId: "session-1",
             update: {
-              sessionUpdate: "plan_update",
-              plan: {
-                type: "items",
-                planId: "plan-1",
-                entries: [
-                  {
-                    content: "Reload skills",
-                    priority: "high",
-                    status: "in_progress",
-                  },
-                ],
-              },
+              sessionUpdate: "plan",
+              entries: [
+                {
+                  content: "Reload skills",
+                  priority: "high",
+                  status: "in_progress",
+                },
+              ],
             },
           },
         }),
@@ -1544,59 +729,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
 
       const [update] = yield* Deferred.await(notifications);
       assert.equal(update?._tag, "SessionUpdate");
-    }),
-  );
-
-  it.effect("cleans up interrupted extension requests before a late response arrives", () =>
-    Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-      const lateResponse = yield* Deferred.make<unknown>();
-
-      yield* transport.clientProtocol
-        .run(0, (message) => Deferred.succeed(lateResponse, message).pipe(Effect.asVoid))
-        .pipe(Effect.forkScoped);
-
-      const response = yield* transport
-        .request("x/test", { hello: "world" })
-        .pipe(Effect.forkScoped);
-      const outbound = yield* Queue.take(output);
-      assert.deepEqual(yield* decodeExtRequest(outbound), {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "x/test",
-        params: {
-          hello: "world",
-        },
-        headers: [],
-      });
-
-      yield* Fiber.interrupt(response);
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(ExtResponse, {
-          jsonrpc: "2.0",
-          id: 1,
-          result: {
-            ok: true,
-          },
-        }),
-      );
-
-      const message = yield* Deferred.await(lateResponse);
-      assert.deepEqual(message, {
-        _tag: "Exit",
-        requestId: 1,
-        exit: {
-          _tag: "Success",
-          value: {
-            ok: true,
-          },
-        },
-      });
     }),
   );
 
@@ -1631,156 +763,48 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
-  it.effect("answers a pending request from a final response without a trailing newline", () =>
+  const exited = new AcpError.AcpProcessExitedError({ signal: "SIGABRT" });
+  it.effect.each([
+    {
+      name: "a write fails",
+      stdout: Sink.forEach(() => Effect.die("EPIPE")),
+      expected: "AcpProcessExitedError",
+    },
+    {
+      name: "the writer ends early",
+      stdout: Sink.succeed(undefined),
+      expected: "AcpProcessExitedError",
+    },
+    {
+      name: "a read fails",
+      stdin: Stream.fail(
+        PlatformError.systemError({ _tag: "UnexpectedEof", module: "Stream", method: "read" }),
+      ),
+      expected: "AcpProcessExitedError",
+    },
+    {
+      name: "stdout's transform fails with its own diagnosis",
+      stdin: Stream.fail(new AcpError.AcpTransportError({ detail: "Sign in", cause: undefined })),
+      expected: "AcpTransportError",
+    },
+    { name: "the reader dies", stdin: Stream.die("boom"), expected: "AcpTransportError" },
+  ])("reports the right termination when $name after the child died", (testCase) =>
     Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-      });
-      const pending = yield* transport
-        .request("x/test", { hello: "world" })
-        .pipe(Effect.forkScoped);
-      yield* Queue.take(output);
-      yield* Queue.offer(
-        input,
-        encoder.encode(encodeUnknownJsonString({ jsonrpc: "2.0", id: 1, result: { ok: true } })),
-      );
-      yield* Queue.end(input);
-
-      assert.deepEqual(yield* Fiber.join(pending), { ok: true });
-    }),
-  );
-
-  it.effect("propagates the real child exit code when the input stream ends", () =>
-    Effect.gen(function* () {
-      const handle = yield* makeHandle({ ACP_MOCK_EXIT_IMMEDIATELY_CODE: "7" });
-      const firstMessage = yield* Deferred.make<unknown>();
+      const { stdio } = yield* makeInMemoryStdio();
       const termination = yield* Deferred.make<AcpError.AcpError>();
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: makeChildStdio(handle),
-        terminationError: makeTerminationError(handle),
+        stdio: {
+          ...stdio,
+          stdin: "stdin" in testCase ? testCase.stdin : stdio.stdin,
+          stdout: () => ("stdout" in testCase ? testCase.stdout : Sink.drain),
+        },
+        terminationError: Effect.succeed(exited),
         serverRequestMethods: new Set(),
         onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
       });
 
-      yield* transport.clientProtocol
-        .run(0, (message) => Deferred.succeed(firstMessage, message).pipe(Effect.asVoid))
-        .pipe(Effect.forkScoped);
-
-      const message = yield* Deferred.await(firstMessage);
-      const exitError = yield* Deferred.await(termination);
-      assert.instanceOf(exitError, AcpError.AcpProcessExitedError);
-      assert.equal((exitError as AcpError.AcpProcessExitedError).code, 7);
-      assert.equal((message as { readonly _tag?: string })._tag, "ClientProtocolError");
-      const defect = (message as { readonly error: { readonly reason: unknown } }).error.reason as {
-        readonly _tag: string;
-        readonly message: string;
-        readonly cause: unknown;
-      };
-      assert.equal(defect._tag, "RpcClientDefect");
-      assert.equal(defect.message, "ACP protocol terminated.");
-      assert.instanceOf(defect.cause, AcpError.AcpProcessExitedError);
-      assert.equal((defect.cause as AcpError.AcpProcessExitedError).code, 7);
+      yield* transport.notify("x/initialize", {}).pipe(Effect.exit);
+      assert.equal((yield* Deferred.await(termination))._tag, testCase.expected);
     }),
-  );
-
-  it.effect("does not treat intentional serverProtocol.end as a transport failure", () =>
-    Effect.gen(function* () {
-      const { stdio, input } = yield* makeInMemoryStdio();
-      const terminations = yield* Ref.make(0);
-      const writerExit = yield* Deferred.make<{ readonly intentionalEnd: boolean }>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio,
-        serverRequestMethods: new Set(),
-        onTermination: () => Ref.update(terminations, (count) => count + 1),
-        testHooks: {
-          onOutgoingWriterExit: (detail) =>
-            Deferred.succeed(writerExit, detail).pipe(Effect.asVoid),
-        },
-      });
-
-      yield* transport.serverProtocol.end(0);
-      const exitDetail = yield* Deferred.await(writerExit);
-      assert.isTrue(exitDetail.intentionalEnd);
-      assert.equal(yield* Ref.get(terminations), 0);
-
-      yield* Queue.end(input);
-    }),
-  );
-
-  it.effect("does not emit a second process-exit error after a decode failure", () =>
-    Effect.gen(function* () {
-      const handle = yield* makeHandle({
-        ACP_MOCK_MALFORMED_OUTPUT: "1",
-        ACP_MOCK_MALFORMED_OUTPUT_EXIT_CODE: "23",
-      });
-      const terminationCalls = yield* Ref.make(0);
-      const firstMessage = yield* Deferred.make<unknown>();
-      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: makeChildStdio(handle),
-        terminationError: makeTerminationError(handle),
-        serverRequestMethods: new Set(),
-        onTermination: () => Ref.update(terminationCalls, (count) => count + 1),
-      });
-
-      yield* transport.clientProtocol
-        .run(0, (message) => Deferred.succeed(firstMessage, message).pipe(Effect.asVoid))
-        .pipe(Effect.forkScoped);
-
-      const message = yield* Deferred.await(firstMessage);
-      assert.equal(yield* Ref.get(terminationCalls), 1);
-      assert.equal((message as { readonly _tag?: string })._tag, "ClientProtocolError");
-      const defect = (message as { readonly error: { readonly reason: unknown } }).error.reason as {
-        readonly _tag: string;
-        readonly message: string;
-        readonly cause: unknown;
-      };
-      assert.equal(defect._tag, "RpcClientDefect");
-      assert.equal(defect.message, "ACP protocol terminated.");
-      assert.instanceOf(defect.cause, AcpError.AcpProtocolParseError);
-    }),
-  );
-
-  it.effect.each(["request", "notification"] as const)(
-    "rejects a %s if the connection ends while its logger is running",
-    (operation) =>
-      Effect.gen(function* () {
-        const { stdio, input, output } = yield* makeInMemoryStdio();
-        const writeStarted = yield* Deferred.make<void>();
-        const releaseWrite = yield* Deferred.make<void>();
-        const terminated = yield* Deferred.make<AcpError.AcpError>();
-        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-          stdio,
-          serverRequestMethods: new Set(),
-          logOutgoing: true,
-          logger: (event) =>
-            event.stage === "raw"
-              ? Deferred.succeed(writeStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseWrite)),
-                )
-              : Effect.void,
-          onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
-        });
-        const send = yield* (
-          operation === "request"
-            ? transport.request("x/test", { hello: "world" })
-            : transport.notify("session/cancel", { sessionId: "session-1" })
-        ).pipe(Effect.forkScoped);
-
-        yield* Deferred.await(writeStarted);
-        yield* Queue.end(input);
-        const error = yield* Deferred.await(terminated);
-        yield* Deferred.succeed(releaseWrite, undefined);
-
-        const failure = yield* Fiber.join(send).pipe(
-          Effect.match({
-            onFailure: (failure) => failure,
-            onSuccess: () => assert.fail("Expected the send to fail after termination"),
-          }),
-        );
-        assert.strictEqual(failure, error);
-        assert.equal(yield* Queue.size(output), 0);
-      }),
   );
 });

@@ -69,12 +69,12 @@ afterEach(async () => {
   );
 });
 
-const differences = (here: ScientSystematicReview, other: ScientSystematicReview, offset = 0) =>
+const differences = (here: ScientSystematicReview, other: ScientSystematicReview) =>
   scientReviewVersionDifferences({
     here,
     other,
     titleOf: (sourceId) => `Title of ${sourceId}`,
-    offset,
+    offset: 0,
   });
 
 describe("differences between two versions of a review", () => {
@@ -257,20 +257,6 @@ describe("differences between two versions of a review", () => {
       rows: [],
       nextOffset: null,
     });
-  });
-
-  it("serves the rows a page at a time, with the counts of all of them on every page", () => {
-    const ids = Array.from({ length: 101 }, (_, index) => `source_${index}`);
-    const here = review({});
-    const other = review({ otherSourceIds: ids });
-
-    const first = differences(here, other);
-    expect(first.records.onlyOther).toBe(101);
-    expect(first.rows).toHaveLength(100);
-    const last = differences(here, other, first.nextOffset!);
-    expect(last.records.onlyOther).toBe(101);
-    expect(last.rows).toMatchObject([{ kind: "record", sourceId: "source_100", in: "other" }]);
-    expect(last.nextOffset).toBeNull();
   });
 });
 

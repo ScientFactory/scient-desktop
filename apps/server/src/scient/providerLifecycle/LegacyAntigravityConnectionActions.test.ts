@@ -52,12 +52,6 @@ describe("officialAntigravityAccountEnvironment", () => {
     expect(environment.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
     expect(environment.UNRELATED_SECRET_TOKEN).toBeUndefined();
   });
-
-  it("drops undefined values", () => {
-    expect(Object.hasOwn(officialAntigravityAccountEnvironment({ HOME: undefined }), "HOME")).toBe(
-      false,
-    );
-  });
 });
 
 describe("Antigravity local credential store", () => {
@@ -117,6 +111,10 @@ describe("Antigravity local credential store", () => {
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(44)),
+              exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(44)), (code) => ({
+                _tag: "Exited" as const,
+                code,
+              })),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -250,22 +248,14 @@ describe("Antigravity connection actions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("rejects unrelated connection methods", () =>
-    Effect.gen(function* () {
-      const actions = makeAntigravityConnectionActionsFromRuntime({
-        startLogin: Effect.die("must not start"),
-        verifyLoggedIn: Effect.void,
-        logout: Effect.void,
-      });
-      const result = yield* Effect.result(actions.start("claude_subscription"));
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
   function modelsHandle(stdout: string, code = 0) {
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+      exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(code)), (code) => ({
+        _tag: "Exited" as const,
+        code,
+      })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),

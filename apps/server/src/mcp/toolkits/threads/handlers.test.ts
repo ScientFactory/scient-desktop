@@ -89,23 +89,128 @@ const seedThread = Effect.fn("seedThreadReadFixture")(function* (
 });
 
 describe("scient_handoff_summary_read", () => {
-  it.effect(
-    "pages retained handoff text using the caller's capability and exact thread entitlement",
-    () =>
-      Effect.gen(function* () {
-        yield* seedThread(callerId);
-        yield* seedThread(siblingId);
-        const store = yield* ProjectionStore.ProjectionStoreV2;
-        const handoffId = ContextHandoffId.make("read-summary");
-        const summary = 'Original summary 🧪\n\\" ' + "retained ".repeat(3_000);
-        yield* store.apply({
-          id: EventId.make("summary-created"),
+  it.effect("pages another project's retained handoff text, with the caller's capability", () =>
+    Effect.gen(function* () {
+      yield* seedThread(callerId);
+      yield* seedThread(siblingId);
+      yield* seedThread(foreignId, { projectId: ProjectId.make("other-project") });
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const handoffId = ContextHandoffId.make("read-summary");
+      const summary = 'Original summary 🧪\n\\" ' + "retained ".repeat(3_000);
+      yield* store.apply({
+        id: EventId.make("summary-created"),
+        type: "context-handoff.updated",
+        threadId: foreignId,
+        occurredAt: now,
+        payload: {
+          id: handoffId,
+          threadId: foreignId,
+          targetRunId: RunId.make("next"),
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("target"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "manual_context",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: summary,
+          createdByProviderInstanceId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      expect(yield* read({ threadId: foreignId, contextHandoffId: handoffId })).toEqual({
+        text: summary.slice(0, HANDOFF_SUMMARY_PAGE_CHARS),
+        nextTextOffset: HANDOFF_SUMMARY_PAGE_CHARS,
+      });
+      expect(
+        yield* read({ threadId: foreignId, contextHandoffId: handoffId, textOffset: 31 }),
+      ).toEqual({
+        text: summary.slice(31, 31 + HANDOFF_SUMMARY_PAGE_CHARS),
+        nextTextOffset: 31 + HANDOFF_SUMMARY_PAGE_CHARS,
+      });
+      expect(
+        yield* read({
+          threadId: foreignId,
+          contextHandoffId: handoffId,
+          textOffset: HANDOFF_SUMMARY_PAGE_CHARS,
+        }),
+      ).toEqual({ text: summary.slice(HANDOFF_SUMMARY_PAGE_CHARS), nextTextOffset: null });
+      expect(
+        yield* read({ threadId: siblingId, contextHandoffId: handoffId }).pipe(Effect.flip),
+      ).toMatchObject({ code: "thread_not_found" });
+      expect(
+        yield* read(
+          { threadId: foreignId, contextHandoffId: handoffId },
+          new Set(["sources:read"]),
+        ).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "AgentOperationUnavailable" });
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("withholds a webhook token, even when a page ends or starts inside it", () =>
+    Effect.gen(function* () {
+      yield* seedThread(callerId);
+      yield* seedThread(foreignId, { projectId: ProjectId.make("other-project") });
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const handoffId = ContextHandoffId.make("webhook-summary");
+      const token = "synthetic-webhook-token_0123456789";
+      const address = "https://scient.test/api/hooks/task-1/";
+      // The first page would end halfway through the token.
+      const before = "x".repeat(HANDOFF_SUMMARY_PAGE_CHARS - address.length - 10);
+      yield* store.apply({
+        id: EventId.make("webhook-summary-created"),
+        type: "context-handoff.updated",
+        threadId: foreignId,
+        occurredAt: now,
+        payload: {
+          id: handoffId,
+          threadId: foreignId,
+          targetRunId: RunId.make("next"),
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("target"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "manual_context",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: `${before}${address}${token} and the rest`,
+          createdByProviderInstanceId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const shown = `${before}${address}[withheld] and the rest`;
+      const page = (textOffset?: number) =>
+        read({
+          threadId: foreignId,
+          contextHandoffId: handoffId,
+          ...(textOffset === undefined ? {} : { textOffset }),
+        });
+      const first = yield* page();
+      expect(first.text).toBe(shown.slice(0, HANDOFF_SUMMARY_PAGE_CHARS));
+      expect(first.text + (yield* page(first.nextTextOffset!)).text).toBe(shown);
+      for (const inside of [1, 5, token.length - 1]) {
+        const { text } = yield* page(before.length + address.length + inside);
+        expect(text).toBe(shown.slice(before.length + address.length + inside));
+        expect(text).not.toContain(token.slice(-8));
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("finishes a page when the summary grows between reads", () =>
+    Effect.gen(function* () {
+      yield* seedThread(callerId);
+      yield* seedThread(foreignId, { projectId: ProjectId.make("other-project") });
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const handoffId = ContextHandoffId.make("growing-summary");
+      const summaryEvent = (version: number, summaryText: string) =>
+        store.apply({
+          id: EventId.make(`growing-summary-${version}`),
           type: "context-handoff.updated",
-          threadId: callerId,
+          threadId: foreignId,
           occurredAt: now,
           payload: {
             id: handoffId,
-            threadId: callerId,
+            threadId: foreignId,
             targetRunId: RunId.make("next"),
             fromProviderThreadIds: [],
             toProviderThreadId: ProviderThreadId.make("target"),
@@ -113,58 +218,60 @@ describe("scient_handoff_summary_read", () => {
             strategy: "manual_context",
             status: "ready",
             summaryMessageId: null,
-            summaryText: summary,
+            summaryText,
             createdByProviderInstanceId: null,
             createdAt: now,
             updatedAt: now,
           },
         });
-        expect(yield* read({ threadId: callerId, contextHandoffId: handoffId })).toEqual({
-          text: summary.slice(0, HANDOFF_SUMMARY_PAGE_CHARS),
-          nextTextOffset: HANDOFF_SUMMARY_PAGE_CHARS,
-        });
-        expect(
-          yield* read({ threadId: callerId, contextHandoffId: handoffId, textOffset: 31 }),
-        ).toEqual({
-          text: summary.slice(31, 31 + HANDOFF_SUMMARY_PAGE_CHARS),
-          nextTextOffset: 31 + HANDOFF_SUMMARY_PAGE_CHARS,
-        });
-        expect(
-          yield* read({
-            threadId: callerId,
-            contextHandoffId: handoffId,
-            textOffset: HANDOFF_SUMMARY_PAGE_CHARS,
-          }),
-        ).toEqual({ text: summary.slice(HANDOFF_SUMMARY_PAGE_CHARS), nextTextOffset: null });
-        expect(
-          yield* read({ threadId: siblingId, contextHandoffId: handoffId }).pipe(Effect.flip),
-        ).toMatchObject({ code: "thread_not_found" });
-        expect(
-          yield* read(
-            { threadId: callerId, contextHandoffId: handoffId },
-            new Set(["sources:read"]),
-          ).pipe(Effect.flip),
-        ).toMatchObject({ _tag: "AgentOperationUnavailable" });
-      }).pipe(Effect.provide(TestLayer)),
+      yield* summaryEvent(1, "a".repeat(30_000));
+      const grown = "b".repeat(200_000);
+      let reads = 0;
+      const offset = 50_000;
+      const page = yield* read({
+        threadId: foreignId,
+        contextHandoffId: handoffId,
+        textOffset: offset,
+      }).pipe(
+        Effect.updateService(ProjectionStore.ProjectionStoreV2, (projections) => ({
+          ...projections,
+          getContextHandoffSummaryPage: (threadId, id, at, maxChars, consume) =>
+            Effect.gen(function* () {
+              reads += 1;
+              if (reads > 20) return yield* Effect.die("The read never finished.");
+              // The summary grows after the first read.
+              if (reads === 2) yield* summaryEvent(2, grown);
+              return yield* projections.getContextHandoffSummaryPage(
+                threadId,
+                id,
+                at,
+                maxChars,
+                consume,
+              );
+            }),
+        })),
+      );
+      expect(page).toEqual({
+        text: grown.slice(offset, offset + HANDOFF_SUMMARY_PAGE_CHARS),
+        nextTextOffset: offset + HANDOFF_SUMMARY_PAGE_CHARS,
+      });
+    }).pipe(Effect.provide(TestLayer)),
   );
 
-  it.effect(
-    "answers a missing, deleted and another project's thread alike, as upstream's reader does",
-    () =>
-      Effect.gen(function* () {
-        yield* seedThread(callerId);
-        yield* seedThread(deletedId, { deleted: true });
-        yield* seedThread(foreignId, { projectId: ProjectId.make("other-project") });
-        const handoffId = ContextHandoffId.make("read-summary");
-        const failures = yield* Effect.forEach([missingId, deletedId, foreignId], (threadId) =>
-          read({ threadId, contextHandoffId: handoffId }).pipe(Effect.flip),
-        );
-        for (const failure of failures)
-          expect(failure).toMatchObject({
-            code: "thread_not_found",
-            message: "The thread was not found.",
-          });
-      }).pipe(Effect.provide(TestLayer)),
+  it.effect("answers a missing and a deleted thread alike, as upstream's reader does", () =>
+    Effect.gen(function* () {
+      yield* seedThread(callerId);
+      yield* seedThread(deletedId, { deleted: true });
+      const handoffId = ContextHandoffId.make("read-summary");
+      const failures = yield* Effect.forEach([missingId, deletedId], (threadId) =>
+        read({ threadId, contextHandoffId: handoffId }).pipe(Effect.flip),
+      );
+      for (const failure of failures)
+        expect(failure).toMatchObject({
+          code: "thread_not_found",
+          message: "The thread was not found.",
+        });
+    }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect("refuses a deleted calling thread", () =>

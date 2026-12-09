@@ -5,7 +5,6 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Result from "effect/Result";
 import { assert, describe, it } from "@effect/vitest";
@@ -14,8 +13,6 @@ import {
   formatScientCurrentInput as providerMessageTextWithAttachmentPaths,
   validateProviderCurrentInput,
 } from "./ScientCurrentInput.ts";
-
-import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 
 const document = ChatFileAttachment.make({
   id: ChatAttachmentId.make("file-document"),
@@ -33,20 +30,6 @@ const image = ChatImageAttachment.make({
 });
 
 describe("provider attachment prompts", () => {
-  it.effect("appends resolvable file paths for documents and images", () =>
-    Effect.gen(function* () {
-      assert.equal(
-        yield* providerMessageTextWithAttachmentPaths({
-          text: "Review these.",
-          attachments: [document, image],
-          attachmentsDir: "/attachments",
-        }),
-        'Review these.\n\n[Attached file "spec.pdf" is saved at: /attachments/file-document.pdf]\n' +
-          '\n[Attached image "diagram.png" is saved at: /attachments/file-image.png]',
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("frames captured-window context as escaped untrusted JSON", () =>
     Effect.gen(function* () {
       const captured = ChatImageAttachment.make({
@@ -218,59 +201,5 @@ describe("provider attachment prompts", () => {
           Result.succeed(rendered),
         );
       }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("counts the mandatory trusted suffix at the complete current input boundary", () =>
-    Effect.gen(function* () {
-      const runtimeInstruction = "Mandatory selected orientation";
-      const text = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - runtimeInstruction.length - 2);
-      const input = { text, attachments: [], attachmentsDir: "/attachments", runtimeInstruction };
-      assert.deepEqual(
-        yield* validateProviderCurrentInput(input).pipe(Effect.result),
-        Result.succeed(`${text}\n\n${runtimeInstruction}`),
-      );
-      const overflow = yield* validateProviderCurrentInput({
-        ...input,
-        runtimeInstruction: `${runtimeInstruction}x`,
-      }).pipe(Effect.result);
-      assert.isTrue(Result.isFailure(overflow));
-      if (Result.isFailure(overflow))
-        assert.equal(overflow.failure.inputChars, PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "counts extracted-text paths and the trusted suffix at the complete input boundary",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
-        const attachment = ChatFileAttachment.make({ ...document, name: "report.docx" });
-        const extracted = `${attachmentsDir}/file-document.docx.txt`;
-        yield* fs.writeFileString(extracted, "Extracted text");
-        const descriptor = `[Attached file "report.docx" is saved at: ${attachmentsDir}/file-document.docx (text extracted to: ${extracted})]`;
-        const runtimeInstruction = "Trusted suffix";
-        const text = "x".repeat(
-          PROVIDER_SEND_TURN_MAX_INPUT_CHARS - descriptor.length - runtimeInstruction.length - 4,
-        );
-        const input = { text, attachments: [attachment], attachmentsDir, runtimeInstruction };
-        const rendered = yield* providerMessageTextWithAttachmentPaths(input);
-        assert.equal(rendered, `${text}\n\n${descriptor}\n\n${runtimeInstruction}`);
-        assert.equal(yield* validateProviderCurrentInput(input), rendered);
-        const overflow = yield* validateProviderCurrentInput({ ...input, text: text + "x" }).pipe(
-          Effect.result,
-        );
-        assert.isTrue(Result.isFailure(overflow));
-        if (Result.isFailure(overflow))
-          assert.equal(overflow.failure.inputChars, PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("classifies only image MIME types for native image payloads", () =>
-    // oxlint-disable-next-line require-yield -- Keep assertions inside the existing Effect execution boundary.
-    Effect.gen(function* () {
-      assert.isTrue(isProviderNativeImageAttachment(image));
-      assert.isFalse(isProviderNativeImageAttachment(document));
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

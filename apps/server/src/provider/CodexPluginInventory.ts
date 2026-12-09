@@ -8,10 +8,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type {
-  ServerProviderMcpServer,
-  ServerProviderMcpServerStatus,
-  ServerProviderPlugin,
+import {
+  isCodexRemoteCatalogPlugin,
+  type ServerProviderMcpServer,
+  type ServerProviderMcpServerStatus,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -49,7 +50,7 @@ const CODEX_MCP_SERVER_PAGE_LIMIT = 100;
 /** Bounds starting the app-server and one mutation request. */
 const CODEX_ACTION_TIMEOUT = Duration.seconds(30);
 /** Workspace plugin listings that may run at once per instance, each with its own app-server. */
-export const CODEX_WORKSPACE_LISTING_CONCURRENCY = 2;
+const CODEX_WORKSPACE_LISTING_CONCURRENCY = 2;
 /** Bounds a misbehaving cursor; 1000 configured servers is far past any real setup. */
 const CODEX_MCP_SERVER_MAX_PAGES = 10;
 /** How long Codex keeps its sign-in callback listener open. */
@@ -288,7 +289,7 @@ export const requestCodexMcpServers = Effect.fn("requestCodexMcpServers")(functi
  * Runs one inventory request, bounded, without letting it fail. `undefined`
  * means "not listed completely this time", which keeps the last inventory.
  */
-export const optionalCodexInventory = <A, E, R>(
+const optionalCodexInventory = <A, E, R>(
   label: string,
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A | undefined, never, R> =>
@@ -692,7 +693,26 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       ),
     uninstall: ({ pluginId, cwd }) =>
       open(cwd).pipe(
-        Effect.flatMap((client) => client.request("plugin/uninstall", { pluginId })),
+        Effect.flatMap((client) =>
+          requestCodexInstalled(client, cwd === undefined ? undefined : [cwd]).pipe(
+            // A remote marketplace's plugin leaves by its catalog id; `name@marketplace` would
+            // drop only Codex's local copy and Codex would report it installed again.
+            Effect.flatMap((installed) => {
+              const remoteId = installed.marketplaces
+                .flatMap((marketplace) => marketplace.plugins)
+                .find((plugin) => plugin.id === pluginId)?.remotePluginId;
+              if (remoteId) return Effect.succeed(remoteId);
+              return isCodexRemoteCatalogPlugin(pluginId)
+                ? Effect.fail(
+                    new CodexInventoryIncomplete({
+                      message: `Codex did not list the catalog id of '${pluginId}'.`,
+                    }),
+                  )
+                : Effect.succeed(pluginId);
+            }),
+            Effect.flatMap((id) => client.request("plugin/uninstall", { pluginId: id })),
+          ),
+        ),
         Effect.timeout(CODEX_ACTION_TIMEOUT),
         Effect.scoped,
         Effect.ensuring(forgetPluginRoots),

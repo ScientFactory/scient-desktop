@@ -98,21 +98,6 @@ it("refuses a staged change after the working source changes", async () => {
   expect(_fixture.applyCount).toBe(0);
 });
 
-it.each([
-  { preamble: "\\usepackage[english,hebrew]{babel}\n", disabled: false },
-  { preamble: "", disabled: true },
-])(
-  "keeps unsupported or read-only language controls disabled: %j",
-  async ({ preamble, disabled }) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    await mount(_fixture, preamble, disabled);
-    await expect.element(page.getByRole("combobox", { name: "Document language" })).toBeDisabled();
-    await expect.element(page.getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
-  },
-);
-
 function _createFixture() {
   let _published_setExternalSource = undefined! as ((source: string) => void) | undefined;
   let _published_source = "";

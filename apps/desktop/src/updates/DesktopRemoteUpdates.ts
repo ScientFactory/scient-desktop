@@ -21,6 +21,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
   nextRemoteDesktopUpdateStep,
+  offersNotAppliedVersion,
   normalizeRemoteUpdateReason,
   type RemoteDesktopUpdateAttempts,
 } from "./remoteUpdateFlow.ts";
@@ -168,17 +169,18 @@ export const listen: Effect.Effect<
         if (!shouldStart) return;
 
         const now = yield* Clock.currentTimeMillis;
-        // SCIENT-FORK: a background download can replace the prepared build; that lease is over.
-        const downloadedNow = (yield* updates.getState).downloadedVersion;
+        // One snapshot decides both clearing and reuse, so a replacement download landing between
+        // two reads cannot report a stale preparation as busy.
+        const state = yield* updates.getState;
         const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
           Option.isSome(current) &&
           current.value.status === "prepared" &&
-          (current.value.expiresAt <= now || current.value.downloadedVersion !== downloadedNow)
+          (current.value.expiresAt <= now ||
+            current.value.downloadedVersion !== state.downloadedVersion)
             ? ([Option.none<typeof current.value>(), Option.none()] as const)
             : ([current, current] as const),
         );
         if (Option.isSome(prepared) && prepared.value.status !== "failed") {
-          const state = yield* updates.getState;
           if (
             prepared.value.status === "prepared" &&
             prepared.value.channel === request.channel &&
@@ -259,6 +261,10 @@ export const listen: Effect.Effect<
         const { latest, changes } = yield* updates.subscribe;
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
+        // SCIENT-FORK: the background download runs beside this request, so its check can be
+        // turned away and its state events can arrive late. A release that did not apply is
+        // refused only once the request's own check has finished and the updater still offers it.
+        let checkPending = false;
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
         const retries = yield* Queue.unbounded<DesktopUpdateState>();
         const retryLater = (state: DesktopUpdateState) =>
@@ -277,15 +283,34 @@ export const listen: Effect.Effect<
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
+          // SCIENT-FORK: see checkPending. A newer state's own event steps again.
+          if (
+            offersNotAppliedVersion(state) &&
+            (checkPending || !offersNotAppliedVersion(yield* updates.getState))
+          ) {
+            return false;
+          }
           const next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
           switch (next.action) {
             case "wait":
               return false;
             case "check":
               attempts = { ...attempts, checks: attempts.checks + 1 };
+              checkPending = true;
               yield* updates.check("remote-update", { allowDowngrade: crossing(state) }).pipe(
+                // SCIENT-FORK: see checkPending.
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    checkPending = false;
+                  }),
+                ),
                 Effect.flatMap((result) => {
-                  if (result.checked) return Effect.void;
+                  // A feed still offering the failed version emits no state change to step on.
+                  if (result.checked) {
+                    return offersNotAppliedVersion(result.state)
+                      ? Queue.offer(retries, result.state).pipe(Effect.asVoid)
+                      : Effect.void;
+                  }
                   attempts = { ...attempts, checks: attempts.checks - 1 };
                   return retryLater(state);
                 }),

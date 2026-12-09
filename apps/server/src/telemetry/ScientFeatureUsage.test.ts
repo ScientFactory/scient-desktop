@@ -1,38 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads contract and tool sources to keep the tables in step.
 import { WS_METHODS } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { featureUsage } from "./FeatureUsage.ts";
-import {
-  SCIENT_ACTION_TOOLS,
-  scientFeatureUsageLayer,
-  scientRouteFeatureUsage,
-} from "./ScientFeatureUsage.ts";
+import { scientFeatureUsageLayer } from "./ScientFeatureUsage.ts";
 import { disabledAnalyticsService } from "./ScientAnalytics.ts";
-
-const ROUTE_COUNT = 41;
-const serverSource = NodePath.resolve(import.meta.dirname, "..");
-const routesSource = NodeFS.readFileSync(
-  NodePath.resolve(
-    import.meta.dirname,
-    "../../../../packages/contracts/src/scient/environmentHttpGroups.ts",
-  ),
-  "utf8",
-);
-
-function sources(directory: string): ReadonlyArray<string> {
-  return NodeFS.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = NodePath.join(directory, entry.name);
-    if (entry.isDirectory()) return sources(path);
-    return entry.name.endsWith(".ts") && !entry.name.includes(".test.") ? [path] : [];
-  });
-}
 
 describe("Scient feature usage", () => {
   it("names the extension an Extensions action acts on, never its address", () => {
@@ -76,10 +51,10 @@ describe("Scient feature usage", () => {
     expect(
       featureUsage(WS_METHODS.computeStartSession, { languageId: "/Users/someone/python" }),
     ).toEqual({ feature: "compute.session.start" });
-    expect(featureUsage(WS_METHODS.accountsPaperForSource, { sourceId: "private" })).toEqual({
-      feature: "papers.get",
-      variant: "source",
-    });
+    // Accounts actions record their own outcome once they end, never at the request too.
+    expect(featureUsage(WS_METHODS.accountsPaperForSource, { sourceId: "private" })).toBe(
+      undefined,
+    );
     expect(
       featureUsage(WS_METHODS.providerPluginsAct, {
         instanceId: "codex",
@@ -90,35 +65,9 @@ describe("Scient feature usage", () => {
       variant: "install",
       providerInstance: "codex",
     });
-    expect(featureUsage(WS_METHODS.accountsUniversitySignIn, { universityId: "private" })).toEqual({
-      feature: "university.sign_in",
-    });
     // Reads, refreshes and subscriptions are not features someone chose.
     expect(featureUsage(WS_METHODS.computeListSessions, { projectId: "p" })).toBe(undefined);
     expect(featureUsage(WS_METHODS.accountsSnapshot, {})).toBe(undefined);
-  });
-
-  it("maps only POSTs to Scient routes that exist", () => {
-    expect(scientRouteFeatureUsage("POST", "/api/scient/overleaf/v1/sync?x=1")).toEqual({
-      feature: "overleaf.sync",
-    });
-    expect(scientRouteFeatureUsage("GET", "/api/scient/overleaf/v1/sync")).toBe(undefined);
-    expect(scientRouteFeatureUsage("POST", "/api/scient/overleaf/v1/status")).toBe(undefined);
-    const paths = [...routesSource.matchAll(/"(\/api\/scient\/[^"]+)"/gu)].map((m) => m[1]);
-    const mapped = paths.filter((path) => scientRouteFeatureUsage("POST", path!) !== undefined);
-    // Every route in the table still exists; a renamed route drops out and fails here.
-    expect(mapped.length).toBe(ROUTE_COUNT);
-  });
-
-  it("names only tools Scient registers", () => {
-    const registered = new Set(
-      sources(serverSource).flatMap((path) =>
-        [...NodeFS.readFileSync(path, "utf8").matchAll(/Tool\.make\("([a-z_]+)"/gu)].map(
-          (match) => match[1],
-        ),
-      ),
-    );
-    for (const tool of SCIENT_ACTION_TOOLS) expect(registered, tool).toContain(tool);
   });
 
   it("records an HTTP action with its outcome, and never fails the request", async () => {

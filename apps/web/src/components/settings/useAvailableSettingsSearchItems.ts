@@ -26,6 +26,17 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
+/**
+ * Any environment with the Labs MCP gateway on; gates the Tools page, nav and search.
+ * @public SCIENT-FORK: upstream's settings nav imports it; Scient's nav has no Tools page.
+ */
+export function useHasMcpGatewayEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    (environment) => environment.serverConfig?.settings.mcpGatewayEnabled === true,
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -58,6 +69,7 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -93,5 +105,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasMcpGatewayEnvironment,
   });
 }

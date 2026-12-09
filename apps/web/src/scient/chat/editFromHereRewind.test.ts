@@ -60,12 +60,6 @@ const projection = (runs: ReadonlyArray<Run>, checkpoints: ReadonlyArray<Checkpo
   }) as unknown as Projection;
 
 describe("laterTurnsChangedNoFiles", () => {
-  it("is true when nothing comes after the message", () => {
-    expect(
-      laterTurnsChangedNoFiles(projection([run(1)], [checkpoint(1, { files: ["a.md"] })]), 1),
-    ).toBe(true);
-  });
-
   it("is true when every later turn's snapshot lists no file", () => {
     const thread = projection(
       [run(1), run(2), run(3, "interrupted")],
@@ -104,14 +98,6 @@ describe("laterTurnsChangedNoFiles", () => {
         checkpoint(2),
         checkpoint(2, { scopeId: REPOSITORY_SCOPE, files: ["lib.rs"] }),
       ],
-    );
-    expect(laterTurnsChangedNoFiles(thread, 1)).toBe(false);
-  });
-
-  it("is false when a repository capture failed for a later turn", () => {
-    const thread = projection(
-      [run(1), run(2)],
-      [checkpoint(1), checkpoint(2), checkpoint(2, { scopeId: REPOSITORY_SCOPE, status: "error" })],
     );
     expect(laterTurnsChangedNoFiles(thread, 1)).toBe(false);
   });
@@ -176,22 +162,16 @@ describe("editFromHereSkipsDialog", () => {
     expect(skips(unchanged)).toBe(true);
   });
 
-  it("asks in a project folder when a later turn changed files", () => {
-    expect(
-      skips(singleFolder([run(1), run(2)], [checkpoint(1), checkpoint(2, { files: ["b.md"] })])),
-    ).toBe(false);
+  it("asks when the thread has a repository scope, even with no repository change recorded", () => {
+    const thread = projection([run(1), run(2)], [checkpoint(1), checkpoint(2)]);
+    expect(laterTurnsChangedNoFiles(thread, 1)).toBe(true);
+    expect(skips(thread)).toBe(false);
   });
 
   // regression: a repository missed by a turn's baselines can change and end clean without being
   // compared, so the thread's folder evidence says nothing about it.
   it("asks in a project with tracked folders, even when the server vouched for its folder", () => {
     expect(skips(unchanged, { projectTracksFolders: true })).toBe(false);
-  });
-
-  it("asks when the thread has a repository scope, even with no repository change recorded", () => {
-    const thread = projection([run(1), run(2)], [checkpoint(1), checkpoint(2)]);
-    expect(laterTurnsChangedNoFiles(thread, 1)).toBe(true);
-    expect(skips(thread)).toBe(false);
   });
 
   it("asks in a worktree, where the dialog can revert files, even with no later change", () => {

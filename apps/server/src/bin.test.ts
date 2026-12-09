@@ -6,11 +6,15 @@ import * as NetService from "@t3tools/shared/Net";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
+import packageJson from "../package.json" with { type: "json" };
 import { cli, makeCli } from "./binCli.ts";
+import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 
 const CliRuntimeLayer = Layer.mergeAll(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -43,29 +47,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bin cli parsing"
     }),
   );
 
-  it.effect("does not expose the inherited service lifecycle in Scient", () =>
+  it.effect("exposes the background service lifecycle but not T3's standalone install", () =>
     Effect.gen(function* () {
-      const { output } = yield* captureStdout(runCli(["--help"], noConnectCli));
-
-      assert.notInclude(output, "Manage the Scient background service.");
+      const registered = new Set(
+        cli.subcommands.flatMap((group) => group.commands).map((command) => command.name),
+      );
       for (const command of [
         "service",
-        "__service-preflight",
+        "up",
+        "status",
         "update",
-        "uninstall",
+        "__service-preflight",
         "__service-launcher",
       ]) {
-        assert.isFalse(
-          noConnectCli.subcommands
-            .flatMap((group) => group.commands)
-            .some((candidate) => candidate.name === command),
-          command,
-        );
+        assert.isTrue(registered.has(command), command);
+      }
+      const { output } = yield* captureStdout(runCli(["service", "--help"]));
+      for (const subcommand of ["install", "status", "uninstall"]) {
+        assert.match(output, new RegExp(`\\b${subcommand}\\b`), subcommand);
+      }
+      const connect = yield* captureStdout(
+        runCli(["connect", "--help"], makeCli({ cloudEnabled: true })),
+      );
+      assert.include(connect.output, "Same as `scient up --connect`.");
+
+      for (const command of ["install", "uninstall"]) {
+        assert.isFalse(registered.has(command), command);
         // The root accepts a positional cwd, so an unknown name alone is a
         // directory argument. --help exercises parsing without starting a server.
         const help = yield* captureStdout(runCli([command, "--help"], noConnectCli));
         assert.include(help.output, "Run the Scient server.", command);
       }
     }),
+  );
+
+  it.effect("answers a staged update's service preflight as this Scient release", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-service-preflight-" });
+      const preflight = (launcherProtocol: number) =>
+        captureStdout(
+          runCli([
+            "__service-preflight",
+            "--database-path",
+            path.join(baseDir, "statev2.sqlite"),
+            "--launcher-protocol",
+            String(launcherProtocol),
+          ]),
+        ).pipe(Effect.map(({ output }) => JSON.parse(output) as Record<string, unknown>));
+
+      assert.deepEqual(yield* preflight(SERVICE_LAUNCHER_PROTOCOL), {
+        status: "ready",
+        version: packageJson.version,
+        launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+      });
+      const blocked = yield* preflight(0);
+      assert.equal(blocked.status, "blocked");
+      assert.include(String(blocked.reason), `Scient ${packageJson.version} requires protocol`);
+    }).pipe(Effect.scoped),
   );
 });

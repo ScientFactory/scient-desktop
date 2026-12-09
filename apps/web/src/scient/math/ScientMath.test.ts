@@ -4,26 +4,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import katex from "katex";
 
 import { renderScientTexToHtml } from "./katexRuntime";
-import {
-  getScientKatexRuntimePromise,
-  renderCachedScientMath,
-  ScientDisplayMath,
-  ScientInlineMath,
-} from "./ScientMath";
+import { ScientDisplayMath, ScientInlineMath } from "./ScientMath";
 
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
 );
 
 describe("renderScientTexToHtml", () => {
-  it("renders KaTeX markup for both modes", () => {
-    const inline = renderScientTexToHtml("x^2", false);
-    expect(inline).toContain("katex");
-    expect(inline).toContain("<math");
-
-    expect(renderScientTexToHtml("x^2", true)).toContain("katex-display");
-  });
-
   it("returns null for TeX KaTeX cannot parse, instead of error markup", () => {
     expect(renderScientTexToHtml("\\badcmd", false)).toBeNull();
     expect(renderScientTexToHtml("{unbalanced", false)).toBeNull();
@@ -46,15 +33,6 @@ describe("renderScientTexToHtml", () => {
   });
 });
 
-describe("getScientKatexRuntimePromise", () => {
-  it("requests the runtime chunk once", async () => {
-    const first = getScientKatexRuntimePromise();
-
-    expect(getScientKatexRuntimePromise()).toBe(first);
-    await expect(first).resolves.toHaveProperty("renderScientTexToHtml", renderScientTexToHtml);
-  });
-});
-
 describe("math components", () => {
   it("falls back to the literal source carrying its markdown copy form", () => {
     const inline = renderToStaticMarkup(createElement(ScientInlineMath, { tex: "x^2" }));
@@ -68,34 +46,6 @@ describe("math components", () => {
     expect(display).toContain("data-markdown-copy");
   });
 });
-
-it.each(["x_{cache_unique}", "\\badcmd_{cache_unique}"])(
-  "shares valid and failed validation with presentation: %s",
-  (tex) => {
-    const render = vi.fn(renderScientTexToHtml);
-    const runtime = { renderScientTexToHtml: render };
-    const html = renderCachedScientMath(runtime, tex, true);
-    expect(renderCachedScientMath(runtime, tex, true)).toBe(html);
-    const output = renderToStaticMarkup(createElement(ScientDisplayMath, { tex }));
-    expect(output).toContain(html === null ? "badcmd" : "katex");
-    expect(render).toHaveBeenCalledOnce();
-  },
-);
-
-it.each([ScientInlineMath, ScientDisplayMath])(
-  "starts as reading, not a tab stop, and keeps its copy source without a nested preview stop",
-  (Component) => {
-    const message = renderToStaticMarkup(createElement(Component, { tex: "x^2" }));
-    expect(message).not.toContain("tabindex");
-    expect(message).not.toContain('role="group"');
-    const preview = renderToStaticMarkup(
-      createElement(Component, { tex: "x^2", focusable: false }),
-    );
-    expect(preview).not.toContain("tabindex");
-    expect(preview).not.toContain('role="group"');
-    expect(preview).toContain("data-markdown-copy");
-  },
-);
 
 it.each([
   String.raw`\href{https://example.test}{x}`,

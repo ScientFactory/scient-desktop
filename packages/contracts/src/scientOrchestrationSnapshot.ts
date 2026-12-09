@@ -5,7 +5,6 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
-  PositiveInt,
   ProjectId,
   ThreadId,
   ThreadSectionId,
@@ -16,12 +15,10 @@ import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import {
   OrchestrationCheckpointFile,
   OrchestrationCheckpointStatus,
-  OrchestrationEvent,
   OrchestrationSession,
   ThreadTitleState,
 } from "./legacy/orchestrationEvent.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import { ProjectFaviconPath, ProjectIconOverride, ProjectScript } from "./project.ts";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -174,14 +171,6 @@ export const OrchestrationThread = Schema.Struct({
 });
 export type OrchestrationThread = typeof OrchestrationThread.Type;
 
-export const OrchestrationReadModel = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  projects: Schema.Array(OrchestrationProject),
-  threads: Schema.Array(OrchestrationThread),
-  updatedAt: IsoDateTime,
-});
-export type OrchestrationReadModel = typeof OrchestrationReadModel.Type;
-
 export const OrchestrationThreadShell = Schema.Struct({
   id: ThreadId,
   projectId: Schema.NullOr(ProjectId),
@@ -256,134 +245,3 @@ export const OrchestrationThreadShell = Schema.Struct({
   // SCIENT-FORK:END
 });
 export type OrchestrationThreadShell = typeof OrchestrationThreadShell.Type;
-
-export const OrchestrationShellSnapshot = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  projects: Schema.Array(OrchestrationProjectShell),
-  threads: Schema.Array(OrchestrationThreadShell),
-  updatedAt: IsoDateTime,
-});
-export type OrchestrationShellSnapshot = typeof OrchestrationShellSnapshot.Type;
-
-export const OrchestrationShellStreamEvent = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("project-upserted"),
-    sequence: NonNegativeInt,
-    project: OrchestrationProjectShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("project-removed"),
-    sequence: NonNegativeInt,
-    projectId: ProjectId,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread-upserted"),
-    sequence: NonNegativeInt,
-    thread: OrchestrationThreadShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread-removed"),
-    sequence: NonNegativeInt,
-    threadId: ThreadId,
-  }),
-]);
-export type OrchestrationShellStreamEvent = typeof OrchestrationShellStreamEvent.Type;
-
-export const OrchestrationShellStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("synchronized"),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationShellSnapshot,
-  }),
-  OrchestrationShellStreamEvent,
-]);
-export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
-
-export const OrchestrationSubscribeShellInput = Schema.Struct({
-  /**
-   * Resume cached shell snapshots after their sequence without resending the whole list. Clients
-   * must deduplicate overlapping replay/live events by sequence.
-   */
-  afterSequence: Schema.optionalKey(NonNegativeInt),
-  /**
-   * Requests an explicit marker after the subscription has emitted its initial
-   * snapshot or catch-up replay and before it begins emitting live events.
-   */
-  requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
-});
-export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
-
-export const OrchestrationSubscribeThreadInput = Schema.Struct({
-  threadId: ThreadId,
-  /** Opt in to reasoning roles; older clients receive system messages instead. */
-  reasoningMessages: Schema.optionalKey(Schema.Boolean),
-  /**
-   * Resume HTTP-loaded snapshots after their sequence so live subscription has no gap. Deduplicate
-   * overlap by sequence rather than assuming replay/live boundaries arrive disjointly.
-   */
-  afterSequence: Schema.optionalKey(NonNegativeInt),
-  /**
-   * Requests an explicit marker after the subscription has emitted its initial
-   * snapshot or catch-up replay and before it begins emitting live events.
-   */
-  requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
-  /**
-   * Window only fallback snapshots, preserving full fallback for clients without turnLimit. Live
-   * events remain unchanged and windowed fallbacks must carry page metadata.
-   */
-  turnLimit: Schema.optionalKey(PositiveInt),
-});
-export type OrchestrationSubscribeThreadInput = typeof OrchestrationSubscribeThreadInput.Type;
-
-/**
- * Count user-anchored turns, retaining intervening fan-out work. Cursors request strictly older
- * disjoint pages; no window means full history for old HTTP and WebSocket clients.
- */
-export const OrchestrationThreadDetailWindow = Schema.Struct({
-  turnLimit: Schema.optionalKey(PositiveInt),
-  beforeCursor: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type OrchestrationThreadDetailWindow = typeof OrchestrationThreadDetailWindow.Type;
-
-/**
- * Keep beforeCursor opaque/exclusive and pages adjacent/disjoint. Sequence-check history against
- * live state before merge; a null cursor means no older page remains.
- */
-export const OrchestrationThreadDetailPage = Schema.Struct({
-  beforeCursor: Schema.NullOr(TrimmedNonEmptyString),
-  hasMore: Schema.Boolean,
-  snapshotSequence: NonNegativeInt,
-  /**
-   * Wait for the page's thread-scoped watermark before merge or already-included streaming deltas
-   * may duplicate text. Global snapshotSequence may advance on other threads and is unreachable
-   * through this thread's subscription.
-   */
-  threadSequence: Schema.optionalKey(NonNegativeInt),
-});
-export type OrchestrationThreadDetailPage = typeof OrchestrationThreadDetailPage.Type;
-
-export const OrchestrationThreadDetailSnapshot = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  thread: OrchestrationThread,
-  // Present only on windowed responses. Absent on full snapshots (and from
-  // pre-pagination servers), which clients treat as fully loaded.
-  page: Schema.optional(OrchestrationThreadDetailPage),
-});
-export type OrchestrationThreadDetailSnapshot = typeof OrchestrationThreadDetailSnapshot.Type;
-
-export const OrchestrationThreadStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("synchronized"),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationThreadDetailSnapshot,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("event"),
-    event: OrchestrationEvent,
-  }),
-]);
-export type OrchestrationThreadStreamItem = typeof OrchestrationThreadStreamItem.Type;

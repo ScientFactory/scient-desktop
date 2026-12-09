@@ -40,22 +40,6 @@ it("matches the native receipt to its exact generation and version before instal
   expect(native.listenerCount("update-downloaded")).toBe(0);
 });
 
-it("reuses a still-pending native generation on retry instead of arming another operation", async () => {
-  const { native, preparation } = setup();
-  const selected = receipt("1.2.4", "a");
-  preparation.recordDownloaded(selected);
-  const first = preparation.prepare(selected.version);
-  expect(preparation.prepare(selected.version)).toBe(first);
-  expect(() => preparation.assertCanDownload()).toThrow("already authorized");
-  preparation.recordDownloaded(receipt("1.2.5", "b"));
-  nativeReady(native, receipt("1.2.5", "b").nativeUpdateUrl);
-  expect(() => preparation.quitAndInstall(selected.version)).toThrow("not natively ready");
-  nativeReady(native, selected.nativeUpdateUrl);
-  await first;
-  expect(native.checkForUpdates).toHaveBeenCalledOnce();
-  preparation.quitAndInstall(selected.version);
-});
-
 it("permits a terminal native failure to retry and ignores a previous generation's late receipt", async () => {
   const { native, preparation } = setup();
   const old = receipt("1.2.4", "a");

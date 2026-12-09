@@ -90,6 +90,10 @@ const harness = Effect.fnUntraced(function* (
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(999_999_999),
         exitCode: Deferred.await(exit).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
+        exitStatus: Effect.map(
+          Deferred.await(exit).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
+          (code) => ({ _tag: "Exited" as const, code }),
+        ),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),

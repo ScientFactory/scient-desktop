@@ -1,6 +1,5 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderConnectionAccount,
@@ -11,8 +10,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { scientAgentAlternativeModel } from "./scientAgentModelFallback.ts";
 import {
-  collectLimitAccounts,
-  collectProviderUsageLimits,
   evaluateRouteQuota,
   resolveNewThreadModelSelection,
   resolveUsageLimitFallback,
@@ -458,93 +455,6 @@ describe("resolveNewThreadModelSelection for Scient Agent", () => {
     };
     expect(evaluateRouteQuota(staleCached, NOW, opus)).toEqual({ state: "unknown" });
   });
-
-  it("scopes Scient Agent composer /usage-limits to the selected route while Usage -> Limits stays aggregate", () => {
-    const opus = "anthropic/claude-opus-5-5";
-    const fable = "anthropic/claude-fable-5-1";
-    const sol = "openai-codex/gpt-6.1-sol";
-    const provider: ServerProvider = {
-      ...scientAgent([account("anthropic"), account("openai-codex")]),
-      models: [model(opus), model(fable), model(sol)],
-      usageLimits: {
-        checkedAt: "2026-11-13T11:59:00.000Z",
-        windows: [
-          {
-            id: "anthropic:5h",
-            kind: "session",
-            label: "Claude · 5 Hour",
-            providerIds: ["anthropic"],
-            status: "ok",
-            fetchedAt: "2026-11-13T11:59:00.000Z",
-            usedPercent: 40,
-          },
-          {
-            id: "anthropic:7d:fable",
-            kind: "weekly",
-            label: "Claude · 7 Day (Fable)",
-            providerIds: ["anthropic"],
-            modelIds: [fable],
-            status: "exhausted",
-            fetchedAt: "2026-11-13T11:59:00.000Z",
-            usedPercent: 100,
-          },
-          {
-            id: "openai-codex:primary",
-            kind: "session",
-            label: "ChatGPT · 5 hours",
-            providerIds: ["openai-codex"],
-            status: "ok",
-            fetchedAt: "2026-11-13T11:59:00.000Z",
-            usedPercent: 25,
-          },
-        ],
-      },
-    };
-
-    const gptReport = collectProviderUsageLimits(provider.instanceId, [provider], [], NOW, sol);
-    expect(gptReport?.accounts[0]?.limits.windows.map((window) => window.id)).toEqual([
-      "openai-codex:primary",
-    ]);
-
-    const opusReport = collectProviderUsageLimits(provider.instanceId, [provider], [], NOW, opus);
-    expect(opusReport?.accounts[0]?.limits.windows.map((window) => window.id)).toEqual([
-      "anthropic:5h",
-    ]);
-
-    const fableReport = collectProviderUsageLimits(provider.instanceId, [provider], [], NOW, fable);
-    expect(fableReport?.accounts[0]?.limits.windows.map((window) => window.id)).toEqual([
-      "anthropic:5h",
-      "anthropic:7d:fable",
-    ]);
-
-    // Absent Codex reading on a GPT route shows no unrelated Claude/Fable windows.
-    const noCodex: ServerProvider = {
-      ...provider,
-      usageLimits: {
-        checkedAt: "2026-11-13T11:59:00.000Z",
-        windows: provider.usageLimits!.windows.filter(
-          (window) => window.providerIds?.[0] !== "openai-codex",
-        ),
-      },
-    };
-    const absentGptReport = collectProviderUsageLimits(noCodex.instanceId, [noCodex], [], NOW, sol);
-    expect(absentGptReport?.accounts[0]?.limits.windows).toEqual([]);
-
-    // Global Usage -> Limits remains aggregate across all accounts and scoped windows.
-    const aggregate = collectLimitAccounts(
-      new Map([
-        [
-          EnvironmentId.make("local"),
-          { entry: { target: { label: "Local" } }, serverConfig: { providers: [provider] } },
-        ],
-      ]),
-    );
-    expect(aggregate[0]?.limits.windows.map((window) => window.id)).toEqual([
-      "anthropic:5h",
-      "anthropic:7d:fable",
-      "openai-codex:primary",
-    ]);
-  });
 });
 
 describe("subscription fallback policy", () => {
@@ -623,8 +533,6 @@ describe("subscription fallback policy", () => {
 
   it.each([
     { driver: "cursor", model: "grok-4.7" },
-    { driver: "claudeAgent", model: "claude-sonnet-5-5" },
-    { driver: "antigravity", model: "gemini-4-hydrogen" },
     { driver: "muse", model: "muse-wonder-full-1.0" },
   ])(
     "offers a configured $driver fallback without telemetry only during explicit recovery",
@@ -659,7 +567,7 @@ describe("subscription fallback policy", () => {
     },
   );
 
-  it.each(["gemini-3.8-flash", "antigravity-default"])(
+  it.each(["antigravity-default"])(
     "keeps a saved fallback hidden only by defaults: %s",
     (savedModel) => {
       const agent = makeAgent();

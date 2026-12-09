@@ -38,29 +38,29 @@
 }
 
 /*
- * Collapsed sidebar: the rail stands at the window's edge, so the main area's titlebar starts the
- * rail's width further right and leaves only what the window controls and sidebar toggle still
+ * Collapsed sidebar: the rail stands at the window's start edge, so the main area's titlebar starts
+ * the rail's width further in and leaves only what the window controls and sidebar toggle still
  * overlap.
  */
 [data-sidebar-nav-rail-collapsed] ~ * {
-  --workspace-titlebar-content-left: max(
+  --workspace-titlebar-content-start: max(
     0.75rem,
     calc(
-      var(--workspace-controls-left) + var(--workspace-titlebar-control-size) +
+      var(--workspace-controls-start) + var(--workspace-titlebar-control-size) +
         var(--workspace-titlebar-control-gap) - var(--sidebar-nav-rail-width)
     )
   );
 }
 
 /*
- * Collapsed sidebar: the toggle moves left by the difference between the rail's centre and where a
- * toggle's centre normally sits, so without window controls it lines up with the rail's icons.
- * Beside macOS window controls it stays after them, a few pixels further left. The control marks
- * itself, so no selector has to search the whole document.
+ * Collapsed sidebar: the toggle moves toward the window's start edge by the difference between the
+ * rail's centre and where a toggle's centre normally sits, so without window controls it lines up
+ * with the rail's icons. Beside macOS window controls it stays after them, a few pixels closer to
+ * the edge. The control marks itself, so no selector has to search the whole document.
  */
 [data-sidebar-control][data-over-rail] {
-  left: calc(
-    var(--workspace-controls-left) + var(--sidebar-nav-rail-width) / 2 - 0.75rem -
-      var(--workspace-titlebar-control-size) / 2 - 1px
+  inset-inline-start: calc(
+    var(--workspace-controls-start) + var(--sidebar-nav-rail-width) / 2 -
+      var(--workspace-controls-start-inset) - var(--workspace-titlebar-control-size) / 2 - 1px
   );
 }

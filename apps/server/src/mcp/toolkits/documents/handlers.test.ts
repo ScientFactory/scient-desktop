@@ -209,7 +209,6 @@ function makeStore(options?: {
 function makeBroker(options?: {
   readonly onRender?: () => Promise<void>;
   readonly renderResult?: unknown;
-  readonly failPresentation?: boolean;
   readonly duringRender?: Effect.Effect<
     void,
     WorkspaceFileSystem.WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError,
@@ -226,9 +225,7 @@ function makeBroker(options?: {
             }),
           ),
         )
-      : options?.failPresentation === true
-        ? Effect.fail({ _tag: "PreviewAutomationNoAvailableHostError" } as never)
-        : Effect.succeed({}),
+      : Effect.succeed({}),
   );
   const broker = DocumentHostBroker.DocumentHostBroker.of({
     invoke,
@@ -584,34 +581,6 @@ describe("Scient PDF build handler", () => {
       });
       expect(broker.invoke).not.toHaveBeenCalled();
       expect(store.beginProduction).not.toHaveBeenCalled();
-    }),
-  );
-
-  it.effect("keeps a published revision successful when presentation is interrupted", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-pdf-presentation-"));
-      yield* Effect.promise(() => writeHtml(root));
-      const projectId = ProjectId.make("project-pdf-presentation");
-      const threadId = ThreadId.make("thread-pdf-presentation");
-      const query = makeQuery({
-        project: makeProject(projectId, root),
-        thread: makeThread({ threadId, projectId }),
-      });
-      const store = makeStore();
-      const broker = makeBroker({ failPresentation: true });
-
-      const result = yield* runBuild(buildScientPdfForInvocation(defaultBuildInput), {
-        invocation: makeInvocation(threadId),
-        query,
-        store: store.store,
-        broker: broker.broker,
-      });
-
-      expect(result.source).toBe(source);
-      expect(result.warnings).toContain("presentation-unavailable");
-      expect(store.publishPdf).toHaveBeenCalledOnce();
-      expect(store.failProduction).not.toHaveBeenCalled();
-      expect(store.abandonProduction).not.toHaveBeenCalled();
     }),
   );
 

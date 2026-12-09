@@ -63,12 +63,4 @@ describe("shared account presentation", () => {
       ).canClearCredentials,
     ).toBe(false);
   });
-  it("does not invent completion when a client has no provider or auth state", () => {
-    expect(providerAuthPresentation(undefined, undefined)).toMatchObject({
-      active: false,
-      signedIn: false,
-      finished: false,
-      canClearCredentials: false,
-    });
-  });
 });

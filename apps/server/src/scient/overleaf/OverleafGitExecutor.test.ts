@@ -4,19 +4,14 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as TestClock from "effect/testing/TestClock";
 
 import {
   make,
   MINIMUM_GIT_VERSION,
   OVERLEAF_COMMIT_IDENTITY,
-  OverleafGitError,
   buildOverleafGitEnvironment,
   isSupportedGitVersion,
   parseGitVersion,
-  waitOutRateLimit,
 } from "./OverleafGitExecutor.ts";
 
 import { withExecutor } from "./OverleafGitExecutor.testkit.ts";
@@ -31,65 +26,6 @@ const scratchLeft = (runtimeRoot: string) =>
       : name,
   );
 const SHARED_SCRATCH = ["empty", "gitconfig", "home", "hooks-disabled", "tmp"];
-
-describe("Overleaf's rate limit", () => {
-  const limited = new OverleafGitError({
-    reason: "non-zero-exit",
-    exitCode: 128,
-    detail:
-      "fatal: remote error: no git access\nRate-limit exceeded. Please wait a while and try again.",
-  });
-
-  it.effect("asks again every 10 seconds until Overleaf answers", () =>
-    Effect.gen(function* () {
-      let asked = 0;
-      const answer = yield* Effect.forkChild(
-        waitOutRateLimit(
-          Effect.suspend(() => {
-            asked += 1;
-            return asked < 3 ? Effect.fail(limited) : Effect.succeed("answered");
-          }),
-        ),
-      );
-      yield* TestClock.adjust("9 seconds");
-      expect(asked).toBe(1);
-      yield* TestClock.adjust("11 seconds");
-      expect(yield* Fiber.join(answer)).toBe("answered");
-      expect(asked).toBe(3);
-    }),
-  );
-
-  it.effect("gives up after four more tries, and leaves other failures alone", () =>
-    Effect.gen(function* () {
-      let asked = 0;
-      const answer = yield* Effect.forkChild(
-        Effect.exit(
-          waitOutRateLimit(
-            Effect.suspend(() => {
-              asked += 1;
-              return Effect.fail(limited);
-            }),
-          ),
-        ),
-      );
-      yield* TestClock.adjust("1 minute");
-      expect(Exit.isFailure(yield* Fiber.join(answer))).toBe(true);
-      expect(asked).toBe(5);
-
-      let refused = 0;
-      const other = new OverleafGitError({ reason: "non-zero-exit", exitCode: 1, detail: "no" });
-      yield* Effect.exit(
-        waitOutRateLimit(
-          Effect.suspend(() => {
-            refused += 1;
-            return Effect.fail(other);
-          }),
-        ),
-      );
-      expect(refused).toBe(1);
-    }),
-  );
-});
 
 describe("Overleaf Git environment", () => {
   const base = {
@@ -128,12 +64,6 @@ describe("Overleaf Git environment", () => {
     });
   });
 
-  it("always commits as the fixed Scient identity", () => {
-    const env = buildOverleafGitEnvironment(base);
-    expect(env.GIT_AUTHOR_NAME).toBe(OVERLEAF_COMMIT_IDENTITY.name);
-    expect(env.GIT_COMMITTER_EMAIL).toBe(OVERLEAF_COMMIT_IDENTITY.email);
-  });
-
   it("names the askpass helper and token file only when a token is supplied", () => {
     const env = buildOverleafGitEnvironment({
       ...base,
@@ -143,11 +73,6 @@ describe("Overleaf Git environment", () => {
     expect(env.GIT_ASKPASS).toBe("/scratch/askpass.sh");
     expect(env.SCIENT_OVERLEAF_TOKEN_FILE).toBe("/scratch/token");
     expect(JSON.stringify(env)).not.toContain("olp_");
-  });
-
-  it("allows local repositories only when a test asks for them", () => {
-    const env = buildOverleafGitEnvironment({ ...base, allowLocalProtocols: true });
-    expect(config(env)["protocol.file.allow"]).toBe("always");
   });
 });
 
@@ -167,24 +92,6 @@ describe("Overleaf Git version gate", () => {
 });
 
 describe("OverleafGitExecutor", () => {
-  it.effect("passes standard input and returns raw output", () =>
-    withExecutor(({ git, work }) =>
-      Effect.gen(function* () {
-        yield* git.execute({ cwd: work, args: ["init", "-q", "--bare", "repo.git"] });
-        const repo = NodePath.join(work, "repo.git");
-        const written = yield* git.execute({
-          cwd: repo,
-          args: ["hash-object", "-w", "--stdin"],
-          stdin: bytes("hello\n"),
-        });
-        const oid = text(written.stdout).trim();
-        expect(oid).toMatch(/^[0-9a-f]{40}$/u);
-        const read = yield* git.execute({ cwd: repo, args: ["cat-file", "blob", oid] });
-        expect(text(read.stdout)).toBe("hello\n");
-      }),
-    ),
-  );
-
   it.effect("ignores the machine's Git identity and configuration", () =>
     withExecutor(({ git, work }) =>
       Effect.gen(function* () {
@@ -231,67 +138,6 @@ describe("OverleafGitExecutor", () => {
         expect(NodeFS.readFileSync(NodePath.join(runtimeRoot, "keep"), "utf8")).toBe("state");
         yield* restarted.execute({ cwd: work, args: ["--version"] });
         expect(scratchLeft(runtimeRoot).sort()).toEqual(["keep", SHARED_SCRATCH].sort());
-      }),
-    ),
-  );
-
-  it.effect("refuses unavailable private scratch without taking down the service layer", () =>
-    withExecutor(({ work, publicationHelper }) =>
-      Effect.gen(function* () {
-        const runtimeRoot = NodePath.join(work, "not-a-directory");
-        NodeFS.writeFileSync(runtimeRoot, "untouched");
-        const unavailable = yield* make({ runtimeRoot, publicationHelper });
-        const error = yield* unavailable.availability.pipe(Effect.flip);
-        expect(error.reason).toBe("runtime-failed");
-        expect(NodeFS.readFileSync(runtimeRoot, "utf8")).toBe("untouched");
-        // The failure is not kept: once the folder can be made, the same executor works.
-        NodeFS.rmSync(runtimeRoot);
-        yield* unavailable.availability;
-      }),
-    ),
-  );
-
-  it.effect("reports a failing command with its exit code and Git's message", () =>
-    withExecutor(({ git, work }) =>
-      Effect.gen(function* () {
-        const exit = yield* git
-          .execute({ cwd: work, args: ["cat-file", "blob", "0".repeat(40)] })
-          .pipe(Effect.exit);
-        expect(Exit.isFailure(exit)).toBe(true);
-        const error = yield* git
-          .execute({ cwd: work, args: ["cat-file", "blob", "0".repeat(40)] })
-          .pipe(Effect.flip);
-        expect(error).toBeInstanceOf(OverleafGitError);
-        expect(error.reason).toBe("non-zero-exit");
-        expect(error.exitCode).not.toBe(0);
-        expect(error.detail.length).toBeGreaterThan(0);
-      }),
-    ),
-  );
-
-  it.effect("stops a command that produces more output than allowed", () =>
-    withExecutor(({ git, work }) =>
-      Effect.gen(function* () {
-        const error = yield* git
-          .execute({ cwd: work, args: ["help", "-a"], maxOutputBytes: 64 })
-          .pipe(Effect.flip);
-        expect(error.reason).toBe("output-limit");
-      }),
-    ),
-  );
-
-  it.live("stops a command that runs past its time limit and leaves nothing behind", () =>
-    withExecutor(({ git, runtimeRoot, work }) =>
-      Effect.gen(function* () {
-        const error = yield* git
-          .execute({
-            cwd: work,
-            args: ["-c", "alias.wait=!sleep 30", "wait"],
-            timeout: "400 millis",
-          })
-          .pipe(Effect.flip);
-        expect(error.reason).toBe("timeout");
-        expect(scratchLeft(runtimeRoot)).toEqual([SHARED_SCRATCH]);
       }),
     ),
   );

@@ -474,14 +474,23 @@ const nativeFixture = Effect.fnUntraced(function* (
       if (!(yield* fs.exists(root))) continue;
       for (const name of yield* fs.readDirectory(root)) {
         const file = path.join(root, name);
-        if ((yield* fs.stat(file)).type === "File") {
+        // The session under test may delete a file after the listing, as it does with an
+        // extension bootstrap once OMP has read it. Record that instead of failing the case.
+        const entry = yield* Effect.gen(function* () {
+          if ((yield* fs.stat(file)).type !== "File") return undefined;
           const bytes = yield* fs.readFile(file);
-          files[file] = {
+          return {
             exists: true,
             bytes: bytes.length,
             sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
           };
-        }
+        }).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed({ exists: false, removedDuringSnapshot: true }),
+          ),
+        );
+        if (entry !== undefined) files[file] = entry;
       }
     }
     yield* observe(`${threadId}.${phase}`, {

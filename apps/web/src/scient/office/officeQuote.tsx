@@ -122,11 +122,11 @@ export function OfficeCitationHoverCard(props: {
     <Tooltip>
       <TooltipTrigger render={props.trigger} aria-describedby={popupId} />
       <TooltipPopup side="top" className="max-w-72" role="tooltip" id={popupId}>
-        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-left">
+        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-start">
           <span className="font-medium text-foreground">
             {officeCitationPlaceLabel(props.citation)}
           </span>
-          <span className="mt-0.5 line-clamp-2 border-l-2 border-border pl-1.5 text-2xs text-muted-foreground">
+          <span className="mt-0.5 line-clamp-2 border-s-2 border-border ps-1.5 text-2xs text-muted-foreground">
             {props.citation.text.replace(/\s+/g, " ").trim()}
           </span>
         </span>

@@ -29,6 +29,7 @@ const boundary = vi.hoisted(() => ({
     projectId: "project",
     branch: null,
     worktreePath: null,
+    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
     pinnedAt: null,
     settledOverride: null,
     autoSettleDisabledAt: null,
@@ -67,6 +68,7 @@ vi.mock("../state/entities", () => ({
   readProject: () => null,
   readThreadShells: () => [],
   readDelegatedUnderParent: () => new Set(),
+  readEnvironmentThreadGroupsEnabled: () => false,
 }));
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: vi.fn() },
@@ -89,11 +91,15 @@ vi.mock("../state/server", async () => {
   };
 });
 vi.mock("../state/vcs", () => ({ vcsEnvironment: {} }));
+vi.mock("../state/threadWorkspace", () => ({
+  openThreadWorkspaceDialog: vi.fn(),
+  readCanMoveThreadWorkspace: () => false,
+}));
 vi.mock("../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: { createFromThread: {} } }));
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("../components/ui/toast", () => ({
   toastManager: { add: vi.fn() },
   stackedThreadToast: vi.fn(),
@@ -194,19 +200,6 @@ describe("header Mark unread through the shared thread action", () => {
     expect(boundary.markUnread).not.toHaveBeenCalled();
     expect(useUiStateStore.getState().threadLastVisitedAtById[key]).toBe(
       "2026-10-05T08:18:15.097Z",
-    );
-  });
-  it("does not invent a local unread answer from a completed run when the canonical answer is null", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    boundary.serverTracked = false;
-    boundary.shell.latestCompletedAnswer = null;
-    await selectMarkUnread(_fixture);
-    expect(boundary.markUnread).not.toHaveBeenCalled();
-    expect(useUiStateStore.getState().threadLastVisitedAtById[key]).toBe(
-      "2026-10-05T08:20:00.000Z",
     );
   });
 });

@@ -21,7 +21,7 @@ type DraftThreadRouteState = {
   promotedTo?: ScopedThreadRef | null;
 };
 
-export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable";
+export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable" | "failed";
 
 export function isThreadRouteSnapshotAuthoritative(
   status: EnvironmentShellStatus | null | undefined,
@@ -55,7 +55,9 @@ export function resolveThreadRouteRenderState(input: {
     ? Option.getOrNull(input.unlistedThreadDetail.data)
     : null;
   if (projection === null) {
-    return "loading";
+    return input.unlistedThreadDetail && Option.isSome(input.unlistedThreadDetail.error)
+      ? "failed"
+      : "loading";
   }
   // SCIENT-FORK:START — archived originals remain readable through fork lineage.
   return projection.thread.deletedAt !== null ? "missing" : "ready";

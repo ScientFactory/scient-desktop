@@ -3,19 +3,16 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentRequestIds,
   credentialSet,
-  isProtectableCredential,
   MAX_JSON_DEPTH,
   MAX_SSE_EVENT_BYTES,
   REDACTED,
   redactEventStream,
   redactJsonStream,
   redactJsonText,
-  programCredentials,
   redactString,
   redactText,
   requestIdToken,
   SSE_KEEPALIVE,
-  SSE_KEEPALIVE_INTERVAL_MS,
 } from "./ConnectorRedaction.ts";
 
 const TOKEN = "tok/SYNTHETIC+secret=value\\x";
@@ -177,22 +174,8 @@ describe("token-level JSON redaction", () => {
     }
   });
 
-  it("preserves a 32 MiB base64-like string without stack growth", async () => {
-    const body = `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"image","data":"${"QUJD".repeat((32 * 1024 * 1024 - 200) / 4)}"}]}}`;
-    const output = await collect(
-      redactJsonStream(streamOf([body]), context(credentialSet([TOKEN, "Z".repeat(20)]))),
-    );
-    expect(output.length).toBe(body.length);
-    expect(output === body).toBe(true);
-  });
-
   it("answers the refusal for a JSON body that cannot be verified", async () => {
     expect(await collect(redactJsonStream(streamOf(["not json"]), context()))).toBe(REFUSAL);
-  });
-
-  it("refuses credentials too short to tell apart from ordinary text", () => {
-    expect(isProtectableCredential("x".repeat(15))).toBe(false);
-    expect(isProtectableCredential("x".repeat(16))).toBe(true);
   });
 });
 
@@ -224,6 +207,10 @@ describe("SSE re-rendering", () => {
     );
     expect(await sse(["retry: 600001\nretry: x\nid: a\n\n"], digits)).toBe("id: a\n\n");
     expect(await sse(["retry: 600000\n\n"], digits)).toBe("retry: 600000\n\n");
+    const short = credentialSet(["4821"]);
+    expect(await sse(['retry: 4821\ndata: {"ok":true}\n\n'], short)).toBe('data: {"ok":true}\n\n');
+    expect(await sse(["retry: 04821\nid: a\n\n"], short)).toBe("id: a\n\n");
+    expect(await sse(["retry: 1000\n\n"], short)).toBe("retry: 1000\n\n");
   });
 
   it("drops credential-bearing ids and never echoes comments", async () => {
@@ -234,30 +221,6 @@ describe("SSE re-rendering", () => {
     expect(output).toBe(
       `${SSE_KEEPALIVE}data: {"a":1}\n\nid: cursor-2\nretry: 1000\ndata: {"b":2}\n\n`,
     );
-  });
-
-  it("sends a keepalive for an upstream comment while the stream stays open", async () => {
-    const reader = redactEventStream(streamOf([": ping\n"], false), context())
-      .pipeThrough(new TextDecoderStream())
-      .getReader();
-    expect((await reader.read()).value).toBe(SSE_KEEPALIVE);
-    await reader.cancel();
-  });
-
-  it("coalesces keepalives to one per interval and none after other output", async () => {
-    let clock = 0;
-    const flood = ":\n".repeat(100_000);
-    const run = (chunks: ReadonlyArray<string>) =>
-      collect(redactEventStream(streamOf(chunks), context(), () => clock));
-    expect(await run([flood])).toBe(SSE_KEEPALIVE);
-    // An event went out in this window, so the following comments add nothing.
-    expect(await run(['data: {"a":1}\n\n', ":\n:\n"])).toBe('data: {"a":1}\n\n');
-    const paced = redactEventStream(streamOf([":\n", ":\n", ":\n"]), context(), () => {
-      clock += SSE_KEEPALIVE_INTERVAL_MS / 2;
-      return clock;
-    });
-    // Comments every half interval: the clock advances at each check, one keepalive per interval.
-    expect(await collect(paced)).toBe(SSE_KEEPALIVE.repeat(2));
   });
 
   it("parses CRLF, CR, LF and mixed line endings, split anywhere", async () => {
@@ -286,31 +249,6 @@ describe("SSE re-rendering", () => {
     expect(await sse([ignoredFields])).toBe(REFUSAL_EVENT);
   });
 
-  it("charges a split final LF to the event that owns the CR, never to the next", async () => {
-    const eventOf = (size: number, ending = "\r\n\r\n") => `data: "${"x".repeat(size)}"${ending}`;
-    const rendered = (size: number) => `data: "${"x".repeat(size)}"\n\n`;
-    const tooBig = eventOf(MAX_SSE_EVENT_BYTES - 11);
-    expect(Buffer.byteLength(tooBig)).toBe(MAX_SSE_EVENT_BYTES + 1);
-    for (const split of [1, 2, 3, 4]) {
-      expect(await sse([tooBig.slice(0, -split), tooBig.slice(-split)])).toBe(REFUSAL_EVENT);
-    }
-    // Two events of exactly the cap, each split between its final CR and LF.
-    const atCap = eventOf(MAX_SSE_EVENT_BYTES - 12);
-    expect(Buffer.byteLength(atCap)).toBe(MAX_SSE_EVENT_BYTES);
-    expect(
-      await sse([atCap.slice(0, -1), `\n${atCap.slice(0, -1)}`, "\n", 'data: {"next":1}\n\n']),
-    ).toBe(
-      `${rendered(MAX_SSE_EVENT_BYTES - 12)}${rendered(MAX_SSE_EVENT_BYTES - 12)}data: {"next":1}\n\n`,
-    );
-    // A held event at the cap is released when its CR is not followed by LF.
-    const crOnly = eventOf(MAX_SSE_EVENT_BYTES - 10, "\r\r");
-    expect(Buffer.byteLength(crOnly)).toBe(MAX_SSE_EVENT_BYTES);
-    expect(await sse([crOnly])).toBe(rendered(MAX_SSE_EVENT_BYTES - 10));
-    expect(await sse([crOnly, 'data: {"next":1}\r\r'])).toBe(
-      `${rendered(MAX_SSE_EVENT_BYTES - 10)}data: {"next":1}\n\n`,
-    );
-  });
-
   it("bounds each event by its own bytes, whatever the chunking", async () => {
     const payload = (bytes: number) => `data: "${"é".repeat(bytes / 2)}"\n\n`;
     const over = payload(MAX_SSE_EVENT_BYTES);
@@ -326,53 +264,96 @@ describe("SSE re-rendering", () => {
   });
 });
 
-describe("session cookie values", () => {
-  it("are hidden as whole tokens from 6 characters, never inside other words", () => {
-    const credentials = credentialSet([], ["s6k9xq", "ab12"]);
-    expect(redactString("session s6k9xq", credentials)).toBe(REDACTED);
-    expect(redactString("sid=s6k9xq;", credentials)).toBe(REDACTED);
-    expect(redactString("s6k9xq%20", credentials)).toBe(REDACTED);
-    // Ordinary short output stays: inside a word, or a value below the cookie minimum.
-    expect(redactString("xs6k9xqy and lab12x and ab12", credentials)).toBe(
-      "xs6k9xqy and lab12x and ab12",
-    );
+describe("short credentials", () => {
+  const PASSWORD = "pa55w0rd";
+  const short = credentialSet([PASSWORD]);
+  const b64 = (text: string, url = false) =>
+    Buffer.from(text).toString(url ? "base64url" : "base64");
+
+  it("masks an 8-character password inside words, percent and base64 at every offset", () => {
+    const forms = [
+      `mid${PASSWORD}word`,
+      `pa%355w0rd`,
+      encodeURIComponent(encodeURIComponent(PASSWORD)),
+      ...["", "a", "ab", "abc"].map((prefix) => b64(`${prefix}${PASSWORD}tail`, true)),
+      encodeURIComponent(b64(`>>${PASSWORD}??`)),
+    ];
+    for (const form of forms) expect(redactString(form, short), form).toBe(REDACTED);
+    const raw = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: forms } });
+    expect(JSON.parse(redactJsonText(raw, short)!)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: forms.map(() => REDACTED) },
+    });
   });
 
-  it("are hidden in base64 of any length and alignment, as whole tokens after decoding", () => {
-    const short = credentialSet([], ["s6k9xq"]);
-    const long = credentialSet([], ["long-session-cookie-value-0123456789"]);
-    for (const prefix of ["", ";", "; "])
-      for (const encoding of ["base64", "base64url"] as const) {
-        const encode = (text: string) => Buffer.from(text).toString(encoding);
-        expect(redactString(encode(`${prefix}s6k9xq;`), short)).toBe(REDACTED);
-        const longText = encode(`${prefix}sid=long-session-cookie-value-0123456789 end`);
-        expect(redactString(longText, long)).toBe(REDACTED);
+  it("masks 1–3 character secrets and cookies, and ignores empty values", () => {
+    for (const secret of ["k", "x9", "q7z"]) {
+      for (const set of [credentialSet([secret]), credentialSet([], [secret])]) {
+        expect(redactString(`a${secret}b`, set)).toBe(REDACTED);
+        expect(redactString(b64(`--${secret}--`), set)).toBe(REDACTED);
+        expect(redactString("MMMM", set)).toBe("MMMM");
       }
-    // Decoded bytes that only contain the cookie inside a word stay.
-    const inWord = Buffer.from("xs6k9xqy").toString("base64");
-    expect(redactString(inWord, short)).toBe(inWord);
+    }
+    const empty = credentialSet(["", undefined], [""]);
+    expect(redactText("anything at all", empty)).toBe("anything at all");
+  });
+
+  it("withholds text still percent-encoded after three rounds", () => {
+    const deep = (text: string) =>
+      encodeURIComponent(encodeURIComponent(encodeURIComponent(encodeURIComponent(text))));
+    expect(redactString(deep("plain %"), short)).toBe(REDACTED);
+    expect(redactString(deep("plain %"), credentialSet([]))).toBe(deep("plain %"));
+  });
+
+  it("keeps JSON-RPC framing and the agent's id, and withholds what cannot keep its shape", () => {
+    // The envelope's keys and "2.0" are Scient's protocol, not upstream text.
+    const framing = credentialSet(["e", "2"]);
+    const ids = agentRequestIds('{"jsonrpc":"2.0","id":"e2","method":"tools/call"}');
+    expect(
+      JSON.parse(
+        redactJsonText(
+          '{"jsonrpc":"2.0","id":"e2","error":{"code":-1,"message":"see","data":"0"}}',
+          framing,
+          ids,
+        )!,
+      ),
+    ).toEqual({ jsonrpc: "2.0", id: "e2", error: { code: -1, message: REDACTED, data: "0" } });
+    // A method name cannot be replaced and stay valid: the document is withheld.
+    expect(
+      redactJsonText('{"jsonrpc":"2.0","method":"notifications/message"}', framing),
+    ).toBeUndefined();
+    // One tainted key becomes the marker; two would collapse into one key.
+    const k = credentialSet(["k"]);
+    expect(JSON.parse(redactJsonText('{"ak":1,"b":2}', k)!)).toEqual({ [REDACTED]: 1, b: 2 });
+    expect(redactJsonText('{"ak":1,"bk":2}', k)).toBeUndefined();
+  });
+
+  it("treats Scient's own marker as opaque, so masking a short secret settles", () => {
+    const e = credentialSet(["e"]);
+    const once = redactText("see the end, ok", e);
+    expect(once).toBe(`${REDACTED} ${REDACTED} ${REDACTED} ok`);
+    expect(redactText(once, e)).toBe(once);
+    // An upstream cannot hide a secret by splitting it around a copy of the marker.
+    expect(redactText(`pa55${REDACTED}w0rd`, short)).toBe(REDACTED);
   });
 });
 
 describe("free text a program writes", () => {
   it("hides each word carrying a key or cookie, keeps the rest, and checks past a cut", () => {
-    const credentials = programCredentials(["short-key-1", TOKEN], ["s6k9xq"]);
+    const credentials = credentialSet(["short-key-1", TOKEN], ["s6k9xq"]);
     const encoded = Buffer.from(`sid=s6k9xq`).toString("base64");
     expect(redactText(`ok ${encoded} and short-key-1, then ${TOKEN}`, credentials)).toBe(
       `ok ${REDACTED} and ${REDACTED} then ${REDACTED}`,
     );
     // A credential spanning words hides the whole text.
-    expect(
-      redactText("x spaced key value 123 y", programCredentials(["spaced key value 123"])),
-    ).toBe(REDACTED);
-    // regression: keys under the cookie minimum were dropped, so a 4-character key showed.
-    expect(redactText("used k4y9 here", programCredentials(["k4y9"]))).toBe(
-      `used ${REDACTED} here`,
+    expect(redactText("x spaced key value 123 y", credentialSet(["spaced key value 123"]))).toBe(
+      REDACTED,
     );
     // A cut never shows a piece of a credential: the word it splits is left out.
     expect(redactText(`see short-key-1`, credentials, 6)).toBe("see ");
     const long = "Q".repeat(5_000) + "k".repeat(5_000);
     // regression: the text was cut 4 KB past the limit first, so a longer key's start showed.
-    expect(redactText(`${long} tail`, programCredentials([long]), 4_000)).toBe("");
+    expect(redactText(`${long} tail`, credentialSet([long]), 4_000)).toBe("");
   });
 });

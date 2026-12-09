@@ -5,6 +5,7 @@ import {
   type DesktopChromeSignInResult,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { accountSite } from "@t3tools/shared/scientBrowserSite";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -23,6 +24,7 @@ import {
   beginAccountBrowserObservation,
   browserPlatform,
   chromiumBrowserName,
+  GOOGLE_ACCOUNT_SITE,
   type AccountBrowserEvents,
 } from "../analytics/accountBrowserAnalytics";
 import { noteGoogleCopy } from "./googleCopyObservation";
@@ -52,24 +54,25 @@ function copyReport(result: Extract<DesktopChromeSignInResult, { outcome: "copie
   };
 }
 
-/** One observation per run, in fixed codes only. */
+/** One observation per run, in fixed codes and the host of the site it signed in to. */
 function windowEvent(
   result: DesktopChromeSignInResult,
   purpose: WindowEvent["purpose"],
+  url: string,
 ): WindowEvent {
   const browser = chromiumBrowserName("browser" in result ? result.browser : undefined);
+  const site = purpose === "google" ? GOOGLE_ACCOUNT_SITE : accountSite(url);
+  const common = { browser, purpose, ...(site === undefined ? {} : { site }) };
   if (result.outcome !== "copied")
     return {
+      ...common,
       variant: result.outcome === "no-browser" ? "no_browser" : result.outcome,
-      browser,
-      purpose,
       google: "none",
     };
   const { held, missed, google } = copyReport(result);
   return {
+    ...common,
     variant: held.length > 0 || missed.length > 0 ? "partial" : "copied",
-    browser,
-    purpose,
     google: google ?? "none",
   };
 }
@@ -187,7 +190,7 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
     const browser = await accounts.chromeSignInBrowser?.().catch(() => null);
     if (!browser) {
       const result = { outcome: "no-browser" } as const;
-      observation.record("accounts.browser_window", windowEvent(result, purpose));
+      observation.record("accounts.browser_window", windowEvent(result, purpose, url));
       report(result, profile.name);
       return;
     }
@@ -205,7 +208,7 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
         ? chromeSignInIntoMain(environmentId, url, attemptId)
         : accounts.chromeSignIn({ environmentId, profileId: profile.id, url, attemptId })
     ).catch(() => ({ outcome: "failed" }) as const);
-    observation.record("accounts.browser_window", windowEvent(result, purpose));
+    observation.record("accounts.browser_window", windowEvent(result, purpose, url));
     // Google's cookies went in over no session it accepted: follow how long it accepts them.
     if (result.outcome === "copied" && result.google !== undefined && !result.googleHeldBefore)
       noteGoogleCopy(environmentId, profile.id, "browser_window", observation);

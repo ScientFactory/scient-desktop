@@ -1,6 +1,24 @@
+import { ProjectReadFileError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { keepsBoundedSourceView } from "./filePreviewMode";
+import {
+  filePreviewReadErrorMessage,
+  keepsBoundedSourceView,
+  resolveMarkdownTaskPreviewUpdate,
+} from "./filePreviewMode";
+
+const decodeReadError = Schema.decodeSync(ProjectReadFileError);
+
+describe("file preview read errors", () => {
+  it("preserves the public message from older servers", () => {
+    const error = decodeReadError({
+      _tag: "ProjectReadFileError",
+      message: "Legacy file read failure.",
+    });
+    expect(filePreviewReadErrorMessage(error)).toBe("Legacy file read failure.");
+  });
+});
 
 describe("bounded source view", () => {
   it("keeps compute, LaTeX and BibTeX sources on their bounded view", () => {
@@ -9,13 +27,29 @@ describe("bounded source view", () => {
     }
   });
 
-  it("lets ordinary text, tables and Markdown stream in full", () => {
-    for (const path of ["results.csv", "notes.md", "page.html", "log.txt"]) {
-      expect(keepsBoundedSourceView(path, false), path).toBe(false);
-    }
-  });
-
   it("keeps the current source while a citation is revealed", () => {
     expect(keepsBoundedSourceView("results.csv", true)).toBe(true);
+  });
+});
+
+describe("resolveMarkdownTaskPreviewUpdate", () => {
+  it("refuses rendered task-list mutations for a truncated Markdown read", () => {
+    const truncatedMarkdown = `- [ ] Keep the complete file\n${"x".repeat(1024)}`;
+    expect(
+      resolveMarkdownTaskPreviewUpdate({
+        markdown: truncatedMarkdown,
+        markerOffset: 2,
+        checked: true,
+        truncated: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveMarkdownTaskPreviewUpdate({
+        markdown: "- [ ] First\n- [x] Second\n",
+        markerOffset: 2,
+        checked: true,
+        truncated: false,
+      }),
+    ).toBe("- [x] First\n- [x] Second\n");
   });
 });

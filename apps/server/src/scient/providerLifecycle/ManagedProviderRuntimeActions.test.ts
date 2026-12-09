@@ -8,9 +8,7 @@ import { it } from "@effect/vitest";
 import { afterEach, describe, expect } from "vite-plus/test";
 
 import {
-  ManagedProviderRuntimeError,
   ManagedProviderRuntime,
-  ManagedRuntimeFileError,
   resolveReviewedClaudeArtifact,
   resolveScientAgentArtifactPolicy,
   type ManagedRuntimeArtifact,
@@ -32,7 +30,6 @@ import * as Sink from "effect/Sink";
 
 import {
   isManagedRuntimeDowngrade,
-  makeManagedProviderRuntimeDiagnostics,
   makeManagedProviderRuntimeResolution,
   managedRuntimeInstallationFailureMessage,
   parseConfiguredRuntimeVersion,
@@ -145,7 +142,6 @@ describe("managed provider runtime policy", () => {
       installedVersion: policy.version,
       installedArtifact: managedRuntimeArtifactReceipt(policy),
       managedInstallationAllowed: true,
-      systemToManagedSwitchAllowed: false,
     };
     expect(resolveManagedRuntimePolicy(input).actions).toContain("update");
     expect(
@@ -162,23 +158,6 @@ describe("managed provider runtime policy", () => {
     ).not.toContain("update");
   });
 
-  it("advertises system-to-managed installation only after explicit provider qualification", () => {
-    const base = {
-      source: "system" as const,
-      artifact: reviewedArtifact,
-      installed: false,
-      installedVersion: null,
-      managedInstallationAllowed: true,
-    };
-
-    expect(
-      resolveManagedRuntimePolicy({ ...base, systemToManagedSwitchAllowed: false }).actions,
-    ).toEqual([]);
-    expect(
-      resolveManagedRuntimePolicy({ ...base, systemToManagedSwitchAllowed: true }).actions,
-    ).toEqual(["install"]);
-  });
-
   it("offers the switch whatever release the system runtime is, and knows when it is older", () => {
     expect(
       resolveManagedRuntimePolicy({
@@ -187,7 +166,6 @@ describe("managed provider runtime policy", () => {
         installed: false,
         installedVersion: null,
         managedInstallationAllowed: true,
-        systemToManagedSwitchAllowed: true,
       }).actions,
     ).toEqual(["install"]);
 
@@ -268,7 +246,6 @@ describe("managed provider runtime policy", () => {
           environment: process.env,
           spawner,
           managedInstallationAllowed: true,
-          systemToManagedSwitchAllowed: true,
           sourceLabel: "Official Anthropic Claude Code release",
           managedInstallationLimitation: "Managed installation is unavailable here.",
           diagnosticsHomePath: null,
@@ -391,7 +368,6 @@ describe("managed provider runtime policy", () => {
           probeConfiguredRuntime: () =>
             Effect.succeed(custom ? Option.some("0.1.0") : Option.none()),
           managedInstallationAllowed: true,
-          systemToManagedSwitchAllowed: true,
           sourceLabel: "ScientFactory Scient Agent release",
           managedInstallationLimitation: "Managed installation is unavailable here.",
           diagnosticsHomePath: null,
@@ -539,7 +515,6 @@ describe("managed provider runtime policy", () => {
           environment: process.env,
           spawner,
           managedInstallationAllowed: true,
-          systemToManagedSwitchAllowed: true,
           sourceLabel: "Official Anthropic Claude Code release",
           managedInstallationLimitation: "Managed installation is unavailable here.",
           diagnosticsHomePath: null,
@@ -630,7 +605,6 @@ describe("managed provider runtime policy", () => {
         installed: false,
         installedVersion: "1.0.0",
         managedInstallationAllowed: true,
-        systemToManagedSwitchAllowed: true,
       }).actions,
     ).toEqual(["repair", "remove"]);
   });
@@ -641,7 +615,6 @@ describe("managed provider runtime policy", () => {
       artifact: reviewedArtifact,
       installed: true,
       managedInstallationAllowed: true,
-      systemToManagedSwitchAllowed: true,
     };
 
     expect(resolveManagedRuntimePolicy({ ...base, installedVersion: "0.9.0" }).actions).toEqual([
@@ -667,37 +640,8 @@ describe("managed provider runtime policy", () => {
         installed: false,
         installedVersion: null,
         managedInstallationAllowed: false,
-        systemToManagedSwitchAllowed: true,
       }),
     ).toMatchObject({ actions: [], supportTier: "external_runtime_supported" });
-  });
-});
-
-describe("managed provider runtime diagnostics", () => {
-  it("reports managed versions without inventing a version for external runtimes", () => {
-    expect(
-      makeManagedProviderRuntimeDiagnostics({
-        executable: "/private/claude",
-        source: "scient_managed",
-        managedVersion: "2.1.241",
-        homePath: "/private/claude-home",
-        backend: "macOS native",
-      }),
-    ).toEqual({
-      executable: "/private/claude",
-      version: "2.1.241",
-      homePath: "/private/claude-home",
-      backend: "macOS native",
-    });
-    expect(
-      makeManagedProviderRuntimeDiagnostics({
-        executable: "/usr/local/bin/claude",
-        source: "system",
-        managedVersion: null,
-        homePath: null,
-        backend: "macOS native",
-      }).version,
-    ).toBeNull();
   });
 });
 
@@ -715,6 +659,10 @@ describe("configured runtime health probe", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+              _tag: "Exited" as const,
+              code,
+            })),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -743,7 +691,6 @@ describe("configured runtime health probe", () => {
         environment,
         spawner,
         managedInstallationAllowed: true,
-        systemToManagedSwitchAllowed: true,
         sourceLabel: "Official Anthropic Claude Code release",
         managedInstallationLimitation: "Managed installation is unavailable here.",
         diagnosticsHomePath: null,
@@ -760,23 +707,6 @@ describe("configured runtime health probe", () => {
 });
 
 describe("managed provider runtime installation failures", () => {
-  it("preserves safe download and verification details for recovery", () => {
-    expect(
-      managedRuntimeInstallationFailureMessage(
-        "Claude",
-        new ManagedRuntimeFileError("Managed runtime download failed with HTTP 404."),
-      ),
-    ).toBe(
-      "Scient could not install the private Claude runtime. Managed runtime download failed with HTTP 404.",
-    );
-    expect(
-      managedRuntimeInstallationFailureMessage(
-        "Claude",
-        new ManagedProviderRuntimeError("Managed Claude smoke test failed with code 1."),
-      ),
-    ).toContain("Managed Claude smoke test failed with code 1.");
-  });
-
   it("does not expose unknown failure details", () => {
     expect(
       managedRuntimeInstallationFailureMessage(

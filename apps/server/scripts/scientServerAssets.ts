@@ -26,7 +26,7 @@ export const SCIENT_COMPUTE_BRIDGES = [
 ] as const;
 const SCIENT_MANAGED_PYTHON_SOURCE = "src/scient/compute/managed-python";
 const SCIENT_MANAGED_PYTHON_ASSET = "dist/scient-managed-python";
-export const SCIENT_MANAGED_PYTHON_SPEC_FILES = MANAGED_PYTHON_SPECIFICATIONS.flatMap(
+const SCIENT_MANAGED_PYTHON_SPEC_FILES = MANAGED_PYTHON_SPECIFICATIONS.flatMap(
   ({ relativeDirectory }) =>
     ["pyproject.toml", "uv.lock"].map((file) =>
       relativeDirectory === "." ? file : `${relativeDirectory}/${file}`,

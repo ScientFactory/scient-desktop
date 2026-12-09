@@ -221,27 +221,6 @@ it.effect("reports named consumers and invalidates a replaced and removed shared
   }),
 );
 
-it.effect("lets a migrated key's old value go when it is replaced, escrow and all", () =>
-  Effect.gen(function* () {
-    const f = migrationFixture();
-    const { service } = yield* f.start();
-    const accountId = f.connection().accountId!;
-    const account = (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)!;
-    const values = () =>
-      [...f.storage.blobs.keys()].filter((name) => name.startsWith("accounts-value-"));
-    const before = values();
-    yield* service.save({
-      accountId,
-      name: account.name,
-      details: account.details,
-      secrets: { token: { type: "scient", value: syntheticValue() } },
-    });
-    // Journaled in the write that pruned its escrow: the sweep takes it.
-    yield* TestClock.adjust("1 minute");
-    expect(before.filter((name) => f.storage.blobs.has(name))).toEqual([]);
-  }),
-);
-
 it.effect("keeps an escrow whose record no longer reads, even with no value named", () =>
   Effect.gen(function* () {
     const f = migrationFixture();
@@ -608,32 +587,6 @@ it.effect("keeps an escrow held for one login held for another, once the first i
       stored.unreadable = [
         ...(stored.unreadable ?? []),
         { list: "customModelEscrows", accountId: row["accountId"], refs: [], escrow },
-      ];
-    });
-    yield* Effect.scoped(f.start());
-    // A is removed and its Undo's hour ends; then a run that sweeps.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { service } = yield* f.start();
-        yield* service.remove(f.connection().accountId!);
-        yield* TestClock.adjust("61 minutes");
-      }),
-    );
-    yield* Effect.scoped(f.start().pipe(Effect.andThen(TestClock.adjust("2 minutes"))));
-    expect(f.storage.blobs.has(escrow)).toBe(true);
-  }),
-);
-
-it.effect("keeps an escrow while a record of it that didn't read names nothing at all", () =>
-  Effect.gen(function* () {
-    const f = migrationFixture();
-    const escrow = customModelEscrowName(legacy.credentialId!);
-    // B's record of A's escrow won't read and names neither the escrow's id nor a token.
-    yield* rewriteStored(f, (stored) => {
-      const { tokenRef: _, legacyId: __, ...twin } = stored.customModelEscrows![0]!;
-      stored.customModelEscrows = [
-        ...stored.customModelEscrows!,
-        { ...twin, accountId: "acc_00000000-0000-4000-8000-00000000000b" },
       ];
     });
     yield* Effect.scoped(f.start());

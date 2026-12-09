@@ -10,7 +10,7 @@ export const SCIENT_PRODUCT_NAME = "Scient";
  * Upstream sentences that are false for Scient, replaced verbatim. A rule that
  * no longer matches upstream text fails the agent-copy test.
  */
-export const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
+const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
     "only creation returns it, with T3 Connect and run permission.",
@@ -20,26 +20,17 @@ export const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, stri
     "Creation may omit it without T3 Connect remote access or run permission.",
     "Creation may omit it without run permission or a public URL for this environment.",
   ],
-  // A thread credential reaches only its own project's threads.
-  [
-    "Read any thread by id.",
-    "Read a thread in this project, or one the user attached as context, by id.",
-  ],
-  ["Send a message to any thread.", "Send a message to a thread in this project."],
-  [
-    "List threads newest first, in one project or with `allProjects`.",
-    "List threads newest first: inside a thread, only yours; outside one, in one project or with `allProjects`.",
-  ],
-  [
-    "`projectId`: one project, else yours, else all outside a thread.",
-    "`projectId`: inside a thread, only yours; outside a thread, one project, else all.",
-  ],
   // API keys and tokens go into Scient Accounts; request_secret stays for codes used once.
   [
     "only the user can give: call `request_secret`, not a chat ask or a handoff.",
     "only the user can give: use its account from `scient_accounts_list`; if none, `scient_account_add` for a key or token, `request_secret` for a one-time code, not a chat ask or a handoff.",
   ],
   ["Asked how: call now.", "Asked how: ask now; API keys: `scient_account_add`."],
+  // Services go through Scient connectors; settings MCP servers are only for explicit settings edits.
+  [
+    "Adding or changing an MCP server for T3 Code's agents: `t3_mcp_server_update`, never settings.json.",
+    "Services: connectors; app MCP settings only if asked: `scient_mcp_server_update`, never settings.json.",
+  ],
   // Scient chat renders chart and diagram fences inline.
   [
     "show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`.",

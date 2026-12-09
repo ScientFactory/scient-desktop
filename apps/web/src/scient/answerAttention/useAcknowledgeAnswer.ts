@@ -6,6 +6,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { latestCompletedAnswerFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
 import { useEffect, useRef } from "react";
 import { environmentCatalog } from "../../connection/catalog";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useUiStateStore } from "../../uiStateStore";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -39,6 +40,8 @@ export function useAcknowledgeAnswer(thread: EnvironmentThread | null | undefine
       ? NO_SESSION_GENERATION
       : environmentCatalog.sessionGenerationAtom(environmentId),
   );
+  // A thread pop-out is viewed through its own window, so its focus and visibility count.
+  const view = useOwnerWindow();
   const dispatched = useRef<{ readonly key: string } | null>(null);
   const selectedKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the visit-acknowledgement RPC in step with window focus and document visibilitychange listeners until unmount
@@ -51,7 +54,7 @@ export function useAcknowledgeAnswer(thread: EnvironmentThread | null | undefine
     if (!threadId || !environmentId || !watermark) return;
     const dispatchKey = `${key}:${answer?.messageId ?? "empty"}:${watermark}`;
     const acknowledge = () => {
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      if (view.document.visibilityState !== "visible" || !view.document.hasFocus()) return;
       if (dispatched.current?.key === dispatchKey) return;
       const dispatch = { key: dispatchKey };
       dispatched.current = dispatch;
@@ -68,11 +71,11 @@ export function useAcknowledgeAnswer(thread: EnvironmentThread | null | undefine
       }
     };
     acknowledge();
-    window.addEventListener("focus", acknowledge);
-    document.addEventListener("visibilitychange", acknowledge);
+    view.addEventListener("focus", acknowledge);
+    view.document.addEventListener("visibilitychange", acknowledge);
     return () => {
-      window.removeEventListener("focus", acknowledge);
-      document.removeEventListener("visibilitychange", acknowledge);
+      view.removeEventListener("focus", acknowledge);
+      view.document.removeEventListener("visibilitychange", acknowledge);
     };
   }, [
     key,
@@ -82,6 +85,7 @@ export function useAcknowledgeAnswer(thread: EnvironmentThread | null | undefine
     answer?.messageId,
     visitedAt,
     visit,
+    view,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new session retries a visit the last one refused.
     sessionGeneration,
   ]);

@@ -1,18 +1,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
-import {
-  lockfileAffectsImporters,
-  readGitBlob,
-  rootPackageJsonAffects,
-  workspaceClosureDirs,
-} from "./lockfile-impact.mjs";
-import { classifyServerViteConfigDiff } from "./vite-config-impact.mjs";
-
-const require = NodeModule.createRequire(import.meta.url);
-const { readWorkspace } = require("./ci-changes.cjs");
+import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 // Unit tests run in the ordinary test lanes and no native suite imports them, so
 // changing one proves nothing the native suites would add. Integration and live
@@ -21,34 +11,6 @@ const { readWorkspace } = require("./ci-changes.cjs");
 const ordinaryTest = (path) =>
   (/\.test\.tsx?$/.test(path) && !/\.(integration|live)\.test\.tsx?$/.test(path)) ||
   path === "apps/server/src/scient/compute/ComputeRpcServerTests.ts";
-
-function lockfileAffectsCompute(context) {
-  if (!context?.base || !context?.head) return true;
-  const packages = context.packages ?? readWorkspace();
-  const targetImporters = workspaceClosureDirs(["t3"], packages);
-  if (!targetImporters) return true;
-  const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
-  const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
-  return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
-}
-
-function rootPackageAffectsCompute(context) {
-  if (!context?.base || !context?.head) return true;
-  const baseContent = readGitBlob(context.base, "package.json", context.cwd);
-  const headContent = readGitBlob(context.head, "package.json", context.cwd);
-  return rootPackageJsonAffects({
-    baseContent,
-    headContent,
-    relevantScripts: (name) => /^(?:test|compute)/.test(name),
-  });
-}
-
-function serverViteImpact(context) {
-  if (!context?.base || !context?.head) return "all";
-  const baseSource = readGitBlob(context.base, "apps/server/vite.config.ts", context.cwd);
-  const headSource = readGitBlob(context.head, "apps/server/vite.config.ts", context.cwd);
-  return classifyServerViteConfigDiff(baseSource, headSource);
-}
 
 export function computeQualificationSuites(paths, context = null) {
   // Only narrow inputs whose consumer is known. Shared runtime code (including
@@ -76,8 +38,8 @@ export function computeQualificationSuites(paths, context = null) {
     ".github/scripts/compute-ci-gate.test.mjs",
     ".github/scripts/compute-roles.mjs",
     ".github/scripts/lockfile-impact.mjs",
-    ".github/scripts/vite-config-impact.mjs",
     ".pnpmfile.cjs",
+    "apps/server/vite.config.ts",
     "apps/server/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",
@@ -118,23 +80,15 @@ export function computeQualificationSuites(paths, context = null) {
   let allPlatforms = false;
   for (const path of paths) {
     if (ordinaryTest(path)) continue;
-    if (path === "apps/server/vite.config.ts") {
-      if (serverViteImpact(context) !== "none") {
-        realKernel = true;
-        managedPython = true;
-        allPlatforms = true;
-      }
-      continue;
-    }
     if (path === "pnpm-lock.yaml") {
-      if (lockfileAffectsCompute(context)) {
+      if (lockfileAffectsClosure(context, ["t3"])) {
         realKernel = true;
         managedPython = true;
       }
       continue;
     }
     if (path === "package.json") {
-      if (rootPackageAffectsCompute(context)) {
+      if (rootPackageAffectsScripts(context, (name) => /^(?:test|compute)/.test(name))) {
         realKernel = true;
         managedPython = true;
       }

@@ -9,7 +9,10 @@
   ],
   "ownedFiles": [
     "apps/server/src/mcp/ScientMcpInvocation.ts",
+    "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",
+    "packages/shared/src/scientNativeSkills.ts",
+    "packages/shared/src/scientNativeSkills.test.ts",
     "apps/server/src/provider/ScientAwareness.ts",
     "apps/server/src/provider/ScientToolProjection.ts",
     "apps/server/src/provider/Drivers/DroidDriver.ts",
@@ -21,7 +24,6 @@
     "apps/web/src/routes/_chat.settings.skills_.external.tsx",
     "apps/web/src/routes/_chat.settings.skills.tsx",
     "apps/web/src/scient/rightPanel/ScientRightPanelContent.tsx",
-    "packages/client-runtime/src/work-log/scientMcpToolPresentation.test.ts",
     "packages/shared/src/scientMcpToolPresentation.ts",
     "packages/contracts/src/scientSkillSelection.ts",
     "packages/contracts/src/scientSkills.ts",
@@ -288,6 +290,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/scient/extensions/plugins/BundleSnapshot.ts",
+      "anchor": "digestReleaseFiles(files)",
+      "purpose": "Plugin bundle snapshots reuse the skill release digest, so plugin and skill bundles are hashed by one function."
+    },
+    {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
       "anchor": "[WS_METHODS.skillsSetProjectPreference]",
       "purpose": "Count skill settings changes and agents loading skills as Scient feature use in analytics, without skill names."
@@ -373,9 +380,14 @@
       "purpose": "List turned-on Scient skills, every agent's skills and project skills under Extensions ▸ Installed ▸ Skills."
     },
     {
-      "path": "apps/server/src/provider/scient/ScientAgentToolLoading.ts",
+      "path": "apps/server/src/mcp/ScientToolFacts.ts",
       "anchor": "scient_skill_load",
-      "purpose": "Keep skill discovery and loading in the Scient tool core that capable OMP runtimes load directly."
+      "purpose": "Declare skill discovery and loading in the single Scient tool-facts core set."
+    },
+    {
+      "path": "apps/server/src/mcp/scientToolFacts.snapshot.json",
+      "anchor": "scient_skill_load",
+      "purpose": "Pin the reviewed resolved-facts snapshot for all registered MCP tools, including skill tools."
     },
     {
       "path": "apps/server/src/transcription/RecordingNotes.ts",

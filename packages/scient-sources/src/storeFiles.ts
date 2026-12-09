@@ -18,6 +18,13 @@ export function assertSafeIdentifier(value: string, label: string): void {
   }
 }
 
+/** `id` itself as a file name when it is a safe identifier, else a hash of it. */
+export function safeFileName(id: string): string {
+  return SAFE_IDENTIFIER_PATTERN.test(id)
+    ? id
+    : `id-${NodeCrypto.createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+}
+
 export function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -78,6 +85,11 @@ export async function snapshot(
     if (isNodeError(error, "ENOENT")) return "missing";
     throw error;
   }
+}
+
+/** Whether anything is at the path, a link or folder included. */
+export async function pathExists(filePath: string): Promise<boolean> {
+  return (await snapshot(filePath)) !== "missing";
 }
 
 export async function readBoundedJson<S extends Schema.ConstraintDecoder<unknown>>(
@@ -151,23 +163,31 @@ export async function atomicCreateJson(
     await handle.sync();
     await handle.close();
     handle = null;
-    try {
-      await NodeFSP.link(temporaryPath, filePath);
-      return true;
-    } catch (error) {
-      if (isNodeError(error, "EEXIST")) return false;
-      if (!isNodeError(error, "EPERM") && !isNodeError(error, "ENOTSUP")) throw error;
-      try {
-        await NodeFSP.copyFile(temporaryPath, filePath, NodeFSP.constants.COPYFILE_EXCL);
-        return true;
-      } catch (copyError) {
-        if (isNodeError(copyError, "EEXIST")) return false;
-        throw copyError;
-      }
-    }
+    return await linkOrCopyExclusive(temporaryPath, filePath);
   } finally {
     await handle?.close();
     await NodeFSP.rm(temporaryPath, { force: true });
+  }
+}
+
+/**
+ * Creates `target` with `source`'s bytes unless it exists (false): a hard link, or an exclusive
+ * copy where the file system cannot link.
+ */
+export async function linkOrCopyExclusive(source: string, target: string): Promise<boolean> {
+  try {
+    await NodeFSP.link(source, target);
+    return true;
+  } catch (error) {
+    if (isNodeError(error, "EEXIST")) return false;
+    if (!isNodeError(error, "EPERM") && !isNodeError(error, "ENOTSUP")) throw error;
+    try {
+      await NodeFSP.copyFile(source, target, NodeFSP.constants.COPYFILE_EXCL);
+      return true;
+    } catch (copyError) {
+      if (isNodeError(copyError, "EEXIST")) return false;
+      throw copyError;
+    }
   }
 }
 

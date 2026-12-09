@@ -12,12 +12,6 @@ it.each([
     expected: { action: "switch", problem: "access denied" },
   },
   {
-    name: "sign-in on a new tab without a selected profile",
-    result: "sign-in",
-    options: automatic,
-    expected: { action: "switch", problem: "a sign-in page" },
-  },
-  {
     name: "navigation preserves its tab",
     result: "denied",
     options: { ...automatic, operation: "navigate" },

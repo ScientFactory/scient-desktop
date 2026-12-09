@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 import type { ZoteroResponse, ZoteroTransport } from "./ZoteroLibraryReader.ts";
 import {
-  readBoundedNodeResponse,
+  bufferedNodeRequest,
   withRequestDeadline,
   type NodeHttpRequest,
 } from "./nodeHttpResponse.ts";
@@ -39,58 +39,22 @@ export const makeLocalZoteroRequest =
         : path === BETTER_BIBTEX_PATH;
     if (!allowed) throw new Error("Zotero path must remain under the local API.");
     return withRequestDeadline(deadlineMs, "Timed out while contacting Zotero.", (signal) =>
-      localRequestWithin(url, options, send, signal),
-    );
-  };
-
-function localRequestWithin(
-  url: URL,
-  options: { readonly body?: string; readonly timeoutMs?: number },
-  send: NodeHttpRequest,
-  signal: AbortSignal,
-): Promise<ZoteroResponse> {
-  const { promise, resolve, reject } = Promise.withResolvers<ZoteroResponse>();
-  const request = send(
-    url,
-    {
-      method: options.body === undefined ? "GET" : "POST",
-      signal,
-      headers: {
-        Accept: "application/json",
-        "Zotero-API-Version": String(ZOTERO_API_VERSION),
-        ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-    },
-    (response) => {
-      void readBoundedNodeResponse(response, {
+      bufferedNodeRequest(send, url, {
+        method: options.body === undefined ? "GET" : "POST",
+        signal,
+        headers: {
+          Accept: "application/json",
+          "Zotero-API-Version": String(ZOTERO_API_VERSION),
+          ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        body: options.body,
+        idleMs: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
+        idleMessage: "Timed out while contacting Zotero.",
         maxBytes: MAX_RESPONSE_BYTES,
         tooLargeMessage: "Zotero returned more data than Scient can safely accept.",
-      }).then(
-        (body) => {
-          const headers: Record<string, string | undefined> = {};
-          for (const [name, value] of Object.entries(response.headers)) {
-            headers[name.toLowerCase()] = Array.isArray(value) ? value[0] : value;
-          }
-          resolve({
-            status: response.statusCode ?? 0,
-            headers,
-            body: body.toString("utf8"),
-          });
-        },
-        (error: unknown) => {
-          request.destroy();
-          reject(error);
-        },
-      );
-    },
-  );
-  request.setTimeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS, () => {
-    request.destroy(new Error("Timed out while contacting Zotero."));
-  });
-  request.on("error", reject);
-  request.end(options.body);
-  return promise;
-}
+      }),
+    );
+  };
 
 const localRequest = makeLocalZoteroRequest();
 

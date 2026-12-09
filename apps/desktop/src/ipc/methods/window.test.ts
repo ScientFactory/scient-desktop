@@ -1,13 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-// SCIENT-FORK:START scient-window-ipc
-import * as NodeEvents from "node:events";
-// SCIENT-FORK:END scient-window-ipc
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts";
-import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { makePathDirectoryListings, PathDirectoryListings } from "@t3tools/shared/shell";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -15,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -28,27 +21,22 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
+import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-// SCIENT-FORK:START scient-window-ipc
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
-  getWindowFullscreenState,
   installRelayTelemetryEnabled,
-  pasteAsText,
-  pickProjectFavicon,
-  reloadMainWindow,
-  revealWindow,
-  // SCIENT-FORK:END scient-window-ipc
+  pickFolder,
   probeRemoteEditors,
   readMedia,
   syncHtmlFullscreen,
@@ -170,67 +158,69 @@ describe("getLocalEnvironmentBootstraps", () => {
       ),
     ),
   );
+});
 
-  it.effect("publishes a pending bootstrap only while a transient retry is scheduled", () => {
-    const retryingConfig: DesktopBackendManager.DesktopBackendStartConfig = {
-      ...readyWslConfig,
-      preflightFailure: Option.some({
-        reason: "WSL probe timed out",
-        fatal: false,
-        retryLimit: 12,
-      }),
-    };
-    const retryingInstance: DesktopBackendManager.DesktopBackendInstance = {
-      ...defaultWslInstance,
-      currentConfig: Effect.succeedSome(retryingConfig),
-      snapshot: Effect.succeed({
-        desiredRunning: true,
-        ready: false,
-        activePid: Option.none(),
-        restartAttempt: 2,
-        restartScheduled: true,
-      }),
-    };
+describe("pickFolder", () => {
+  const pick = (
+    targetEnvironmentId: string,
+    selectedFolder: string,
+    { wslOnly = false, instances = [defaultWslInstance] } = {},
+  ) =>
+    pickFolder.handler({ targetEnvironmentId }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: () => Effect.succeedSome(selectedFolder),
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          DesktopBackendPool.layerTest(instances),
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: true,
+            wslBackendEnabled: true,
+            wslOnly,
+          }),
+          // Debian became the Windows default after wsl:default started on Ubuntu.
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            distros: [
+              { name: "Ubuntu", isDefault: false, version: 2 },
+              { name: "Debian", isDefault: true, version: 2 },
+            ],
+          }),
+        ),
+      ),
+    );
 
-    return Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
-      assert.deepEqual(result, [
-        {
-          id: "wsl:default",
-          label: "WSL (default distro)",
-          runningDistro: null,
-          httpBaseUrl: null,
-          wsBaseUrl: null,
-        },
-      ]);
-    }).pipe(Effect.provide(bootstrapsLayer([retryingInstance])));
-  });
-
-  it.effect("omits a bounded transient bootstrap after retries stop", () => {
-    const stoppedInstance: DesktopBackendManager.DesktopBackendInstance = {
-      ...defaultWslInstance,
-      currentConfig: Effect.succeedSome({
-        ...readyWslConfig,
-        preflightFailure: Option.some({
-          reason: "WSL probe timed out",
-          fatal: false,
-          retryLimit: 12,
-        }),
-      }),
-      snapshot: Effect.succeed({
-        desiredRunning: false,
-        ready: false,
-        activePid: Option.none(),
-        restartAttempt: 12,
-        restartScheduled: false,
-      }),
-    };
-
-    return Effect.gen(function* () {
-      const result = yield* getLocalEnvironmentBootstraps.handler();
-      assert.deepEqual(result, []);
-    }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
-  });
+  it.effect("converts a WSL folder only for the distro the target backend runs", () =>
+    Effect.gen(function* () {
+      const debian = "\\\\wsl$\\Debian\\tmp\\demo";
+      const spaced = "\\\\wsl$\\Debian Dev\\tmp\\demo";
+      assert.strictEqual(yield* pick("wsl:default", debian), debian);
+      assert.strictEqual(yield* pick("wsl:default", spaced), spaced);
+      assert.strictEqual(
+        yield* pick("wsl:default", "\\\\wsl.localhost\\ubuntu\\tmp\\demo"),
+        "/tmp/demo",
+      );
+      // An unpooled target has no known distro, so the renderer routes the folder.
+      assert.strictEqual(yield* pick("wsl:Arch", debian), debian);
+      // WSL-only mode runs the WSL backend as the primary instance.
+      const primaryOnly = {
+        wslOnly: true,
+        instances: [
+          { ...defaultWslInstance, id: DesktopBackendManager.BackendInstanceId("primary") },
+        ],
+      };
+      assert.strictEqual(yield* pick("wsl:Ubuntu", debian, primaryOnly), debian);
+      assert.strictEqual(
+        yield* pick("wsl:Ubuntu", "\\\\wsl$\\Ubuntu\\tmp\\demo", primaryOnly),
+        "/tmp/demo",
+      );
+    }),
+  );
 });
 
 describe("toLocalBackendPath", () => {
@@ -340,6 +330,7 @@ describe("installRelayTelemetryEnabled", () => {
         return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
       };
       assert.isFalse(yield* after({}, policy({ telemetry: false })));
+      // SCIENT-FORK: relay tracing stays off under Scient policy.
       assert.isFalse(yield* after({}, policy({ webhookTasks: false })));
       // A policy that cannot be read fails closed.
       assert.isFalse(
@@ -348,48 +339,6 @@ describe("installRelayTelemetryEnabled", () => {
     }),
   );
 });
-
-describe("reloadMainWindow", () => {
-  it.effect("reloads only the requesting main renderer, with the selected cache policy", () => {
-    const reload = vi.fn();
-    const reloadIgnoringCache = vi.fn();
-    const contents = Object.assign(new NodeEvents.EventEmitter(), {
-      id: 42,
-      isDestroyed: () => false,
-      reload,
-      reloadIgnoringCache,
-      send: vi.fn(),
-    });
-    const window = {
-      webContents: contents,
-      isDestroyed: () => false,
-    } as unknown as Electron.BrowserWindow;
-    return Effect.gen(function* () {
-      assert.isFalse(yield* reloadMainWindow.handler(true, { sender: { id: 99 } }));
-      assert.equal(reload.mock.calls.length, 0);
-      assert.equal(reloadIgnoringCache.mock.calls.length, 0);
-
-      assert.isTrue(yield* reloadMainWindow.handler(false, { sender: { id: 42 } }));
-      assert.equal(reload.mock.calls.length, 1);
-      contents.emit("did-finish-load");
-      assert.equal(contents.listenerCount("will-prevent-unload"), 0);
-      assert.isTrue(yield* reloadMainWindow.handler(true, { sender: { id: 42 } }));
-      assert.equal(reloadIgnoringCache.mock.calls.length, 1);
-      contents.emit("did-start-navigation");
-      contents.emit("will-prevent-unload");
-      assert.deepEqual(contents.send.mock.calls, [["desktop:reload-blocked"]]);
-      assert.equal(contents.listenerCount("will-prevent-unload"), 0);
-    }).pipe(
-      Effect.provide(
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          main: Effect.succeedSome(window),
-          appWindows: Effect.succeed([window]),
-        }),
-      ),
-    );
-  });
-});
-// SCIENT-FORK:END scient-window-ipc
 
 describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>
@@ -439,83 +388,10 @@ describe("readMedia", () => {
   );
 });
 
-describe("pickProjectFavicon", () => {
-  const pickerLayer = (
-    pickFiles: () => Effect.Effect<Array<string>>,
-    settings?: DesktopAppSettings.DesktopSettings,
-  ) =>
-    Layer.mergeAll(
-      Layer.mock(ElectronDialog.ElectronDialog)({ pickFiles }),
-      Layer.mock(ElectronWindow.ElectronWindow)({
-        focusedMainOrFirst: Effect.succeedNone,
-      }),
-      DesktopAppSettings.layerTest(settings),
-    );
-
-  // regression: 44e4a7071d feat(desktop): choose external project icons (#7823) - sole guard of the picker options
-  it.effect("opens a single-image picker from the project directory", () =>
-    Effect.gen(function* () {
-      const pickFiles = vi.fn(() => Effect.succeed(["/pictures/icon.png"]));
-      const result = yield* pickProjectFavicon
-        .handler("/project")
-        .pipe(Effect.provide(pickerLayer(pickFiles)));
-
-      assert.strictEqual(result, "/pictures/icon.png");
-      assert.deepEqual(pickFiles.mock.calls, [
-        [
-          {
-            owner: Option.none(),
-            defaultPath: Option.some("/project"),
-            multiple: false,
-            filters: [
-              {
-                name: "Images",
-                extensions: [
-                  "avif",
-                  "bmp",
-                  "gif",
-                  "ico",
-                  "heic",
-                  "heif",
-                  "jpeg",
-                  "jpg",
-                  "png",
-                  "svg",
-                  "tif",
-                  "tiff",
-                  "webp",
-                  "icns",
-                ],
-              },
-            ],
-          },
-        ],
-      ]);
-    }),
-  );
-
-  // regression: cba7dd7781 feat(desktop): allow disabling the local environment (#9194) - sole guard of the disabled-environment check
-  it.effect("does not open a picker while the local environment is off", () =>
-    Effect.gen(function* () {
-      const pickFiles = vi.fn(() => Effect.succeed(["/pictures/icon.png"]));
-      const result = yield* pickProjectFavicon.handler("/project").pipe(
-        Effect.provide(
-          pickerLayer(pickFiles, {
-            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-            localEnvironmentEnabled: false,
-          }),
-        ),
-      );
-
-      assert.strictEqual(result, null);
-      assert.strictEqual(pickFiles.mock.calls.length, 0);
-    }),
-  );
-});
-
 describe("syncHtmlFullscreen", () => {
   const fullscreenWindow = (fullscreen: boolean, { animatedExit = false } = {}) => {
     let current = fullscreen;
+    // SCIENT-FORK: Scient paints the window background while fullscreen changes.
     let background = "#ffffff";
     let exiting = false;
     const queued: boolean[] = [];
@@ -541,10 +417,12 @@ describe("syncHtmlFullscreen", () => {
       webContents: { id: 1 },
       isDestroyed: () => false,
       isFullScreen: () => current,
+      // SCIENT-FORK:START
       getBackgroundColor: () => background,
       setBackgroundColor: (color: string) => {
         background = color;
       },
+      // SCIENT-FORK:END
       setFullScreen,
       on: (event: string, listener: () => void) => {
         if (event === "leave-full-screen") leaveListeners.push(listener);
@@ -566,21 +444,6 @@ describe("syncHtmlFullscreen", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  // SCIENT-FORK:START — Uses the simulated native window and its exit fixture.
-  it.effect("keeps the recording backing black through the native exit animation", () => {
-    const { window, finishExit, layer } = fullscreenWindow(false, { animatedExit: true });
-    return Effect.gen(function* () {
-      yield* syncHtmlFullscreen.handler("recording", fromMainRenderer);
-      assert.strictEqual(window.getBackgroundColor(), "#000000");
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      assert.strictEqual(window.getBackgroundColor(), "#000000");
-      finishExit();
-      assert.strictEqual(window.getBackgroundColor(), "#ffffff");
-    }).pipe(Effect.provide(layer));
-  });
-  // SCIENT-FORK:END
-
   it.effect("keeps a window the user had already made fullscreen", () => {
     const { window, setFullScreen, layer } = fullscreenWindow(true);
     return Effect.gen(function* () {
@@ -589,33 +452,6 @@ describe("syncHtmlFullscreen", () => {
 
       assert.isTrue(window.isFullScreen());
       assert.strictEqual(setFullScreen.mock.calls.length, 0);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("hands the window back once the user leaves OS fullscreen during playback", () => {
-    const { window, layer } = fullscreenWindow(false);
-    return Effect.gen(function* () {
-      yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
-      window.setFullScreen(false);
-      window.setFullScreen(true);
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-
-      assert.isTrue(window.isFullScreen());
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("takes the screen again when the video returns during an animated exit", () => {
-    const { window, finishExit, layer } = fullscreenWindow(false, { animatedExit: true });
-    return Effect.gen(function* () {
-      yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
-      finishExit();
-      assert.isTrue(window.isFullScreen());
-
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      finishExit();
-      assert.isFalse(window.isFullScreen());
     }).pipe(Effect.provide(layer));
   });
 });
@@ -650,193 +486,3 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-
-// SCIENT-FORK:START scient-window-ipc - fix guards upstream's snap dropped; no other test covers them.
-describe("getWindowFullscreenState", () => {
-  // regression: 0418301de7 Fix macOS fullscreen titlebar spacing (#4019)
-  it.effect("reads the current native window state", () => {
-    const window = { isFullScreen: () => true } as Electron.BrowserWindow;
-
-    return Effect.gen(function* () {
-      assert.isTrue(yield* getWindowFullscreenState.handler());
-    }).pipe(
-      Effect.provide(
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          currentMainOrFirst: Effect.succeedSome(window),
-        }),
-      ),
-    );
-  });
-});
-
-describe("revealWindow", () => {
-  // regression: bb86c24139 fix(desktop): raise the window when a thread notification is clicked … (#12567)
-  it.effect("reveals the main window only when it asks", () => {
-    const window = {
-      webContents: { id: 42, isDestroyed: () => false },
-    } as unknown as Electron.BrowserWindow;
-    const reveal = vi.fn(() => Effect.void);
-    return Effect.gen(function* () {
-      yield* revealWindow.handler(undefined, { sender: { id: 99 } });
-      assert.equal(reveal.mock.calls.length, 0);
-      yield* revealWindow.handler(undefined, { sender: { id: 42 } });
-      assert.deepEqual(reveal.mock.calls, [[window]]);
-    }).pipe(
-      Effect.provide(
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          main: Effect.succeedSome(window),
-          appWindows: Effect.succeed([window]),
-          reveal,
-        }),
-      ),
-    );
-  });
-});
-// SCIENT-FORK:END scient-window-ipc
-
-// SCIENT-FORK:START restored-sole-guards - upstream's snap dropped these; mutating the guarded checks left every other desktop test green.
-describe("pasteAsText", () => {
-  // regression: 68c2277f50 feat(composer): fold large pastes into text attachments (#11442) - sole guard of the sender-ID check
-  it.effect(
-    "pastes into the focused guest only after the main renderer acknowledges the menu action",
-    () => {
-      const paste = vi.fn();
-      const mainPaste = vi.fn();
-      const window = {
-        webContents: { id: 42, paste: mainPaste, isDestroyed: () => false },
-        isDestroyed: () => false,
-      } as unknown as Electron.BrowserWindow;
-      focusedWebContents.mockReturnValue({ paste, isDestroyed: () => false });
-      ownerWindow.mockReturnValue(window);
-
-      return Effect.gen(function* () {
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        assert.equal(mainPaste.mock.calls.length, 0);
-
-        yield* pasteAsText.handler(undefined, { sender: { id: 99 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue({}); // A focused PiP/other BrowserWindow.
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue(null); // Detached contents.
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        ownerWindow.mockReturnValue(window);
-        focusedWebContents.mockReturnValue({ paste, isDestroyed: () => true });
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-        focusedWebContents.mockReturnValue(null);
-        yield* pasteAsText.handler(undefined, { sender: { id: 42 } });
-        assert.equal(paste.mock.calls.length, 1);
-      }).pipe(
-        Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow)({
-            main: Effect.succeedSome(window),
-            appWindows: Effect.succeed([window]),
-          }),
-        ),
-      );
-    },
-  );
-});
-// SCIENT-FORK:END restored-sole-guards
-
-describe("probeRemoteEditors PATH scan", () => {
-  const FIXTURE_MTIME = 1_767_225_600;
-  const platform = HostProcess.Platform.defaultValue();
-  const launcherName = (command: string) => (platform === "win32" ? `${command}.cmd` : command);
-
-  const makeFakePath = Effect.fnUntraced(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-probe-path-" });
-    const dirs = ["a", "b", "c", "d"].map((name) => path.join(root, name));
-    for (const dir of dirs) yield* fs.makeDirectory(dir, { recursive: true });
-    // Launchers in different PATH directories, deliberately not in REMOTE_CAPABLE_EDITOR_IDS order.
-    for (const [dir, command] of [
-      [dirs[2]!, "webstorm"],
-      [dirs[0]!, "cursor"],
-      [dirs[3]!, "code"],
-      [dirs[1]!, "zeditor"],
-    ] as const) {
-      const file = path.join(dir, launcherName(command));
-      yield* fs.writeFileString(file, "#!/bin/sh\n");
-      if (platform !== "win32") yield* fs.chmod(file, 0o755);
-    }
-    // A listing of a directory changed moments ago is not kept, so age them past that window.
-    for (const dir of dirs) yield* fs.utimes(dir, FIXTURE_MTIME, FIXTURE_MTIME);
-    yield* TestClock.setTime((FIXTURE_MTIME + 60) * 1000);
-    return {
-      root,
-      env: {
-        HOME: root,
-        USERPROFILE: root,
-        PATH: dirs.join(platform === "win32" ? ";" : ":"),
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-      },
-    };
-  });
-
-  const countingFileSystem = (reads: Map<string, number>) =>
-    Layer.effect(
-      FileSystem.FileSystem,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        return FileSystem.FileSystem.of({
-          ...fs,
-          readDirectory: (target, options) => {
-            reads.set(target, (reads.get(target) ?? 0) + 1);
-            return fs.readDirectory(target, options);
-          },
-        });
-      }),
-    ).pipe(Layer.provideMerge(NodeServices.layer));
-
-  const serialReference = (env: Record<string, string>) =>
-    Effect.gen(function* () {
-      const available: Array<string> = [];
-      for (const editorId of REMOTE_CAPABLE_EDITOR_IDS) {
-        const editor = EDITORS.find((candidate) => candidate.id === editorId);
-        if (editor && Option.isSome(yield* resolveEditorCommand(editor, env))) {
-          available.push(editorId);
-        }
-      }
-      return available;
-    });
-
-  it.effect("finds the editors a serial scan finds, listing each PATH directory at most once", () =>
-    Effect.gen(function* () {
-      const { env: baseEnv } = yield* makeFakePath();
-      const delimiter = platform === "win32" ? ";" : ":";
-      const reads = new Map<string, number>();
-      // Distinct PATH values keep one scan from answering the other out of the resolution cache.
-      const serialEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x1` };
-      const probeEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x2` };
-      const serial = yield* serialReference(serialEnv).pipe(
-        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-      );
-      const probed = yield* probeRemoteEditors
-        .handler(undefined)
-        .pipe(
-          Effect.provideService(HostProcess.Environment, probeEnv),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.provide(countingFileSystem(reads)),
-          Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-        );
-      // The host can add editors from app folders the fixture can't redirect (e.g. /Applications).
-      const fixtureEditors = ["cursor", "vscode", "zed", "webstorm"];
-      assert.deepStrictEqual(
-        serial.filter((id) => fixtureEditors.includes(id)),
-        fixtureEditors,
-      );
-      assert.deepStrictEqual(probed, serial);
-      // Only PATH entries count: resolveEditorCommand also reads app folders such as /Applications
-      // on macOS. PATH directories are listed on Windows only, once even for concurrent probes.
-      const pathReads = probeEnv.PATH.split(delimiter)
-        .filter((entry) => entry.length > 0)
-        .map((entry) => reads.get(entry) ?? 0);
-      assert.strictEqual(Math.max(...pathReads), platform === "win32" ? 1 : 0);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});

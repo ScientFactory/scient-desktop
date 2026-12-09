@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  compareStrings,
   SCIENT_SKILL_MANIFEST_FILE,
   SKILL_DOCUMENT_FILE,
   skillOriginKey,
@@ -31,9 +32,6 @@ const SEMVER_PATTERN = new RegExp(
 /** Exact SemVer 2.0.0, without ranges, `v` prefixes, or loose forms. */
 export const isStrictSemver = (value: string): boolean => SEMVER_PATTERN.test(value);
 const verifiedFiles = new WeakMap<SkillRelease, ReadonlyMap<string, Uint8Array>>();
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 // @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/scient-skills has no Effect runtime; this is a local validation throw.
 class SkillReleaseValidationError extends Error {
@@ -115,7 +113,7 @@ function parseSupportedScopes(value: unknown): ReadonlyArray<SkillActivationScop
   return Object.freeze([...scopes].sort());
 }
 
-export function parseSkillReleaseManifest(contents: string): SkillReleaseManifest {
+function parseSkillReleaseManifest(contents: string): SkillReleaseManifest {
   if (Buffer.byteLength(contents, "utf8") > MAX_MANIFEST_BYTES) {
     throw new SkillReleaseValidationError("scient.skill.json exceeds 64 KiB.");
   }
@@ -164,7 +162,7 @@ function resourceKind(path: string): SkillResourceSummary["kind"] {
   return "other";
 }
 
-function digestReleaseFiles(files: ReadonlyArray<ReleaseFile>): string {
+export function digestReleaseFiles(files: ReadonlyArray<ReleaseFile>): string {
   const hash = NodeCrypto.createHash("sha256");
   for (const file of files) {
     const pathBytes = Buffer.from(file.relativePath, "utf8");

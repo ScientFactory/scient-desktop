@@ -200,13 +200,13 @@ export function ProviderModelsSection({
   ).length;
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
-  const normalizedFilter = filter.trim().toLowerCase();
+  const normalizedFilter = filter.trim().normalize("NFC").toLowerCase();
   const isFiltering = showFilter && normalizedFilter.length > 0;
   const visibleModels = isFiltering
     ? displayModels.filter(
         (model) =>
-          model.name.toLowerCase().includes(normalizedFilter) ||
-          model.slug.toLowerCase().includes(normalizedFilter),
+          model.name.normalize("NFC").toLowerCase().includes(normalizedFilter) ||
+          model.slug.normalize("NFC").toLowerCase().includes(normalizedFilter),
       )
     : displayModels;
 
@@ -441,7 +441,7 @@ export function ProviderModelsSection({
             size="xs"
             variant="ghost-muted"
             // The ghost padding would inset the label from the column edge the toggles align to.
-            className="-me-2 ml-auto"
+            className="-me-2 ms-auto"
             onClick={() => setIsAdding(true)}
           >
             <PlusIcon className="size-3" />

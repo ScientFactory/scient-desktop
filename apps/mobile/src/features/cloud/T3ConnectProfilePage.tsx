@@ -24,9 +24,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 // SCIENT-FORK:START account-deletion
 import { DeleteAccountSection } from "./DeleteAccountSection";
 // SCIENT-FORK:END account-deletion
+import { HostRequestsSection } from "./HostRequestsSection";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
 } from "./managedRelayState";
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
@@ -66,6 +68,7 @@ export function T3ConnectProfilePage() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
+  const hostRequests = useManagedRelayHostRequests();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
@@ -165,10 +168,14 @@ Trace ID: ${{ traceId }}`
       refreshControl={
         <RefreshControl
           refreshing={environmentsState.isPending && environmentsState.data !== null}
-          onRefresh={environmentsState.refresh}
+          onRefresh={() => {
+            environmentsState.refresh();
+            hostRequests.refresh();
+          }}
         />
       }
     >
+      <HostRequestsSection />
       <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
 
       {environmentsState.error ? (

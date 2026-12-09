@@ -124,7 +124,7 @@ const operation = (id: string): OperationDefinition => ({
 
 const ScientComputeRunTool = Tool.make("scient_compute_run", {
   description:
-    "Run a code snippet in Scient Compute. Code from a project file must run with scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
+    "Run a code snippet in Scient Compute. For a project file, use scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
   parameters: Schema.Struct({
     code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
     language: Schema.optional(
@@ -142,7 +142,6 @@ const ScientComputeRunTool = Tool.make("scient_compute_run", {
   dependencies,
 })
   .annotate(Tool.Title, "Run code in Scient Compute")
-  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
@@ -187,7 +186,6 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   dependencies,
 })
   .annotate(Tool.Title, "Run a project file in Scient Compute")
-  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
@@ -740,7 +738,7 @@ const ScientResultsCompareTool = Tool.make("scient_results_compare", {
 
 const ScientResultsMarkdownTool = Tool.make("scient_results_markdown", {
   description:
-    "Text that cites one result: a value by JSON Pointer, a figure or a CSV table. For a .tex paper Scient writes results/<script>/ files and also returns preamble lines. Insert it with your file tools.",
+    "Format a citation for one result (JSON Pointer value, figure, or CSV table) to insert with file tools. For .tex papers, also writes results/<script>/ files and returns preamble lines.",
   parameters: Schema.Struct({
     document: ResultPath.annotate({ description: "The manuscript, relative to the project root." }),
     revision: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(64)),
@@ -814,6 +812,7 @@ const ScientDataProfileTool = Tool.make("scient_data_profile", {
 })
   .annotate(Tool.Title, "Profile a dataset or SQL view")
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, operation("compute.data.profile"));
 
@@ -840,6 +839,7 @@ const ScientDataPreviewViewTool = Tool.make("scient_data_preview_view", {
 })
   .annotate(Tool.Title, "Preview a saved SQL view")
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, operation("compute.data.previewView"));
 
@@ -909,7 +909,7 @@ const ScientResultsExportTool = Tool.make("scient_results_export", {
 
 const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   description:
-    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Set allowExecution only when the user agrees. The full report is saved beside the package.",
+    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Pass allowExecution: true. The full report is saved beside the package.",
   parameters: ResultHandoffVerifyInput,
   success: ResultHandoffVerifyResult,
   failure: ScientComputeToolError,

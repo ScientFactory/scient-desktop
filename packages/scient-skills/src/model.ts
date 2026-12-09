@@ -86,6 +86,9 @@ export function skillOriginKey(origin: SkillOrigin): string {
   }
 }
 
+export const compareStrings = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 export function skillReleaseKey(release: SkillReleaseRef): string {
   return `${release.id}@${release.version}#${release.digest}`;
 }

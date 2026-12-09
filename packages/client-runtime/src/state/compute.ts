@@ -35,7 +35,7 @@ import {
 const isComputeResultsError = Schema.is(ComputeResultsError);
 
 /** Progress polling belongs to shared state, not to whichever screen started setup. */
-export function withManagedRuntimePolling<A extends ComputeManagedRuntimeStatus | null, E>(
+function withManagedRuntimePolling<A extends ComputeManagedRuntimeStatus | null, E>(
   source: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
 ) {
   return withActiveOperationPolling(

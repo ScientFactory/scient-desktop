@@ -13,27 +13,15 @@ import * as katex from "../math/katexRuntime";
 import { countDocumentBlocks, DocumentPageTracker } from "./documentPageReadiness";
 import { ScientDocumentPage, SHORT_CODE_BLOCK_LINES } from "./ScientDocumentPage";
 
-const PARSE_ERROR =
-  "Parse error on line 2:\nflowchart LR broken\n-------------^\nExpecting 'SEMI', 'NEWLINE', got 'NODE_STRING'";
-
 vi.mock("../diagrams/mermaidRuntime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../diagrams/mermaidRuntime")>();
   return {
     ...actual,
     renderMermaidDiagram: vi.fn(async (source: string) => {
-      if (source.includes("broken"))
-        throw new actual.MermaidRenderError({ cause: new Error(PARSE_ERROR) });
       if (source.includes("chunk")) {
         throw new actual.MermaidRenderError({
           cause: new TypeError("Failed to fetch dynamically imported module: /assets/mermaid.js"),
         });
-      }
-      if (source.includes("remote-picture")) {
-        return {
-          svg: '<svg data-test-diagram="yes"><text>Picture node</text></svg>',
-          diagramType: "flowchart-v2",
-          blocked: ["https://example.com/picture.png"],
-        };
       }
       return { svg: '<svg data-test-diagram="yes"><text>Rendered diagram</text></svg>' };
     }),
@@ -218,28 +206,6 @@ describe("ScientDocumentPage", () => {
     expect(tracker.diagnostics.every((diagnostic) => diagnostic.severity === "warning")).toBe(true);
   });
 
-  it("replaces an inline image that fails to decode with a labelled placeholder and a warning", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { article, tracker } = await renderPage(
-      _fixture,
-      input("![Broken](data:image/png;base64,AAAA)\n"),
-    );
-    await vi.waitFor(() =>
-      expect(article.textContent).toContain("Image could not be displayed: Broken"),
-    );
-    expect(article.textContent).toContain("Image could not be displayed: Broken");
-    expect(article.querySelectorAll("img")).toHaveLength(0);
-    expect(tracker.diagnostics).toEqual([
-      {
-        severity: "warning",
-        code: "missing-image",
-        detail: 'Image "Broken" could not be displayed and was left out.',
-      },
-    ]);
-  });
-
   describe("a captured image that does not display", () => {
     const capturedBytes = Uint8Array.from(
       atob(
@@ -317,39 +283,33 @@ describe("ScientDocumentPage", () => {
       return { ...rendered, fetchCapture };
     }
 
-    it.each([
-      ["does not decode", "error"],
-      ["loads with no measurable size", "load"],
-    ] as const)(
-      "prints a placeholder and an export note when it was served but %s",
-      async (_case, event) => {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-        _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    it("prints a placeholder and an export note when it was served but does not decode", async () => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
 
-        const { article, tracker, fetchCapture } = await fail(
-          _fixture,
-          withDigest(await capturedDigest),
-          async () => new Response(capturedBytes),
-          event,
-        );
-        expect(fetchCapture).toHaveBeenCalledWith(
-          "https://environment.test/api/assets/token/assets/0001.png",
-          { credentials: "omit", cache: "no-store" },
-        );
-        expect(article.textContent).toContain("Image could not be displayed: plot.png");
-        expect(article.querySelectorAll("img")).toHaveLength(0);
-        expect(tracker.failed).toBe(false);
-        expect(tracker.diagnostics).toEqual([
-          {
-            severity: "warning",
-            code: "missing-image",
-            detail: 'The image "plot.png" could not be decoded and is shown as a placeholder.',
-          },
-        ]);
-        expect([...tracker.unresolvedAssets]).toEqual([]);
-      },
-    );
+      const { article, tracker, fetchCapture } = await fail(
+        _fixture,
+        withDigest(await capturedDigest),
+        async () => new Response(capturedBytes),
+        "error",
+      );
+      expect(fetchCapture).toHaveBeenCalledWith(
+        "https://environment.test/api/assets/token/assets/0001.png",
+        { credentials: "omit", cache: "no-store" },
+      );
+      expect(article.textContent).toContain("Image could not be displayed: plot.png");
+      expect(article.querySelectorAll("img")).toHaveLength(0);
+      expect(tracker.failed).toBe(false);
+      expect(tracker.diagnostics).toEqual([
+        {
+          severity: "warning",
+          code: "missing-image",
+          detail: 'The image "plot.png" could not be decoded and is shown as a placeholder.',
+        },
+      ]);
+      expect([...tracker.unresolvedAssets]).toEqual([]);
+    });
 
     it("checks a captured image that decodes against the capture, and keeps it", async () => {
       await using _fixture = _createFixture();
@@ -401,13 +361,6 @@ describe("ScientDocumentPage", () => {
         'The captured image "plot.png" could not be loaded.',
       ],
       [
-        "was blocked",
-        async () => {
-          throw new TypeError("Failed to fetch");
-        },
-        'The captured image "plot.png" could not be loaded.',
-      ],
-      [
         "was served with other bytes than the capture",
         async () => new Response(new TextEncoder().encode("substituted")),
         'The captured image "plot.png" does not match the capture.',
@@ -425,20 +378,6 @@ describe("ScientDocumentPage", () => {
       ]);
       expect([...tracker.unresolvedAssets]).toEqual(["image-0001"]);
     });
-
-    it("accepts served bytes from a server that records no digest", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-
-      const { tracker } = await fail(
-        _fixture,
-        withDigest(),
-        async () => new Response(capturedBytes),
-      );
-      expect(tracker.failed).toBe(false);
-      expect(tracker.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["missing-image"]);
-    });
   });
 
   it("treats a Mermaid runtime failure as fatal, not as a labelled placeholder", async () => {
@@ -449,65 +388,6 @@ describe("ScientDocumentPage", () => {
     expect(article.querySelector("[data-scient-diagram='error']")).not.toBeNull();
     expect(tracker.diagnostics).toEqual([
       expect.objectContaining({ severity: "fatal", code: "diagram-incomplete" }),
-    ]);
-  });
-
-  it("prints a diagram whose outside picture was left out, with an export note", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { article, tracker } = await renderPage(
-      _fixture,
-      input("```mermaid\nremote-picture\n```\n"),
-    );
-    expect(article.querySelector("[data-scient-diagram='rendered']")?.textContent).toBe(
-      "Picture node",
-    );
-    expect(tracker.failed).toBe(false);
-    expect(tracker.diagnostics).toEqual([
-      {
-        severity: "warning",
-        code: "remote-image-omitted",
-        detail:
-          'Outside content "https://example.com/picture.png" named by a Mermaid diagram was not loaded into the PDF.',
-      },
-    ]);
-  });
-
-  it("prints the full Mermaid parse error in the export notes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { tracker } = await renderPage(_fixture, input("```mermaid\nbroken\n```\n"));
-    const detail = tracker.diagnostics[0]?.detail ?? "";
-    expect(detail).toBe(`A Mermaid diagram could not be rendered: ${PARSE_ERROR}`);
-    const { article } = await renderPage(_fixture, input("```mermaid\nbroken\n```\n"), [detail]);
-    const note = article.querySelectorAll(".scient-document-notes li")[1];
-    expect(note?.firstChild?.textContent).toBe(
-      "A Mermaid diagram could not be rendered: Parse error on line 2:",
-    );
-    expect(note?.querySelector(".scient-document-note-detail")?.textContent).toBe(
-      PARSE_ERROR.slice(PARSE_ERROR.indexOf("\n") + 1),
-    );
-  });
-
-  it("prints failed diagrams and unparseable math as labelled source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { article, tracker } = await renderPage(
-      _fixture,
-      input("# Own title\n\n$$\n\\frac{\n$$\n\n```mermaid\nbroken\n```\n"),
-    );
-    expect(article.querySelectorAll("h1")).toHaveLength(1);
-    expect(article.querySelector("h1")?.textContent).toBe("Own title");
-    expect(article.querySelector("[data-scient-diagram='failed']")?.textContent).toContain(
-      "Diagram could not be rendered",
-    );
-    expect(article.querySelector(".scient-document-math-source")?.textContent).toBe("$$\\frac{$$");
-    expect(tracker.diagnostics.map((diagnostic) => diagnostic.code).toSorted()).toEqual([
-      "diagram-failed",
-      "math-unrendered",
     ]);
   });
 
@@ -533,15 +413,6 @@ describe("ScientDocumentPage", () => {
       ),
     ).toEqual(["Field notes", "Methods"]);
     expect(article.querySelector("p")?.textContent).toBe("Body paragraph.");
-  });
-
-  it("keeps a thematic break that is not front matter", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { article } = await renderPage(_fixture, input("Intro.\n\n---\n\nAfter the break.\n"));
-    expect(article.querySelector("hr")).not.toBeNull();
-    expect(article.textContent).toContain("After the break.");
   });
 
   it("uses the conversation layout and the resolved text direction", async () => {

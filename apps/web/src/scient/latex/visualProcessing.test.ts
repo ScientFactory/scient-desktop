@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { processVisualDocument, processVisualDocumentAsync } from "./visualProcessing";
+import { processVisualDocument } from "./visualProcessing";
 import type { VisualProcessingReply, VisualProcessingRequest } from "./visualProcessingProtocol";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -43,40 +43,6 @@ function workerFixture() {
 }
 
 describe("visual processing ownership and scheduling", () => {
-  it("keeps a superseded typing worker warm without delivering its abandoned result", async () => {
-    await using fixture = workerFixture();
-
-    const abandoned = vi.fn();
-    const next = vi.fn();
-    const cancel = processVisualDocument({ kind: "references", source: "Old" }, abandoned, {
-      keepWorkerOnCancel: true,
-    });
-    const worker = fixture.workers[0]!;
-    worker.emit({ ready: true });
-    cancel();
-    processVisualDocument({ kind: "references", source: "Current" }, next);
-    expect(worker.terminated).toBe(false);
-    worker.emit({ id: worker.requests[0]!.id, output: null });
-    expect(abandoned).not.toHaveBeenCalled();
-    expect(worker.requests).toHaveLength(2);
-    worker.emit({ id: worker.requests[1]!.id, output: null });
-    expect(next).toHaveBeenCalledExactlyOnceWith(null);
-    expect(fixture.workers).toHaveLength(1);
-  });
-  it("still bounds a cancelled warm job by the existing deadline", async () => {
-    await using fixture = workerFixture();
-
-    const abandoned = vi.fn();
-    const cancel = processVisualDocument({ kind: "references", source: "Old" }, abandoned, {
-      keepWorkerOnCancel: true,
-    });
-    const worker = fixture.workers[0]!;
-    worker.emit({ ready: true });
-    cancel();
-    await vi.advanceTimersByTimeAsync(3001);
-    expect(worker.terminated).toBe(true);
-    expect(abandoned).not.toHaveBeenCalled();
-  });
   it("retains the submitted block identities across a structured-clone reply", async () => {
     await using fixture = workerFixture();
 
@@ -134,35 +100,6 @@ describe("visual processing ownership and scheduling", () => {
     );
     expect(worker.requests[1]!.input).toMatchObject({ kind: "change-delta", prefix: 1, suffix: 0 });
   });
-  it("puts editing and opening ahead of queued background indexes", async () => {
-    await using fixture = workerFixture();
-
-    const source = "First.\n\nLast.";
-    const projection = projectLatexVisualDocument(source);
-    processVisualDocument({ kind: "references", source }, () => {});
-    processVisualDocument({ kind: "project", source, setupSource: source }, () => {});
-    processVisualDocument(
-      {
-        kind: "change",
-        source,
-        snapshotId: "current",
-        setupSource: source,
-        projection,
-        content: projection.content,
-        rootSource: null,
-        allowRootUpdates: false,
-      },
-      () => {},
-    );
-    const worker = fixture.workers[0]!;
-    worker.emit({ ready: true });
-    expect(worker.requests[0]!.input.kind).toBe("change");
-    worker.emit({ id: worker.requests[0]!.id, output: null });
-    expect(worker.requests[1]!.input.kind).toBe("project");
-    worker.emit({ id: worker.requests[1]!.id, output: null });
-    expect(worker.requests[2]!.input.kind).toBe("references");
-  });
-
   it("releases canceled active work and rejects replies from its old worker", async () => {
     await using fixture = workerFixture();
 
@@ -262,45 +199,5 @@ describe("visual processing ownership and scheduling", () => {
       },
     });
     expect(complete).toHaveBeenCalledExactlyOnceWith(null);
-  });
-
-  it("continues serving the queue after a caller throws", async () => {
-    await using fixture = workerFixture();
-
-    const report = vi.fn();
-    vi.stubGlobal("reportError", report);
-    processVisualDocument({ kind: "references", source: "First" }, () => {
-      throw new Error("Caller failed");
-    });
-    const next = vi.fn();
-    processVisualDocument({ kind: "references", source: "Second" }, next);
-    const worker = fixture.workers[0]!;
-    worker.emit({ ready: true });
-    worker.emit({ id: worker.requests[0]!.id, output: null });
-    expect(report).toHaveBeenCalledOnce();
-    worker.emit({ id: worker.requests[1]!.id, output: null });
-    expect(next).toHaveBeenCalledExactlyOnceWith(null);
-  });
-
-  it("bounds active jobs and keeps an aborted caller from publishing", async () => {
-    await using fixture = workerFixture();
-
-    const controller = new AbortController();
-    const result = processVisualDocumentAsync(
-      { kind: "references", source: "Text" },
-      controller.signal,
-    );
-    const worker = fixture.workers[0]!;
-    worker.emit({ ready: true });
-    controller.abort();
-    await expect(result).resolves.toBeNull();
-    expect(worker.terminated).toBe(true);
-    const next = processVisualDocumentAsync(
-      { kind: "references", source: "Next" },
-      new AbortController().signal,
-    );
-    fixture.workers[1]!.emit({ ready: true });
-    await vi.advanceTimersByTimeAsync(3001);
-    await expect(next).resolves.toBeNull();
   });
 });

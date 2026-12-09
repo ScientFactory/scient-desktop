@@ -32,8 +32,6 @@ import {
   resolveCodexManagedRuntimePolicy,
   resolveCodexRuntimeHomePath,
   resolveCodexRuntimeSource,
-  shouldProbeManagedCodexRuntime,
-  shouldSkipConfiguredCodexProbe,
 } from "./CodexManagedRuntimeActions.ts";
 import {
   BUNDLED_MANAGED_RUNTIME_CATALOG,
@@ -152,50 +150,6 @@ describe("Codex managed runtime policy", () => {
     ).toBe("scient_managed");
   });
 
-  it("uses a healthy PATH runtime when no private runtime is installed", () => {
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: true,
-        managedInstalled: false,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe("system");
-  });
-
-  it("probes only runtimes that can participate in selection", () => {
-    expect(
-      shouldProbeManagedCodexRuntime({
-        hasCustomRuntime: false,
-        managedInstalled: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldProbeManagedCodexRuntime({
-        hasCustomRuntime: true,
-        managedInstalled: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldSkipConfiguredCodexProbe({
-        hasCustomRuntime: false,
-        managedRuntimeHealthy: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldSkipConfiguredCodexProbe({
-        hasCustomRuntime: false,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldSkipConfiguredCodexProbe({
-        hasCustomRuntime: true,
-        managedRuntimeHealthy: true,
-      }),
-    ).toBe(false);
-  });
-
   it("uses the exact effective Codex home for probes and diagnostics", () => {
     expect(
       resolveCodexRuntimeHomePath({
@@ -226,41 +180,6 @@ describe("Codex managed runtime policy", () => {
       actions: ["install"],
       useManagedPath: true,
     });
-  });
-
-  it("offers managed installation beside a healthy system runtime", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact,
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }),
-    ).toEqual({
-      supportTier: "fully_assisted",
-      actions: ["install"],
-      useManagedPath: false,
-    });
-  });
-
-  it("offers the switch to the managed release whatever release PATH Codex is", () => {
-    const actions = (systemVersion: string | null) =>
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact: { ...artifact, version: "0.153.4" },
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion,
-      }).actions;
-
-    expect(actions("0.159.2")).toEqual(["install"]);
-    expect(actions("0.153.4")).toEqual(["install"]);
-    expect(actions("0.150.0")).toEqual(["install"]);
-    // A version the app-server did not report is not known to be newer.
-    expect(actions(null)).toEqual(["install"]);
   });
 
   it("keeps a broken private copy from replacing a newer PATH Codex that stands in for it", () => {
@@ -296,42 +215,6 @@ describe("Codex managed runtime policy", () => {
 
     expect(policy("0.170.0")).toEqual(["repair", "remove"]);
     expect(policy("0.153.4")).toEqual(["remove"]);
-  });
-
-  it("does not claim managed-update ownership for system or custom runtimes", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact,
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }).actions,
-    ).toEqual(["install"]);
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "custom",
-        artifact,
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }).actions,
-    ).toEqual([]);
-  });
-
-  it("keeps a broken private copy repairable while using healthy PATH Codex", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact,
-        installed: true,
-        installedVersion: "2.0.0",
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }).actions,
-    ).toEqual(["repair", "remove"]);
   });
 
   it("keeps a short reason when the capability check fails", () => {
@@ -386,23 +269,6 @@ describe("Codex managed runtime policy", () => {
     expect(isStandInForManagedCodex({ ...standIn, source: "scient_managed" })).toBe(false);
     // Without a managed fix (a remote server, no assisted artifact), keep PATH updates.
     expect(isStandInForManagedCodex({ ...standIn, actions: [] })).toBe(false);
-  });
-
-  it("keeps a newer managed release reachable while PATH Codex stands in", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact,
-        installed: true,
-        installedVersion: "1.0.0",
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }),
-    ).toEqual({
-      supportTier: "fully_assisted",
-      actions: ["update", "repair", "remove"],
-      useManagedPath: false,
-    });
   });
 
   it("does not advertise managed mutation outside the local desktop", () => {
@@ -667,25 +533,6 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
         expect(started.message).toBe(planChanged);
       }),
     ),
-  );
-
-  effectIt.effect(
-    "offers the switch beside a newer PATH Codex as a decision on both releases",
-    () =>
-      onDarwinArm(
-        Effect.gen(function* () {
-          const { resolution } = yield* fixture({ pathVersion: "99.0.0", privateCopy: false });
-          expect(resolution.summary).toMatchObject({ source: "system", actions: ["install"] });
-          const plan = yield* resolution.actions.plan("install");
-          expect(plan).toMatchObject({
-            action: "install",
-            version: candidateVersion,
-            systemVersion: "99.0.0",
-            olderThanSystem: true,
-            message: olderSwitch("99.0.0"),
-          });
-        }),
-      ),
   );
 
   effectIt.effect("asks again before a reviewed install once PATH Codex was upgraded", () =>

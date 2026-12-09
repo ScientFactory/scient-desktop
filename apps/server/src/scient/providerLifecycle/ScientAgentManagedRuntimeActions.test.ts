@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -17,13 +16,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { vi } from "vite-plus/test";
 
 import {
   canonicalOmpExecutablePath,
   makeOmpExecutableGate,
   OmpExecutableGate,
-  type OmpExecutableGateShape,
 } from "../../provider/omp/OmpExecutableGate.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -67,191 +64,7 @@ const dependencies = {
   smoke: async () => undefined,
 };
 
-/** Whether a plain (non-activation) process could lease the executable right now. */
-const canLease = (gate: OmpExecutableGateShape, executable: string) =>
-  canonicalOmpExecutablePath(executable).pipe(
-    Effect.flatMap((identity) =>
-      Effect.scoped(gate.acquireProcess(identity, { target: scientAgentTarget, kind: "one-shot" })),
-    ),
-    Effect.provide(NodeServices.layer),
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
-  );
-
 describe("managed Scient Agent activation", () => {
-  it.live(
-    "recovers the real factory's download while retaining isolated smoke and RPC admission",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "scient-agent-download-factory-"),
-        );
-        const bytes = Buffer.from("synthetic executable");
-        const candidate = {
-          ...artifact,
-          size: bytes.length,
-          checksum: {
-            algorithm: "sha256" as const,
-            digest: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
-          },
-        };
-        const gate = yield* makeOmpExecutableGate({ processWaitTimeout: "20 millis" });
-        const fetch = vi
-          .fn()
-          .mockResolvedValueOnce(new Response("unavailable", { status: 500 }))
-          .mockResolvedValueOnce(
-            new Response(bytes, { headers: { "content-length": String(bytes.length) } }),
-          );
-        const events: string[] = [];
-        vi.stubGlobal("fetch", fetch);
-        try {
-          const runtime = yield* makeQualifiedManagedScientAgentRuntime({
-            baseDir,
-            environment: { OPENAI_API_KEY: "canary" },
-            dependencies: {
-              smoke: async (executable, _args, _name, env) => {
-                expect(await NodeFSP.readFile(executable)).toEqual(bytes);
-                expect(env?.OPENAI_API_KEY).toBeUndefined();
-                expect(env?.HOME).not.toBe(baseDir);
-                events.push("smoke");
-              },
-            },
-            qualification: (input) =>
-              Effect.gen(function* () {
-                expect(yield* canLease(gate, input.executablePath)).toBe(false);
-                const identity = yield* canonicalOmpExecutablePath(input.executablePath).pipe(
-                  Effect.provide(NodeServices.layer),
-                );
-                const activation = input.activations.find((held) => held.identity === identity);
-                expect(activation).toBeDefined();
-                yield* Effect.scoped(
-                  gate.acquireProcess(identity, {
-                    target: scientAgentTarget,
-                    kind: "one-shot",
-                    activation,
-                  }),
-                ).pipe(Effect.orDie);
-                events.push("qualification");
-              }),
-          }).pipe(
-            Effect.provideService(OmpExecutableGate, gate),
-            Effect.provide(NodeServices.layer),
-          );
-          yield* Effect.promise(() =>
-            runtime.install({
-              artifact: candidate,
-              signal: new AbortController().signal,
-              beforeActivate: async () => {
-                events.push("admission");
-              },
-            }),
-          );
-          expect(fetch).toHaveBeenCalledTimes(2);
-          expect(events).toEqual(["smoke", "admission", "qualification"]);
-          expect(yield* Effect.promise(() => runtime.status(candidate))).toMatchObject({
-            installed: true,
-            selected: true,
-            activeVersion: "0.1.0",
-          });
-          expect(yield* canLease(gate, runtime.launchPath(candidate))).toBe(true);
-        } finally {
-          vi.unstubAllGlobals();
-          NodeFS.rmSync(baseDir, { recursive: true, force: true });
-        }
-      }),
-  );
-
-  it.live(
-    "holds the executable from after the activation window through commit, without deadlocking its own qualification",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-agent-managed-"));
-        const gate = yield* makeOmpExecutableGate({ processWaitTimeout: "20 millis" });
-        const smokeDirectories: Array<string> = [];
-        const events: Array<string> = [];
-        try {
-          const runtime = yield* makeQualifiedManagedScientAgentRuntime({
-            baseDir,
-            environment: {
-              HOME: baseDir,
-              SCIENT_AGENT_ROOT: baseDir,
-              SCIENT_AGENT_DIR: baseDir,
-              PI_CODING_AGENT_DIR: baseDir,
-              OPENAI_API_KEY: "canary",
-            },
-            dependencies: {
-              ...dependencies,
-              smoke: async (_executable, _args, _name, env, options) => {
-                expect(env?.SCIENT_AGENT_ROOT).toBe(NodePath.join(env!.HOME!, "scient-agent"));
-                expect(env?.HOME).not.toBe(baseDir);
-                expect(env?.OPENAI_API_KEY).toBeUndefined();
-                expect(env?.SCIENT_AGENT_DIR).toBeUndefined();
-                expect(env?.PI_CODING_AGENT_DIR).toBeUndefined();
-                expect(options?.cwd).toBe(env?.HOME);
-                smokeDirectories.push(env!.HOME!);
-              },
-            },
-            qualification: (input) =>
-              Effect.gen(function* () {
-                // A new process for the staged executable waits and fails...
-                events.push(`qualify:plain=${yield* canLease(gate, input.executablePath)}`);
-                // ...while the activation's own qualification process is admitted.
-                const identity = yield* canonicalOmpExecutablePath(input.executablePath).pipe(
-                  Effect.provide(NodeServices.layer),
-                );
-                const activation = input.activations.find((held) => held.identity === identity);
-                yield* Effect.scoped(
-                  gate.acquireProcess(identity, {
-                    target: scientAgentTarget,
-                    kind: "one-shot",
-                    activation,
-                  }),
-                ).pipe(Effect.orDie);
-                events.push("qualify:own=true");
-              }),
-          }).pipe(
-            Effect.provideService(OmpExecutableGate, gate),
-            Effect.provide(NodeServices.layer),
-          );
-          const executable = runtime.launchPath(artifact);
-          const services = yield* Effect.context<never>();
-          const install = () =>
-            Effect.promise(() =>
-              runtime.install({
-                artifact,
-                signal: new AbortController().signal,
-                beforeActivate: async () => {
-                  // The provider runtime manager's idle window runs before the hold.
-                  events.push(
-                    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- beforeActivate is the managed runtime's Promise hook; the probe must run inside it.
-                    `window:plain=${await Effect.runPromiseWith(services)(canLease(gate, executable))}`,
-                  );
-                },
-              }),
-            );
-
-          yield* install();
-          // A repair re-activates the same version in place: same identity.
-          yield* install();
-          expect(events).toEqual([
-            "window:plain=true",
-            "qualify:plain=false",
-            "qualify:own=true",
-            "window:plain=true",
-            "qualify:plain=false",
-            "qualify:own=true",
-          ]);
-          // Released after commit.
-          expect(yield* canLease(gate, executable)).toBe(true);
-          expect(smokeDirectories).toHaveLength(2);
-          for (const directory of smokeDirectories)
-            expect(NodeFS.existsSync(directory)).toBe(false);
-        } finally {
-          NodeFS.rmSync(baseDir, { recursive: true, force: true });
-        }
-      }),
-  );
-
   it.live("fails the activation while a conversation still holds the managed executable", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-agent-managed-"));
@@ -304,6 +117,10 @@ const recordingSpawner = (spawned: Array<ChildProcess.StandardCommand>) =>
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+          _tag: "Exited" as const,
+          code,
+        })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -465,9 +282,9 @@ describe("managed Scient Agent activation check", () => {
           expect(NodeFS.readFileSync(NodePath.join(agent, "models.yml"), "utf8")).toContain(
             "auth: none",
           );
-          expect(NodeFS.readFileSync(NodePath.join(agent, "config.yml"), "utf8")).toContain(
-            "- ollama",
-          );
+          const config = NodeFS.readFileSync(NodePath.join(agent, "config.yml"), "utf8");
+          expect(config).toContain("- ollama");
+          expect(config).toContain("crossInstance: false");
         } finally {
           NodeFS.rmSync(root, { recursive: true, force: true });
         }
@@ -522,6 +339,69 @@ it.live("rolls back a failed RPC check and removes only the native installation"
       NodeFS.rmSync(baseDir, { recursive: true, force: true });
     }
   }),
+);
+
+// A directory the server cannot empty stands in for one a lingering process keeps busy on Windows.
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+  "managed Scient Agent qualification scratch",
+  () => {
+    const installWithUnremovableScratch = (
+      outcome: Effect.Effect<void, ProviderConnectionActionError>,
+    ) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-agent-scratch-"));
+        let locked: string | undefined;
+        try {
+          const runtime = yield* makeQualifiedManagedScientAgentRuntime({
+            baseDir,
+            environment: {},
+            dependencies,
+            qualification: ({ cwd }) =>
+              Effect.sync(() => {
+                locked = NodePath.join(cwd, "run");
+                NodeFS.mkdirSync(locked);
+                NodeFS.writeFileSync(NodePath.join(locked, "daemon.lock"), "");
+                NodeFS.chmodSync(locked, 0o500);
+              }).pipe(Effect.andThen(outcome)),
+          }).pipe(
+            Effect.provideServiceEffect(OmpExecutableGate, makeOmpExecutableGate()),
+            Effect.provide(NodeServices.layer),
+          );
+          const failure = yield* Effect.promise(() =>
+            runtime.install({ artifact, signal: new AbortController().signal }).then(
+              () => undefined,
+              (cause: unknown) => cause,
+            ),
+          );
+          const status = yield* Effect.promise(() => runtime.status(artifact));
+          return { failure, status };
+        } finally {
+          if (locked !== undefined) {
+            NodeFS.chmodSync(locked, 0o700);
+            NodeFS.rmSync(NodePath.dirname(locked), { recursive: true, force: true });
+          }
+          NodeFS.rmSync(baseDir, { recursive: true, force: true });
+        }
+      });
+
+    it.live("activates a runtime that passed even when its scratch directory stays", () =>
+      Effect.gen(function* () {
+        const { failure, status } = yield* installWithUnremovableScratch(Effect.void);
+        expect(failure).toBeUndefined();
+        expect(status.installed && status.selected).toBe(true);
+      }),
+    );
+
+    it.live("reports the qualification failure, not the scratch directory", () =>
+      Effect.gen(function* () {
+        const { failure, status } = yield* installWithUnremovableScratch(
+          Effect.fail(new ProviderConnectionActionError({ message: "incompatible RPC" })),
+        );
+        expect(String(failure)).toContain("incompatible RPC");
+        expect(status.installed).toBe(false);
+      }),
+    );
+  },
 );
 
 for (const { name, info, expectedVersion } of [

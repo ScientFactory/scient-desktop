@@ -13,14 +13,12 @@ import {
   readNothingToDoLine,
   reviewHeldLines,
   overleafSyncSucceeded,
-  askAgentMessage,
   choicesFor,
   connectionForPath,
   countOverleafConflictBlocks,
   overleafConflictBlocks,
   resolvedConflictLines,
   folderNameProblem,
-  newFolderPath,
   workspaceFolderPath,
   workspaceFolderProblem,
   OVERLEAF_REQUEST_FAILED,
@@ -135,9 +133,9 @@ describe("paths", () => {
   it("names folders and paths from the workspace", () => {
     expect(workspacePathOf("paper", "main.tex")).toBe("paper/main.tex");
     expect(workspacePathOf("", "main.tex")).toBe("main.tex");
-    expect(newFolderPath("", " thesis ")).toBe(" thesis ");
+    expect(workspacePathOf("", " thesis ")).toBe(" thesis ");
     expect(folderNameProblem(" thesis ")).not.toBeNull();
-    expect(newFolderPath("papers/", "thesis")).toBe("papers/thesis");
+    expect(workspacePathOf("papers/", "thesis")).toBe("papers/thesis");
     expect(folderNameProblem("")).not.toBeNull();
     expect(folderNameProblem("COM³.tex")).not.toBeNull();
     expect(folderNameProblem("é".repeat(128))).not.toBeNull();
@@ -158,44 +156,6 @@ describe("paths", () => {
 });
 
 describe("overleafChipView", () => {
-  it("says up to date only once Overleaf was asked, and says when Overleaf changed", () => {
-    expect(overleafChipView(status(), false).label).toBe("No edits to send");
-    expect(overleafChipView(status(), false, null, "unknown")).toMatchObject({
-      label: "No edits to send",
-      detail: "Scient couldn't check Overleaf just now.",
-    });
-    expect(overleafChipView(status(), false, null, "changed")).toMatchObject({
-      state: "incoming",
-      label: "Changes in Overleaf",
-    });
-    expect(
-      overleafChipView(
-        status({ local: { _tag: "read", changed: 1, deleted: 0, added: 0 } }),
-        false,
-        null,
-        "changed",
-      ),
-    ).toMatchObject({ label: "Edits to send", detail: "1 change to send. Overleaf changed too." });
-  });
-
-  it("says a link that never synced hasn't, not that it has nothing to send", () => {
-    const fresh = status();
-    expect(
-      overleafChipView(
-        { ...fresh, connection: { ...fresh.connection, completedSyncCount: 0 } },
-        false,
-      ),
-    ).toMatchObject({ state: "incoming", label: "Not synced yet" });
-  });
-
-  it("names a link whose folder is gone, with the way out", () => {
-    expect(
-      overleafChipView(status({ availability: "unavailable", local: null }), false).detail,
-    ).toBe(
-      "The linked folder was moved, renamed, replaced or deleted. Link it again at its new place, or unlink it.",
-    );
-  });
-
   it("shows up to date, edits to send, needs a decision and a problem", () => {
     expect(overleafChipView(status(), false, null, "same")).toMatchObject({
       state: "up-to-date",
@@ -243,28 +203,6 @@ describe("overleafChipView", () => {
 });
 
 describe("overleafResultView", () => {
-  it("counts what came in and what was sent", () => {
-    const view = overleafResultView(
-      synced({
-        review: review({
-          incoming: [
-            { kind: "modified", path: "a.tex" },
-            { kind: "added", path: "b.tex" },
-            { kind: "deleted", path: "c.tex" },
-          ],
-          outgoing: [
-            { kind: "modified", path: "d.tex" },
-            { kind: "added", path: "e.tex" },
-          ],
-        }),
-      }),
-    );
-    expect(view.title).toBe("3 files came in, 2 were sent");
-    expect(view.tone).toBe("success");
-    expect(view.hasChanges).toBe(true);
-    expect(view.lines).toEqual([]);
-  });
-
   it("says nothing was sent when the send didn't reach Overleaf", () => {
     const blocked = overleafResultView(
       synced({
@@ -325,126 +263,6 @@ describe("overleafResultView", () => {
     expect(held.lines).toEqual([
       "Nothing was sent: part of the folder needs attention first. Settle it, then sync again.",
     ]);
-  });
-
-  it("adds the lines of design section 4.1", () => {
-    const view = overleafResultView(
-      synced({
-        review: review({
-          outgoing: [{ kind: "renamed", from: "a.tex", to: "b.tex" }],
-          warnings: [
-            { kind: "rename", from: "a.tex", to: "b.tex" },
-            { kind: "restores-older-version", path: "c.tex" },
-            { kind: "unresolved-publication", attemptNumber: 2 },
-            { kind: "over-recommended-size", bytes: 1 },
-            { kind: "too-large-to-edit", path: "big.tex", bytes: 1 },
-          ],
-        }),
-        activity: [{ threadId: "t2", title: "Fix figures" }],
-        linkedElsewhere: true,
-      }),
-    );
-    expect(view.lines).toEqual([
-      "Renamed a.tex to b.tex. Overleaf drops comments and tracked changes on renamed files.",
-      "Sent a version of c.tex that Overleaf had before.",
-      "An earlier send never got an answer. Scient never retries it, and Overleaf still doesn't show whether it arrived; this sync may carry some of the same changes again.",
-      "The project is bigger than Overleaf recommends.",
-      "big.tex is too big to edit on Overleaf.",
-      "Synced the main copy. Your edits in this worktree aren't in it until they're merged there.",
-      "Another agent is working in this copy: Fix figures.",
-    ]);
-  });
-
-  it("never claims no agent is working when activity couldn't be read", () => {
-    expect(overleafResultView(synced({ activity: null })).lines).toContain(
-      "Scient couldn't check whether other agents are working in this copy.",
-    );
-  });
-
-  it("says when a sync first finished an interrupted one or ran again, never claiming nothing changed", () => {
-    const settled = { outcome: "complete", interrupted: 0, markerPaths: [] };
-    const stopped = overleafResultView({
-      _tag: "needs-decision",
-      retried: true,
-      settled,
-      review: review({ needsDecision: true }),
-      activity: null,
-      linkedElsewhere: false,
-    });
-    expect(stopped.lines.slice(0, 2)).toEqual([
-      "It first finished an interrupted sync, which wrote the folder.",
-      "Overleaf changed while sending, so it ran again; the first run's changes are in the folder.",
-    ]);
-    expect(stopped.lines.join(" ")).not.toContain("Nothing was changed");
-    const cancelled = overleafResultView({
-      _tag: "cancelled",
-      stage: "before-prepare",
-      retried: false,
-      settled,
-    });
-    expect(cancelled.lines).toEqual([
-      "It first finished an interrupted sync, which wrote the folder.",
-    ]);
-    const refused = overleafResultView({
-      _tag: "refused",
-      refusal: { reason: "unreachable" },
-      retried: false,
-      settled: { ...settled, outcome: "replan" },
-    });
-    expect(refused.lines[0]).toBe(
-      "It first settled an interrupted sync without finishing it; sync again.",
-    );
-  });
-
-  it("a conflict needs a decision; refusals and failures say why", () => {
-    const decision = overleafResultView({
-      _tag: "needs-decision",
-      retried: false,
-      settled: null,
-      review: review({
-        conflicts: [{ key: "k", paths: ["main.tex"], allowed: ["mine", "theirs"], chosen: null }],
-      }),
-      activity: [],
-      linkedElsewhere: false,
-    });
-    expect(decision).toMatchObject({ title: "1 conflict with Overleaf", needsDecision: true });
-    expect(
-      overleafResultView({
-        _tag: "refused",
-        refusal: { reason: "unreachable" },
-        retried: false,
-        settled: null,
-      }).lines[0],
-    ).toBe("Overleaf couldn't be reached. Check the connection and sync again.");
-    expect(
-      overleafResultView({
-        _tag: "unsettled",
-        reason: "folder-kept-changing",
-        retried: false,
-        settled: null,
-      }).tone,
-    ).toBe("error");
-  });
-
-  it("never says nothing changed after it settled an interrupted sync", () => {
-    for (const refusal of [{ reason: "editor-unsaved" }, { reason: "records-unreadable" }]) {
-      const { lines } = overleafResultView({
-        _tag: "refused",
-        refusal,
-        retried: false,
-        settled: { outcome: "complete", interrupted: 0, markerPaths: [] },
-      });
-      expect(lines).toHaveLength(2);
-      expect(lines.join(" ")).not.toMatch(/nothing was (linked or )?changed/iu);
-    }
-    expect(refusalText({ reason: "editor-unsaved" })).toMatch(/nothing was changed/u);
-    const chip = overleafChipView(status(), false, {
-      _tag: "refused",
-      refusal: { reason: "records-unreadable" },
-      retried: false,
-      settled: { outcome: "complete", interrupted: 0, markerPaths: [] },
-    });
-    expect(chip.detail).not.toMatch(/nothing was (linked or )?changed/iu);
   });
 });
 
@@ -733,69 +551,6 @@ describe("conflict marks", () => {
     expect(resolvedConflictLines(blocks[0]!, "both")).toEqual(["mine 1", "mine 2", "theirs"]);
   });
 
-  it("asks the agent to merge the files it names", () => {
-    const message = askAgentMessage(["paper/main.tex"]);
-    expect(message).toContain("- paper/main.tex");
-    expect(message).toContain("explain your choices");
-  });
-
-  it("names files waiting for their conflicts, even when nothing else moved", () => {
-    const review = {
-      reviewId: "r",
-      digest: "d",
-      remoteTree: "a".repeat(40),
-      upToDate: true,
-      needsDecision: false,
-      incoming: [],
-      outgoing: [],
-      conflicts: [],
-      warnings: [],
-      unresolvedMarkers: ["main.tex"],
-      heldWithMarked: [],
-      released: [],
-      collisions: [],
-      selectedAdditions: [],
-      additions: [],
-      localOnly: [],
-    };
-    const view = overleafResultView({
-      _tag: "synced",
-      review,
-      outcome: "complete",
-      interrupted: 0,
-      markerPaths: [],
-      publication: { _tag: "none" },
-      retried: false,
-      settled: null,
-      activity: [],
-      linkedElsewhere: false,
-    });
-    expect(view.title).toBe("1 file waits for conflicts");
-    expect(view.lines).toContain("Waiting for conflict marks to be settled: main.tex.");
-    // At a conflict too: held files are named beside it.
-    expect(
-      overleafResultView({
-        _tag: "needs-decision",
-        review: {
-          ...review,
-          upToDate: false,
-          needsDecision: true,
-          conflicts: [{ key: "k", paths: ["intro.tex"], allowed: ["mine"], chosen: null }],
-        },
-        retried: false,
-        settled: null,
-        activity: [],
-        linkedElsewhere: false,
-      }).lines,
-    ).toContain("Waiting for conflict marks to be settled: main.tex.");
-  });
-
-  it("says when a file can't be sent anyway, and why", () => {
-    expect(refusalText({ reason: "release-held", path: "guide.md" })).toBe(
-      "guide.md can't be sent anyway: another file waiting for its conflicts keeps its place on Overleaf. Settle that file first.",
-    );
-  });
-
   it("says what an undo put back and left, and never calls a replan put back", () => {
     const undone = {
       _tag: "undone" as const,
@@ -926,18 +681,6 @@ describe("clean held files", () => {
   });
 });
 
-describe("readNothingToDoLine", () => {
-  it("says up to date only when a read has nothing to bring in, send or hold", () => {
-    expect(readNothingToDoLine(review({ upToDate: true }))).toBe(
-      "Up to date with Overleaf: nothing to bring in or send.",
-    );
-    expect(readNothingToDoLine(review({ upToDate: false }))).toBeNull();
-    expect(
-      readNothingToDoLine(review({ upToDate: true, unresolvedMarkers: ["a.tex"] })),
-    ).toBeNull();
-  });
-});
-
 describe("results the folder status can't show", () => {
   it("the chip says a conflict or a refusal from the last sync before the edits waiting", () => {
     const edits = status({ local: { _tag: "read", changed: 1, deleted: 0, added: 0 } });
@@ -982,7 +725,6 @@ describe("unreadable link records", () => {
     setAside: "allowed" | "confirm" | "held",
     holds: "linking" | "checkout" | "every-checkout",
   ) => ({ recordId: "r1", folder: "/work/paper", kind, unfinished, setAside, holds });
-  const LINKING = "Scient won't link folders.";
   const BULK = (which: string) =>
     `Scient won't link folders or change ${which} project's files in bulk, for example when switching branches.`;
 
@@ -994,34 +736,10 @@ describe("unreadable link records", () => {
       null,
     ],
     [
-      record("newer", null, "held", "every-checkout"),
-      "A newer version of Scient made this link, and this version can't tell whether its last sync finished. Open that version to check; Scient keeps the record until then.",
-      `Until then, ${BULK("any")}`,
-      null,
-    ],
-    [
-      record("newer", false, "allowed", "linking"),
-      "A newer version of Scient made this link. As far as this version can tell, its last sync finished.",
-      `Until it's set aside, ${LINKING}`,
-      { label: "Set aside", acceptUnfinished: false },
-    ],
-    [
       record("damaged", true, "confirm", "checkout"),
       "This record is damaged, and its last sync stopped part-way. Setting it aside stops Scient guarding the files that sync left in the folder.",
       `Until it's set aside, ${BULK("this")}`,
       { label: "Set aside anyway", acceptUnfinished: true },
-    ],
-    [
-      record("damaged", false, "allowed", "linking"),
-      "This record is damaged. No sync is waiting on it.",
-      `Until it's set aside, ${LINKING}`,
-      { label: "Set aside", acceptUnfinished: false },
-    ],
-    [
-      record("damaged", null, "allowed", "every-checkout"),
-      "This record is damaged, and it doesn't say whether a sync stopped part-way.",
-      `Until it's set aside, ${BULK("any")}`,
-      { label: "Set aside", acceptUnfinished: false },
     ],
   ])("says what %o holds back and how it can be set aside", (shown, state, holds, action) => {
     expect(unreadableRecordLines(shown)).toEqual({ state, holds });

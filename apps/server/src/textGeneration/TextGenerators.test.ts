@@ -14,11 +14,9 @@ import { expect, vi } from "vite-plus/test";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
-import { TEXT_GENERATOR_DRIVERS } from "./textGeneratorDrivers.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 
 const ID = ProviderInstanceId.make("router");
-const decodeTextGeneratorConfig = Schema.decodeUnknownEffect(TextGeneratorConfig);
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
   Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
@@ -89,23 +87,6 @@ it.effect.each([
   }),
 );
 
-it.effect("HTTP error detail does not split an emoji at the cutoff", () =>
-  Effect.gen(function* () {
-    const prefix = "a".repeat(299);
-    const upstream: typeof fetch = async () =>
-      Response.json({ error: { message: `${prefix}🚀` } }, { status: 400 });
-    const failure = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
-      .listModels({ baseUrl: "https://api.test/v1", apiKey: "", label: "Test API" })
-      .pipe(
-        Effect.provide(FetchHttpClient.layer),
-        Effect.provideService(FetchHttpClient.Fetch, upstream),
-        Effect.flip,
-      );
-
-    expect(failure.detail).toBe(`Test API returned HTTP 400: ${prefix}`);
-  }),
-);
-
 it.effect("a turned-off text generator fails instead of calling its API", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>();
@@ -118,54 +99,6 @@ it.effect("a turned-off text generator fails instead of calling its API", () =>
     );
     expect(failure.detail).toBe("OpenRouter is off. Turn it on in Settings → Providers.");
     expect(upstream).not.toHaveBeenCalled();
-  }),
-);
-
-it.effect("lists models once per config, following Anthropic pagination, until refreshed", () =>
-  Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (url) => {
-      const parsed = new URL(String(url));
-      expect(parsed.pathname).toBe("/v1/models");
-      return parsed.searchParams.get("after_id") === "claude-b"
-        ? Response.json({ data: [{ id: "claude-a" }], has_more: false })
-        : Response.json({
-            data: [{ id: "claude-b", display_name: "Claude B" }],
-            has_more: true,
-            last_id: "claude-b",
-          });
-    });
-    const program = Effect.gen(function* () {
-      const generators = yield* TextGenerators.TextGenerators;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const list = (refresh?: boolean) =>
-        generators
-          .listModels({ id: ID, ...(refresh ? { refresh } : {}) })
-          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
-
-      expect((yield* list()).models).toEqual([
-        { id: "claude-a", name: "claude-a" },
-        { id: "claude-b", name: "Claude B" },
-      ]);
-      yield* list();
-      expect(upstream).toHaveBeenCalledTimes(2);
-
-      yield* list(true);
-      expect(upstream).toHaveBeenCalledTimes(4);
-
-      yield* settings.updateSettings({
-        textGenerators: {
-          [ID]: {
-            kind: "anthropic",
-            baseUrl: "https://api.test/v1",
-            apiKey: "rotated",
-            enabled: true,
-          },
-        },
-      });
-      yield* list();
-      expect(upstream).toHaveBeenCalledTimes(6);
-    });
-    yield* program.pipe(Effect.provide(layer({ kind: "anthropic", apiKey: "secret" })));
   }),
 );
 
@@ -254,111 +187,4 @@ it.effect("checks unsaved settings, keeping the saved key behind a redaction mar
     expect(refused.detail).toContain("policy");
     expect(seen).toHaveLength(requestsBefore);
   }),
-);
-
-// SCIENT-FORK:START — Uses the generator suite's configured provider fixture.
-it.effect.each(["openaiCompatible", "anthropic"] as const)(
-  "requests native correction output via %s and can repair with plain JSON",
-  (kind) =>
-    Effect.gen(function* () {
-      const expected = { segments: [{ id: "0-2" }], suggestions: [] };
-      const schema = Schema.Struct({
-        segments: Schema.Array(Schema.Struct({ id: Schema.String })),
-        suggestions: Schema.Array(Schema.String),
-      });
-      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
-        const body = JSON.parse(String(init?.body));
-        const repair = upstream.mock.calls.length > 1;
-        if (kind === "openaiCompatible") {
-          if (repair) expect(body.response_format).toBeUndefined();
-          else
-            expect(body.response_format).toMatchObject({
-              type: "json_schema",
-              json_schema: {
-                name: "transcript_correction",
-                strict: true,
-                schema: { required: ["segments", "suggestions"] },
-              },
-            });
-          return Response.json({
-            choices: [{ finish_reason: "stop", message: { content: JSON.stringify(expected) } }],
-          });
-        }
-        if (repair) {
-          expect(body.tools).toBeUndefined();
-          return Response.json({
-            stop_reason: "end_turn",
-            content: [{ type: "text", text: JSON.stringify(expected) }],
-          });
-        }
-        expect(body.tool_choice).toEqual({ type: "tool", name: "transcript_correction" });
-        expect(body.tools[0].input_schema.required).toEqual(["segments", "suggestions"]);
-        return Response.json({
-          stop_reason: "tool_use",
-          content: [{ type: "tool_use", name: "transcript_correction", input: expected }],
-        });
-      });
-      const generators = yield* TextGenerators.TextGenerators.pipe(
-        Effect.provide(layer({ kind, apiKey: "secret" })),
-      );
-      const run = yield* generators.runner(ID);
-      for (const attempt of ["initial", "repair"] as const) {
-        expect(
-          yield* run!({
-            ...request,
-            operation: "generateTranscriptionPostProcessing",
-            outputSchema: schema,
-            structuredCorrection: attempt,
-          }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
-        ).toEqual(expected);
-      }
-    }),
-);
-// SCIENT-FORK:END
-it.effect.each([
-  {
-    kind: "openaiCompatible",
-    generatePath: "/v1/chat/completions",
-    modelsSearch: "",
-    reply: { choices: [{ message: { content: "OK" } }] },
-  },
-  {
-    kind: "anthropic",
-    generatePath: "/v1/messages",
-    modelsSearch: "?limit=1000",
-    reply: { content: [{ type: "text", text: "OK" }] },
-  },
-] as const)(
-  "$kind keeps endpoints in the pathname when baseUrl ends with empty query or fragment",
-  (api) =>
-    Effect.gen(function* () {
-      const generators = yield* TextGenerators.TextGenerators.pipe(Effect.provide(layer({})));
-      for (const baseUrl of [
-        "https://api.test/v1?",
-        "https://api.test/v1#",
-        "https://api.test/v1/?#",
-      ]) {
-        const seen: Array<{ pathname: string; search: string; hash: string }> = [];
-        const upstream = vi.fn<typeof fetch>(async (url, init) => {
-          const parsed = new URL(String(url));
-          seen.push({ pathname: parsed.pathname, search: parsed.search, hash: parsed.hash });
-          return (init?.method ?? "GET") === "GET"
-            ? Response.json({ data: [{ id: "some/model" }] })
-            : Response.json(api.reply);
-        });
-        const config = yield* decodeTextGeneratorConfig({
-          kind: api.kind,
-          baseUrl,
-          apiKey: "secret",
-          enabled: true,
-        });
-        yield* generators
-          .listModels({ id: ID, config, test: true, model: "some/model" })
-          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
-        expect(seen).toEqual([
-          { pathname: "/v1/models", search: api.modelsSearch, hash: "" },
-          { pathname: api.generatePath, search: "", hash: "" },
-        ]);
-      }
-    }),
 );

@@ -10,7 +10,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type * as CodexClient from "effect-codex-app-server/client";
 
 import {
   applyPreferredCodexDefaultModel,
@@ -18,38 +17,7 @@ import {
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
-  writeCodexSkillConfig,
 } from "./CodexProvider.ts";
-
-it.effect("uses Codex's native skill configuration method", () =>
-  Effect.gen(function* () {
-    const requests: Array<{ method: string; input: unknown }> = [];
-    const client = {
-      request: (method: string, input: unknown) =>
-        Effect.sync(() => {
-          requests.push({ method, input });
-          return { effectiveEnabled: false };
-        }),
-    } as unknown as CodexClient.CodexAppServerClient["Service"];
-
-    const result = yield* writeCodexSkillConfig(client, {
-      path: "/Users/test/.codex/skills/review/SKILL.md",
-      enabled: false,
-    });
-
-    assert.deepStrictEqual(requests, [
-      {
-        method: "skills/config/write",
-        input: {
-          name: null,
-          path: "/Users/test/.codex/skills/review/SKILL.md",
-          enabled: false,
-        },
-      },
-    ]);
-    assert.deepStrictEqual(result, { effectiveEnabled: false });
-  }),
-);
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
@@ -79,6 +47,7 @@ function makeFakeCodexAppServers() {
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(900_000_000 + helpers.length),
         exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
         isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
         kill: () => crash,
         unref: Effect.succeed(Effect.void),
@@ -301,6 +270,7 @@ it("uses standard routing when the catalog has no default service tier", () => {
 
 it("marks the most preferred available model as default", () => {
   const models = applyPreferredCodexDefaultModel([
+    // SCIENT-FORK: Scient's preferred Codex default comes first in its own list.
     { slug: "gpt-6-astra", name: "GPT 6 Astra", isCustom: false, capabilities: null },
     { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, isDefault: true, capabilities: null },
   ]);
@@ -308,45 +278,10 @@ it("marks the most preferred available model as default", () => {
   assert.deepStrictEqual(
     models.map((model) => ({ slug: model.slug, isDefault: model.isDefault })),
     [
-      { slug: "gpt-6-astra", isDefault: true },
+      { slug: "gpt-6-astra", isDefault: true }, // SCIENT-FORK
       { slug: "gpt-5.4", isDefault: undefined },
     ],
   );
-});
-
-it("prefers Sol 6.1 over Astra 6 when both are available", () => {
-  const models = applyPreferredCodexDefaultModel([
-    { slug: "gpt-6-astra", name: "GPT 6 Astra", isCustom: false, capabilities: null },
-    { slug: "gpt-6.1-sol", name: "GPT 6.1 Sol", isCustom: false, capabilities: null },
-  ]);
-
-  assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-6.1-sol");
-});
-
-it("ranks qualified Codex models while preserving their wire ids", () => {
-  const models = applyPreferredCodexDefaultModel([
-    {
-      slug: "openai.gpt-6-luna",
-      name: "Luna",
-      isCustom: false,
-      isDefault: true,
-      capabilities: null,
-    },
-    { slug: "openai.gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: null },
-  ]);
-  assert.deepStrictEqual(
-    models.filter((model) => model.isDefault).map((model) => model.slug),
-    ["openai.gpt-6.1-sol"],
-  );
-});
-
-it("ignores custom models that shadow a preferred slug", () => {
-  const models = applyPreferredCodexDefaultModel([
-    { slug: "gpt-6.1-sol", name: "gpt-6.1-sol", isCustom: true, capabilities: null },
-    { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, isDefault: true, capabilities: null },
-  ]);
-
-  assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-5.4");
 });
 
 it("reports native quota only for an OpenAI login on a native route", () => {

@@ -16,6 +16,9 @@ import { parseUrl } from "./url.ts";
 const SHARED_HOST =
   /(?:^|\.)(?:google\.com|microsoftonline\.com|microsoft\.com|live\.com|openathens\.net|oclc\.org)$/u;
 
+/** A sign-in host many organizations share (`login.microsoftonline.com`): it holds none for another. */
+export const sharedSignInHost = (host: string) => SHARED_HOST.test(host.toLowerCase());
+
 /** A host a stored site names, when it is a real public host name. */
 const hostOf = (site: string) => {
   const host = (

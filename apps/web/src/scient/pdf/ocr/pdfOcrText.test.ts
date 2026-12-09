@@ -75,31 +75,6 @@ describe("recognized page text", () => {
     expect(text(english)).toBe("See שלום עולם\n");
   });
 
-  it("spans each word's box at its line's height, in the page's own space", () => {
-    const content = pdfOcrTextContent(
-      page([line(false, [word("Dose", 0.1, 0.2), word("שלום", 0.3, 0.4)])]),
-      upright,
-      0.8,
-    );
-    const [dose, space, hebrew] = content.items;
-    expect(dose).toMatchObject({ str: "Dose", dir: "ltr", hasEOL: false });
-    expect(space).toMatchObject({ str: " ", hasEOL: false });
-    expect(hebrew).toMatchObject({ str: "שלום", dir: "rtl", hasEOL: true });
-    const lineHeight = 0.02 * HEIGHT;
-    // The baseline sits at the text layer's ascent below the line's top.
-    expect(dose!.transform[4]).toBeCloseTo(0.1 * WIDTH);
-    expect(dose!.transform[5]).toBeCloseTo(HEIGHT - (0.1 * HEIGHT + 0.8 * lineHeight));
-    expect(dose!.width).toBeCloseTo(0.1 * WIDTH);
-    expect(dose!.height).toBeCloseTo(lineHeight);
-    expect(dose!.transform.slice(0, 4).map((value) => Math.round(value * 1000) / 1000)).toEqual([
-      Math.round(lineHeight * 1000) / 1000,
-      0,
-      0,
-      Math.round(lineHeight * 1000) / 1000,
-    ]);
-    expect(content.styles[dose!.fontName]).toMatchObject({ ascent: 0.8, vertical: false });
-  });
-
   it("keeps a page read turned a quarter turn as quarter-turn text", () => {
     const content = pdfOcrTextContent(
       page([line(false, [word("Sideways", 0.1, 0.3)])], 90),

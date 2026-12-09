@@ -52,6 +52,8 @@ export const makeProviderRegistryMock = (
   setProviderMaintenanceActionState: () => Effect.succeed(providers),
   setProviderConnectionOperation: () => Effect.succeed(providers),
   setProviderAuthenticationFailure: () => Effect.succeed(providers),
+  // SCIENT-FORK: a model account's sign-in proven again by a turn.
+  clearProviderAccountAuthenticationFailure: () => Effect.succeed(providers),
   streamChanges: Stream.empty,
 });
 

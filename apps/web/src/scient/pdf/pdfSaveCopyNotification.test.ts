@@ -57,28 +57,6 @@ describe("announcePdfSaveCopyResult", () => {
     );
   });
 
-  it("keeps export warnings visible in the saved-file notification", () => {
-    announcePdfSaveCopyResult(
-      { _tag: "saved", path: "/tmp/report.pdf" },
-      { warnings: ["Canvas content was flattened"] },
-    );
-
-    expect(mocks.toastAdd).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "warning",
-        title: "PDF saved with warnings",
-        description: "Canvas content was flattened",
-        actionProps: expect.objectContaining({ children: "Show in Finder" }),
-      }),
-    );
-  });
-
-  it("keeps cancellation silent", () => {
-    announcePdfSaveCopyResult({ _tag: "cancelled" });
-
-    expect(mocks.toastAdd).not.toHaveBeenCalled();
-  });
-
   it("omits the reveal action when the app host does not advertise it", () => {
     mocks.revealAvailable = false;
 

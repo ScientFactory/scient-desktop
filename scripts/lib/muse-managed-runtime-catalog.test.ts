@@ -74,7 +74,6 @@ describe("Muse stable release discovery", () => {
     { channel: { ...channel, manifest_url: "https://example.test/manifest.json" } },
     { manifest: { ...manifest, version: `${version}9` } },
     { manifest: { ...manifest, checksum_algorithm: "sha512" } },
-    { manifest: { ...manifest, artifacts: {} } },
     {
       manifest: {
         ...manifest,

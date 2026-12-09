@@ -10,6 +10,7 @@ import { ExtensionAgentStores } from "./extensionAudience.ts";
 export {
   ExtensionAudience,
   ExtensionAgentStores,
+  isCodexRemoteCatalogPlugin,
   supportsScientClaudePlugins,
 } from "./extensionAudience.ts";
 
@@ -63,7 +64,10 @@ export const ConnectorSource = Schema.Union([
     name: TrimmedNonEmptyString,
     version: TrimmedNonEmptyString,
   }),
+  /** An address a user or agent typed: the only source that may reach a private or local address. */
   Schema.Struct({ type: Schema.Literal("url") }),
+  /** A Scient catalog entry outside the MCP Registry, by its `scient.curated/` name. Always strict. */
+  Schema.Struct({ type: Schema.Literal("catalog"), name: TrimmedNonEmptyString }),
   Schema.Struct({ type: Schema.Literal("plugin"), pluginId: ScientPluginId }),
   /** A program Scient runs on the environment's computer (see `LocalConnectorSummary`). */
   Schema.Struct({
@@ -290,9 +294,24 @@ export type ExtensionsDiagnostic = typeof ExtensionsDiagnostic.Type;
 export const ExtensionsListInput = Schema.Struct({});
 export type ExtensionsListInput = typeof ExtensionsListInput.Type;
 
+/** A connector removed within the last 30 days; Undo (`ConnectorUndoInput`) brings it back. */
+export const RemovedConnectorSummary = Schema.Struct({
+  connectorId: ConnectorId,
+  displayName: TrimmedNonEmptyString,
+  serverName: TrimmedNonEmptyString,
+  kind: Schema.Literals(["hosted", "local"]),
+  removedAt: IsoDateTime,
+  /** After this its credential is deleted and it can no longer be brought back. */
+  expiresAt: IsoDateTime,
+  removedBy: Schema.Literals(["you", "agent"]),
+});
+export type RemovedConnectorSummary = typeof RemovedConnectorSummary.Type;
+
 export const ExtensionsInventory = Schema.Struct({
   revision: Schema.Number,
   connectors: Schema.Array(ConnectorSummary),
+  /** Absent from older servers. */
+  removed: Schema.optional(Schema.Array(RemovedConnectorSummary)),
   providerSupport: Schema.Array(ConnectorProviderSupport),
   plugins: Schema.Array(ScientPluginSummary),
   diagnostics: Schema.Array(ExtensionsDiagnostic),
@@ -432,6 +451,15 @@ export const ConnectorAddInput = Schema.Struct({
       url: ConnectorUrlInput,
     }),
     Schema.Struct({ type: Schema.Literal("url"), url: ConnectorUrlInput }),
+    /**
+     * A Scient catalog entry outside the MCP Registry. The server takes its address from its own
+     * catalog; `url` is read only for an entry whose address the user fills in from its template.
+     */
+    Schema.Struct({
+      type: Schema.Literal("catalog"),
+      name: ConnectorNameInput,
+      url: ConnectorUrlInput,
+    }),
     /** A `.mcpb` or `.zip` file, or a bundle folder, as a path on the environment's computer. */
     Schema.Struct({
       type: Schema.Literal("local-bundle"),
@@ -538,6 +566,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   credentialRef: Schema.optional(VaultSecretRef),
   /** A key connector: use this typed key from now on, saved in Accounts where it can be. */
   credentialValue: Schema.optional(TrimmedNonEmptyString),
+  /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
+  url: Schema.optional(TrimmedNonEmptyString),
   /** Local connectors: change settings and keys; running copies restart. */
   localSetup: Schema.optional(
     Schema.Struct({
@@ -631,6 +661,8 @@ export const ConnectorTestResult = Schema.Struct({
   serverVersion: Schema.optional(TrimmedNonEmptyString),
   tools: Schema.Array(ConnectorToolSummary),
   message: Schema.optional(TrimmedNonEmptyString),
+  /** The server moved on its own origin (origin and path); saving it is the person's choice. */
+  movedTo: Schema.optional(TrimmedNonEmptyString),
 });
 export type ConnectorTestResult = typeof ConnectorTestResult.Type;
 
@@ -825,6 +857,8 @@ export const ExtensionDeliverySkipReason = Schema.Literals([
   "agent-deselected",
   "transport-unsupported",
   "name-collision",
+  /** An equivalent connection is already provided by another server in this session. */
+  "same-service",
   /** The agent could not say which MCP servers it already has, so no connector name was safe. */
   "native-servers-unknown",
   /** The agent was given the connector but could not register or connect it. */
@@ -915,6 +949,8 @@ export class ExtensionsError extends Schema.TaggedError<ExtensionsError>()("Exte
     "provider-rejected",
   ]),
   message: TrimmedNonEmptyString,
+  /** With `unreachable`: the address it moved to on the same origin (origin and path). */
+  movedTo: Schema.optional(TrimmedNonEmptyString),
 }) {}
 
 /** Match a single tenant label without credentials or extra URL components. */

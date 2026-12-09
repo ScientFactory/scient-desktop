@@ -10,13 +10,7 @@ import type {
 } from "@scientfactory/scient-markdown";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  ProjectDeleteFileError,
-  ProjectReadFileError,
-  ProjectRenameFileError,
-  ProjectWriteFileError,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,6 +29,7 @@ import {
   describeDocumentPublicationAttention,
   documentCurrentMissingReview,
   documentPublicationOutcome,
+  isProjectFileFailure,
 } from "./documentFailureReason";
 
 export interface MarkdownPersistenceTarget {
@@ -45,20 +40,11 @@ export interface MarkdownPersistenceTarget {
 
 export type MarkdownPersistenceFailureKind = DocumentPersistenceFailureKind;
 
-const isReadFailure = Schema.is(ProjectReadFileError);
-const isWriteFailure = Schema.is(ProjectWriteFileError);
-const isRenameFailure = Schema.is(ProjectRenameFileError);
-const isDeleteFailure = Schema.is(ProjectDeleteFileError);
 const isConnectionTransient = Schema.is(ConnectionTransientError);
 const isRpcFailure = Schema.is(RpcClientError.RpcClientError);
 
 function classifyReason(error: unknown): MarkdownPersistenceFailureKind {
-  if (
-    isWriteFailure(error) ||
-    isReadFailure(error) ||
-    isRenameFailure(error) ||
-    isDeleteFailure(error)
-  ) {
+  if (isProjectFileFailure(error)) {
     if (error.failure === "revision_conflict") return "conflict";
     if (
       error.failure === "target_changed" ||

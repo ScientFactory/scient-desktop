@@ -17,6 +17,7 @@ import {
   personalSkillReleaseFromFiles,
   prepareSkillDocument,
   SKILL_DOCUMENT_FILE,
+  SKILL_NAME_PATTERN,
   toSkillReleaseRef,
 } from "@scientfactory/scient-skills";
 import {
@@ -64,8 +65,6 @@ import {
 } from "./PersonalSkillSources.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
-
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 /** A folder directly inside the skills folder, never a path out of it. */
 const isSkillFolderName = (name: string) =>
@@ -624,7 +623,7 @@ const make = Effect.fn("PersonalSkills.make")(function* () {
     function* (input) {
       const note = yield* StepNote;
       note.files = Object.keys(input.files).length;
-      if (!SKILL_NAME.test(input.name) || input.name.length > 64) {
+      if (!SKILL_NAME_PATTERN.test(input.name) || input.name.length > 64) {
         return yield* managementError(
           "save",
           "A skill name is lowercase words joined by hyphens, at most 64 characters.",

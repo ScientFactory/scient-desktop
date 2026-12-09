@@ -222,3 +222,51 @@ export function analyticsFailureCode(provider: string, code: unknown): string | 
       return undefined;
   }
 }
+
+/** What a sign-in failure means for the account, the same for every agent. */
+export type AuthFailure = "expired" | "revoked" | "wrong_account" | "plan" | "policy" | "invalid";
+
+const AUTH_FAILURES: Readonly<Record<string, AuthFailure>> = {
+  // Scient Agent and Oh My Pi error kinds
+  "oauth-expiry": "expired",
+  "auth-failed": "invalid",
+  "account-policy": "policy",
+  // Claude Agent SDK assistant errors
+  assistant_authentication_failed: "invalid",
+  assistant_cloud_credential_error: "invalid",
+  assistant_oauth_org_not_allowed: "wrong_account",
+  assistant_account_on_hold: "policy",
+  assistant_verification_required: "policy",
+  assistant_billing_error: "plan",
+  // Codex and ChatGPT sharing
+  unauthorized: "invalid",
+  chatpass_v2_invalid_authorization_context: "invalid",
+  chatpass_v2_scope_not_authorized: "policy",
+  subscription_sharing_v2_invalid_user: "wrong_account",
+  subscription_sharing_invalid_user: "wrong_account",
+  subscription_sharing_v2_user_unavailable: "revoked",
+  subscription_sharing_user_unavailable: "revoked",
+  subscription_sharing_v2_user_not_eligible: "plan",
+  subscription_sharing_user_not_eligible: "plan",
+  // Antigravity and Droid
+  UNAUTHENTICATED: "invalid",
+  PERMISSION_DENIED: "policy",
+  model_authentication_failed: "invalid",
+  no_active_subscription: "plan",
+};
+
+/**
+ * The account problem a failed turn reports, from its validated code, or a 401 with no more
+ * exact code; undefined when the failure is not about the sign-in. A bare 403 is left out: it
+ * also refuses a model, a region or a request, so only a code that names the account counts.
+ */
+export function analyticsAuthFailure(
+  provider: string,
+  failureCode: string | undefined,
+  httpStatus: number | undefined,
+): AuthFailure | undefined {
+  const code = analyticsFailureCode(provider, failureCode);
+  if (code !== undefined && Object.hasOwn(AUTH_FAILURES, code)) return AUTH_FAILURES[code];
+  if (code === "api_error_401" || code === "http_401") return "invalid";
+  return httpStatus === 401 ? "invalid" : undefined;
+}

@@ -30,6 +30,7 @@ import {
   packagedAssets,
   redactSnapshotStoragePaths,
   redactStoragePaths,
+  snapshotAttachments,
   writeConversationMarkdown,
   type ExternalAttachmentContent,
   type ResolvedAttachmentContent,
@@ -149,16 +150,7 @@ function excerpt(text: string): string {
 
 /** Attachment ids the snapshot references, in conversation order, without repeats. */
 function snapshotAttachmentIds(snapshot: ConversationSnapshotV1): ReadonlyArray<string> {
-  return [
-    ...new Set([
-      ...snapshot.messages.flatMap((message) =>
-        message.attachments.map((attachment) => attachment.localId),
-      ),
-      ...snapshot.questionAnswers.flatMap((answer) =>
-        answer.items.flatMap((item) => item.attachments.map((attachment) => attachment.localId)),
-      ),
-    ]),
-  ];
+  return [...new Set(snapshotAttachments(snapshot).map((attachment) => attachment.localId))];
 }
 
 const reject = (reason: ScientConversationExportError["reason"], message: string) =>
@@ -232,13 +224,7 @@ const make = Effect.gen(function* () {
       title: snapshot.thread.title,
       formats: yield* formatCapabilities,
       messageCount: messages.length,
-      attachmentCount:
-        snapshot.messages.reduce((total, message) => total + message.attachments.length, 0) +
-        snapshot.questionAnswers.reduce(
-          (total, answer) =>
-            total + answer.items.reduce((sum, item) => sum + item.attachments.length, 0),
-          0,
-        ),
+      attachmentCount: snapshotAttachments(snapshot).length,
       workLogEntryCount: snapshot.workLog.length,
       reasoningCount: snapshot.reasoning.length,
       runningTurnOmitted: snapshot.omittedRunningTurn !== null,

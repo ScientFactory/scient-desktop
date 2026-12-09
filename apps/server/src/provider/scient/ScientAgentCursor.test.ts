@@ -38,11 +38,6 @@ const parseFor = (target: OmpTarget, cursor: unknown) =>
   parseOmpSessionCursor(cursor, { target, identity, ompVersion: "18.4.8", rpcProtocolVersion: 2 });
 
 describe("resume cursors across products", () => {
-  it("records the product on a Scient Agent cursor and leaves Oh My Pi's shape unchanged", () => {
-    expect(cursorFrom(scientAgentTarget).driverKind).toBe("scient");
-    expect(cursorFrom(ompTarget)).not.toHaveProperty("driverKind");
-  });
-
   it.effect("each product resumes its own cursor", () =>
     Effect.gen(function* () {
       const scientAgent = cursorFrom(scientAgentTarget);

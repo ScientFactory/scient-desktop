@@ -2,14 +2,17 @@
 // load, only the refusal is explained. accounts.google.com resolves to a local HTTPS stand-in and
 // every other host but localhost fails to resolve, so nothing reaches Google or a user profile.
 import * as NodeAssert from "node:assert/strict";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttps from "node:https";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+
+import {
+  relaunchUnderElectron,
+  withTimeout as withTimeoutAfter,
+} from "./electron-smoke-harness.mjs";
 
 const require = NodeModule.createRequire(import.meta.url);
 const STATE_ENV = "SCIENT_GOOGLE_SIGN_IN_SMOKE_STATE";
@@ -28,26 +31,13 @@ async function freePort() {
 }
 
 if (!process.versions.electron) {
-  const state = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-google-sign-in-"));
-  const googlePort = await freePort();
-  const environment = { ...process.env, [STATE_ENV]: state, [GOOGLE_PORT_ENV]: String(googlePort) };
-  delete environment.ELECTRON_RUN_AS_NODE;
-  // Use the dependency runtime, never the Scient launcher or a user's app. GitHub's Linux runner
-  // does not support Electron's OS sandbox; the flag is limited to this disposable process.
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone regression harness has no Effect runtime.
-  const args = NodeOS.platform() === "linux" && process.env.CI ? ["--no-sandbox"] : [];
-  let result;
-  try {
-    result = NodeChildProcess.spawnSync(
-      require("electron"),
-      [...args, NodeURL.fileURLToPath(import.meta.url)],
-      { env: environment, stdio: "inherit", timeout: 180_000, killSignal: "SIGTERM" },
-    );
-  } finally {
-    NodeFS.rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-  if (result.error) throw result.error;
-  process.exit(result.status ?? 1);
+  relaunchUnderElectron({
+    scriptUrl: import.meta.url,
+    stateEnv: STATE_ENV,
+    tempPrefix: "scient-google-sign-in-",
+    timeoutMs: 180_000,
+    environment: { [GOOGLE_PORT_ENV]: String(await freePort()) },
+  });
 }
 
 const { app, BrowserWindow, session: electronSession } = require("electron");
@@ -60,19 +50,8 @@ app.commandLine.appendSwitch(
 );
 app.commandLine.appendSwitch("no-proxy-server");
 
-async function withTimeout(promise, describeStep) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Timed out: ${describeStep}`)), STEP_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const withTimeout = (promise, describeStep) =>
+  withTimeoutAfter(promise, STEP_TIMEOUT_MS, () => `Timed out: ${describeStep}`);
 
 /**
  * Loads `url` and answers with its main-frame failure code and the page it ended on, or code 0

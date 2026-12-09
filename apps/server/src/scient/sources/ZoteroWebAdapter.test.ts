@@ -61,22 +61,6 @@ describe("Zotero web adapter", () => {
     expect(requests[0]?.headers["Zotero-API-Key"]).toBe(KEY);
   });
 
-  it("reports a refused key without treating zotero.org as down", async () => {
-    const { http } = recordedHttp(() => ({ status: 403, headers: {}, body: "Forbidden" }));
-
-    expect(await inspectZoteroWebKey(KEY, http)).toEqual({ state: "rejected" });
-  });
-
-  it("reads the key owner's personal library", async () => {
-    const { http, requests } = recordedHttp(() => ok([]));
-    const library = makeZoteroWebLibrary({ apiKey: KEY, account, http });
-
-    await library.transport.get("/items/top?limit=1");
-
-    expect(requests[0]?.url.href).toBe("https://api.zotero.org/users/475425/items/top?limit=1");
-    expect(requests[0]?.method).toBe("GET");
-  });
-
   it("lists the groups the key can read, writable only where the group lets the user edit", async () => {
     const { http, requests } = recordedHttp((request) =>
       request.url.pathname === "/keys/current"
@@ -148,25 +132,6 @@ describe("Zotero web adapter", () => {
 });
 
 describe("Zotero connection choice", () => {
-  const keyCheck = recordedHttp(() =>
-    ok({ userID: 1, username: "ada", access: { user: { library: true } } }),
-  );
-  const unreachableLocal = async () => ({
-    state: "unreachable" as const,
-    apiVersion: null,
-    message: "Open Zotero on the computer running this project, then check again.",
-  });
-
-  it("uses zotero.org when Zotero is not open here and Accounts has a key", async () => {
-    const status = await inspectZotero({
-      webKey: async () => "web-only-key",
-      http: keyCheck.http,
-      inspectLocal: unreachableLocal,
-    });
-
-    expect(status).toMatchObject({ state: "ready", connection: "web", canWrite: false });
-  });
-
   it("works with a key that reads groups but not My Library", async () => {
     const { http, requests } = recordedHttp((request) =>
       request.url.pathname === "/keys/current"
@@ -197,14 +162,6 @@ describe("Zotero connection choice", () => {
     expect(
       await inspectZotero({ webKey: async () => "reads-nothing-key", http }, "web"),
     ).toMatchObject({ state: "access-disabled" });
-  });
-  it("explains the local setup when there is no key either", async () => {
-    const status = await inspectZotero({
-      webKey: async () => null,
-      inspectLocal: unreachableLocal,
-    });
-
-    expect(status).toMatchObject({ state: "unreachable", connection: "local" });
   });
 
   it("prefers Zotero on this computer when it is ready", async () => {

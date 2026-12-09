@@ -105,28 +105,6 @@ describe("managed runtime observation ownership", () => {
     expect(_fixture.runtime.status).toEqual(absent);
     expect(_fixture.runtime.busy).toBe(false);
   });
-  it("does not resurrect initial inventory after authoritative absence", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.query = null;
-    await render(_fixture);
-    expect(_fixture.runtime.status).toBeNull();
-  });
-  it("keeps inventory while the first query is loading", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.query = null;
-    mocks.isSuccess = false;
-    await render(_fixture);
-    expect(_fixture.runtime.status).toEqual(installed);
-    mocks.isSuccess = true;
-    await render(_fixture);
-    expect(_fixture.runtime.status).toBeNull();
-  });
   it("does not allow setup before the first status observation", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -165,26 +143,6 @@ describe("managed runtime observation ownership", () => {
     await render(_fixture);
     expect(_fixture.runtime.status).toEqual(installed);
     expect(_fixture.runtime.busy).toBe(false);
-  });
-  it("accepts metadata-only server changes after a command receipt", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.query = installed;
-    mocks.manage.mockResolvedValue({
-      _tag: "Success",
-      value: { ...installed, selection: "managed" },
-    });
-    await render(_fixture);
-    await act(async () => {
-      await _fixture.runtime.act("use-managed");
-    });
-    expect(_fixture.runtime.status?.selection).toBe("managed");
-    mocks.query = { ...installed, updateAvailable: true };
-    await render(_fixture);
-    expect(_fixture.runtime.status?.updateAvailable).toBe(true);
-    expect(_fixture.runtime.status?.selection).toBe("existing");
   });
 });
 

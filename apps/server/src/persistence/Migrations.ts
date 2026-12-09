@@ -180,6 +180,17 @@ import Migration0127 from "./Migrations/127_WorkflowOpenedRunReceipts.ts";
 // T3 migrations 123-124 follow the immutable Scient ledger.
 import Migration0128 from "./Migrations/128_WorkflowRunTagIndex.ts";
 import Migration0129 from "./Migrations/129_PullRequestThreadIndex.ts";
+// T3 migrations 125-127 follow the immutable Scient ledger.
+import Migration0130 from "./Migrations/130_WorkflowRunReferenceLookup.ts";
+import Migration0131 from "./Migrations/131_ScheduledTaskPendingOutcome.ts";
+import Migration0132 from "./Migrations/132_ScheduledRunPromptIndex.ts";
+import Migration0133 from "./Migrations/133_RunRestartContinuationIndex.ts";
+import Migration0134 from "./Migrations/134_PendingSettleScripts.ts";
+import Migration0135 from "./Migrations/135_CleanMessageSearchIndex.ts";
+import Migration0136 from "./Migrations/136_WorkflowRunResultPreviews.ts";
+// T3's migrations 132 and 133 are renumbered to 137 and 138 because Scient's migration IDs are immutable.
+import Migration0137 from "./Migrations/137_DropCommandReceiptSequenceIndex.ts";
+import Migration0138 from "./Migrations/138_StripStoredToolOutputImageBytes.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -353,6 +364,17 @@ export const migrationEntries = [
   // T3's migrations 123-124 follow Scient's immutable migration sequence.
   [128, "WorkflowRunTagIndex", Migration0128],
   [129, "PullRequestThreadIndex", Migration0129],
+  // T3's migrations 125-127 follow Scient's immutable migration sequence.
+  [130, "WorkflowRunReferenceLookup", Migration0130],
+  [131, "ScheduledTaskPendingOutcome", Migration0131],
+  [132, "ScheduledRunPromptIndex", Migration0132],
+  [133, "RunRestartContinuationIndex", Migration0133],
+  [134, "PendingSettleScripts", Migration0134],
+  // T3's migrations 130-131 follow Scient's immutable migration sequence.
+  [135, "CleanMessageSearchIndex", Migration0135],
+  [136, "WorkflowRunResultPreviews", Migration0136],
+  [137, "DropCommandReceiptSequenceIndex", Migration0137],
+  [138, "StripStoredToolOutputImageBytes", Migration0138],
   // SCIENT-FORK:END
 ] as const;
 

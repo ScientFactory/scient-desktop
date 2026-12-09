@@ -22,7 +22,7 @@ export type ScientMarkdownFootnoteContextMenuHandler = (
 ) => Promise<ScientMarkdownFootnoteContextMenuAction | null>;
 
 /** Footnote markers get document-navigation actions, never ordinary hyperlink editing. */
-export function scientMarkdownFootnoteContextMenuItems(
+function scientMarkdownFootnoteContextMenuItems(
   request: Omit<ScientMarkdownFootnoteContextMenuRequest, "position">,
   resolve: MessageResolver = m,
 ): readonly ContextMenuItem<ScientMarkdownFootnoteContextMenuAction>[] {

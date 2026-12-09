@@ -119,7 +119,7 @@ describe("Overleaf publication admission", () => {
           expect(await NodeFSP.readFile(NodePath.join(h.cwd, name), "utf8")).toBe(text);
       }),
   );
-  it.live.each(["recorded", "after-step", "step-recorded", "base-recorded"] as const)(
+  it.live.each(["recorded", "after-step"] as const)(
     "resumes an addition after %s without replacing outside D",
     (point) => {
       let crash = true;

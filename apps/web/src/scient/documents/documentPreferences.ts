@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { getLocalStorageItem } from "~/hooks/useLocalStorage";
+import { getLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { normalizeLatexCompilerChoice, type LatexCompilerChoice } from "../latex/latexCompiler";
 
 import {
@@ -19,7 +19,7 @@ export const NEW_DOCUMENT_TEMPLATE_STORAGE_KEY = "scient.newDocumentTemplate";
 export const NEW_DOCUMENT_LANGUAGE_STORAGE_KEY = "scient.newDocumentLanguage";
 export const NEW_DOCUMENT_COMPILER_STORAGE_KEY = "scient.newDocumentCompiler";
 
-export const DEFAULT_NEW_DOCUMENT_TEMPLATE: DocumentTemplateId = "blank";
+const DEFAULT_NEW_DOCUMENT_TEMPLATE: DocumentTemplateId = "blank";
 export const DEFAULT_NEW_DOCUMENT_LANGUAGE: NewDocumentLanguage = "english";
 export const DEFAULT_NEW_DOCUMENT_COMPILER: LatexCompilerChoice = "automatic";
 
@@ -42,6 +42,16 @@ export function normalizeNewDocumentLanguage(
     NEW_DOCUMENT_LANGUAGES.find((language) => language.id === value)?.id ??
     DEFAULT_NEW_DOCUMENT_LANGUAGE
   );
+}
+
+/** The template new documents start as on this device, and its setter. */
+export function useNewDocumentTemplatePreference() {
+  const [stored, setStored] = useLocalStorage(
+    NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
+    DEFAULT_NEW_DOCUMENT_TEMPLATE,
+    Schema.String,
+  );
+  return [normalizeNewDocumentTemplate(stored), setStored] as const;
 }
 
 function readStored(key: string): string | null {

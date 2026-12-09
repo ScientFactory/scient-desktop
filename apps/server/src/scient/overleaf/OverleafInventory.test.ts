@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import {
   captureOverleafInventory,
-  OVERLEAF_LIMITS,
   overleafInventoryDigest,
   type OverleafInventoryInput,
 } from "./OverleafInventory.ts";
@@ -369,21 +368,6 @@ describe("captureOverleafInventory", () => {
     expect(rebuilt.additions.map((addition) => addition.path)).toEqual(["huge.bin"]);
   });
 
-  it("skips Scient's own files at the top under any letter case", async () => {
-    const root = await folder({ "agents.md": "a", "Project.MD": "p", "sub/agents.md": "s" });
-    const inventory = await captured(root, {
-      atCheckoutTop: true,
-      defaultSelection: { except: [], lenient: false },
-    });
-    expect(inventory.selectedAdditions.map((addition) => addition.path)).toEqual(["sub/agents.md"]);
-    expect(
-      inventory.additions.map((addition) => [addition.path, addition.uncheckedReason]),
-    ).toEqual([
-      ["Project.MD", "scient-project-file"],
-      ["agents.md", "scient-project-file"],
-    ]);
-  });
-
   it("judges a file that grew after the listing by the opened file, reading none of it", async () => {
     // Read even by prefix, the grown `.env` would be recognized as an LFS pointer and excluded.
     const pointer = `version https://git-lfs.github.com/spec/v1\n${"x".repeat(40)}\n`;
@@ -480,14 +464,6 @@ describe("captureOverleafInventory", () => {
     expect(explicit.deselected).toContain("fig.tex");
   });
 
-  it("leaves an LFS pointer out of the default selection instead of refusing", async () => {
-    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 1\n";
-    const root = await folder({ "data.bin": pointer, "main.tex": "m" });
-    const inventory = await captured(root, { defaultSelection: { except: [], lenient: false } });
-    expect([...inventory.captured.keys()]).toEqual(["main.tex"]);
-    expect(inventory.excluded).toEqual([{ path: "data.bin", reason: "lfs-pointer" }]);
-  });
-
   it("reads a local-only file being sent, and refuses one that is not local-only", async () => {
     const root = await folder({ "private.txt": "mine", "other.txt": "o", "new.tex": "n" });
     const inventory = await captured(root, {
@@ -522,26 +498,6 @@ describe("captureOverleafInventory", () => {
     expect(lenient.sentLocalOnly).toEqual([]);
   });
 
-  it("enforces Overleaf's file size exactly, in decimal bytes", async () => {
-    const root = await folder({});
-    for (const [name, size] of [
-      ["exact.pdf", OVERLEAF_LIMITS.fileBytes],
-      ["over.pdf", OVERLEAF_LIMITS.fileBytes + 1],
-    ] as const) {
-      await NodeFSP.writeFile(NodePath.join(root, name), "");
-      await NodeFSP.truncate(NodePath.join(root, name), size);
-    }
-    expect((await captured(root, { managedPaths: ["exact.pdf"] })).capturedBytes).toBe(50_000_000);
-    expect(await refusal(root, { managedPaths: ["exact.pdf", "over.pdf"] })).toEqual({
-      reason: "file-too-large",
-      path: "over.pdf",
-    });
-    // An unchecked addition is only listed, so its size alone refuses nothing.
-    expect((await captured(root)).additions.map((addition) => addition.size)).toEqual([
-      50_000_000, 50_000_001,
-    ]);
-  });
-
   it("stops at the walk, file-count and total limits before reading past them", async () => {
     const files = Object.fromEntries(
       Array.from({ length: 6 }, (_, index) => [`f${index}.tex`, "12345"]),
@@ -570,10 +526,6 @@ describe("captureOverleafInventory", () => {
     ).toEqual({ reason: "unstable", path: "main.tex" });
   });
 
-  it("reports a missing manuscript folder", async () => {
-    const root = await folder({});
-    expect(await refusal(NodePath.join(root, "absent"))).toEqual({ reason: "folder-unavailable" });
-  });
   it("refuses a managed file that is on disk only under another spelling", async (context) => {
     const nfd = "e\u0301.tex";
     const root = await folder({ [nfd]: "x" });

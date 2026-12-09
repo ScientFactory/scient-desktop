@@ -3,6 +3,7 @@ import type {
   DesktopPreviewTabState,
   EnvironmentId,
 } from "@t3tools/contracts";
+import { accountSite } from "@t3tools/shared/scientBrowserSite";
 import { create } from "zustand";
 
 import { recordAccountBrowserEvent } from "../analytics/accountBrowserAnalytics";
@@ -39,9 +40,11 @@ export function noteGoogleSignInBlocked(
     const kept = Object.entries(others).slice(-(KEPT - 1));
     return { byTabId: { ...Object.fromEntries(kept), [event.tabId]: event } };
   });
+  const site = accountSite(event.pageUrl);
   recordAccountBrowserEvent(environmentId, "accounts.google_signin.blocked", {
     variant: event.page,
     context: event.context,
+    ...(site === undefined ? {} : { site }),
   });
 }
 

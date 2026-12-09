@@ -22,6 +22,11 @@ describe("native conversation identity", () => {
     );
   });
 
+  it("never takes Scient's thread id as a native identity", () => {
+    expect(nativeThreadKey("claudeAgent", { threadId: "scient-thread" })).toBeNull();
+    expect(nativeThreadKey("codex", null)).toBeNull();
+  });
+
   it.each([undefined, null, {}, [], { sessionId: "" }])(
     "leaves unknown identity unknown (%j)",
     (cursor) => {

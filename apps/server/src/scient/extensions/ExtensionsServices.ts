@@ -10,6 +10,7 @@ import type {
   ConnectorExportInput,
   ConnectorId,
   ConnectorRemoveInput,
+  RemovedConnectorSummary,
   ConnectorStartSignInInput,
   ConnectorStartSignInResult,
   ConnectorSummary,
@@ -71,6 +72,8 @@ export interface EligibleConnector {
   readonly displayName: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */
+  readonly serviceIdentity?: string;
 }
 
 export interface ConnectorDeliveryResolution {
@@ -156,6 +159,8 @@ export interface ConnectorRuntimeShape {
   readonly list: () => Effect.Effect<{
     readonly revision: number;
     readonly connectors: ReadonlyArray<ConnectorSummary>;
+    /** Removed within their Undo window; absent from stand-ins. */
+    readonly removed?: ReadonlyArray<RemovedConnectorSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
   }>;
   /** Emits after every committed change to connectors (availability included). */
@@ -185,7 +190,12 @@ export interface ConnectorRuntimeShape {
   readonly signInEnded?: (state: string) => Effect.Effect<"connected" | "failed">;
   /** `availability` project ids must exist; they are deduplicated before saving. */
   readonly update: (input: ConnectorUpdateInput) => Effect.Effect<void, ExtensionsError>;
-  readonly remove: (input: ConnectorRemoveInput) => Effect.Effect<void, ExtensionsError>;
+  /** Kept for Undo for 30 days, its credential and sign-in included (see `sweepRemoved`). */
+  readonly remove: (
+    input: ConnectorRemoveInput & { readonly removedBy?: "you" | "agent" },
+  ) => Effect.Effect<void, ExtensionsError>;
+  /** Deletes the credentials of connectors removed over 30 days ago; runs at startup and daily. */
+  readonly sweepRemoved?: () => Effect.Effect<void>;
   /**
    * `location`: an agent's test uses only the sign-ins and keys its project may use.
    * `calls`: an agent's tool calls, made once the tools are listed.
@@ -199,6 +209,17 @@ export interface ConnectorRuntimeShape {
     ConnectorTestResult & { readonly calls?: CheckResult["calls"] },
     ExtensionsError
   >;
+  /**
+   * Scient's own read of a connected mailbox for sign-in codes, which the person allowed for it in
+   * Accounts: one tool call, whatever agents may use, made only when the connector lists the tool.
+   * The answer's text, `missing-tool` when it doesn't list it, or nothing when it failed. The text
+   * goes to the code reader only, never to an agent or a log.
+   */
+  readonly callForCodes?: (input: {
+    readonly connectorId: ConnectorId;
+    readonly tool: string;
+    readonly arguments: Readonly<Record<string, unknown>>;
+  }) => Effect.Effect<{ readonly text: string } | "missing-tool" | undefined>;
   /** Reads a bundle file or folder on this computer for the add form. */
   readonly inspectLocal: (
     input: LocalBundleInspectInput,

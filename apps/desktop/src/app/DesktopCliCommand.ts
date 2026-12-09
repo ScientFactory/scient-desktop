@@ -82,10 +82,12 @@ export const make = Effect.gen(function* () {
   const launcher = DesktopCliShim.launcherPath(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
+  // Written before PATH changes, so a retry can claim an entry whose record failed.
+  const pendingPathMarker = path.join(environment.stateDir, "cli-command-path-entry-pending");
+  const firstLaunchMarker = path.join(environment.stateDir, "cli-command-first-launch");
 
   const fail = (message: string) => new DesktopCliCommandError({ message });
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => false));
-  const firstLaunchMarker = path.join(environment.stateDir, "cli-command-first-launch");
   // Read before this launch writes either one: an app that ran before left its launcher or
   // settings. Its user may have removed the command or chosen another, so only Settings installs.
   const freshInstall =
@@ -135,7 +137,8 @@ export const make = Effect.gen(function* () {
         return stdout;
       }),
     );
-  const readUserPath = powershell({}).pipe(
+  // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
+  const readUserPath = powershell({ T3_SET: "0" }).pipe(
     Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
     Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
   );
@@ -309,12 +312,43 @@ export const make = Effect.gen(function* () {
 
   const installShortcut = Effect.gen(function* () {
     if (windows) {
+      // PATH would split the folder at the `;`, leaving two wrong entries behind.
+      if (binDirectory.includes(";")) {
+        return yield* fail(
+          `Scient cannot put ${binDirectory} on PATH because it has a ";". Run ${launcher} directly.`,
+        );
+      }
       const entries = pathEntries(yield* readUserPath, ";");
-      if (!entries.some((entry) => sameWindowsPath(entry, binDirectory))) {
-        yield* writeUserPath([...entries, binDirectory].join(";"));
+      const present = entries.some((entry) => sameWindowsPath(entry, binDirectory));
+      if (!present) {
+        yield* fs.writeFileString(pendingPathMarker, `${binDirectory}\n`).pipe(
+          Effect.mapError(() =>
+            // SCIENT-FORK: the command is scient, not t3.
+            fail("Could not record scient on your PATH, so it was left unchanged."),
+          ),
+        );
+        // PowerShell can fail after setting PATH (e.g. on the change notification), so the pending
+        // record is dropped only when the entry did not land.
+        yield* writeUserPath([...entries, binDirectory].join(";")).pipe(
+          Effect.tapError(() =>
+            readUserPath.pipe(
+              Effect.map((value) =>
+                pathEntries(value, ";").some((entry) => sameWindowsPath(entry, binDirectory)),
+              ),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((landed) =>
+                landed ? Effect.void : fs.remove(pendingPathMarker).pipe(Effect.ignore),
+              ),
+            ),
+          ),
+        );
+      }
+      // An entry already present is ours only if an earlier install began adding it.
+      if (!present || (!(yield* exists(ownedPathMarker)) && (yield* exists(pendingPathMarker)))) {
         yield* fs
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
           .pipe(Effect.mapError(() => fail("Added scient to your PATH but could not record it.")));
+        yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       }
       return yield* state;
     }
@@ -380,6 +414,7 @@ export const make = Effect.gen(function* () {
         if (kept.length !== entries.length) yield* writeUserPath(kept.join(";"));
         yield* fs.remove(ownedPathMarker).pipe(Effect.ignore);
       }
+      yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       return yield* state;
     }
     for (const directory of directories) {

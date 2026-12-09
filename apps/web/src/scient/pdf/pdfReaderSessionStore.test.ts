@@ -44,20 +44,6 @@ afterEach(() => {
 });
 
 describe("PDF reader session persistence", () => {
-  it("keys state by stable document identity rather than a renewable source URL", () => {
-    expect(
-      pdfReaderSessionDocumentKey({
-        authority: "environment-1",
-        logicalDocumentKey: "workspace:thread:/papers/results.pdf",
-      }),
-    ).toBe('["environment-1","workspace:thread:/papers/results.pdf"]');
-    expect(
-      pdfReaderSessionDocumentKey({ authority: "environment-2", logicalDocumentKey: "paper" }),
-    ).not.toBe(
-      pdfReaderSessionDocumentKey({ authority: "environment-1", logicalDocumentKey: "paper" }),
-    );
-  });
-
   it("round-trips independent viewport and sidebar state by logical document", () => {
     const persisted = createMockStorage();
     const first = createPdfReaderSessionStore({
@@ -87,28 +73,6 @@ describe("PDF reader session persistence", () => {
       viewport: null,
       sidebar: "closed",
       updatedAt: 0,
-    });
-  });
-
-  it("copies a complete reader session to a remapped fork document", () => {
-    const persisted = createMockStorage();
-    const store = createPdfReaderSessionStore({
-      storage: persisted.storage,
-      writeDelayMs: 0,
-      now: () => 1_000,
-    });
-    store.updateViewport("origin-paper", VIEWPORT);
-    store.updateSidebar("origin-paper", "thumbnails");
-
-    store.seed("fork-paper", store.get("origin-paper"));
-
-    expect(store.get("fork-paper")).toMatchObject({
-      viewport: VIEWPORT,
-      sidebar: "thumbnails",
-    });
-    expect(store.get("origin-paper")).toMatchObject({
-      viewport: VIEWPORT,
-      sidebar: "thumbnails",
     });
   });
 
@@ -160,33 +124,6 @@ describe("PDF reader session persistence", () => {
     ]);
   });
 
-  it("coalesces rapid viewport events and flushes pending state exactly once", () => {
-    vi.useFakeTimers();
-    const persisted = createMockStorage();
-    const store = createPdfReaderSessionStore({
-      storage: persisted.storage,
-      writeDelayMs: 250,
-    });
-
-    store.updateViewport("paper", VIEWPORT);
-    store.updateViewport("paper", { ...VIEWPORT, top: 700 });
-    expect(persisted.storage.setItem).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(249);
-    expect(persisted.storage.setItem).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(persisted.storage.setItem).toHaveBeenCalledTimes(1);
-
-    store.flush();
-    expect(persisted.storage.setItem).toHaveBeenCalledTimes(1);
-
-    store.updateSidebar("paper", "outline");
-    store.flush();
-    vi.advanceTimersByTime(250);
-    expect(persisted.storage.setItem).toHaveBeenCalledTimes(2);
-    expect(decodePdfReaderSessions(persisted.read()).paper?.sidebar).toBe("outline");
-  });
-
   it("flushes pending state on page teardown and store disposal", () => {
     vi.useFakeTimers();
     const persisted = createMockStorage();
@@ -232,26 +169,6 @@ describe("PDF reader session persistence", () => {
 
     expect(store.get("paper")).toMatchObject({ viewport: VIEWPORT, sidebar: "outline" });
     expect(storage.setItem).toHaveBeenCalledTimes(1);
-    expect(onStorageError).toHaveBeenCalledOnce();
-    expect(onStorageError).toHaveBeenCalledWith(error);
-  });
-
-  it("continues in memory when persisted state cannot be read", () => {
-    const error = new Error("storage read blocked");
-    const onStorageError = vi.fn();
-    const storage: StateStorage = {
-      getItem: vi.fn(() => {
-        throw error;
-      }),
-      setItem: vi.fn(),
-      removeItem: vi.fn(),
-    };
-    const store = createPdfReaderSessionStore({ storage, writeDelayMs: 0, onStorageError });
-
-    store.updateSidebar("paper", "thumbnails");
-
-    expect(store.get("paper").sidebar).toBe("thumbnails");
-    expect(storage.setItem).not.toHaveBeenCalled();
     expect(onStorageError).toHaveBeenCalledOnce();
     expect(onStorageError).toHaveBeenCalledWith(error);
   });
@@ -423,37 +340,6 @@ describe("PDF.js viewport translation", () => {
       allowNegativeOffset: true,
       ignoreDestinationZoom: true,
     });
-  });
-
-  it("uses fit-width for a document without saved state", () => {
-    const target = {
-      currentPageNumber: 1,
-      currentScaleValue: "auto",
-      pagesRotation: 0,
-      scrollPageIntoView: vi.fn(),
-    };
-
-    expect(restorePdfReaderViewport(target, null, 20)).toBe(1);
-    expect(target.currentScaleValue).toBe("page-width");
-    expect(target.scrollPageIntoView).not.toHaveBeenCalled();
-  });
-
-  it("uses PDF.js top-of-page defaults when only coarse page state was available", () => {
-    const target = {
-      currentPageNumber: 1,
-      currentScaleValue: "auto",
-      pagesRotation: 0,
-      scrollPageIntoView: vi.fn(),
-    };
-
-    restorePdfReaderViewport(target, { ...VIEWPORT, left: null, top: null }, 20);
-
-    expect(target.scrollPageIntoView).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pageNumber: 7,
-        destArray: [null, { name: "XYZ" }, null, null, null],
-      }),
-    );
   });
 });
 

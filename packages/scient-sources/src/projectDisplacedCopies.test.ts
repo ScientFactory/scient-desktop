@@ -176,30 +176,6 @@ describe("copies a project held and a merge Undo replaced", () => {
     expect(await actual.readFile(otherFile, "utf8")).toBe(otherBefore);
   });
 
-  it("handles a displaced directory that disappears or cannot be listed without throwing", async () => {
-    const root = await fixture();
-    const first = "2026-11-01T00:00:00.000Z";
-    await keepScientDisplacedCopies(root, { kind: "project" }, [copy("key1", first, "Local")]);
-    const actual = await vi.importActual<typeof NodeFSP>("node:fs/promises");
-
-    // Directory disappears between validation and readdir -> treated as absent.
-    const enoent = Object.assign(new Error("gone"), { code: "ENOENT" });
-    vi.spyOn(NodeFSP, "readdir").mockImplementationOnce((async () => {
-      throw enoent;
-    }) as typeof actual.readdir);
-    expect(await countScientDisplacedCopiesInProject(root)).toEqual({ copies: 0, unreadable: 0 });
-    expect(await readScientDisplacedCopiesOf(root, "source_a")).toEqual([
-      expect.objectContaining({ heldBy: "key1" }),
-    ]);
-
-    // Directory cannot be listed -> counted as one unreadable folder, never throws.
-    const eacces = Object.assign(new Error("denied"), { code: "EACCES" });
-    vi.spyOn(NodeFSP, "readdir").mockImplementationOnce((async () => {
-      throw eacces;
-    }) as typeof actual.readdir);
-    expect(await countScientDisplacedCopiesInProject(root)).toEqual({ copies: 0, unreadable: 1 });
-  });
-
   it("refuses a displaced folder swapped at temp-file open, before final rename, or before quarantine rename", async () => {
     const first = "2026-11-01T00:00:00.000Z";
     const second = "2026-11-02T00:00:00.000Z";

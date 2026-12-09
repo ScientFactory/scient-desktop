@@ -1,5 +1,8 @@
-import type { OrchestrationV2ProviderGoal } from "@t3tools/contracts";
-import { presentProviderGoal } from "@t3tools/client-runtime/state/thread-execution";
+import type { OrchestrationV2ProviderGoal, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  presentProviderGoal,
+  providerGoalControls,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { msg, T, useGT } from "gt-react";
 import { ListChecksIcon, TargetIcon, XIcon } from "lucide-react";
 import { memo } from "react";
@@ -16,6 +19,8 @@ export type ComposerMode = "goal" | "plan";
 export interface ComposerModeChipsThreadState {
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly planMode: boolean;
+  /** The thread's provider driver, which decides the goal controls the server accepts. */
+  readonly driver: ProviderDriverKind | null;
   /** Sends a goal or plan command as its own turn; absent before the thread exists. */
   readonly onSendCommand: ((text: string, failureMessage: string) => Promise<void>) | undefined;
 }
@@ -65,6 +70,8 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   working: boolean;
   /** The agent is planning: it changes nothing until a plan is approved. */
   planMode: boolean;
+  /** The thread's provider driver, which decides the goal controls the server accepts. */
+  driver: ProviderDriverKind | null;
   /** Sends a goal or plan command as its own turn; absent before the thread exists. */
   onSendCommand: ((text: string, failureMessage: string) => Promise<void>) | undefined;
 }) {
@@ -75,6 +82,10 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   const [goalMenuOpen, setGoalMenuOpen] = useComposerMenuState(props.hidden);
   const [planMenuOpen, setPlanMenuOpen] = useComposerMenuState(props.hidden);
   const goal = props.goal;
+  const goalControls =
+    goal === null
+      ? null
+      : providerGoalControls({ goal, driver: props.driver, busy: props.working });
   const onSendCommand = props.onSendCommand;
 
   // As tall as the attach button beside them, with the small label and icon.
@@ -123,7 +134,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
       <MenuPopup align="start" className="max-w-80" {...composerMenuProps}>
         <div className="px-2 py-1.5 text-muted-foreground text-xs">{goal.objective}</div>
         <MenuSeparator />
-        {presentProviderGoal(goal, props.working).canResume && !props.working ? (
+        {goalControls?.canResume ? (
           <MenuItem onClick={() => void onSendCommand("/goal resume", gt`Failed to resume goal.`)}>
             <T>Resume goal</T>
           </MenuItem>
@@ -131,9 +142,11 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
         <MenuItem onClick={() => props.onModeChange("goal")}>
           <T>Set a new goal</T>
         </MenuItem>
-        <MenuItem onClick={() => void onSendCommand("/goal clear", gt`Failed to clear goal.`)}>
-          <T>Clear goal</T>
-        </MenuItem>
+        {goalControls?.canClear ? (
+          <MenuItem onClick={() => void onSendCommand("/goal clear", gt`Failed to clear goal.`)}>
+            <T>Clear goal</T>
+          </MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

@@ -38,6 +38,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
+import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -52,7 +53,10 @@ import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
-import { previewThreads } from "./sidebarRowPreviewThreads";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t3tools/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -102,6 +106,10 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+import { useResizeDrag } from "~/hooks/useResizeDrag";
+// SCIENT-FORK:END
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
@@ -199,9 +207,16 @@ function SidebarRowLayoutEditor({
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
+  const releaseRef = useRef<{ x: number; y: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const targetAt = (key: string, point: { x: number; y: number }) => {
+    const geometry = geometryRef.current;
+    return geometry
+      ? dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, point)
+      : null;
+  };
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
   const sensors = useSensors(
@@ -212,6 +227,12 @@ function SidebarRowLayoutEditor({
       },
       onFinish: () => {
         sensorRef.current = null;
+      },
+      // dnd-kit reports moves from an effect after rendering, so a quick release can end the drag
+      // before the last move arrives. The drop aims at the release point itself.
+      onDrop: (point) => {
+        releaseRef.current = point;
+        return false;
       },
     }),
   );
@@ -244,7 +265,7 @@ function SidebarRowLayoutEditor({
     const geometry = geometryRef.current;
     if (!geometry) return;
     const key = String(active.id);
-    const target = dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, {
+    const target = targetAt(key, {
       x: geometry.origin.x + delta.x,
       y: geometry.origin.y + delta.y,
     });
@@ -259,14 +280,15 @@ function SidebarRowLayoutEditor({
   };
   const endDrag = () => {
     geometryRef.current = null;
+    releaseRef.current = null;
     updateDrag(null);
   };
   const handleDragEnd = () => {
     const current = dragRef.current;
-    if (current?.target)
-      saveLayout(
-        moveSidebarRowToken(layout, current.key, current.target.line, current.target.index),
-      );
+    const release = releaseRef.current;
+    const target = current && release ? targetAt(current.key, release) : current?.target;
+    if (current && target)
+      saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
@@ -284,12 +306,15 @@ function SidebarRowLayoutEditor({
     const found = findSidebarRowToken(layout, key);
     if (!found) return;
     const lineIndex = LINES.indexOf(found.line);
+    // SCIENT-FORK:START — tokens are laid out along the reading direction.
+    const arrow = readingArrowKey(event.key, event.currentTarget as Element);
+    // SCIENT-FORK:END
     const target: DropTarget | null =
-      event.key === "ArrowLeft"
+      arrow === "ArrowLeft"
         ? found.index > 0
           ? { line: found.line, index: found.index - 1 }
           : null
-        : event.key === "ArrowRight"
+        : arrow === "ArrowRight"
           ? found.index < layout[found.line].length - 1
             ? { line: found.line, index: found.index + 1 }
             : null
@@ -612,17 +637,6 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
 const noop = () => {};
 const EMPTY_PROVIDER_ENTRIES = new Map<string, never>();
 
-// Mulberry32: one seed gives one mix, so a re-render keeps the threads it drew.
-function seededRandom(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), state | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const PREVIEW_MIN_WIDTH = 13 * 16;
 
 function readSidebarWidth() {
@@ -635,7 +649,7 @@ function readSidebarWidth() {
   }
 }
 
-/** Drags the preview's right edge like the sidebar's own resize handle; the column is centered,
+/** Drags the preview's end edge like the sidebar's own resize handle; the column is centered,
  *  so it grows by twice the pointer's travel. Arrow keys step it, double-click resets it. */
 function PreviewWidthHandle(props: {
   width: number;
@@ -643,40 +657,53 @@ function PreviewWidthHandle(props: {
   onReset: () => void;
 }) {
   const gt = useGT();
-  const dragRef = useRef<{ x: number; width: number } | null>(null);
   // The column cannot outgrow the preview box, so neither can the width it is given.
   const fit = (handle: HTMLElement, width: number) => {
     const box = handle.parentElement?.parentElement;
     const room = box ? box.clientWidth - 32 : Number.POSITIVE_INFINITY;
     props.onWidthChange(Math.min(width, room));
   };
+  // SCIENT-FORK:START — the shared drag counts travel toward the handle, which sits on the left
+  // right to left.
+  const { ref, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture } =
+    useResizeDrag<HTMLDivElement>((event) => {
+      const handle = event.currentTarget;
+      const start = props.width;
+      return {
+        width: start,
+        edge: "right",
+        bounds: { min: 0, max: Number.POSITIVE_INFINITY },
+        resize: (_width, rawWidth) => {
+          const width = start + (rawWidth - start) * 2;
+          fit(handle, width);
+          return width;
+        },
+        finish: () => {},
+      };
+    });
+  // SCIENT-FORK:END
   return (
     <div
+      ref={ref}
       role="separator"
       aria-orientation="vertical"
       aria-label={gt`Preview width`}
       aria-valuenow={props.width}
       tabIndex={0}
-      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary"
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        dragRef.current = { x: event.clientX, width: props.width };
-      }}
-      onPointerMove={(event) => {
-        const drag = dragRef.current;
-        if (drag) fit(event.currentTarget, drag.width + (event.clientX - drag.x) * 2);
-      }}
-      onPointerUp={() => {
-        dragRef.current = null;
-      }}
-      onPointerCancel={() => {
-        dragRef.current = null;
-      }}
+      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
       onDoubleClick={props.onReset}
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
-        fit(event.currentTarget, props.width + (event.key === "ArrowRight" ? 16 : -16));
+        // SCIENT-FORK:START — the handle grows the column toward its reading end.
+        const grow = readingArrowKey(event.key, event.currentTarget) === "ArrowRight";
+        // SCIENT-FORK:END
+        fit(event.currentTarget, props.width + (grow ? 16 : -16));
       }}
     />
   );
@@ -687,6 +714,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
+  const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
@@ -705,7 +733,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     providerInstanceId: ProviderInstanceId.make(entries.keys().next().value ?? "codex"),
     resolve: m,
     now,
-    random: seed === null ? null : seededRandom(seed),
+    random: seed === null ? null : seededPreviewRandom(seed),
   });
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
@@ -780,6 +808,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 settlementSupported
                 snoozeSupported
                 pinningSupported
+                multiplePullRequestsSupported={multiplePullRequestsSupported}
                 isPinned={sample.pinned}
                 dropVerb={null}
                 dragOverPinned={false}

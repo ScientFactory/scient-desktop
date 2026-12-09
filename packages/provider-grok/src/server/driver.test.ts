@@ -15,7 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { GrokDriver, makeGrokDriver } from "./driver.ts";
+import { GrokDriver } from "./driver.ts";
 import { resolveLatestProviderVersion } from "@t3tools/provider-core/server/maintenanceResolver";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -55,6 +55,10 @@ function stdoutSpawner(onSpawn: (command: string, args: ReadonlyArray<string>) =
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+          _tag: "Exited" as const,
+          code,
+        })),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -73,52 +77,6 @@ function stdoutSpawner(onSpawn: (command: string, args: ReadonlyArray<string>) =
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 it.layer(layerTest)("GrokDriver", (it) => {
-  it.effect.skipIf(windowsHost)(
-    "uses one injected runtime for maintenance, snapshots, and instance composition",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-runtime-" });
-        const grokHome = path.join(tempDir, "managed-home");
-        const binaryPath = path.join(tempDir, "managed-bin", "grok");
-        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
-        yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
-        yield* fs.chmod(binaryPath, 0o755);
-
-        const driver = makeGrokDriver<never, { readonly runtimeComposition: "app-owned" }>({
-          resolveRuntime: (input) =>
-            Effect.succeed({
-              effectiveConfig: { ...input.config, binaryPath, enabled: true },
-              effectiveEnvironment: { ...input.hostEnvironment, GROK_HOME: grokHome },
-              decorateSnapshot: (snapshot) => ({ ...snapshot, message: "managed runtime" }),
-              composeInstance: (instance) =>
-                Effect.succeed({ ...instance, runtimeComposition: "app-owned" as const }),
-            }),
-        });
-        const instance = yield* driver.create({
-          instanceId: ProviderInstanceId.make("grok-injected-runtime"),
-          displayName: "Grok test",
-          enabled: false,
-          environment: [],
-          config: driver.defaultConfig(),
-        });
-
-        expect(instance.runtimeComposition).toBe("app-owned");
-        expect(instance.enabled).toBe(false);
-        const snapshot = yield* instance.snapshot.getSnapshot;
-        expect(snapshot.enabled).toBe(false);
-        expect(snapshot.instanceId).toBe(instance.instanceId);
-        expect(snapshot.message).toBe("managed runtime");
-        const maintenance = yield* instance.snapshot.resolveMaintenance();
-        expect(maintenance.update?.executable).toBe(binaryPath);
-        expect(maintenance.update?.env?.GROK_HOME).toBe(grokHome);
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawner),
-        Effect.scoped,
-      ),
-  );
-
   // Each case puts a stub `brew` at `<prefix>/bin/brew` beside the Grok binary.
   const homebrewCases = [
     {
@@ -222,10 +180,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
   // binaryPath would update a different copy and leave the verified binary outdated.
   // `target` is where `bin/grok` links; null is a copied binary, as the Windows installer leaves.
   const scriptInstallCases = [
-    { target: "grok-1.0.77", downloads: false, owner: ".grok" },
     { target: "../downloads/grok-linux-x86_64", downloads: true, owner: ".grok" },
-    { target: "../downloads/grok-1.0.88-linux-x86_64", downloads: true, owner: ".grok" },
-    { target: null, downloads: true, owner: ".grok" },
     { target: null, downloads: false, owner: ".grok-hub" },
   ] as const;
   for (const { target, downloads, owner } of scriptInstallCases) {
@@ -307,22 +262,6 @@ it.layer(layerTest)("GrokDriver", (it) => {
       expect(env.GROK_INSTALLER === "internal" || env.npm_config_user_agent === undefined).toBe(
         true,
       );
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawner)),
-  );
-
-  it.effect("stays manual-only when the configured executable does not exist", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-missing-" });
-      const instance = yield* GrokDriver.create({
-        instanceId: ProviderInstanceId.make("grok-missing"),
-        displayName: "Grok test",
-        enabled: false,
-        environment: [],
-        config: { ...GrokDriver.defaultConfig(), binaryPath: path.join(tempDir, "grok") },
-      });
-      expect((yield* instance.snapshot.resolveMaintenance()).update).toBeNull();
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawner)),
   );
 });

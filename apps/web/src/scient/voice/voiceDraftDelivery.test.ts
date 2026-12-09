@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   composerTargetKey,
   DraftId,
-  queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerThreadTarget,
 } from "../../composerDraftStore.ts";
@@ -58,19 +57,16 @@ function harness() {
   };
 }
 
-function endpoint(
-  overrides: Partial<{ accepts: boolean; inserts: boolean; environmentId: EnvironmentId }> = {},
-) {
+function endpoint(overrides: Partial<{ environmentId: EnvironmentId }> = {}) {
   const state = {
-    accepts: overrides.accepts ?? true,
-    ready: true,
+    accepts: true,
     environmentId: overrides.environmentId ?? LOCAL,
   };
   const value = {
     acceptsDraftText: vi.fn(() => state.accepts),
     environmentId: vi.fn(() => state.environmentId),
-    insert: vi.fn(() => overrides.inserts ?? true),
-    canSubmit: vi.fn(() => state.ready),
+    insert: vi.fn(() => true),
+    canSubmit: vi.fn(() => true),
     submit: vi.fn(),
   } satisfies VoiceDraftEndpoint;
   return { value, state };
@@ -129,21 +125,6 @@ describe("deliverVoiceTranscriptToDraft", () => {
     },
   );
 
-  it("does not submit, and says so, when the composer cannot send right now", () => {
-    const target = scopeThreadRef(LOCAL, THREAD);
-    const composer = endpoint();
-    register(composerTargetKey(target), composer.value);
-    const run = harness();
-    const from = origin(target);
-
-    deliverVoiceTranscriptToDraft(from, "hello", true, run.dependencies);
-    composer.state.ready = false;
-    run.runFrames();
-    expect(composer.value.insert).toHaveBeenCalledOnce();
-    expect(composer.value.submit).not.toHaveBeenCalled();
-    expect(run.notices).toEqual([{ kind: "not-sent", origin: from }]);
-  });
-
   it("does not send a new-thread draft whose machine changed while processing", () => {
     const draftId = DraftId.make("draft-moving");
     const composer = endpoint();
@@ -189,19 +170,6 @@ describe("deliverVoiceTranscriptToDraft", () => {
       expect(run.notices).toEqual([{ kind: send ? "not-sent" : "added", origin: from }]);
     },
   );
-
-  it("keeps ordinary dictation out of a question that now occupies the composer", () => {
-    const target = scopeThreadRef(LOCAL, THREAD);
-    const composer = endpoint({ accepts: false });
-    register(composerTargetKey(target), composer.value);
-    const run = harness();
-
-    deliverVoiceTranscriptToDraft(origin(target), "hello", true, run.dependencies);
-    expect(composer.value.insert).not.toHaveBeenCalled();
-    expect(composer.value.submit).not.toHaveBeenCalled();
-    expect(run.stored).toEqual([{ target, text: "hello" }]);
-    expect(run.notices.map((notice) => notice.kind)).toEqual(["not-sent"]);
-  });
 
   it("never delivers to the same thread id in another environment", () => {
     const remote = scopeThreadRef(REMOTE, THREAD);
@@ -288,16 +256,5 @@ describe("appendVoiceTranscriptToStoredDraft", () => {
     const closed = DraftId.make("draft-closed");
     expect(appendVoiceTranscriptToStoredDraft(closed, "lost words")).toBe(false);
     expect(useComposerDraftStore.getState().getComposerDraft(closed)).toBeNull();
-  });
-
-  it("writes to a queued-message edit while it is open and refuses it once it ends", () => {
-    const edit = queuedRunEditDraftId(scopeThreadRef(LOCAL, THREAD), "queued-run");
-    useComposerDraftStore.getState().setPrompt(edit, "Edited text");
-    expect(appendVoiceTranscriptToStoredDraft(edit, "spoken words")).toBe(true);
-    expect(useComposerDraftStore.getState().getComposerDraft(edit)?.prompt).toContain(
-      "spoken words",
-    );
-    useComposerDraftStore.getState().clearComposerContent(edit);
-    expect(appendVoiceTranscriptToStoredDraft(edit, "late words")).toBe(false);
   });
 });

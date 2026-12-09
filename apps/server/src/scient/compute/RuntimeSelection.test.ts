@@ -112,15 +112,4 @@ describe("runtime choice", () => {
       expect(choice.blocker?.profile.executable).toBe("/p/.venv/bin/python");
     }),
   );
-
-  it.effect("nothing found is not a failure of a runtime", () =>
-    Effect.gen(function* () {
-      expect(yield* chooseRuntime([], null, checker({}).verify)).toEqual({
-        mode: "automatic",
-        selected: null,
-        blocker: null,
-        problem: null,
-      });
-    }),
-  );
 });

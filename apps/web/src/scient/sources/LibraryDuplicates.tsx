@@ -16,6 +16,7 @@ import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { readLibraryDuplicates } from "./client";
 import { sourcesErrorMessage } from "./errorMessage";
 import {
+  DUPLICATE_FIELDS,
   DUPLICATE_LABELS,
   damagedReceiptsLabel,
   differingFields,
@@ -484,14 +485,8 @@ function DuplicatePair(props: {
   );
 }
 
-const SIDE_FIELDS: ReadonlyArray<DuplicateField> = [
-  "authors",
-  "year",
-  "journal",
-  "identifiers",
-  "pdf",
-  "projects",
-];
+// Every field but the title, which a side shows first on its own.
+const SIDE_FIELDS = DUPLICATE_FIELDS.filter((field) => field !== "title");
 
 function DuplicateSide(props: {
   readonly source: ScientSourcesDuplicateSource;

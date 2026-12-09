@@ -25,10 +25,11 @@ const BUILTIN_VARIABLES = new Set([
   "SystemRoot",
 ]);
 const KEY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const record = (value: unknown): Record<string, unknown> =>
+export const objectRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value))
-    : {};
+    : undefined;
+const record = (value: unknown): Readonly<Record<string, unknown>> => objectRecord(value) ?? {};
 
 export function declaredPluginKeys(manifest: unknown): ReadonlyArray<string> {
   return Object.entries(record(record(manifest).userConfig))

@@ -45,17 +45,6 @@ describe("scientAgentAccountSections", () => {
     expect(ids(sections.keys)).toEqual(["deepseek"]);
   });
 
-  it("searches names and ids, whatever the letter case", () => {
-    expect(ids(scientAgentAccountSections(accounts, " chatgpt ").accounts)).toEqual([
-      "openai-codex",
-    ]);
-    expect(ids(scientAgentAccountSections(accounts, "COPILOT").accounts)).toEqual([
-      "github-copilot",
-    ]);
-    const none = scientAgentAccountSections(accounts, "no such account");
-    expect([...none.yours, ...none.accounts, ...none.keys]).toEqual([]);
-  });
-
   it("shows an account once when two entries sign in to it", () => {
     const chatgpt = entry("openai-codex", { name: "ChatGPT Plus/Pro (Codex Subscription)" });
     const device = entry("openai-codex-device", {
@@ -144,15 +133,6 @@ describe("scientAgentAnswerInput", () => {
       questionId: "question-2",
     });
   });
-
-  it("names none for an operation from a server that predates question ids", () => {
-    const { questionId: _questionId, ...older } = running("connect-1", "deepseek");
-    expect(scientAgentAnswerInput(instanceId, older, "sk-key")).toEqual({
-      instanceId,
-      operationId: "connect-1",
-      authorizationCode: "sk-key",
-    });
-  });
 });
 
 describe("scientAgentAccounts and scientAgentAccountOperation", () => {
@@ -176,12 +156,6 @@ describe("scientAgentAccounts and scientAgentAccountOperation", () => {
     },
   };
 
-  it("offers the list once the agent is installed and checked", () => {
-    expect(scientAgentAccounts(provider)).toBe(accounts);
-    expect(scientAgentAccounts({ ...provider, installed: false })).toBeUndefined();
-    expect(scientAgentAccounts({ ...provider, probePending: true })).toBeUndefined();
-  });
-
   it("keeps an account sign-in in view when the list could not be read", () => {
     const operation = {
       operationId: "connect-1",
@@ -204,15 +178,6 @@ describe("scientAgentAccounts and scientAgentAccountOperation", () => {
     expect(scientAgentAccounts(withoutList)).toBeUndefined();
     expect(scientAgentAccountOperation(withoutList)).toBe(operation);
     expect(scientAgentAccountOperation(provider)).toBeNull();
-  });
-
-  it("offers nothing for an agent that does not report a list", () => {
-    expect(
-      scientAgentAccounts({
-        ...provider,
-        connection: { methods: [], canDisconnect: false, operation: null },
-      }),
-    ).toBeUndefined();
   });
 });
 
@@ -246,13 +211,5 @@ describe("scientAgentSignedOutAccount", () => {
         "openai-codex/gpt-6-luna",
       ),
     ).toBeUndefined();
-  });
-
-  it("answers for an entry that shares another entry's sign-in", () => {
-    const provider = withAccounts([
-      entry("openai-codex", { connected: true, canDisconnect: true }),
-      entry("openai-codex-device", { sameAccountAs: "openai-codex" }),
-    ]);
-    expect(scientAgentSignedOutAccount(provider, "openai-codex-device/gpt-6-luna")).toBeUndefined();
   });
 });

@@ -1,57 +1,23 @@
 import {
   MANAGED_RUNTIME_POLICY,
   ManagedAntigravityRuntime,
-  managedRuntimeTargetKey,
   resolveReviewedAntigravityArtifact,
 } from "@scientfactory/provider-runtime";
 import type { AntigravitySettings } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Effect from "effect/Effect";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  detectTargetSafely,
-  makeManagedProviderRuntimeResolution,
-  nativeProviderRuntimeBackendLabel,
-  type ManagedProviderRuntimeResolution,
-} from "./ManagedProviderRuntimeActions.ts";
+import { makeNativeManagedRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 
-const DEFAULT_ANTIGRAVITY_BINARY = "agy";
-
-export interface AntigravityManagedRuntimeResolution extends ManagedProviderRuntimeResolution {}
-
-export const makeAntigravityManagedRuntimeResolution = Effect.fn(
-  "AntigravityManagedRuntime.makeResolution",
-)(function* (input: {
-  readonly settings: AntigravitySettings;
-  readonly baseDir: string;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
-  readonly managedInstallationAllowed: boolean;
-}): Effect.fn.Return<AntigravityManagedRuntimeResolution, never> {
-  const platform = yield* HostProcess.Platform;
-  const arch = yield* HostProcess.Architecture;
-  const target = detectTargetSafely({ platform, arch });
-  const artifact = target ? resolveReviewedAntigravityArtifact(target) : undefined;
-  const targetLabel = target ? managedRuntimeTargetKey(target) : `${platform}-${arch}`;
-
-  return yield* makeManagedProviderRuntimeResolution({
-    configuredBinaryPath: input.settings.binaryPath,
-    defaultBinary: DEFAULT_ANTIGRAVITY_BINARY,
-    providerName: "Antigravity",
-    providerSlug: "antigravity",
-    runtime: new ManagedAntigravityRuntime(input.baseDir),
-    bundledArtifact: artifact,
-    contractRevision: MANAGED_RUNTIME_POLICY.antigravity.revision,
-    targetLabel,
-    environment: input.environment,
-    spawner: input.spawner,
-    managedInstallationAllowed: input.managedInstallationAllowed,
-    systemToManagedSwitchAllowed: true,
-    sourceLabel: "Official Google Antigravity CLI release",
-    managedInstallationLimitation:
-      "Scient can use a healthy Antigravity runtime here, but managed installation is only enabled in the local desktop app.",
-    diagnosticsHomePath: input.environment.HOME?.trim() || null,
-    diagnosticsBackend: nativeProviderRuntimeBackendLabel(platform),
-  });
-});
+export const makeAntigravityManagedRuntimeResolution =
+  makeNativeManagedRuntimeResolution<AntigravitySettings>(
+    "AntigravityManagedRuntime.makeResolution",
+    {
+      defaultBinary: "agy",
+      name: "Antigravity",
+      slug: "antigravity",
+      makeRuntime: (baseDir) => new ManagedAntigravityRuntime(baseDir),
+      resolveArtifact: resolveReviewedAntigravityArtifact,
+      contractRevision: MANAGED_RUNTIME_POLICY.antigravity.revision,
+      sourceLabel: "Official Google Antigravity CLI release",
+      homePath: (_settings, environment) => environment.HOME?.trim() || null,
+    },
+  );

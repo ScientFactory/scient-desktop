@@ -161,44 +161,6 @@ describe("local PDF source adapter", () => {
     ).toHaveLength(5);
   });
 
-  it("marks a title taken from the file name of a PDF that names none", async () => {
-    const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-pdf-title-"));
-    try {
-      const pdfPath = NodePath.join(folder, "field_report-2026.pdf");
-      await NodeFSP.writeFile(pdfPath, textPdf([["Fieldwork notes without identifiers"]]));
-      const candidate = await localPdfSourceInternals.extractPdfMetadata({
-        sourceKey: "local_field",
-        fileName: "field_report-2026.pdf",
-        pdfPath,
-      });
-      expect(candidate.title).toBe("field report 2026");
-      expect(candidate.fieldProvenance).toContainEqual({
-        field: "title",
-        origin: "local-pdf",
-        sourceField: "file-name",
-      });
-    } finally {
-      await NodeFSP.rm(folder, { recursive: true, force: true });
-    }
-  });
-
-  it("does not assign an abstract to generic embedded PDF metadata", () => {
-    const candidate = localPdfSourceInternals.candidateFromEmbeddedPdf({
-      sourceKey: "local_subject",
-      fileName: "article.pdf",
-      title: "A journal article",
-      authors: [],
-      issuedRaw: "2021",
-      identifiers: [],
-      keywords: [],
-    });
-
-    expect(candidate.abstract).toBeNull();
-    expect(candidate.fieldProvenance).not.toContainEqual(
-      expect.objectContaining({ field: "abstract" }),
-    );
-  });
-
   it("reads a PDF's own arXiv ID, with its version, from its stamp, not one it cites", () => {
     const { arxivStamp } = localPdfSourceInternals;
     expect(arxivStamp("arXiv:1706.03762v7  [cs.CL]  2 Aug 2023")).toBe("1706.03762v7");

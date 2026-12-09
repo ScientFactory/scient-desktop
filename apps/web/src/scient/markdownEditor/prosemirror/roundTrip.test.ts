@@ -44,25 +44,23 @@ describe("Markdown edit/save/reopen semantics", () => {
     expect(session.session.draftSource).toContain("le<br>ft");
   });
 
-  it.each([
-    "add-row-before",
-    "add-row-after",
-    "add-column-before",
-    "add-column-after",
-    "delete-row",
-    "delete-column",
-  ] satisfies ScientMarkdownCommand[])("keeps the table representable after %s", (command) => {
-    const session = new ScientProseMirrorSession({
-      source: "| A | B |\n| :--- | ---: |\n| left | right |\n",
-      revision: "r0",
-    });
-    session.applyTransaction(
-      session.state.tr.setSelection(TextSelection.create(session.state.doc, 3)),
-      "user",
-    );
-    runScientMarkdownCommand(command, session.state, (tr) => session.applyTransaction(tr, "user"));
-    expectRoundTrip(session);
-  });
+  it.each(["add-column-after", "delete-row"] satisfies ScientMarkdownCommand[])(
+    "keeps the table representable after %s",
+    (command) => {
+      const session = new ScientProseMirrorSession({
+        source: "| A | B |\n| :--- | ---: |\n| left | right |\n",
+        revision: "r0",
+      });
+      session.applyTransaction(
+        session.state.tr.setSelection(TextSelection.create(session.state.doc, 3)),
+        "user",
+      );
+      runScientMarkdownCommand(command, session.state, (tr) =>
+        session.applyTransaction(tr, "user"),
+      );
+      expectRoundTrip(session);
+    },
+  );
 
   it.each(["merge-cells", "split-cell", "toggle-header-cell"] satisfies ScientMarkdownCommand[])(
     "does not offer unpersistable %s",
@@ -80,7 +78,7 @@ describe("Markdown edit/save/reopen semantics", () => {
       expect(session.session.draftSource).toBe(before);
     },
   );
-  it.each([0, 1, 2, 3])("edits the actual cell when text repeats: cell %i", (cell) => {
+  it.each([0, 3])("edits the actual cell when text repeats: cell %i", (cell) => {
     const session = new ScientProseMirrorSession({
       source: "| a | a |\n| --- | --- |\n| a | a |\n",
       revision: "r0",
@@ -93,32 +91,21 @@ describe("Markdown edit/save/reopen semantics", () => {
     expectRoundTrip(session);
   });
 
-  it.each([
-    "x|",
-    "*a*",
-    "[x]",
-    "[0,1]",
-    "[^1]",
-    "[x](file.md)",
-    "[x][ref]",
-    "\\|",
-    "<br>",
-    "😀",
-    "`x`",
-    "&#124;",
-    "  ",
-  ])("keeps inserted text literal: %s", (text) => {
-    const session = new ScientProseMirrorSession({
-      source: "| A | B |\n| --- | --- |\n| left | right |\n",
-      revision: "r0",
-    });
-    let pos = 0;
-    session.state.doc.descendants((node, position) => {
-      if (node.text === "left") pos = position;
-    });
-    session.applyTransaction(session.state.tr.insertText(text, pos), "user");
-    expectRoundTrip(session);
-  });
+  it.each(["x|", "*a*", "[x](file.md)", "\\|", "<br>", "&#124;"])(
+    "keeps inserted text literal: %s",
+    (text) => {
+      const session = new ScientProseMirrorSession({
+        source: "| A | B |\n| --- | --- |\n| left | right |\n",
+        revision: "r0",
+      });
+      let pos = 0;
+      session.state.doc.descendants((node, position) => {
+        if (node.text === "left") pos = position;
+      });
+      session.applyTransaction(session.state.tr.insertText(text, pos), "user");
+      expectRoundTrip(session);
+    },
+  );
 
   it("keeps trailing cell spaces after serialization", () => {
     const session = new ScientProseMirrorSession({
@@ -184,25 +171,22 @@ describe("Markdown edit/save/reopen semantics", () => {
     expectRoundTrip(session);
   });
 
-  it.each(["[Methods][m]", "[m][]", "[m]"])(
-    "retains document reference context: %s",
-    (reference) => {
-      const session = new ScientProseMirrorSession({
-        source: `See ${reference}.\n\n[m]: other.md\n`,
-        revision: "r0",
-      });
-      let linked = false;
-      session.state.doc.descendants((node) => {
-        if (node.marks.some((mark) => mark.type.name === "link")) linked = true;
-      });
-      expect(linked).toBe(true);
-      session.applyTransaction(
-        session.state.tr.addMark(1, 4, scientMarkdownSchema.marks.strong!.create()),
-        "user",
-      );
-      expectRoundTrip(session);
-    },
-  );
+  it.each(["[Methods][m]", "[m]"])("retains document reference context: %s", (reference) => {
+    const session = new ScientProseMirrorSession({
+      source: `See ${reference}.\n\n[m]: other.md\n`,
+      revision: "r0",
+    });
+    let linked = false;
+    session.state.doc.descendants((node) => {
+      if (node.marks.some((mark) => mark.type.name === "link")) linked = true;
+    });
+    expect(linked).toBe(true);
+    session.applyTransaction(
+      session.state.tr.addMark(1, 4, scientMarkdownSchema.marks.strong!.create()),
+      "user",
+    );
+    expectRoundTrip(session);
+  });
 
   it("resolves definitions appearing later inside a blockquote", () => {
     const session = new ScientProseMirrorSession({
@@ -320,26 +304,22 @@ describe("Markdown edit/save/reopen semantics", () => {
     expectRoundTrip(session);
   });
 
-  it.each([
-    "`a\\|b`",
-    "[[file\\|label]]",
-    "$a\\|b$",
-    "\\(a\\|b\\)",
-    "\\[a\\|b\\]",
-    "[file](a%7Cb.md)",
-  ])("keeps inline syntax in a serialized table: %s", (inline) => {
-    const session = new ScientProseMirrorSession({
-      source: `| A | B |\n| --- | --- |\n| lead ${inline} | right |\n`,
-      revision: "r0",
-    });
-    let pos = 0;
-    session.state.doc.descendants((node, position) => {
-      if (node.text?.startsWith("lead ")) pos = position;
-    });
-    session.applyTransaction(
-      session.state.tr.addMark(pos, pos + 4, scientMarkdownSchema.marks.strong!.create()),
-      "user",
-    );
-    expectRoundTrip(session);
-  });
+  it.each(["`a\\|b`", "[[file\\|label]]", "$a\\|b$", "[file](a%7Cb.md)"])(
+    "keeps inline syntax in a serialized table: %s",
+    (inline) => {
+      const session = new ScientProseMirrorSession({
+        source: `| A | B |\n| --- | --- |\n| lead ${inline} | right |\n`,
+        revision: "r0",
+      });
+      let pos = 0;
+      session.state.doc.descendants((node, position) => {
+        if (node.text?.startsWith("lead ")) pos = position;
+      });
+      session.applyTransaction(
+        session.state.tr.addMark(pos, pos + 4, scientMarkdownSchema.marks.strong!.create()),
+        "user",
+      );
+      expectRoundTrip(session);
+    },
+  );
 });

@@ -10,8 +10,8 @@ which Scient environment you are looking at. Each environment keeps its own
 extensions.
 
 - **Discover** lists services you can add. Curated sections come first: **Most used**
-  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams,
-  iMessage, Telegram, WhatsApp, Figma, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
+  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, iMessage, Telegram,
+  WhatsApp, Figma, Capture, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
   Semantic Scholar, Hugging Face, Exa, Canva, Playwright, Context7, Vercel and Cloudflare), then
   one section per kind of work: Papers & literature, Biology & medicine, Code & developer tools,
   AI & machine learning, Data & databases, Cloud, DevOps & security, and more. Categories with
@@ -26,7 +26,7 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select any row to open its page. Its back link returns to the list you opened it
+Select a service, plugin or app to open its page. Its back link returns to the list you opened it
 from.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
@@ -43,9 +43,17 @@ agents over the internet.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
-To add a service that is not listed, open **Installed** and choose **Add by
-URL** beside **Connected services**. Enter the server's URL and, optionally, a
-name. Under **Authentication**, keep **Sign in if the server asks**, or choose
+To add a service that is not listed, choose **Add** at the top of **Extensions**, then
+**Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
+**Open**, and, optionally, enter a name. Online services use `https://`. A server on this
+computer or your local network or tailnet, such as `http://192.168.1.20:8080/mcp`, can use
+`http://` too; Scient reaches only that exact address, and only while its name still points
+inside your network. Link-local and cloud metadata addresses are never reachable. If a
+server on your network uses a self-signed certificate, Scient says the certificate isn't
+trusted: use `http://` for it, or install its certificate on this computer. If the server
+says it moved to another path on the same site, Scient shows the new address and
+**Use this address** puts it in the form; for a service already added, its **Test** offers
+**Save new address**. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.
@@ -88,8 +96,9 @@ running this environment, for example a connector for your university's
 course site or for files on your disk. Scient starts it and every agent can
 use its tools, exactly like a connected service.
 
-Choose **Add your own** at the top of **Extensions** (on Discover or Installed,
-or **Not here? Add your own** under search results), then:
+Choose **Add** at the top of **Extensions** (on Discover or Installed), then **Add from a
+file, folder or link** if a menu opens. Under search results, choose **Not here? Add your
+own**. Then:
 
 - Drop a file or folder on the dialog, or use **Choose…** (a `.mcpb` bundle, the
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can
@@ -149,7 +158,9 @@ A service's page has three cards.
 its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Reconnect** to switch accounts or after the service revoked access. A service with a key has a
 **Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
-**⋯** menu offers **Test**, which checks that the service answers.
+**⋯** menu offers **Test**, which checks that the service answers. A service that loses its sign-in
+or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
+Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
@@ -167,8 +178,11 @@ service; Scient groups the answer into tools that change things, tools that
 only read, and others. The list is cleared when the service's sign-in changes.
 
 **About** shows where the service came from, its website, its URL, the name
-agents see, and **Works with**. Use **Remove** at the top of the page to delete
-the service and its stored sign-in or key. A key from Accounts stays in Accounts.
+agents see, and **Works with**. Use **Remove** at the top of the page to remove
+the service. Agents stop getting it from your next message. Agents can remove a
+service too. For 30 days a removed service is listed under **Recently removed**
+in **Installed**, where **Undo** brings it back with its sign-in or key. After
+that its stored sign-in or key is deleted. A key from Accounts stays in Accounts.
 
 ## Works with
 
@@ -295,13 +309,17 @@ home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need
-the Codex app itself and stay **Codex only**.
+the Codex app itself and stay **Codex only**. Plugins Codex installs from
+OpenAI's online catalog, such as Capture, live with your ChatGPT account rather
+than in `config.toml`: when a Scient Agent conversation starts, Scient asks Codex
+which of them are installed and turned on and passes that list to Scient Agent.
+A Scient Agent build that cannot read the list leaves them **Codex only**.
 
 **Services your agents reach through their own accounts or stores** each appear
 once in Discover, whichever way each agent reaches them: Gmail, Google Calendar,
 Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams, SharePoint, Zoom,
 Figma and Readwise through each agent's ChatGPT or Claude account, and iMessage,
-Telegram and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
+Telegram, Capture and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
 has is a service too, and appears in Installed as an **App** when any agent has
 it. The store shelves leave out plugins these services list. Scient never holds
 those sign-ins.

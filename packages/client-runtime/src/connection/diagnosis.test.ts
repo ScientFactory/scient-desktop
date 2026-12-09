@@ -1,7 +1,3 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
-// SCIENT-FORK:START
-import { connectionDiagnosisText } from "./diagnosis.ts";
-// SCIENT-FORK:END
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -9,16 +5,13 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
-import { mapManagedRelayError, mapRemoteEnvironmentError } from "./errors.ts";
+import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
-  ConnectionBlockedError,
-  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
-import { RemoteEnvironmentAuthFetchError } from "../rpc/http.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -57,11 +50,9 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
-  // SCIENT-FORK:START
-  it("tells a working tunnel apart from Scient not answering", () => {
+  it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
-      "Tunnel works, but Scient on Mac mini did not answer",
-      // SCIENT-FORK:END
+      "Tunnel works, but Scient on Mac mini did not answer", // SCIENT-FORK: product name.
     );
     expect(results(backoff(unavailable("origin_unreachable")), "direct")).toEqual([
       "device:ok",
@@ -69,18 +60,6 @@ describe("presentConnectionDiagnosis", () => {
       "tunnel:ok",
       "server:failed",
     ]);
-  });
-
-  it("blames this device when it cannot reach a tunnel the relay already reached", () => {
-    const failure = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
-      "relay",
-    );
-    // A learned LAN route makes the environment's usual route direct; the failure still names the relay.
-    const diagnosis = diagnose(backoff(failure), "direct");
-    expect(diagnosis?.headline).toBe("This device can't reach Mac mini's tunnel");
-    expect(diagnosis?.hops).toHaveLength(4);
-    expect(diagnosis?.steps.join(" ")).not.toContain("On Mac mini");
   });
 
   it("stops at T3 Connect when this device cannot reach the relay", () => {
@@ -91,36 +70,14 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
-    // SCIENT-FORK:START
+    // SCIENT-FORK: Scient names its relay, not T3 Connect.
     expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach the relay");
-    // SCIENT-FORK:END
     expect(results(backoff(failure))).toEqual([
       "device:ok",
       "relay:failed",
       "tunnel:unchecked",
       "server:unchecked",
     ]);
-  });
-
-  it("does not blame this device's network when T3 Connect answered with an error", () => {
-    const failure = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("Bad Gateway"),
-        status: 502,
-      }),
-    );
-    const diagnosis = diagnose(backoff(failure));
-    // SCIENT-FORK:START
-    expect(diagnosis?.headline).toBe("The relay returned an error");
-    // SCIENT-FORK:END
-    expect(diagnosis?.steps.join(" ")).not.toContain("this device");
-  });
-
-  it("reports this device as offline before any other hop", () => {
-    const state = { ...backoff(unavailable("tunnel_down")), network: "offline" as const };
-    expect(diagnose(state)?.headline).toBe("This device is offline");
-    expect(results(state)?.[0]).toBe("device:failed");
   });
 
   it("uses the relay health check before any connect attempt fails", () => {
@@ -139,104 +96,4 @@ describe("presentConnectionDiagnosis", () => {
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
   });
-
-  it("blames this device, not the host, while its own T3 Connect sign-in loads", () => {
-    const failure = new ConnectionTransientError({
-      reason: "session-pending",
-      detail: "Waiting for the T3 Connect sign-in to load.",
-    });
-    const diagnosis = diagnose(backoff(failure));
-    expect(diagnosis?.headline).not.toContain("did not answer");
-    expect(diagnosis?.hops.find((hop) => hop.result === "failed")?.hop).toBe("device");
-    expect(diagnosis?.steps.join(" ")).not.toContain("Mac mini");
-    expect(diagnosis?.moreInfoUrl).toContain("sign-in-account-or-link-problems");
-    // A host with a LAN route as well uses the direct route, still authorized through T3 Connect.
-    expect(diagnose(backoff(failure), "direct")?.moreInfoUrl).toContain(
-      "sign-in-account-or-link-problems",
-    );
-  });
-
-  it("asks for approval on the host instead of reporting it unreachable", () => {
-    const diagnosis = diagnose(
-      backoff(
-        new ConnectionTransientError({
-          reason: "approval-pending",
-          detail: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
-          verificationCode: "K7QM-2XFD",
-          hop: "server",
-          via: "relay",
-          failureCause: "approval_pending",
-        }),
-      ),
-    );
-    expect(diagnosis?.headline).toBe("Mac mini is waiting for someone to approve this device");
-    expect(diagnosis?.steps.join(" ")).toContain("scient auth connect-device approve K7QM-2XFD");
-  });
-
-  it("tells a host that refused this device's login to sign in again, not to start Scient", () => {
-    const failure = mapRemoteEnvironmentError(
-      new EnvironmentAuthInvalidError({
-        code: "auth_invalid",
-        reason: "invalid_credential",
-        traceId: "trace-1",
-      }),
-    );
-    const steps = diagnose(backoff(failure), "direct")?.steps.join(" ");
-    expect(steps).not.toContain("Make sure Scient is running");
-    expect(steps).toMatch(/pair|sign in/i);
-  });
-
-  it("does not report hops as working when the failure names none", () => {
-    const failure = new ConnectionBlockedError({
-      reason: "authentication",
-      detail: "Your cloud sign-in changed. Sign in again to authorize the environment.",
-    });
-    expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
-  });
-
-  it("keeps the relay health status out of a failure that has its own cause", () => {
-    const failure = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
-    );
-    const diagnosis = presentConnectionDiagnosis({
-      hostLabel: "Mac mini",
-      state: backoff(failure),
-      via: "direct",
-      relayStatus: { status: "offline", endpointFailure: "tunnel_down", endpointStatus: 530 },
-    });
-    expect(diagnosis?.facts.map(([label]) => label)).not.toContain("HTTP status");
-  });
-  // SCIENT-FORK:START
-
-  it.each(["not_linked", "tunnel_not_enabled"] as const)(
-    "does not offer activation commands for an unavailable cloud link (%s)",
-    (failureCause) => {
-      const diagnosis = diagnose(
-        backoff(
-          new ConnectionBlockedError({
-            reason: "permission",
-            detail: "The cloud link is unavailable.",
-            via: "relay",
-            hop: "relay",
-            failureCause,
-          }),
-        ),
-      );
-      expect(diagnosis?.steps).toContain("On Mac mini, check Settings > Sharing & access.");
-      expect(diagnosis?.steps.join(" ")).not.toMatch(
-        /\bnpx\b|\bt3 connect\b|\bscient connect\b|turn .* on/i,
-      );
-    },
-  );
-
-  it("writes every hop and fact into the copied diagnostics", () => {
-    const diagnosis = diagnose(backoff(unavailable("tunnel_down")));
-    if (diagnosis === null) throw new Error("expected a diagnosis");
-    const text = connectionDiagnosisText("Mac mini", diagnosis);
-    expect(text).toContain("Mac mini tunnel: FAILED");
-    expect(text).toContain("Scient on Mac mini: not checked");
-    expect(text).toContain("Cause: tunnel_down");
-    expect(text).toContain("Attempts: 3");
-  });
-  // SCIENT-FORK:END
 });

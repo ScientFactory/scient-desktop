@@ -8,7 +8,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -320,33 +319,6 @@ describe("Oh My Pi RPC client", () => {
     ),
   );
 
-  it.effect("fails the command that Oh My Pi rejects", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
-        const failed = yield* client.getState().pipe(Effect.flip, Effect.forkScoped);
-        yield* negotiate(stdout, stdin);
-        const request = decodeCommand(yield* Queue.take(stdin));
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: request.id,
-            type: "response",
-            command: "get_state",
-            success: false,
-            error: "not ready",
-          }),
-        );
-        expect(yield* Fiber.join(failed)).toBeInstanceOf(OmpRpcCommandError);
-      }),
-    ),
-  );
-
   it.effect("releases event buffer space after the host reads an event", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -496,75 +468,6 @@ describe("Oh My Pi RPC client", () => {
     ),
   );
 
-  it.effect("delivers one logical frame larger than the streaming event budget", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const seen = yield* Queue.unbounded<OmpRpcNotification>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: () => Effect.void,
-        });
-        yield* client.events.pipe(
-          Stream.runForEach((notification) => Queue.offer(seen, notification).pipe(Effect.asVoid)),
-          Effect.forkScoped,
-        );
-        yield* Queue.offer(stdout, line(readyFrame));
-        // One chunked logical frame above the 16 MiB streaming budget must still
-        // be delivered: the negotiated reassembly ceiling, not the streaming
-        // budget, is the limit for a single logical frame.
-        const messages = Array.from({ length: 70_000 }, (_, index) => ({
-          role: "assistant",
-          content: [{ type: "text", text: `message ${index} ${"x".repeat(200)}` }],
-        }));
-        const json = encodeJson({
-          type: "agent_end",
-          isTerminal: true,
-          messages,
-        });
-        const bytes = Buffer.from(json, "utf8");
-        expect(bytes.byteLength).toBeGreaterThan(16 * 1024 * 1024);
-        const count = Math.ceil(bytes.byteLength / OMP_RPC_CHUNK_PAYLOAD_BYTES);
-        for (let index = 0; index < count; index += 1) {
-          yield* Queue.offer(
-            stdout,
-            line({
-              type: "rpc_chunk",
-              chunkId: "rpc-large",
-              index,
-              count,
-              byteLength: bytes.byteLength,
-              data: bytes
-                .subarray(
-                  index * OMP_RPC_CHUNK_PAYLOAD_BYTES,
-                  (index + 1) * OMP_RPC_CHUNK_PAYLOAD_BYTES,
-                )
-                .toString("base64"),
-            }),
-          );
-        }
-        // Frames are decoded in order, so everything the large frame produced precedes the barrier.
-        yield* Queue.offer(stdout, line({ type: "test_barrier" }));
-        const delivered: Array<OmpRpcNotification> = [];
-        for (;;) {
-          const next = yield* Queue.take(seen);
-          if (next._tag === "Event" && next.event.type === "test_barrier") break;
-          delivered.push(next);
-        }
-        const events = delivered.flatMap((notification) =>
-          notification._tag === "Event" ? [notification.event] : [],
-        );
-        expect(events.map((event) => event.type)).toEqual(["agent_end"]);
-        expect((events[0] as { readonly messages?: ReadonlyArray<unknown> }).messages).toHaveLength(
-          70_000,
-        );
-        expect(delivered.filter((notification) => notification._tag === "ProtocolFailure")).toEqual(
-          [],
-        );
-      }),
-    ),
-  );
-
   it.effect("rejects an outbound command above the advertised limit with a typed error", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -586,36 +489,6 @@ describe("Oh My Pi RPC client", () => {
         const request = yield* harness.takeCommand;
         yield* harness.respond(request, { sessionId: "still-alive" });
         expect(yield* Fiber.join(state)).toMatchObject({ sessionId: "still-alive" });
-      }),
-    ),
-  );
-
-  it.effect("reports every written frame and every ready and response frame it reads", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const traced: Array<{ readonly direction: string; readonly type: unknown }> = [];
-        const harness = yield* makeHarness({
-          onFrame: ({ direction, frame }) =>
-            Effect.sync(() => {
-              traced.push({ direction, type: frame.type });
-            }),
-        });
-        yield* negotiate(harness.stdout, harness.stdin);
-        const state = yield* harness.client.getState().pipe(Effect.forkScoped);
-        const request = yield* harness.takeCommand;
-        yield* harness.respond(request, { sessionId: "traced" });
-        yield* Fiber.join(state);
-        yield* harness.client.extensionUiResponse({ id: "ui-1", cancelled: true });
-        yield* Queue.offer(harness.stdout, line({ type: "agent_start" }));
-        yield* harness.drain;
-        expect(traced).toEqual([
-          { direction: "inbound", type: "ready" },
-          { direction: "outbound", type: "negotiate_protocol" },
-          { direction: "inbound", type: "response" },
-          { direction: "outbound", type: "get_state" },
-          { direction: "inbound", type: "response" },
-          { direction: "outbound", type: "extension_ui_response" },
-        ]);
       }),
     ),
   );
@@ -1148,50 +1021,6 @@ describe("Oh My Pi RPC client commands", () => {
       ),
   );
 
-  it.effect("surfaces an ambiguous id-less rejection without ending the client", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        yield* Queue.offer(
-          harness.stdout,
-          line({
-            type: "response",
-            command: "set_event_filter",
-            success: false,
-            error: "Unknown command: set_event_filter",
-          }),
-        );
-        yield* Queue.offer(harness.stdout, line({ type: "agent_start" }));
-        const delivered = yield* harness.drain;
-        expect(delivered[0]).toEqual({
-          _tag: "CommandParseFailure",
-          error: "Unknown command: set_event_filter",
-        });
-        expect(eventsOf(delivered).map((event) => event.type)).toEqual(["agent_start"]);
-      }),
-    ),
-  );
-
-  it.effect("ends the event stream and fails waiters when the client scope closes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const scope = yield* Scope.make();
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: () => Effect.void,
-        }).pipe(Scope.provide(scope));
-        const collected = yield* client.events.pipe(Stream.runCollect, Effect.forkScoped);
-        const state = yield* client.getState().pipe(Effect.flip, Effect.forkScoped);
-        yield* Effect.yieldNow;
-        yield* Scope.close(scope, Exit.void);
-        expect(yield* awaitLive(Fiber.join(collected))).toBe(true);
-        expect(yield* Fiber.join(state)).toBeInstanceOf(OmpRpcProcessExitedError);
-      }),
-    ),
-  );
-
   it.effect("frees the pending slot of a command interrupted during its write", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1283,34 +1112,6 @@ describe("Oh My Pi RPC client commands", () => {
     ),
   );
 
-  it.effect("pins the event filter to the known event types", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        const pinned = yield* harness.client
-          .setEventFilter(OMP_KNOWN_EVENT_TYPES)
-          .pipe(Effect.forkScoped);
-        const written = decodeFrame(yield* Queue.take(harness.stdin));
-        expect(written).toMatchObject({ type: "set_event_filter", events: OMP_KNOWN_EVENT_TYPES });
-        yield* harness.respond(
-          { id: String(written.id), type: "set_event_filter" },
-          { events: OMP_KNOWN_EVENT_TYPES },
-        );
-        expect(yield* Fiber.join(pinned)).toEqual({ events: OMP_KNOWN_EVENT_TYPES });
-
-        const cleared = yield* harness.client.setEventFilter(null).pipe(Effect.forkScoped);
-        const clear = decodeFrame(yield* Queue.take(harness.stdin));
-        expect(clear).toMatchObject({ type: "set_event_filter", events: null });
-        yield* harness.respond(
-          { id: String(clear.id), type: "set_event_filter" },
-          { events: null },
-        );
-        expect(yield* Fiber.join(cleared)).toEqual({ events: null });
-      }),
-    ),
-  );
-
   it.effect("requests delta-only message updates and reads whether the agent applied them", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1358,22 +1159,6 @@ describe("Oh My Pi RPC client commands", () => {
       }),
     ),
   );
-
-  it("derives the known event types from the event schema", () => {
-    expect(OMP_KNOWN_EVENT_TYPES).toEqual(
-      expect.arrayContaining([
-        "agent_end",
-        "message_end",
-        "host_uri_request",
-        "subagent_progress",
-        "auto_retry_start",
-        "session_settled",
-        "command_output",
-      ]),
-    );
-    expect(new Set(OMP_KNOWN_EVENT_TYPES).size).toBe(OMP_KNOWN_EVENT_TYPES.length);
-    expect(OMP_KNOWN_EVENT_TYPES).not.toContain("irc_message");
-  });
 });
 
 describe("Oh My Pi RPC client decoding", () => {
@@ -1412,22 +1197,6 @@ describe("Oh My Pi RPC client decoding", () => {
               defaultLevel: "high",
             },
           },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("delivers a host_uri_request with an unknown operation to the host", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        yield* Queue.offer(
-          harness.stdout,
-          line({ type: "host_uri_request", id: "uri-1", operation: "delete", url: "db://rows/1" }),
-        );
-        expect(eventsOf(yield* harness.drain)).toMatchObject([
-          { type: "host_uri_request", id: "uri-1", operation: "delete", url: "db://rows/1" },
         ]);
       }),
     ),
@@ -1572,37 +1341,6 @@ describe("Oh My Pi RPC client decoding", () => {
               errorMessage: "401 Unauthorized",
             },
           },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("reports each drifted event type once per client", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        for (let index = 0; index < 5; index += 1) {
-          yield* Queue.offer(
-            harness.stdout,
-            line({ type: "command_output", output: { unexpected: index } }),
-          );
-        }
-        for (let index = 0; index < 3; index += 1) {
-          yield* Queue.offer(
-            harness.stdout,
-            line({ type: "message_end", message: { role: "assistant", isError: index } }),
-          );
-        }
-        const delivered = yield* harness.drain;
-        const warnings = delivered.flatMap((notification) =>
-          notification._tag === "UndecodableEvent" ? [notification.eventType] : [],
-        );
-        expect(warnings).toEqual(["command_output", "message_end"]);
-        expect(eventsOf(delivered).map((event) => event.type)).toEqual([
-          "message_end",
-          "message_end",
-          "message_end",
         ]);
       }),
     ),

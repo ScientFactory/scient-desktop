@@ -1,24 +1,167 @@
-# Run a Scient server without the desktop app
+# Run Scient in the background
 
-This is an advanced deployment for a machine that should host a Scient
-environment without the desktop app. The ordinary local workflow uses the
-server bundled with Scient desktop and does not need this setup.
+Run Scient as a background service for your user on Linux, macOS, or Windows so
+the computer stays reachable from your other devices with no app or terminal
+open. The ordinary local workflow uses the server bundled with the Scient
+desktop app and does not need a service.
 
-## No background service command
+## Manage the service
 
-Current Scient builds do not include a `service` command, so they cannot
-install, update, or remove a systemd unit or launch agent for you. Run the
-server in a terminal session you keep open, such as one inside `tmux`, or under
-a process manager you configure and maintain yourself. Servers started this way
-cannot update themselves; see [Update Scient](./updating.md).
+Install the `scient` command first ([Use Scient from a terminal](./install.md#use-scient-from-a-terminal)),
+then run these commands on the computer that should host the service:
 
-## Requirements and package authority
+| Task                                      | Command                    |
+| ----------------------------------------- | -------------------------- |
+| Set up access from other devices          | `scient up`                |
+| Check how other devices reach it          | `scient status`            |
+| Install and start (or repair)             | `scient service install`   |
+| Check status and log path                 | `scient service status`    |
+| Update to a newer Scient release          | `scient update`            |
+| Switch to this `scient` command's release | `scient service update`    |
+| Restart                                   | `scient service restart`   |
+| Stop and remove from startup              | `scient service uninstall` |
 
-Use the server archive from the exact
+- `scient up` asks which routes other devices may use, Scient Connect or your
+  local network, then installs or updates the service. `scient connect` is the
+  same as `scient up --connect`.
+- Pairing codes are never written to logs; run `scient pair` or `scient up` on
+  the host to connect a device.
+- Pass `--base-dir` to manage the service of another Scient home. One user runs
+  one Scient service, and it serves one Scient home (`~/.scient-next` by
+  default). The commands refuse to move it to another home; uninstall it first.
+
+## What the service runs
+
+The service runs the exact Scient release of the `scient` command that
+installed or last updated it. It downloads that release's
+`scient-server-<version>.tgz` from the
+[ScientFactory/scient-desktop releases](https://github.com/ScientFactory/scient-desktop/releases),
+or from your organization's update mirror when a
+[managed policy](./managed-policy.md#updates) sets one, and installs it with
+`npm` into `runtime/versions` in the Scient home. `npm` (or `pnpm`) must be on
+your `PATH` when you install or update the service.
+
+The service runs that release with Node.js 22.16+, 23.11+ or 24.10+, never with
+the desktop app itself, so it keeps working when the app moves or updates:
+
+- With the desktop app's `scient` command, the service uses the first suitable
+  `node` on your `PATH` (`node.exe` on Windows). Install Node.js first; without
+  it, `scient service install` stops and says so, and `scient up` offers
+  `scient serve` instead.
+- With a `scient` command run by Node.js itself, such as the server archive
+  below, the service uses that same Node.js.
+
+Keep that Node.js where it is. If you remove or move it, run
+`scient service update` again.
+
+## Updates
+
+Updating the desktop app does not update the service. Update it in one of these
+ways:
+
+- **Update server** in Scient on any device connected to it, described in
+  [Background-service updates](./updating.md#background-service-updates).
+- `scient update` on the host installs the newest Scient release on your update
+  channel and switches the service to it. It asks before restarting the service
+  (pass `--yes` in scripts). Pin a version with `scient update 1.2.3`, or go
+  back with `--allow-downgrade`.
+- `scient service update` switches the service to the release of the `scient`
+  command you run, for example after the desktop app updated.
+
+All three take the server from Scient's own release archive, never from a
+package published on npm's registry.
+
+## Use the desktop app on the same computer
+
+The desktop app and a service that use the same Scient home share its data, and
+only one server can use that data at a time:
+
+- While the service runs, the desktop app reports that the data directory is
+  unavailable. Stop the service with `scient service uninstall`, or turn off
+  **Local environment** in **Settings → Environments** and connect to the
+  service instead; see
+  [Use the desktop app only for remote environments](./remote-access.md#use-the-desktop-app-only-for-remote-environments).
+- While the desktop app runs, the service waits and starts once the app quits.
+
+## Local network access
+
+A new service listens on this computer only. Run `scient up --lan` (it sets
+`T3CODE_LAN=true` in `service.env`) to listen on your LAN and Tailscale
+addresses for direct connections, or `scient up --no-lan` to turn it off again.
+Anyone on that network can reach the port; a pairing code is the only lock.
+`T3CODE_HOST` overrides `T3CODE_LAN`.
+
+## Configure the service environment
+
+Add `KEY=VALUE` lines to `service.env` in your Scient home
+(`~/.scient-next/service.env` by default). Values are literal (quote spaces or
+`#`; there is no shell expansion), and installs and updates keep them.
+
+```dotenv
+T3CODE_PORT=3773
+T3CODE_HOST=127.0.0.1
+```
+
+- `PATH`, `T3CODE_HOME`, `SCIENT_NEXT_HOME`, `T3_BOOT_SERVICE_UNIT`, and
+  `T3_SERVICE_LAUNCHER_CONTEXT` cannot be set here.
+- Run `scient service restart` after editing it, and `chmod 600` the file if it
+  holds secrets.
+
+## Platform support
+
+- **Linux**: a systemd user service, `scient.service`. Lingering must be
+  enabled so Scient starts at boot and keeps running after you log out.
+- **macOS**: a launch agent, `com.scientfactory.scient.service`
+  (`~/Library/LaunchAgents/com.scientfactory.scient.service.plist`). It starts
+  when you log in and stops when you log out, so keep the Mac logged in and
+  awake for unattended access. If agents cannot read Desktop, Documents, or
+  Downloads, give Full Disk Access to the program named in that file.
+- **Windows**: a Task Scheduler task, `scient-<domain>-<user>`, that runs
+  without a window while you are signed in and restarts after it exits. Lock
+  the screen instead of signing out for unattended access.
+
+Signing out of Scient Connect does not stop or remove the service.
+
+## Keep the server responsive under memory pressure (Linux)
+
+On Linux, agents run at lower priority than the server, but heavy memory use
+can still wake the out-of-memory killer. Run this as your normal user:
+
+```sh
+scient service protect
+```
+
+It shows the system changes, asks for confirmation and `sudo`, and can protect
+Tailscale and SSH too. Run `scient service restart` for the out-of-memory
+protection to take effect, or `scient service protect --undo` to remove it.
+
+## Troubleshooting
+
+Run `scient service status` on the host to see the log path and health checks:
+
+| Status                                 | Fix                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"`, then retry as your normal user. Never run Scient as root.               |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and that `systemd-logind` runs.                               |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to check systemd user support.                                        |
+| `service-disabled` / `service-stopped` | Check the log (on Linux, also `systemctl --user status scient.service`), then run the repair command the status shows. |
+| `restart-pending`                      | Run the command the status shows to switch to the newly installed version.                                             |
+
+To remove the service, run `scient service uninstall`. Your projects, threads,
+and `service.env` are kept. The downloaded releases stay in
+`runtime/versions` in the Scient home; delete that folder to reclaim the space.
+
+For Scient Connect problems, see
+[Scient Connect troubleshooting](./scient-connect-troubleshooting.md).
+
+## Run a server by hand
+
+To run a server without the service, for example in `tmux` or under a process
+manager you maintain, use the server archive from the exact
 [ScientFactory/scient-desktop release](https://github.com/ScientFactory/scient-desktop/releases)
-you want to run. Each release publishes
-`scient-server-<version>.tgz` from the same source as its desktop artifacts.
-The target machine also needs a Node.js version accepted by that archive.
+you want to run. Each release publishes `scient-server-<version>.tgz` from the
+same source as its desktop artifacts. The machine also needs a Node.js version
+accepted by that archive.
 
 Scient publishes its server only as this release archive, not as an npm
 package. Never substitute a package name for the release URL below.
@@ -36,19 +179,20 @@ npx --yes \
   scient serve
 ```
 
-Use the same package command with `scient serve --help` for the complete
-options. Archives from releases published before the `scient` command was added
-provide the same server under its earlier executable name, `t3`, which current
-archives keep so existing scripts continue to work.
+The same package command also runs `scient service install` and `scient up` on a
+machine without the desktop app. Use it with `scient serve --help` for the
+complete options. Archives from releases published before the `scient` command
+was added provide the same server under its earlier executable name, `t3`, which
+current archives keep so existing scripts continue to work.
 
-To move to another release, stop the server, set `SCIENT_SERVER_VERSION` to the
-new exact version, and start it again. Let active agent work and terminal
-commands finish first.
+A server you start by hand does not update itself. To move to another release,
+stop it, set `SCIENT_SERVER_VERSION` to the new exact version, and start it
+again. Let active agent work and terminal commands finish first.
 
 ## Machine load warnings
 
 When the host is in trouble, the sidebar (or a pill at the bottom of the thread
-list on mobile) says so: **Memory is slowing agents down** (this can happen before
+list on mobile) says so: **Low on memory** (this can happen before
 memory runs out), **Almost out of disk space** (where Scient keeps its data and
 worktrees), or **Machine overloaded** (work waiting for a CPU or for the disk).
 A machine that is merely busy shows nothing. With several machines in trouble,

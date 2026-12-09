@@ -866,33 +866,21 @@ export function AddLocalConnectorDialog({
                       <T>Add variable</T>
                     </Button>
                   </div>
-                  {variables.map((variable) => (
-                    <div key={variable.id} className="flex items-center gap-2">
-                      <Input
-                        aria-label={gt`Variable name`}
-                        className="w-40"
-                        placeholder="NAME"
-                        value={variable.name}
-                        spellCheck={false}
-                        onChange={(event) =>
-                          patchVariable(variable.id, { name: event.target.value })
-                        }
-                      />
-                      {variable.secret ? (
-                        <SecretInput
-                          aria-label={
-                            variable.name
-                              ? gt`${{ name: variable.name }} value`
-                              : gt`Variable value`
-                          }
-                          className="min-w-0 flex-1"
-                          value={variable.value}
-                          onChange={(event) =>
-                            patchVariable(variable.id, { value: event.target.value })
-                          }
-                        />
-                      ) : (
+                  {variables.map((variable) => {
+                    const ValueInput = variable.secret ? SecretInput : Input;
+                    return (
+                      <div key={variable.id} className="flex items-center gap-2">
                         <Input
+                          aria-label={gt`Variable name`}
+                          className="w-40"
+                          placeholder="NAME"
+                          value={variable.name}
+                          spellCheck={false}
+                          onChange={(event) =>
+                            patchVariable(variable.id, { name: event.target.value })
+                          }
+                        />
+                        <ValueInput
                           aria-label={
                             variable.name
                               ? gt`${{ name: variable.name }} value`
@@ -904,34 +892,34 @@ export function AddLocalConnectorDialog({
                             patchVariable(variable.id, { value: event.target.value })
                           }
                         />
-                      )}
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <Checkbox
-                          checked={variable.secret}
-                          onCheckedChange={(checked) =>
-                            patchVariable(variable.id, { secret: checked === true })
+                        <label className="flex items-center gap-1.5 text-xs">
+                          <Checkbox
+                            checked={variable.secret}
+                            onCheckedChange={(checked) =>
+                              patchVariable(variable.id, { secret: checked === true })
+                            }
+                          />
+                          {gt({ context: "marks a variable as a secret key" })`Key`}
+                        </label>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost-muted"
+                          aria-label={
+                            variable.name
+                              ? gt`Remove ${{ name: variable.name }}`
+                              : gt`Remove variable`
                           }
-                        />
-                        {gt({ context: "marks a variable as a secret key" })`Key`}
-                      </label>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost-muted"
-                        aria-label={
-                          variable.name
-                            ? gt`Remove ${{ name: variable.name }}`
-                            : gt`Remove variable`
-                        }
-                        onClick={() =>
-                          setVariables((current) =>
-                            current.filter((item) => item.id !== variable.id),
-                          )
-                        }
-                      >
-                        <XIcon aria-hidden />
-                      </Button>
-                    </div>
-                  ))}
+                          onClick={() =>
+                            setVariables((current) =>
+                              current.filter((item) => item.id !== variable.id),
+                            )
+                          }
+                        >
+                          <XIcon aria-hidden />
+                        </Button>
+                      </div>
+                    );
+                  })}
                   <p className="text-xs text-muted-foreground">
                     <T>A variable marked Key is saved in Accounts & secrets.</T>
                   </p>

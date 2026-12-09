@@ -52,7 +52,7 @@ export function WorktreeLayoutApprovalDialogHost() {
               changes.
             </T>
           </AlertDialogDescription>
-          <div className="flex flex-col gap-3 pt-2 text-left">
+          <div className="flex flex-col gap-3 pt-2 text-start">
             {request?.commands.map((command) => (
               <div key={command.kind} className="flex min-w-0 flex-col gap-1">
                 <span className="text-xs text-muted-foreground">

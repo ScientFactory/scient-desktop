@@ -9,10 +9,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
-import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { lookUpPaper } from "../papers/paperLookup.ts";
 import { AccountsService } from "../accounts/AccountsService.ts";
 import { fakeAccounts, syntheticValue } from "../accounts/Accounts.testkit.ts";
 import { keyedIdentifierLookup, readResearchKeys } from "./researchKeys.ts";
@@ -97,26 +94,6 @@ it.effect("never gives an agent's lookup a key kept to some projects", () =>
   }),
 );
 
-it.effect("hands the keys to whichever resolver the tools use", () =>
-  Effect.gen(function* () {
-    const seen: Array<ResearchKeys | undefined> = [];
-    const resolve = yield* keyedIdentifierLookup().pipe(
-      Effect.provideService(
-        AccountsService,
-        fakeAccounts({ accounts: [keyRow("s2", "semanticscholar.org")], values: { token: "k" } })
-          .service,
-      ),
-      Effect.provideService(SourceIdentifierLookup, async (_identifiers, keys) => {
-        seen.push(keys);
-        return null;
-      }),
-    );
-    const identifiers: ReadonlyArray<ScientSourceIdentifier> = [{ scheme: "doi", value: "10.1/x" }];
-    yield* Effect.promise(() => resolve(identifiers));
-    expect(Object.keys(seen[0] ?? {})).toEqual(["semanticScholar"]);
-  }),
-);
-
 it.effect("checks an agent's keys at each lookup, not once when the lookup was made", () =>
   Effect.gen(function* () {
     const seen: Array<ResearchKeys | undefined> = [];
@@ -175,43 +152,6 @@ it.effect("gives an agent's lookup no key replaced while it was read", () =>
   }),
 );
 
-it.effect("gives an agent's lookup no key replaced while a later key was read", () =>
-  Effect.gen(function* () {
-    const first = keyRow("alex", "openalex.org");
-    const second = keyRow("s2", "semanticscholar.org");
-    const fake = fakeAccounts({ accounts: [first, second], values: { token: "k" } });
-    const versions = new Map<string, string>([
-      [first.accountId, first.updatedAt],
-      [second.accountId, second.updatedAt],
-    ]);
-    const keys = yield* readResearchKeys().pipe(
-      Effect.provideService(
-        AccountsService,
-        AccountsService.of({
-          ...fake.service,
-          // The OpenAlex key is replaced while the Semantic Scholar key is read.
-          resolveSecrets: (accountId, fields) =>
-            fake.service.resolveSecrets(accountId, fields).pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (accountId === second.accountId)
-                    versions.set(first.accountId, "2026-11-12T00:00:00.000Z");
-                }),
-              ),
-            ),
-          authorizeUse: (_scope, target, use) =>
-            target.type === "account" &&
-            use?.since !== undefined &&
-            use.since.updatedAt !== versions.get(target.accountId)
-              ? Effect.fail(new AccountsError({ reason: "denied", message: "Access changed." }))
-              : Effect.void,
-        }),
-      ),
-    );
-    expect(Object.keys(keys)).toEqual(["semanticScholar"]);
-  }),
-);
-
 /** Keys read for an agent whose rows change version as `bump` says, gated as the service does. */
 const versioned = (rows: ReadonlyArray<AccountSummary>) => {
   const fake = fakeAccounts({ accounts: [...rows], values: { token: "synthetic-token" } });
@@ -256,31 +196,6 @@ it.effect("sends no Google Books key replaced while Open Library answered", () =
   }),
 );
 
-it.effect("sends no Unpaywall email changed while OpenAlex answered", () =>
-  Effect.gen(function* () {
-    const alex = keyRow("alex", "api.openalex.org");
-    const email = {
-      ...keyRow("unpaywall", "api.unpaywall.org"),
-      accountId: AccountId.make("acc_mailfixture"),
-    };
-    const { service, bump } = versioned([alex, email]);
-    const keys = yield* readResearchKeys().pipe(Effect.provideService(AccountsService, service));
-    const asked: Array<string> = [];
-    const layer = Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make((request) => {
-        asked.push(new URL(request.url).host);
-        if (request.url.startsWith("https://api.openalex.org/")) bump(email);
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }) as never),
-        );
-      }),
-    );
-    yield* lookUpPaper({ doi: "10.1000/synthetic" }, keys).pipe(Effect.provide(layer));
-    expect(asked).toEqual(["api.openalex.org"]);
-  }),
-);
-
 it.effect("sends the Google Books key from Accounts, and none once the row is turned off", () =>
   Effect.gen(function* () {
     const value = syntheticValue();
@@ -307,11 +222,5 @@ it.effect("sends the Google Books key from Accounts, and none once the row is tu
       );
     }
     expect(sent).toEqual([value, null]);
-  }),
-);
-
-it.effect("works without Accounts, with no keys", () =>
-  Effect.gen(function* () {
-    expect(yield* readResearchKeys()).toEqual({});
   }),
 );

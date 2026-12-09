@@ -545,7 +545,7 @@ export function RecordingCapture() {
   return (
     <>
       {active && (
-        <div className="fixed start-1/2 top-1 z-50 -translate-x-1/2 [-webkit-app-region:no-drag]">
+        <div className="fixed left-1/2 top-1 z-50 -translate-x-1/2 [-webkit-app-region:no-drag]">
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             <MicIcon />{" "}
             {status === "talking"

@@ -1,22 +1,17 @@
 import { isLatexEditingMenuEvent } from "./latexContextEvents";
 
-export type LatexSelectionCommand =
-  | "selectionExpand"
-  | "selectionScopeExpand"
-  | "selectionShrink"
-  | "enterScope"
-  | "leaveParentBefore"
-  | "leaveParentAfter";
+const LATEX_SELECTION_COMMANDS = [
+  "selectionExpand",
+  "selectionScopeExpand",
+  "selectionShrink",
+  "enterScope",
+  "leaveParentBefore",
+  "leaveParentAfter",
+] as const;
+export type LatexSelectionCommand = (typeof LATEX_SELECTION_COMMANDS)[number];
 export function latexSelectionCommand(id: string): LatexSelectionCommand | null {
   const command = id.replace(/^latex\./u, "");
-  return [
-    "selectionExpand",
-    "selectionScopeExpand",
-    "selectionShrink",
-    "enterScope",
-    "leaveParentBefore",
-    "leaveParentAfter",
-  ].includes(command)
+  return (LATEX_SELECTION_COMMANDS as readonly string[]).includes(command)
     ? (command as LatexSelectionCommand)
     : null;
 }
@@ -39,7 +34,6 @@ export interface LatexSelectionSnapshot {
   readonly emptyScopes?: () => readonly DOMRect[];
   /** The other vacant slots while editing, marked lighter than the current scope. */
   readonly vacantScopes?: () => readonly DOMRect[];
-  readonly scopePadding?: number;
   readonly selection: () => readonly DOMRect[];
   readonly caret?: () => readonly DOMRect[];
   /** False means the surface paints its selection even while a menu owns focus. */
@@ -61,7 +55,7 @@ let held: LatexSelectionSnapshot | null = null;
 let splitRetained = false;
 let overlay: HTMLDivElement | null = null;
 let frame = 0;
-let disposeListeners: (() => void) | null = null;
+let listeners: AbortController | null = null;
 let presentation: Participant | null = null;
 let guideOwner: HTMLElement | null = null;
 const parentHistory: { participant: Participant; snapshot: LatexSelectionSnapshot }[] = [];
@@ -216,12 +210,7 @@ function paint() {
     overlay.replaceChildren();
     return;
   }
-  const boxes = (
-    rects: readonly DOMRect[],
-    kind: string,
-    scopePadding = snapshot.scopePadding,
-    vacant = false,
-  ) =>
+  const boxes = (rects: readonly DOMRect[], kind: string, scopePadding?: number, vacant = false) =>
     rects.flatMap((rect) => {
       const padding =
         kind === "scient-latex-scope-outline"
@@ -426,25 +415,18 @@ export function registerLatexSelection(participant: Participant): {
     active = participant;
     schedule();
   }
-  if (!disposeListeners) {
-    document.addEventListener("pointerdown", activate, true);
-    document.addEventListener("focusin", activate, true);
-    document.addEventListener("scient-writing-restore-selection", restore);
-    document.addEventListener("selectionchange", schedule);
-    document.addEventListener("scient-latex-selection-change", schedule);
-    document.addEventListener("input", clearParentHistory, true);
-    document.addEventListener("scroll", scrolled, true);
-    window.addEventListener("resize", schedule);
-    disposeListeners = () => {
-      document.removeEventListener("pointerdown", activate, true);
-      document.removeEventListener("focusin", activate, true);
-      document.removeEventListener("scient-writing-restore-selection", restore);
-      document.removeEventListener("selectionchange", schedule);
-      document.removeEventListener("scient-latex-selection-change", schedule);
-      document.removeEventListener("input", clearParentHistory, true);
-      document.removeEventListener("scroll", scrolled, true);
-      window.removeEventListener("resize", schedule);
-    };
+  if (!listeners) {
+    listeners = new AbortController();
+    const { signal } = listeners;
+    const capture = { capture: true, signal };
+    document.addEventListener("pointerdown", activate, capture);
+    document.addEventListener("focusin", activate, capture);
+    document.addEventListener("scient-writing-restore-selection", restore, { signal });
+    document.addEventListener("selectionchange", schedule, { signal });
+    document.addEventListener("scient-latex-selection-change", schedule, { signal });
+    document.addEventListener("input", clearParentHistory, capture);
+    document.addEventListener("scroll", scrolled, capture);
+    window.addEventListener("resize", schedule, { signal });
   }
   return {
     refresh: () => {
@@ -462,8 +444,8 @@ export function registerLatexSelection(participant: Participant): {
       }
       if (!participants.size) {
         present(null);
-        disposeListeners?.();
-        disposeListeners = null;
+        listeners?.abort();
+        listeners = null;
         cancelAnimationFrame(frame);
         frame = 0;
         overlay?.remove();

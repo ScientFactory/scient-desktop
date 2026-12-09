@@ -52,8 +52,8 @@ const SHIPPED_SURFACE_ROOTS = [
   "docs/user/",
 ] as const;
 
-// The upstream site stays out; Scient does not ship it.
-const EXCLUDED_ROOTS = ["apps/marketing/"] as const;
+// The upstream site and its docs site stay out; Scient ships neither.
+const EXCLUDED_ROOTS = ["apps/marketing/", "apps/docs/"] as const;
 // Test harness packages, vendored third-party headers, and developer tooling
 // are not product surfaces.
 const NON_SHIPPED_PATH = /(?:^|\/)(?:scripts|tests?|__tests__|testkit|fixtures)\/|-testing\//u;

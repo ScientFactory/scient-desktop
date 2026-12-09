@@ -13,7 +13,7 @@ import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVis
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface PreparationOptions {
   readonly selected?: MarkdownPersistenceLease;
@@ -171,53 +171,34 @@ export async function prepareLatexDocument(
         return blocked(
           m(msg("Finish or resolve the pending text in this document before continuing.")),
         );
-      let changed = false;
-      const revisions = new Map<string, string>();
-      for (const path of paths) {
+      // Whether a file still holds what this attempt read, and once revisions
+      // are recorded, at the same baseline.
+      const fileMatches = (path: string, revision?: string) => {
         const file = { ...target, relativePath: path };
-        const captured = files.get(path)!;
+        if (registry.isOpening(file)) return false;
         const current = snapshotOf(file);
-        if (
-          registry.isOpening(file) ||
-          (current &&
-            (current.draftSource !== captured.contents ||
-              current.pending ||
-              current.reading ||
-              current.conflict ||
-              current.error))
-        ) {
-          changed = true;
-          break;
+        if (current)
+          return (
+            !current.pending &&
+            !current.reading &&
+            !current.conflict &&
+            !current.error &&
+            current.draftSource === files.get(path)!.contents &&
+            (revision === undefined || current.baselineRevision === revision)
+          );
+        const pending = optimistic(file);
+        return pending === null || pending === files.get(path)!.contents;
+      };
+      if ([...paths].every((path) => fileMatches(path))) {
+        const revisions = new Map<string, string>();
+        for (const path of paths) {
+          const current = snapshotOf({ ...target, relativePath: path });
+          revisions.set(path, current?.baselineRevision ?? files.get(path)!.revision);
         }
-        if (!current) {
-          const pending = optimistic(file);
-          if (pending !== null && pending !== captured.contents) {
-            changed = true;
-            break;
-          }
-        }
-        revisions.set(path, current?.baselineRevision ?? captured.revision);
-      }
-      if (!changed) {
         const isCurrent = () =>
           !unknownPending() &&
           !inputs.pending(target, paths) &&
-          [...paths].every((path) => {
-            const file = { ...target, relativePath: path };
-            const current = snapshotOf(file);
-            if (registry.isOpening(file)) return false;
-            if (current)
-              return (
-                !current.pending &&
-                !current.reading &&
-                !current.conflict &&
-                !current.error &&
-                current.draftSource === files.get(path)!.contents &&
-                current.baselineRevision === revisions.get(path)
-              );
-            const pending = optimistic(file);
-            return pending === null || pending === files.get(path)!.contents;
-          });
+          [...paths].every((path) => fileMatches(path, revisions.get(path)!));
         if (isCurrent()) return { ok: true, revisions, isCurrent };
       }
     }

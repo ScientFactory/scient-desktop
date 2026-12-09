@@ -7,8 +7,6 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
-// SCIENT-FORK: Scient's caller checks read the live owner's invocation policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -19,8 +17,6 @@ const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    // SCIENT-FORK: Scient's caller checks read the live owner's invocation policy.
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     EnvironmentTheme.EnvironmentThemeService,

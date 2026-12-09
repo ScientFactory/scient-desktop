@@ -1,6 +1,6 @@
 import "./latexOpeningPresentation.css";
 
-export const LATEX_DOCUMENT_PREPARATION_LABEL = "Preparing document…";
+const LATEX_DOCUMENT_PREPARATION_LABEL = "Preparing document…";
 
 /** The reading-area message from file admission until the document is parsed. */
 export function LatexDocumentPreparation() {

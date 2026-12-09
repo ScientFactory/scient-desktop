@@ -3,6 +3,21 @@ import { NodeSelection, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { MathInputController, type MathInputSnapshot } from "./controller";
 
+/** Unhides and focuses an equation node's TeX source field, when it has one. */
+function focusMathSource(
+  view: EditorView,
+  position: number,
+): HTMLInputElement | HTMLTextAreaElement | null {
+  const dom = view.nodeDOM(position) as HTMLElement | null;
+  const field = dom?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    ".scient-markdown-math-source",
+  );
+  if (!field) return null;
+  field.hidden = false;
+  field.focus();
+  return field;
+}
+
 /** Prose insertion uses schema nodes and the document's own history/serializer.
  * Existing equation fields register their own (inner) adapter. */
 export function markdownMathController(getView: () => EditorView | null): MathInputController {
@@ -57,47 +72,29 @@ export function markdownMathController(getView: () => EditorView | null): MathIn
       if (!type) return false;
       const node = type.create({ tex, delimiter: display ? "$$" : "\\(", display });
       const tr = closeHistory(view.state.tr.replaceSelectionWith(node));
-      const position =
-        tr.selection.$from.nodeBefore === node
-          ? tr.selection.from - node.nodeSize
-          : tr.selection.from;
       // replaceSelectionWith may split a paragraph for display math. Locate the
       // inserted object through its identity, never by matching repeated TeX.
-      let inserted: number | null = null;
+      let inserted = -1;
       tr.doc.descendants((child, pos) => {
         if (child === node) inserted = pos;
       });
-      if (inserted === null) return false;
-      tr.setSelection(NodeSelection.create(tr.doc, inserted ?? position));
+      if (inserted < 0) return false;
+      tr.setSelection(NodeSelection.create(tr.doc, inserted));
       view.dispatch(tr);
-      const dom = view.nodeDOM(inserted) as HTMLElement | null;
-      const field = dom?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-        ".scient-markdown-math-source",
+      focusMathSource(view, inserted)?.setSelectionRange(
+        Math.max(0, edit.selection.from - opening.length),
+        Math.max(0, edit.selection.to - opening.length),
       );
-      if (field) {
-        field.hidden = false;
-        field.focus();
-        field.setSelectionRange(
-          Math.max(0, edit.selection.from - opening.length),
-          Math.max(0, edit.selection.to - opening.length),
-        );
-      }
       return true;
     },
     focus() {
       const view = getView();
       if (view?.dom.contains(document.activeElement)) return;
-      if (view?.state.selection instanceof NodeSelection) {
-        const dom = view.nodeDOM(view.state.selection.from) as HTMLElement | null;
-        const field = dom?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-          ".scient-markdown-math-source",
-        );
-        if (field) {
-          field.hidden = false;
-          field.focus();
-          return;
-        }
-      }
+      if (
+        view?.state.selection instanceof NodeSelection &&
+        focusMathSource(view, view.state.selection.from)
+      )
+        return;
       view?.focus();
     },
   });

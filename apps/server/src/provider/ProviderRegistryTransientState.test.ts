@@ -17,11 +17,13 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { ScientProviderInstance } from "./ScientProviderInstance.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "./providerStatusCache.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -116,22 +118,6 @@ function authenticatedProvider(checkedAt: string): ServerProvider {
   };
 }
 
-function brokenManagedProvider(checkedAt: string): ServerProvider {
-  return {
-    ...authenticatedProvider(checkedAt),
-    status: "error",
-    auth: { status: "unknown", required: true },
-    message: "Claude is installed but failed to run.",
-    models: [],
-    connection: {
-      methods: ["claude_subscription"],
-      canDisconnect: false,
-      operation: null,
-      runtime: managedRuntime,
-    },
-  };
-}
-
 const BackgroundPolicyAlwaysRunLayer = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
   reportClientActivity: () => Effect.void,
   removeRpcClient: () => Effect.void,
@@ -163,8 +149,9 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
   const sourceChanges = yield* PubSub.unbounded<ServerProvider>();
   const registryChanges = yield* PubSub.unbounded<void>();
   const beforeRefreshSnapshotRef = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const credentialChanges = yield* PubSub.unbounded<{ readonly changedAt: number }>();
 
-  const makeInstance = (): ProviderInstance => ({
+  const makeInstance = (): ScientProviderInstance => ({
     instanceId: INSTANCE_ID,
     driverKind: DRIVER,
     continuationIdentity: {
@@ -194,6 +181,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
       throw new Error("Snapshot projection must not start an orchestration adapter.");
     },
     textGeneration: {} as ProviderInstance["textGeneration"],
+    credentialChanges: Stream.fromPubSub(credentialChanges),
   });
 
   const initialInstance = makeInstance();
@@ -247,6 +235,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
     registryChanges,
     makeInstance,
     cachePath,
+    credentialChanges,
   };
 });
 
@@ -430,6 +419,7 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
         });
         assert.strictEqual(failed[0]?.status, "warning");
         assert.strictEqual(failed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(failed[0]?.auth.rejected, true);
         assert.strictEqual(failed[0]?.connection?.canDisconnect, false);
 
         yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
@@ -466,38 +456,192 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
-  it.effect("lets a canonical managed-runtime failure take precedence until repair", () =>
+  it.effect("clears a failure only for a sign-in saved outside Scient after it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef, credentialChanges, beforeRefreshSnapshotRef } =
+          yield* makeHarness();
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+        yield* registry.refreshInstance(INSTANCE_ID);
+        yield* TestClock.setTime(1_000);
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Codex sign-in expired. Sign in again.",
+        });
+        let probes = 0;
+        yield* Ref.set(
+          beforeRefreshSnapshotRef,
+          Effect.sync(() => {
+            probes += 1;
+          }),
+        );
+
+        const cleared = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) => providers[0]?.auth.status === "authenticated"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
+        // Saved before the failure: the sign-in it proved broken, so nothing is checked.
+        yield* PubSub.publish(credentialChanges, { changedAt: 1_000 });
+        yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
+        const recovered = Option.getOrThrow(yield* Fiber.join(cleared));
+        assert.strictEqual(probes, 1);
+        assert.strictEqual(recovered[0]?.status, "ready");
+        assert.isUndefined(recovered[0]?.message);
+      }),
+    ),
+  );
+
+  it.effect("keeps a failure recorded after the sign-in saved outside Scient", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { registry, snapshotRef } = yield* makeHarness();
         yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
         yield* registry.refreshInstance(INSTANCE_ID);
+        // A newer failure landed after the check for a sign-in saved at 1_500 began.
+        yield* TestClock.setTime(2_000);
         yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
-          message: "OAuth access token has been revoked. Sign in again.",
+          message: "Codex sign-in expired. Sign in again.",
         });
 
-        yield* Ref.set(snapshotRef, brokenManagedProvider("2026-08-24T00:00:02.000Z"));
-        const broken = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(broken[0]?.status, "error");
-        assert.strictEqual(broken[0]?.auth.status, "unknown");
-        assert.strictEqual(broken[0]?.message, "Claude is installed but failed to run.");
-        assert.strictEqual(broken[0]?.connection?.runtime?.source, "scient_managed");
+        const checked = yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID, {
+          onlyIfAuthenticated: true,
+          changedAt: 1_500,
+        });
+        assert.strictEqual(checked[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(checked[0]?.message, "Codex sign-in expired. Sign in again.");
+      }),
+    ),
+  );
 
-        const repairedProvider = authenticatedProvider("2026-08-24T00:00:03.000Z");
+  it.effect("keeps a failure when the sign-in saved outside Scient is still signed out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef, credentialChanges } = yield* makeHarness();
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+        yield* registry.refreshInstance(INSTANCE_ID);
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Codex sign-in expired. Sign in again.",
+        });
+
+        const checked = yield* registry.streamChanges.pipe(
+          Stream.filter((providers) => providers[0]?.checkedAt === "2026-08-24T00:00:02.000Z"),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* Ref.set(snapshotRef, provider("2026-08-24T00:00:02.000Z"));
+        yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
+        const stillFailed = Option.getOrThrow(yield* Fiber.join(checked));
+        assert.strictEqual(stillFailed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(stillFailed[0]?.message, "Codex sign-in expired. Sign in again.");
+
+        // The failure is still there: the provider's own sign-in reported later does not hide it.
+        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:03.000Z"));
+        const refreshed = yield* registry.refreshInstance(INSTANCE_ID);
+        assert.strictEqual(refreshed[0]?.auth.status, "unauthenticated");
+        assert.strictEqual(refreshed[0]?.message, "Codex sign-in expired. Sign in again.");
+      }),
+    ),
+  );
+
+  it.effect("signs out only the model account whose sign-in failed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef } = yield* makeHarness();
+        const account = (id: string, sameAccountAs?: string) => ({
+          id,
+          name: id,
+          kind: "account" as const,
+          connected: true,
+          canDisconnect: true,
+          ...(sameAccountAs === undefined ? {} : { sameAccountAs }),
+        });
+        const signedIn = authenticatedProvider("2026-08-24T00:00:01.000Z");
+        // Like Scient Agent: sign-in is per account, with no provider-wide methods.
         yield* Ref.set(snapshotRef, {
-          ...repairedProvider,
+          ...signedIn,
           connection: {
-            ...repairedProvider.connection!,
-            runtime: managedRuntime,
+            ...signedIn.connection!,
+            methods: [],
+            accounts: [
+              account("chatgpt"),
+              account("chatgpt-device", "chatgpt"),
+              account("anthropic"),
+              account("other"),
+            ],
           },
         });
-        const repaired = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(repaired[0]?.status, "warning");
-        assert.strictEqual(repaired[0]?.auth.status, "unauthenticated");
-        assert.strictEqual(
-          repaired[0]?.message,
-          "OAuth access token has been revoked. Sign in again.",
+        yield* registry.refreshInstance(INSTANCE_ID);
+        const connected = (providers: ReadonlyArray<ServerProvider>) =>
+          Object.fromEntries(
+            (providers[0]?.connection?.accounts ?? []).map(({ id, connected }) => [id, connected]),
+          );
+        const allConnected = {
+          chatgpt: true,
+          "chatgpt-device": true,
+          anthropic: true,
+          other: true,
+        };
+
+        const unknown = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "missing",
+        });
+        assert.deepEqual(connected(unknown), allConnected);
+
+        // The main entry's failure reaches the entry that shares its sign-in.
+        yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "chatgpt",
+        });
+        const failed = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "anthropic",
+        });
+        assert.strictEqual(failed[0]?.status, "ready");
+        assert.strictEqual(failed[0]?.auth.status, "authenticated");
+        const bothFailed = { ...allConnected, chatgpt: false, "chatgpt-device": false };
+        assert.deepEqual(connected(failed), { ...bothFailed, anthropic: false });
+        assert.deepEqual(connected(yield* registry.refreshInstance(INSTANCE_ID)), {
+          ...bothFailed,
+          anthropic: false,
+        });
+
+        // A sign-in that names one account clears only that account's sign-in.
+        assert.deepEqual(
+          connected(
+            yield* registry.refreshInstanceAfterAccountChange(INSTANCE_ID, {
+              account: "chatgpt-device",
+            }),
+          ),
+          { ...allConnected, anthropic: false },
+        );
+        // So does a later successful turn on an account; another account's turn clears nothing.
+        assert.deepEqual(
+          connected(
+            yield* registry.clearProviderAccountAuthenticationFailure({
+              instanceId: INSTANCE_ID,
+              account: "other",
+            }),
+          ),
+          { ...allConnected, anthropic: false },
+        );
+        assert.deepEqual(
+          connected(
+            yield* registry.clearProviderAccountAuthenticationFailure({
+              instanceId: INSTANCE_ID,
+              account: "anthropic",
+            }),
+          ),
+          allConnected,
         );
       }),
     ),
@@ -545,39 +689,6 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           assert.strictEqual(afterFailure[0]?.auth.status, "unauthenticated");
         }),
       ),
-  );
-
-  it.effect("preserves the authentication failure when account verification is interrupted", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { registry, snapshotRef, beforeRefreshSnapshotRef } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
-        yield* registry.setProviderAuthenticationFailure({
-          instanceId: INSTANCE_ID,
-          message: "OAuth access token has been revoked. Sign in again.",
-        });
-
-        const refreshStarted = yield* Deferred.make<void>();
-        const releaseRefresh = yield* Deferred.make<void>();
-        yield* Ref.set(
-          beforeRefreshSnapshotRef,
-          Deferred.succeed(refreshStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseRefresh)),
-          ),
-        );
-        const verificationFiber = yield* registry
-          .refreshInstanceAfterAccountChange(INSTANCE_ID)
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(refreshStarted);
-        yield* Fiber.interrupt(verificationFiber);
-
-        yield* Ref.set(beforeRefreshSnapshotRef, Effect.void);
-        const afterInterruption = yield* registry.refreshInstance(INSTANCE_ID);
-        assert.strictEqual(afterInterruption[0]?.status, "warning");
-        assert.strictEqual(afterInterruption[0]?.auth.status, "unauthenticated");
-      }),
-    ),
   );
 
   it.effect("does not clear a newer authentication failure after successful verification", () =>

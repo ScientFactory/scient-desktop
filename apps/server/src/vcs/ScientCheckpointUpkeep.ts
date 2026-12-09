@@ -33,9 +33,9 @@ const cleanGitEnv = (): NodeJS.ProcessEnv => ({
 /** Wait this long after a repository's latest checkpoint, so a busy session runs upkeep once. */
 export const UPKEEP_QUIET_PERIOD = Duration.minutes(2);
 /** Run upkeep for one repository at most this often. */
-export const UPKEEP_MIN_INTERVAL = Duration.minutes(30);
+const UPKEEP_MIN_INTERVAL = Duration.minutes(30);
 /** After a failed run, leave the repository alone this long. */
-export const UPKEEP_FAILURE_BACKOFF = Duration.hours(6);
+const UPKEEP_FAILURE_BACKOFF = Duration.hours(6);
 /** How often the worker looks for due repositories. */
 export const UPKEEP_TICK = Duration.seconds(30);
 /** A larger repository may repack for a long time; stop it rather than hold it forever. */

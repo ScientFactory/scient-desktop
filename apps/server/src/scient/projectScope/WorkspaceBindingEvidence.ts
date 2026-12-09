@@ -11,8 +11,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../../sourceControl/sourceControlDefinitions.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
-import * as ServerConfig from "../../config.ts";
-import { isGitMissing, isPlainHostScratchDirectory } from "./scratchWorkspace.ts";
+import { isGitMissing, isOutsideGitAncestry } from "./scratchWorkspace.ts";
 import {
   type ObservedWorkspaceEvidence,
   WorkspaceBindingResolutionError,
@@ -31,7 +30,6 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsDrivers = yield* VcsDriverRegistry.VcsDriverRegistry;
-  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   // The project identity keys an SSH alias by the host it points at; evidence must agree.
   const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
 
@@ -261,17 +259,14 @@ const make = Effect.gen(function* () {
           : null,
       };
     }).pipe(
+      // Without Git, a folder with no .git in its ancestry is what Git would call "not a repository".
       Effect.catchIf(isGitMissing, (cause) =>
         Effect.gen(function* () {
-          if (
-            Option.isSome(config) &&
-            (yield* isPlainHostScratchDirectory(config.value, canonicalRoot).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            ))
-          ) {
-            return null;
-          }
+          const outsideGit = yield* isOutsideGitAncestry(canonicalRoot).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          if (outsideGit) return null;
           return yield* cause;
         }),
       ),

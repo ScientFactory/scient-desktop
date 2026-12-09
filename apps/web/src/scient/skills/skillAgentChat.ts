@@ -1,15 +1,7 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type PersonalSkillCandidate,
-} from "@t3tools/contracts";
+import type { EnvironmentId, PersonalSkillCandidate } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { useScratchProject } from "../../hooks/useScratchProject";
-import { readPreparedConnection, useEnvironmentScope } from "../../state/session";
-import { recordScientAnalytics } from "../analytics/client";
+import { useScratchAgentChat } from "../chat/useScratchAgentChat";
 
 /** Scient's built-in guide for writing skills, selected by name in the first message. */
 const AUTHORING = "$scient-skill-authoring";
@@ -17,34 +9,9 @@ const AUTHORING = "$scient-skill-authoring";
 /** Why a chat about a skill was opened: finish rough material, rename one, improve or fix one. */
 export type SkillChatPurpose = "finish" | "rename" | "improve" | "fix";
 
-/**
- * Opens a new chat, outside any project, with a first message written for the user. The user
- * reads it, can add to it, and sends it; the default agent then works on the skill.
- */
-export function useSkillAgentChat(environmentId: EnvironmentId) {
-  const newThread = useNewThreadHandler();
-  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  if (!canOperate || scratchWorkspaceRootFor(environmentId) === null) return undefined;
-  const record = (purpose: SkillChatPurpose, outcome: "ok" | "error") =>
-    recordScientAnalytics(readPreparedConnection(environmentId), {
-      name: "feature.used",
-      properties: { feature: "skills.personal.agent_chat", variant: purpose, outcome },
-    });
-  return async (prompt: string, purpose: SkillChatPurpose): Promise<boolean> => {
-    try {
-      const project = await openScratchProject(environmentId);
-      const opened = project
-        ? await newThread(scopeProjectRef(project.environmentId, project.id), { prompt })
-        : null;
-      record(purpose, opened ? "ok" : "error");
-      return opened !== null;
-    } catch (error) {
-      record(purpose, "error");
-      throw error;
-    }
-  };
-}
+/** Opens a scratch chat about a skill; rejects when opening threw. */
+export const useSkillAgentChat = (environmentId: EnvironmentId) =>
+  useScratchAgentChat<SkillChatPurpose>(environmentId, "skills.personal.agent_chat");
 
 const material = (candidate: PersonalSkillCandidate) => {
   const source = candidate.material;

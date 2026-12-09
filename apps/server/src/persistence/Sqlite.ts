@@ -11,7 +11,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 // SCIENT-FORK:START — independent schema ledger; never consumes a T3 migration number.
-import { runScientMigrations } from "../orchestration-v2/scient-fork/schema.ts";
+import { runScientMigrations } from "../orchestration-v2/scient-fork/scientMigrator.ts";
 // SCIENT-FORK:END
 import {
   cleanupRetiredThreadFilesystem,

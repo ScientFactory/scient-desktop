@@ -43,5 +43,3 @@ export const SCIENT_DESKTOP_IDENTITY = {
   desktopUpdateChannelPolicy: "user-selectable" as DesktopUpdateChannelPolicy,
   outboundTelemetryEnabled: false,
 } as const;
-
-export type ScientDesktopIdentity = typeof SCIENT_DESKTOP_IDENTITY;

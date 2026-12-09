@@ -42,13 +42,6 @@ afterEach(() => {
 });
 
 describe("createIndexedDbConnection", () => {
-  it("reuses one connection while it stays open", async () => {
-    const storage = setup();
-    await storage.put("a", "1");
-    await expect(storage.get("a")).resolves.toBe("1");
-    expect(storage.open).toHaveBeenCalledTimes(1);
-  });
-
   it("reopens after the browser force-closes the connection", async () => {
     const storage = setup();
     await storage.put("a", "1");

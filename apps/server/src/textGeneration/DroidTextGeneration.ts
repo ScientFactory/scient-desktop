@@ -1,4 +1,7 @@
-import { investigationUnsupported } from "@t3tools/provider-core/server/textGenerationOperations";
+import {
+  investigationUnsupported,
+  timeoutResponse,
+} from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -128,7 +131,7 @@ function lowestDroidEffort(
  */
 const BACKGROUND_AUTONOMY = "normal";
 
-const applyBackgroundAutonomyEffect = Effect.fn("DroidTextGeneration.applyBackgroundAutonomy")(
+const applyBackgroundAutonomy = Effect.fn("DroidTextGeneration.applyBackgroundAutonomy")(
   function* (
     runtime: Pick<DroidAcpRuntime, "getConfigOptions" | "setConfigOption">,
     operation: TextGenerationOperation,
@@ -170,11 +173,6 @@ const applyBackgroundAutonomyEffect = Effect.fn("DroidTextGeneration.applyBackgr
       ),
     ),
 );
-
-const applyBackgroundAutonomy = (
-  runtime: Pick<DroidAcpRuntime, "getConfigOptions" | "setConfigOption">,
-  operation: TextGenerationOperation,
-): Effect.Effect<void, TextGenerationError> => applyBackgroundAutonomyEffect(runtime, operation);
 
 /**
  * `environment` is the complete Droid process environment (the agent
@@ -477,7 +475,12 @@ export const makeDroidTextGeneration = Effect.fn("makeDroidTextGeneration")(func
         prompt,
         outputSchemaJson: outputSchema,
         modelSelection: input.modelSelection,
-      });
+      }).pipe(
+        timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+      );
 
       return {
         branch: sanitizeBranchFragment(generated.branch),

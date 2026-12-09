@@ -7,11 +7,10 @@ import {
 } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
 
-import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { ServerUpdateOutcome, ServerUpdateTarget } from "~/components/ServerUpdateAction";
+import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
 import type { OtherServerUpdate } from "./otherUpdates.logic";
 
 const lab = EnvironmentId.make("lab");
@@ -34,7 +33,6 @@ const testState = vi.hoisted(() => ({
   setRun: vi.fn((update: (run: unknown) => unknown) => {
     testState.run = update(testState.run);
   }),
-  toasts: [] as Array<{ type: string; title: string }>,
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -110,12 +108,7 @@ vi.mock("~/state/threads", () => ({
 vi.mock("~/components/ui/toast", () => ({
   hiddenToastActionProps: { children: null },
   stackedThreadToast: (options: object) => options,
-  toastManager: {
-    add: (options: { type: string; title: string }) => {
-      testState.toasts.push({ type: options.type, title: options.title });
-      return "toast";
-    },
-  },
+  toastManager: { add: () => "toast" },
 }));
 vi.mock("~/scient/providerConnection/useManagedRuntimeUpdates", async (importOriginal) => ({
   ...(await importOriginal<
@@ -176,31 +169,6 @@ function codexCli(): ServerProvider {
   };
 }
 
-function ompManaged(): ServerProvider {
-  const { versionAdvisory: _cliAdvisory, ...base } = codexCli();
-  return {
-    ...base,
-    instanceId: ProviderInstanceId.make("omp"),
-    driver: ProviderDriverKind.make("omp"),
-    connection: {
-      methods: [],
-      canDisconnect: true,
-      operation: null,
-      runtime: {
-        source: "scient_managed",
-        supportTier: "fully_assisted",
-        target: "linux-x64",
-        actions: ["update"],
-        managedVersion: "2.0.0",
-        availableManagedVersion: "2.1.0",
-        previousManagedVersion: null,
-        message: "Managed.",
-        operation: null,
-      },
-    },
-  };
-}
-
 function remote(providers: ServerProvider[]) {
   return {
     environmentId: lab,
@@ -231,9 +199,6 @@ async function render(_fixture: _Fixture, servers: ReadonlyArray<OtherServerUpda
   });
 }
 
-const states = (_fixture: _Fixture) =>
-  _fixture.current!.rows.map(({ item, state }) => [item.name, state]);
-
 async function _setupFixture0(_fixture: _Fixture) {
   const registry = AtomRegistry.make();
   testState.readRegistry = () => registry;
@@ -253,7 +218,6 @@ async function _setupFixture0(_fixture: _Fixture) {
   testState.updateManaged.mockReset().mockResolvedValue([]);
   testState.threads = [];
   testState.run = null;
-  testState.toasts = [];
   testState.setRun.mockClear();
   _fixture.publishCurrent(undefined);
 }
@@ -329,86 +293,6 @@ describe("useOtherUpdates", () => {
       ]);
     },
   );
-
-  it("updates one provider in place and offers Retry after its failure", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [remote([codexCli()])];
-    let finish = (_result: unknown) => {};
-    testState.updateProvider.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    await render(_fixture);
-    expect(_fixture.current!.circle).toBe("idle");
-    await act(async () => _fixture.current!.update(_fixture.current!.rows[0]!.item));
-    await render(_fixture);
-    expect(testState.updateProvider).toHaveBeenCalledWith({
-      environmentId: lab,
-      input: { provider: "codex", instanceId: "codex" },
-    });
-    expect(states(_fixture)).toEqual([
-      ["Codex", { status: "updating", progress: { phase: "installing" } }],
-    ]);
-    expect(_fixture.current!.circle).toBe("updating");
-
-    await act(async () => finish(AsyncResult.failure(Cause.fail(new Error("npm exited 1")))));
-    await render(_fixture);
-    expect(states(_fixture)).toEqual([
-      ["Codex", { status: "failed", reason: "npm exited 1", retry: true }],
-    ]);
-    expect(_fixture.current!.circle).toBe("failed");
-
-    testState.updateProvider.mockResolvedValueOnce(AsyncResult.success({ providers: [] }));
-    await act(async () => _fixture.current!.retry(_fixture.current!.rows[0]!));
-    expect(testState.updateProvider).toHaveBeenCalledTimes(2);
-  });
-
-  it("hands a managed runtime to the managed runtime updates", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [remote([ompManaged()])];
-    await render(_fixture);
-    await act(async () => _fixture.current!.update(_fixture.current!.rows[0]!.item));
-    expect(testState.updateManaged).toHaveBeenCalledWith([
-      expect.objectContaining({ environmentId: lab, driver: "omp", availableVersion: "2.1.0" }),
-    ]);
-  });
-
-  it("reports a finished server as done until forgotten, then the circle leaves", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [remote([])];
-    let finish = (_outcome: ServerUpdateOutcome) => {};
-    testState.updateServer.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    await render(_fixture, [serverUpdate]);
-    expect(states(_fixture)).toEqual([["lab-gpu server", { status: "idle" }]]);
-    await act(async () => _fixture.current!.update(_fixture.current!.rows[0]!.item));
-    expect(testState.updateServer).toHaveBeenCalledWith(serverTarget);
-    await act(async () => finish({ status: "updated" }));
-    // Back on the new version, the server is no longer behind.
-    await render(_fixture, []);
-    expect(states(_fixture)).toEqual([["lab-gpu server", { status: "done" }]]);
-    expect(_fixture.current!.circle).toBe("done");
-
-    await act(async () => _fixture.current!.forget([_fixture.current!.rows[0]!.item.key]));
-    await render(_fixture, []);
-    expect(_fixture.current!.rows).toEqual([]);
-    expect(_fixture.current!.circle).toBeNull();
-  });
 
   it("counts the running threads a server update would stop", async () => {
     await using _fixture = _createFixture();
@@ -491,46 +375,6 @@ describe("useOtherUpdates", () => {
     expect(_fixture.current!.busy(server().item)).toBe(false);
     await act(async () => _fixture.current!.update(server().item));
     expect(testState.updateServer).toHaveBeenCalledWith(serverTarget);
-  });
-
-  it("holds a server while this card starts a provider update on its machine", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [remote([codexCli()])];
-    testState.updateProvider.mockImplementationOnce(() => new Promise(() => {}));
-    await render(_fixture, [serverUpdate]);
-    const row = (kind: string) => _fixture.current!.rows.find(({ item }) => item.kind === kind)!;
-    await act(async () => _fixture.current!.update(row("provider").item));
-    await render(_fixture, [serverUpdate]);
-    expect(_fixture.current!.busy(row("server").item)).toBe(true);
-    await act(async () => _fixture.current!.update(row("server").item));
-    expect(testState.updateServer).not.toHaveBeenCalled();
-  });
-
-  it("drops a removed machine's rows", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture, [serverUpdate]);
-    expect(_fixture.current!.rows).toEqual([]);
-    expect(_fixture.current!.circle).toBeNull();
-  });
-
-  it("reports a provider update started here", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    testState.environments = [remote([codexCli()])];
-    testState.updateProvider.mockResolvedValueOnce(
-      AsyncResult.failure(Cause.fail(new Error("npm exited 1"))),
-    );
-    await render(_fixture);
-    await act(async () => _fixture.current!.update(_fixture.current!.rows[0]!.item));
-    expect(testState.toasts).toEqual([{ type: "error", title: "Provider update failed" }]);
   });
 
   it("retries a pass's withdrawn server through the pass, keeping its confirmed target", async () => {

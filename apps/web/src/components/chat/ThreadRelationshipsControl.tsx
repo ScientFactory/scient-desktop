@@ -221,7 +221,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             className={cn(
               THREAD_DETAILS_PANEL_CHEVRON_CLASS,
               "transition-transform",
-              !expanded && "-rotate-90",
+              !expanded && "-rotate-90 rtl:rotate-90",
             )}
           />
         </ThreadDetailsControl>
@@ -400,7 +400,7 @@ function RemoteSubagentRow(props: {
             status={status}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
+            <span className="block truncate text-start text-sm font-medium leading-4 text-foreground/85">
               {title}
             </span>
           </span>
@@ -422,7 +422,7 @@ function RemoteSubagentRow(props: {
             </span>
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="left">
+        <TooltipPopup side="inline-start">
           <LineageTooltipContent
             title={title}
             hint={
@@ -509,7 +509,7 @@ function DelegatedFromRow(props: {
             status={null}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
+            <span className="block truncate text-start text-sm font-medium leading-4 text-foreground/85">
               {title}
             </span>
           </span>
@@ -521,7 +521,7 @@ function DelegatedFromRow(props: {
             </span>
           ) : null}
         </TooltipTrigger>
-        <TooltipPopup side="left">
+        <TooltipPopup side="inline-start">
           <LineageTooltipContent
             title={title}
             hint={
@@ -994,7 +994,7 @@ export function ThreadRelationshipsPanel(props: {
           status={rowStatus}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
+          <span className="block truncate text-start text-sm font-medium leading-4 text-foreground/85">
             {threadTitle}
           </span>
         </span>
@@ -1035,7 +1035,7 @@ export function ThreadRelationshipsPanel(props: {
         >
           {relationshipContent}
         </TooltipTrigger>
-        <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+        <RelationshipPopup side="inline-start">{relationshipTooltip}</RelationshipPopup>
       </Tooltip>
     );
     if (workflowGroup && agent) {
@@ -1077,7 +1077,7 @@ export function ThreadRelationshipsPanel(props: {
               >
                 {relationshipContent}
               </TooltipTrigger>
-              <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
+              <RelationshipPopup side="inline-start">{relationshipTooltip}</RelationshipPopup>
             </Tooltip>
             <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
             <SharedTooltipTrigger
@@ -1108,7 +1108,7 @@ export function ThreadRelationshipsPanel(props: {
                     ? gt`Merge this conversation back into ${{ parentTitle }}`
                     : gt`Merge this conversation back into its source`
               }
-              side="left"
+              side="inline-start"
             />
             <span className="shrink-0 border border-transparent ps-1 pe-2.5 text-2xs font-medium text-muted-foreground">
               {threadRelationshipStatusLabel(rowStatus, m)}
@@ -1118,7 +1118,7 @@ export function ThreadRelationshipsPanel(props: {
           relationshipLink
         )}
         {canStop && agent ? (
-          <div className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          <div className="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
             <SharedTooltipTrigger
               render={
                 <ThreadDetailsControl
@@ -1136,7 +1136,7 @@ export function ThreadRelationshipsPanel(props: {
                   <T>Stop subagent</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               {stoppingId === threadId ? (
                 <Spinner aria-hidden size="xs" />

@@ -72,7 +72,9 @@ export function OfficePages(props: {
     if (!root || !row || !anchor.current) return;
     root.scrollTop =
       row.offsetTop + anchor.current.fraction * row.offsetHeight - root.clientHeight / 2;
-    root.scrollLeft = (root.scrollWidth - root.clientWidth) / 2;
+    // Right to left, scrollLeft starts at 0 on the right and goes negative.
+    const middle = (root.scrollWidth - root.clientWidth) / 2;
+    root.scrollLeft = root.matches(":dir(rtl)") ? -middle : middle;
   }, [zoom]);
   // And reports where the reader is, which a file reopens at.
   const reportPlace = () => {
@@ -88,10 +90,12 @@ export function OfficePages(props: {
     }
   };
   // SCIENT-FORK:END
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the scroll container width and debounce raster resizing, releasing the observer and timer on unmount.
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
+  useLayoutEffect(() => {
     const root = scroller.current;
     if (!root) return;
+    // Pages mount in timer batches that can run before the first resize callback; at width 0 every page has zero height and early page jumps land short.
+    setWidth(root.clientWidth);
     let timer: ReturnType<typeof setTimeout>;
     const unobserve = observeResize(root, ([entry]) => {
       if (!entry) return;
@@ -118,6 +122,8 @@ export function OfficePages(props: {
     pending.current = null;
   };
   // SCIENT-FORK:END
+  // The caller already chose the page for a jump; its scroll event must not re-derive one, since a jump clamped at the bottom would read as the last page.
+  const programmaticScrollTop = useRef<number>(undefined);
   useImperativeHandle(
     props.scrollRef,
     () =>
@@ -130,13 +136,16 @@ export function OfficePages(props: {
           setMounted((count) => Math.max(count, index + 1));
           return;
         }
-        pending.current = null;
+        // A page layout has not added yet is jumped to once it has.
+        pending.current = page ? null : { index, y };
         // SCIENT-FORK:END
         if (row && page) {
           const root = scroller.current;
+          const before = root?.scrollTop;
           root?.scrollTo({
             top: row.offsetTop + y * scaleAt(page, width) - 24, // SCIENT-FORK
           });
+          if (root && root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
           // SCIENT-FORK:START — a page among the last mounted cannot reach the top of the view
           // yet: scroll again as more mount, unless a newer jump comes or the reader moves first.
           if (
@@ -151,6 +160,13 @@ export function OfficePages(props: {
     [props.pages, width, zoom], // SCIENT-FORK
   );
   // SCIENT-FORK:START — finish pending jumps after measurement and mounting.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a jump to a page the new page list does not have, so a later document never takes it, and mount the page it has.
+  useEffect(() => {
+    const target = pending.current;
+    if (!target) return;
+    if (target.index >= props.pages.length) pending.current = null;
+    else setMounted((count) => Math.max(count, target.index + 1));
+  }, [props.pages]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the container DOM node to a page once the page it was asked for has mounted
   useLayoutEffect(() => {
     const target = pending.current;
@@ -162,10 +178,11 @@ export function OfficePages(props: {
   return (
     <div
       ref={scroller}
-      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none"
+      tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
+      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       data-office-pages
       // SCIENT-FORK:START — the reader moving cancels a jump still waiting for its pages.
-      tabIndex={-1}
       onPointerDown={stopPending}
       onWheel={stopPending}
       onKeyDown={(event) => {
@@ -177,7 +194,13 @@ export function OfficePages(props: {
         keepAnchor(); // SCIENT-FORK
         reportPlace(); // SCIENT-FORK
         const root = scroller.current;
-        if (!root || !props.onPageChange) return;
+        if (!root) return;
+        const programmaticTop = programmaticScrollTop.current;
+        if (programmaticTop !== undefined) {
+          programmaticScrollTop.current = undefined;
+          if (Math.abs(root.scrollTop - programmaticTop) <= 1) return;
+        }
+        if (!props.onPageChange) return;
         if (
           root.scrollHeight > root.clientHeight &&
           root.scrollTop + root.clientHeight >= root.scrollHeight - 1

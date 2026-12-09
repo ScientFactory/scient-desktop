@@ -241,23 +241,3 @@ it.effect(
       assert.notInclude(after.requests, "pending");
     }).pipe(Effect.provide(layerTest)),
 );
-
-it.effect("a parent's Stop leaves a fully settled idle child without a Stop or any event", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const events = yield* EventStore.EventStoreV2;
-    const { parentThreadId, childThreadId } = yield* stoppedChild("settled", false);
-    const before = yield* childStopState(childThreadId);
-    const sequenceBefore = yield* events.latestSequence();
-
-    yield* threads.stopDelegatedTasks({
-      threadId: parentThreadId,
-      commandId: CommandId.make("stop-idle-settle:settled"),
-    });
-
-    assert.equal(yield* events.latestSequence(), sequenceBefore);
-    assert.deepEqual(yield* childStopState(childThreadId), before);
-    assert.equal(before.interruptRequests, 0);
-    assert.isFalse(before.stopRequested);
-  }).pipe(Effect.provide(layerTest)),
-);

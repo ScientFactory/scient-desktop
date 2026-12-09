@@ -100,27 +100,6 @@ export interface OverleafWorkspaceSnapshot {
 
 const NO_UNREADABLE_RECORDS: ReadonlyArray<ScientOverleafUnreadableRecord> = [];
 
-const EMPTY: OverleafWorkspaceSnapshot = {
-  loaded: false,
-  connections: [],
-  unreadableRecords: NO_UNREADABLE_RECORDS,
-  listRead: 0,
-  error: null,
-  statuses: new Map(),
-  remoteStates: new Map(),
-  syncing: new Set(),
-  lastSync: new Map(),
-  reviews: new Map(),
-  syncedAt: new Map(),
-  previewing: new Set(),
-  previewErrors: new Map(),
-  previewNotes: new Map(),
-  outdated: new Set(),
-  conflictChoices: new Map(),
-  fileDecisions: new Map(),
-  submittedDecisions: new Map(),
-};
-
 /** What one workspace view lists: its links and their status as this workspace reads them. */
 type WorkspacePart = Pick<
   OverleafWorkspaceSnapshot,
@@ -156,6 +135,7 @@ const EMPTY_LIFECYCLE: Lifecycle = {
   fileDecisions: new Map(),
   submittedDecisions: new Map(),
 };
+const EMPTY: OverleafWorkspaceSnapshot = { ...EMPTY_PART, ...EMPTY_LIFECYCLE };
 
 const snapshots = new Map<string, WorkspacePart>();
 /** Lifecycle maps by environment; inside, every map is keyed by connection ID. */
@@ -169,6 +149,19 @@ const listeners = new Map<string, Set<() => void>>();
 const keyOf = (environmentId: EnvironmentId, workspaceRoot: string) =>
   `${environmentId}\u0000${workspaceRoot}`;
 const environmentOf = (key: string) => key.slice(0, key.indexOf("\u0000")) as EnvironmentId;
+
+/** A copy of the map without one key. */
+function withoutKey<K, V>(map: ReadonlyMap<K, V>, key: K): Map<K, V> {
+  const next = new Map(map);
+  next.delete(key);
+  return next;
+}
+/** A copy of the set without one member. */
+function withoutMember<T>(set: ReadonlySet<T>, member: T): Set<T> {
+  const next = new Set(set);
+  next.delete(member);
+  return next;
+}
 
 function viewOf(key: string): OverleafWorkspaceSnapshot {
   let view = views.get(key);
@@ -333,11 +326,7 @@ function markOverleafOutdated(environmentId: EnvironmentId, connectionId: string
   // A read of the changes already on its way may predate the other sync.
   reviewVersions.set(versionKey, (reviewVersions.get(versionKey) ?? 0) + 1);
   updateLifecycle(environmentId, (current) => {
-    const without = <V>(map: ReadonlyMap<string, V>) => {
-      const next = new Map(map);
-      next.delete(connectionId);
-      return next;
-    };
+    const without = <V>(map: ReadonlyMap<string, V>) => withoutKey(map, connectionId);
     return {
       ...current,
       reviews: without(current.reviews),
@@ -630,16 +619,10 @@ export function recordOverleafSync(
     }
     let { fileDecisions, submittedDecisions, conflictChoices } = current;
     if (result._tag === "synced") {
-      const spentChoices = new Map(conflictChoices);
-      spentChoices.delete(connectionId);
-      conflictChoices = spentChoices;
+      conflictChoices = withoutKey(conflictChoices, connectionId);
       // Applied: the decisions it carried are spent.
-      const spentDecisions = new Map(fileDecisions);
-      spentDecisions.delete(connectionId);
-      fileDecisions = spentDecisions;
-      const spentSubmitted = new Map(submittedDecisions);
-      spentSubmitted.delete(connectionId);
-      submittedDecisions = spentSubmitted;
+      fileDecisions = withoutKey(fileDecisions, connectionId);
+      submittedDecisions = withoutKey(submittedDecisions, connectionId);
       // A review only partly applied is neither what happened nor what the next sync does.
       if (cameIn)
         reviews.set(connectionId, {
@@ -658,10 +641,8 @@ export function recordOverleafSync(
       submittedDecisions = record;
     }
     // A sync's own result says what it did first; a read's note no longer describes the tab.
-    const previewNotes = new Map(current.previewNotes);
-    previewNotes.delete(connectionId);
-    const outdated = new Set(current.outdated);
-    outdated.delete(connectionId);
+    const previewNotes = withoutKey(current.previewNotes, connectionId);
+    const outdated = withoutMember(current.outdated, connectionId);
     const remoteStates = new Map(current.remoteStates);
     if (sameAsOverleaf) remoteStates.set(connectionId, "same");
     else if (result._tag === "synced") remoteStates.delete(connectionId);
@@ -716,11 +697,7 @@ export function forgetOverleafConnection(environmentId: EnvironmentId, connectio
   reviewVersions.set(versionKey, (reviewVersions.get(versionKey) ?? 0) + 1);
   remoteCheckedAt.delete(versionKey);
   updateLifecycle(environmentId, (current) => {
-    const without = <V>(map: ReadonlyMap<string, V>) => {
-      const next = new Map(map);
-      next.delete(connectionId);
-      return next;
-    };
+    const without = <V>(map: ReadonlyMap<string, V>) => withoutKey(map, connectionId);
     return {
       ...current,
       remoteStates: without(current.remoteStates),
@@ -749,8 +726,7 @@ const reviewKeyOf = (environmentId: EnvironmentId, connectionId: string) =>
 /** A read of a link's changes starts; returns what its answer must still match. */
 export function beginOverleafPreview(environmentId: EnvironmentId, connectionId: string): number {
   updateLifecycle(environmentId, (current) => {
-    const outdated = new Set(current.outdated);
-    outdated.delete(connectionId);
+    const outdated = withoutMember(current.outdated, connectionId);
     return { ...current, previewing: new Set(current.previewing).add(connectionId), outdated };
   });
   return reviewVersions.get(reviewKeyOf(environmentId, connectionId)) ?? 0;
@@ -775,8 +751,7 @@ export function finishOverleafPreview(
   const superseded = current !== startedAt;
   if (!superseded && outcome._tag === "review") reviewVersions.set(versionKey, current + 1);
   updateLifecycle(environmentId, (snapshot) => {
-    const previewing = new Set(snapshot.previewing);
-    previewing.delete(connectionId);
+    const previewing = withoutMember(snapshot.previewing, connectionId);
     if (superseded) return { ...snapshot, previewing };
     const previewErrors = new Map(snapshot.previewErrors);
     const previewNotes = new Map(snapshot.previewNotes);
@@ -841,6 +816,23 @@ export function useOverleafWorkspace(
   return useSyncExternalStore(subscribe, () => (key === null ? EMPTY : viewOf(key)));
 }
 
+/** Listens to each workspace view `rootsKey` names (joined by NUL); `load` also loads each. */
+function subscribeRoots(
+  environmentId: EnvironmentId,
+  rootsKey: string,
+  listener: () => void,
+  options: { readonly load: boolean },
+): () => void {
+  const roots = rootsKey === "" ? [] : rootsKey.split("\u0000");
+  const unsubscribes = roots.map((root) =>
+    subscribeOverleafWorkspace(environmentId, root, listener),
+  );
+  if (options.load) for (const root of roots) void loadOverleafWorkspace(environmentId, root);
+  return () => {
+    for (const unsubscribe of unsubscribes) unsubscribe();
+  };
+}
+
 /**
  * Unreadable link records belong to the environment, so each workspace list reports
  * them all: this is the list most recently loaded among the given workspaces.
@@ -850,16 +842,8 @@ export function useOverleafUnreadableRecords(
   workspaceRoots: ReadonlyArray<string>,
 ): ReadonlyArray<ScientOverleafUnreadableRecord> {
   const rootsKey = workspaceRoots.join("\u0000");
-  const subscribe = (listener: () => void) => {
-    const roots = rootsKey === "" ? [] : rootsKey.split("\u0000");
-    const unsubscribes = roots.map((root) =>
-      subscribeOverleafWorkspace(environmentId, root, listener),
-    );
-    for (const root of roots) void loadOverleafWorkspace(environmentId, root);
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  };
+  const subscribe = (listener: () => void) =>
+    subscribeRoots(environmentId, rootsKey, listener, { load: true });
   return useSyncExternalStore(subscribe, () => {
     let latest: OverleafWorkspaceSnapshot | null = null;
     for (const root of workspaceRoots) {
@@ -879,16 +863,8 @@ export function useNoOverleafLinks(
   workspaceRoots: ReadonlyArray<string>,
 ): boolean {
   const rootsKey = workspaceRoots.join("\u0000");
-  const subscribe = (listener: () => void) => {
-    const roots = rootsKey === "" ? [] : rootsKey.split("\u0000");
-    const unsubscribes = roots.map((root) =>
-      subscribeOverleafWorkspace(environmentId, root, listener),
-    );
-    for (const root of roots) void loadOverleafWorkspace(environmentId, root);
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  };
+  const subscribe = (listener: () => void) =>
+    subscribeRoots(environmentId, rootsKey, listener, { load: true });
   return useSyncExternalStore(subscribe, () =>
     workspaceRoots.every((root) => {
       const view = viewOf(keyOf(environmentId, root));
@@ -903,15 +879,8 @@ export function useOverleafListError(
   workspaceRoots: ReadonlyArray<string>,
 ): string | null {
   const rootsKey = workspaceRoots.join("\u0000");
-  const subscribe = (listener: () => void) => {
-    const roots = rootsKey === "" ? [] : rootsKey.split("\u0000");
-    const unsubscribes = roots.map((root) =>
-      subscribeOverleafWorkspace(environmentId, root, listener),
-    );
-    return () => {
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  };
+  const subscribe = (listener: () => void) =>
+    subscribeRoots(environmentId, rootsKey, listener, { load: false });
   return useSyncExternalStore(subscribe, () => {
     for (const root of workspaceRoots) {
       const { error } = viewOf(keyOf(environmentId, root));

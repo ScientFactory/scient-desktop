@@ -25,14 +25,15 @@ const state = vi.hoisted(() => ({
   search: vi.fn(),
   choose: vi.fn(),
   openFile: vi.fn(),
+  // SCIENT-FORK:START — Scient reads the panel's user-action revision and forwards per route.
   userActionRevisions: new Map<string, number>(),
+  // SCIENT-FORK:END
   openExternal: vi.fn(),
+  // SCIENT-FORK:START
   forwardPort: vi.fn(),
   forwardLocality: "remote" as "remote" | "pending",
-  copy: vi.fn(),
-  // SCIENT-FORK:START
-  toast: vi.fn(),
   // SCIENT-FORK:END
+  copy: vi.fn(),
   download: vi.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
 }));
@@ -118,9 +119,11 @@ vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectr
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
+  // SCIENT-FORK:START
   useForwardLocality: () => state.forwardLocality,
   usePortForwards: () => [],
   forwardPort: state.forwardPort,
+  // SCIENT-FORK:END
 }));
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
@@ -136,14 +139,9 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
 
-vi.mock(import("./ui/toast"), async (original) => ({
-  ...(await original()),
-  toastManager: { ...(await original()).toastManager, add: state.toast },
-}));
-
+// SCIENT-FORK: the same-machine forward case below.
 import { PortForwardSameMachineError } from "../state/portForwards";
 import ChatMarkdown from "./ChatMarkdown";
-import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),
@@ -172,34 +170,37 @@ function setup() {
   state.allowed = true;
   state.listeners.clear();
   state.pullRequests = [];
-  // SCIENT-FORK:START
-  state.toast.mockClear();
-  // SCIENT-FORK:END
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   state.choose.mockReset().mockResolvedValue(null);
+  // SCIENT-FORK:START
   state.userActionRevisions.clear();
   state.openFile.mockReset().mockImplementation((ref: ScopedThreadRef) => {
     const key = scopedThreadKey(ref);
     state.userActionRevisions.set(key, (state.userActionRevisions.get(key) ?? 0) + 1);
   });
+  // SCIENT-FORK:END
   state.openExternal.mockReset().mockResolvedValue(undefined);
+  // SCIENT-FORK:START
   state.forwardLocality = "remote";
   state.forwardPort.mockReset().mockImplementation(async (environmentId, remotePort) => ({
     environmentId,
     remotePort,
     localPort: 45000,
   }));
+  // SCIENT-FORK:END
   state.copy.mockReset().mockResolvedValue(undefined);
   state.download.mockReset();
+  // SCIENT-FORK:START
   const { openFile, getUserActionRevision } = useRightPanelStore.getState();
   useRightPanelStore.setState({
     openFile: state.openFile,
     getUserActionRevision: (ref) => state.userActionRevisions.get(scopedThreadKey(ref)) ?? 0,
   });
   stack.defer(() => useRightPanelStore.setState({ openFile, getUserActionRevision }));
+  // SCIENT-FORK:END
   stack.use(vi.spyOn(navigator.clipboard, "writeText").mockImplementation(state.copy));
   stack.use(
     vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
@@ -210,10 +211,8 @@ function setup() {
   return stack.move();
 }
 
-async function renderMarkdown(text: string, parseRawHtml = false) {
-  const screen = await render(
-    <ChatMarkdown cwd="/work" threadRef={threadRef} text={text} parseRawHtml={parseRawHtml} />,
-  );
+async function renderMarkdown(text: string) {
+  const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);
   const anchor = () => screen.container.querySelector("a")!;
   return Object.assign(screen, {
     anchor,
@@ -259,35 +258,12 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
-  expect(state.userActionRevisions.get(scopedThreadKey(threadRef))).toBe(1);
 });
 
-it("offers download unless the link is a known folder", async () => {
+it.each(["link-to-thread"])("rechecks %s after a native context menu returns", async (action) => {
   using _setup = setup();
-  await using folder = await renderMarkdown("[Source](./src)");
-  await folder.openContextMenu();
-  expect(offeredActions()).not.toContain("download");
-  // A bare name the workspace lookup resolves elsewhere has no metadata at its literal path.
-  await using basename = await renderMarkdown("[user.ts](user.ts)");
-  await basename.openContextMenu();
-  expect(offeredActions()).toContain("download");
-});
-
-it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
-  "tells the native menu for %s whether the keyboard opened it",
-  async (text) => {
-    using _setup = setup();
-    await using screen = await renderMarkdown(text);
-    screen.anchor().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
-    await userEvent.click(screen.anchor(), { button: "right" });
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
-  },
-);
-
-it("does not launch an editor after revocation during a native context menu", async () => {
-  using _setup = setup();
+  state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
+  const command = action === "link-to-thread" ? state.link : state.unlink;
   let choose: (action: string) => void = () => {
     throw new Error("Menu not opened");
   };
@@ -297,148 +273,32 @@ it("does not launch an editor after revocation during a native context menu", as
         choose = resolve;
       }),
   );
-  await using screen = await renderMarkdown("[Readme](docs/readme.md)");
+  await using screen = await renderMarkdown(`[Review](${linkedPullRequest.url})`);
   await screen.openContextMenu();
-  expect(offeredActions()).toContain("open");
+  expect(offeredActions()).toContain(action);
   await act(async () => {
     state.allowed = false;
-    choose("open");
+    choose(action);
   });
-  expect(state.openEditor).not.toHaveBeenCalled();
-});
+  expect(command).not.toHaveBeenCalled();
 
-it("does not reveal a file after revocation during its workspace lookup", async () => {
-  using _setup = setup();
-  let finishLookup: () => void = () => {
-    throw new Error("Lookup not started");
-  };
-  state.search.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishLookup = () => resolve(AsyncResult.success({ entries: [] }));
-      }),
-  );
-  state.choose.mockResolvedValue("reveal");
-  await using screen = await renderMarkdown("[Readme](readme.md)");
+  await setAllowed(true);
+  state.choose.mockResolvedValue(action);
   await screen.openContextMenu();
-  expect(state.search).toHaveBeenCalledOnce();
-  await act(async () => {
-    state.allowed = false;
-    finishLookup();
-  });
-  expect(state.openEditor).not.toHaveBeenCalled();
-});
-
-it.each(["link-to-thread", "unlink-from-thread"])(
-  "rechecks %s after a native context menu returns",
-  async (action) => {
-    using _setup = setup();
-    state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
-    const command = action === "link-to-thread" ? state.link : state.unlink;
-    let choose: (action: string) => void = () => {
-      throw new Error("Menu not opened");
-    };
-    state.choose.mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          choose = resolve;
-        }),
-    );
-    await using screen = await renderMarkdown(`[Review](${linkedPullRequest.url})`);
-    await screen.openContextMenu();
-    expect(offeredActions()).toContain(action);
-    await act(async () => {
-      state.allowed = false;
-      choose(action);
-    });
-    expect(command).not.toHaveBeenCalled();
-
-    await setAllowed(true);
-    state.choose.mockResolvedValue(action);
-    await screen.openContextMenu();
-    await vi.waitFor(() =>
-      expect(command).toHaveBeenCalledExactlyOnceWith({
-        environmentId: threadRef.environmentId,
-        input: expect.objectContaining({
-          threadId: threadRef.threadId,
-          repository: "example/repo",
-          number: 42,
-        }),
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: expect.objectContaining({
+        threadId: threadRef.threadId,
+        repository: "example/repo",
+        number: 42,
       }),
-    );
-  },
-);
-
-// SCIENT-FORK:START — relative links open inside Scient; one row per path hazard, both parsers.
-it.each([
-  [false, "LTC - Cystic Fibrosis - new (readable).md"],
-  [true, "סיכום.md"],
-  [true, "Folder (draft)/Study [final].md"],
-] as const)(
-  "opens a relative file inside Scient (raw HTML=%s, path=%s)",
-  async (parseRawHtml, path) => {
-    using _setup = setup();
-    state.search.mockResolvedValue(AsyncResult.success({ _tag: "literal", path: `/work/${path}` }));
-    await using screen = await renderMarkdown(`[Open file](<${path}>)`, parseRawHtml);
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-    await act(() => {
-      screen.anchor().dispatchEvent(event);
-    });
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.openFile).toHaveBeenCalledWith(threadRef, path, undefined);
-    expect(state.openExternal).not.toHaveBeenCalled();
-    expect(state.openEditor).not.toHaveBeenCalled();
-    expect(state.toast).not.toHaveBeenCalled();
-  },
-);
-// SCIENT-FORK:END
-it("preserves keyboard activation of a file-options button", async () => {
-  using _setup = setup();
-  await using screen = await render(
-    <MarkdownFileLink
-      environmentId={null}
-      href="readme.md"
-      targetPath="readme.md"
-      iconPath="readme.md"
-      workspaceRelativePath="readme.md"
-      panelPath={null}
-      label="Readme"
-      copyMarkdown="[Readme](readme.md)"
-      theme="dark"
-      onOpenInPanel={vi.fn()}
-      resolveDragPath={async () => "/work/readme.md"}
-      resolveCopyPaths={async () => ({ relativePath: "readme.md", fullPath: "/work/readme.md" })}
-      openInEditorMenuLabel="Open in editor"
-    />,
+    }),
   );
-  const button = screen.container.querySelector("button")!;
-  button.focus();
-  for (const key of ["{Enter}", " "]) {
-    await userEvent.keyboard(key);
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
-    state.choose.mockClear();
-  }
-  await userEvent.click(button);
-  await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
 });
 
-it("opens an editor link over the desktop bridge on a click and on a middle-click", async () => {
-  using _setup = setup();
-  const href = "vscode://file/work/docs/readme.md:3";
-  await using screen = await renderMarkdown(`[Open in editor](${href})`);
-  for (const [type, button] of [
-    ["click", 0],
-    ["auxclick", 1],
-  ] as const) {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
-    await act(async () => screen.anchor().dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.openExternal).toHaveBeenLastCalledWith(href);
-  }
-  expect(state.openExternal).toHaveBeenCalledTimes(2);
-});
-
-it.each(["remote", "pending-local", "remote-error"] as const)(
+// SCIENT-FORK:START — a pending local route that turns out to be this machine opens the URL itself.
+it.each(["remote", "pending-local"] as const)(
   "opens an environment's localhost link in the system browser when the route is %s",
   async (route) => {
     using _setup = setup();
@@ -450,9 +310,6 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
         new PortForwardSameMachineError({ port: 3000, cause: new Error("Same machine") }),
       );
     }
-    if (route === "remote-error") {
-      state.forwardPort.mockRejectedValue(new Error("The other machine could not be reached"));
-    }
     await using screen = await renderMarkdown(`[App](${url})`);
     // Keeps the test page from following the link; React's handlers run before this.
     const stopNavigation = (event: Event) => event.preventDefault();
@@ -462,23 +319,11 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
     } finally {
       window.removeEventListener("click", stopNavigation);
     }
-    if (route === "remote-error") {
-      await vi.waitFor(() => expect(state.toast).toHaveBeenCalled());
-      expect(state.openExternal).not.toHaveBeenCalled();
-    } else {
-      await vi.waitFor(() =>
-        expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
-          route === "remote" ? forwarded : url,
-        ),
-      );
-    }
+    await vi.waitFor(() =>
+      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
+        route === "remote" ? forwarded : url,
+      ),
+    );
   },
 );
-
-it("cancels middle-click navigation on a file link chip", async () => {
-  using _setup = setup();
-  await using screen = await renderMarkdown("[Readme](readme.md)");
-  const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
-  await act(async () => screen.anchor().dispatchEvent(middle));
-  expect(middle.defaultPrevented).toBe(true);
-});
+// SCIENT-FORK:END

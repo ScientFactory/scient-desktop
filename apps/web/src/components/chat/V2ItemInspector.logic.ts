@@ -1,6 +1,35 @@
 import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { turnItemHasDetail } from "@t3tools/client-runtime/work-log/item-detail";
-import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
+
+export function fileReadNotFoundText(
+  item: OrchestrationV2TurnItem,
+  output: string | null,
+  cwd: string | undefined,
+): string | null {
+  if (item.type !== "dynamic_tool" || item.status !== "failed") return null;
+  const match = /^(File not found:)[ \t]*([^\r\n]+)$/.exec(output?.trim() ?? "");
+  const path = match?.[2]?.trim();
+  if (!match || !path) return null;
+  if (isHostPath(path)) return `${match[1]} ${path}`;
+
+  const paths = collectToolFilePaths({ input: item.input });
+  const [inputPath] = paths;
+  const relative = path.replaceAll("\\", "/").replace(/^\.\//, "");
+  const absoluteInput =
+    paths.length === 1 &&
+    inputPath &&
+    isHostPath(inputPath) &&
+    inputPath.replaceAll("\\", "/").endsWith(`/${relative}`)
+      ? inputPath
+      : undefined;
+  const resolvedPath = absoluteInput ?? (cwd ? resolveWorkspaceFilePath(path, cwd) : path);
+  return `${match[1]} ${resolvedPath}`;
+}
 
 function editPath(path: string, workspaceRoot: string | undefined): string {
   return workspaceRoot ? resolveWorkspaceFilePath(path, workspaceRoot) : path;
@@ -15,7 +44,9 @@ function formatFileChangeLine(
   const fileType = fileTypes ? ` (${fileTypes})` : "";
   const { operation, oldPath } = change;
   if (oldPath) {
-    return `${operation} ${editPath(oldPath, workspaceRoot)} → ${path}${fileType}`;
+    // SCIENT-FORK:START
+    return `${operation} ${arrowSequence([editPath(oldPath, workspaceRoot), `${path}${fileType}`])}`;
+    // SCIENT-FORK:END
   }
   return `${operation} ${path}${fileType}`;
 }

@@ -1,4 +1,6 @@
 export {
+  BROWSER_ERROR_CODES,
+  credentialAgeBucket,
   modelKey,
   type CommandCategory,
   type FailureCategory,
@@ -9,7 +11,12 @@ export {
   type NormalizationContext,
   type NormalizedEvent,
 } from "./contract.ts";
-export { analyticsFailureClass, analyticsFailureCode } from "./failureCodes.ts";
+export {
+  analyticsAuthFailure,
+  analyticsFailureClass,
+  analyticsFailureCode,
+  type AuthFailure,
+} from "./failureCodes.ts";
 export {
   createAnalyticsRuntime,
   type AnalyticsRuntime,

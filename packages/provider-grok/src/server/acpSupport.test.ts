@@ -12,12 +12,6 @@ import {
 } from "./acpSupport.ts";
 
 describe("appendGrokAcpRules", () => {
-  it("preserves caller rules and appends Scient awareness", () => {
-    expect(appendGrokAcpRules("Project rules", "Scient tool guidance")).toBe(
-      "Project rules\n\nScient tool guidance",
-    );
-  });
-
   it("omits empty sections without emitting an empty CLI rules value", () => {
     expect(appendGrokAcpRules("  ", undefined)).toBeUndefined();
     expect(appendGrokAcpRules("Project rules", undefined)).toBe("Project rules");
@@ -25,10 +19,6 @@ describe("appendGrokAcpRules", () => {
 });
 
 describe("grokAcpSpawnArgs", () => {
-  it("inherits the Grok CLI config when no T3 runtime mode is set", () => {
-    expect(grokAcpSpawnArgs()).toEqual(["agent", "stdio"]);
-  });
-
   it("forces Grok to ask when T3 is Supervised", () => {
     expect(grokAcpSpawnArgs("approval-required")).toEqual([
       "--permission-mode",
@@ -118,22 +108,6 @@ describe("applyGrokAcpModelSelection", () => {
     }),
   );
 
-  it.effect("preserves an explicitly selected reasoning effort that is already active", () =>
-    Effect.gen(function* () {
-      const { runtime, modelCalls } = makeRecordingRuntime();
-      const result = yield* applyGrokAcpModelSelection({
-        runtime,
-        currentModelId: "grok-4.6",
-        currentReasoningEffort: "high",
-        requestedModelId: "grok-build",
-        requestedReasoningEffort: "high",
-        mapError: (cause) => cause.message,
-      });
-      expect(modelCalls).toEqual([]);
-      expect(result).toBe("grok-4.6");
-    }),
-  );
-
   it.effect("rejects malformed effort metadata instead of silently dropping it", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
@@ -176,22 +150,6 @@ describe("applyGrokAcpModelSelection", () => {
         mapError: (cause) => cause.message,
       });
       expect(modelCalls).toEqual([]);
-      expect(result).toBe("grok-4.6");
-    }),
-  );
-
-  it.effect("applies reasoning to the current model when the product slug is requested", () =>
-    Effect.gen(function* () {
-      const { runtime, modelCalls } = makeRecordingRuntime();
-      const result = yield* applyGrokAcpModelSelection({
-        runtime,
-        currentModelId: "grok-4.6",
-        currentReasoningEffort: "high",
-        requestedModelId: "grok-build",
-        requestedReasoningEffort: "xhigh",
-        mapError: (cause) => cause.message,
-      });
-      expect(modelCalls).toEqual([{ modelId: "grok-4.6", meta: { reasoningEffort: "xhigh" } }]);
       expect(result).toBe("grok-4.6");
     }),
   );

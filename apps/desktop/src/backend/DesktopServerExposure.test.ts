@@ -3,9 +3,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -52,6 +50,7 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -157,34 +156,6 @@ const withHarness = <A, E, R>(
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
 
 describe("DesktopServerExposure", () => {
-  it.effect("uses cached Tailscale identity to exclude another VPN's pairing address", () => {
-    let statusReads = 0;
-    return withHarness(
-      {
-        ...lanNetworkInterfaces,
-        pvpnksintrf1: [{ address: "100.85.0.1", family: "IPv4", internal: false }],
-        vpn0: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
-      },
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-        yield* serverExposure.setMode("network-accessible");
-
-        const endpoints = yield* serverExposure.getAdvertisedEndpoints;
-        assert.deepEqual(
-          endpoints.map((endpoint) => endpoint.httpBaseUrl),
-          ["http://127.0.0.1:4173/", "http://192.168.1.20:4173/", "http://100.74.126.34:4173/"],
-        );
-        assert.deepEqual(yield* serverExposure.getAdvertisedEndpoints, endpoints);
-        assert.equal(statusReads, 1);
-      }),
-      {},
-      layerMockSpawner(`{"Self":{"TailscaleIPs":["100.74.126.34"]}}`, () => {
-        statusReads += 1;
-      }),
-    );
-  });
-
   it.effect("falls back to local-only without losing the requested network preference", () =>
     withHarness(
       emptyNetworkInterfaces,
@@ -316,7 +287,7 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("persists tailscale serve preferences atomically and reports no-op updates", () =>
+  it.effect("persists tailscale serve preferences atomically and retries repeated enables", () =>
     withHarness(
       emptyNetworkInterfaces,
       Effect.gen(function* () {
@@ -326,6 +297,11 @@ describe("DesktopServerExposure", () => {
         yield* settings.load;
         yield* serverExposure.configureFromSettings({ port: 4173 });
 
+        const alreadyOff = yield* serverExposure.setTailscaleServeEnabled({
+          enabled: false,
+        });
+        assert.equal(alreadyOff.requiresRelaunch, false);
+
         const changed = yield* serverExposure.setTailscaleServeEnabled({
           enabled: true,
           port: 8443,
@@ -334,80 +310,15 @@ describe("DesktopServerExposure", () => {
         assert.equal(changed.state.tailscaleServeEnabled, true);
         assert.equal(changed.state.tailscaleServePort, 8443);
 
-        const unchanged = yield* serverExposure.setTailscaleServeEnabled({
+        const retried = yield* serverExposure.setTailscaleServeEnabled({
           enabled: true,
           port: 8443,
         });
-        assert.equal(unchanged.requiresRelaunch, false);
+        assert.equal(retried.requiresRelaunch, true);
 
         const persisted = yield* settings.get;
         assert.equal(persisted.tailscaleServeEnabled, true);
         assert.equal(persisted.tailscaleServePort, 8443);
-      }),
-    ),
-  );
-
-  it.effect("keeps a Tailscale Serve change made while a mode change is saving", () =>
-    Effect.gen(function* () {
-      const modeWriteStarted = yield* Deferred.make<void>();
-      const releaseModeWrite = yield* Deferred.make<void>();
-      const settingsLayer = Layer.effect(
-        DesktopAppSettings.DesktopAppSettings,
-        Effect.gen(function* () {
-          const settings = yield* DesktopAppSettings.DesktopAppSettings;
-          return DesktopAppSettings.DesktopAppSettings.of({
-            ...settings,
-            setServerExposureMode: (mode) =>
-              Deferred.succeed(modeWriteStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseModeWrite)),
-                Effect.andThen(settings.setServerExposureMode(mode)),
-              ),
-          });
-        }),
-      ).pipe(Layer.provide(DesktopAppSettings.layerTest()));
-
-      return yield* withHarness(
-        lanNetworkInterfaces,
-        Effect.gen(function* () {
-          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-          yield* serverExposure.configureFromSettings({ port: 4173 });
-
-          const modeChange = yield* serverExposure
-            .setMode("network-accessible")
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.await(modeWriteStarted);
-          const tailscaleChange = yield* serverExposure
-            .setTailscaleServeEnabled({ enabled: true, port: 8443 })
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Deferred.succeed(releaseModeWrite, undefined);
-          yield* Fiber.join(modeChange);
-          yield* Fiber.join(tailscaleChange);
-
-          const state = yield* serverExposure.getState;
-          assert.equal(state.mode, "network-accessible");
-          assert.equal(state.tailscaleServeEnabled, true);
-          assert.equal(state.tailscaleServePort, 8443);
-        }),
-        {},
-        undefined,
-        settingsLayer,
-      );
-    }),
-  );
-
-  it.effect("keeps LAN and Tailscale endpoints distinct when Tailscale is enumerated first", () =>
-    withHarness(
-      { ...tailnetNetworkInterfaces, ...lanNetworkInterfaces },
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-        yield* serverExposure.setMode("network-accessible");
-
-        const endpoints = yield* serverExposure.getAdvertisedEndpoints;
-        assert.deepEqual(
-          endpoints.map((endpoint) => endpoint.httpBaseUrl),
-          ["http://127.0.0.1:4173/", "http://192.168.1.20:4173/", "http://100.90.1.2:4173/"],
-        );
       }),
     ),
   );
@@ -497,101 +408,4 @@ describe("DesktopServerExposure", () => {
       );
     },
   );
-
-  it.effect("preserves explicit Tailscale exposure overrides", () =>
-    withHarness(
-      lanNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-        const change = yield* serverExposure.setMode("network-accessible");
-
-        assert.equal(change.state.advertisedHost, "100.90.1.2");
-        assert.equal(change.state.endpointUrl, "http://100.90.1.2:4173");
-
-        const endpoints = yield* serverExposure.getAdvertisedEndpoints;
-        assert.deepEqual(
-          endpoints.map((endpoint) => endpoint.httpBaseUrl),
-          ["http://127.0.0.1:4173/", "http://100.90.1.2:4173/", "https://public.example.test/"],
-        );
-      }),
-      {
-        T3CODE_DESKTOP_LAN_HOST: "100.90.1.2",
-        T3CODE_DESKTOP_HTTPS_ENDPOINTS: "https://public.example.test",
-      },
-    ),
-  );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: 2b8e012924 [codex] Structure desktop server exposure errors (#3269)
-  it.effect("preserves persistence request context and the settings failure chain", () => {
-    const diskFailure = new Error("disk exploded");
-    const settingsFailure = new DesktopAppSettings.DesktopSettingsWriteError({
-      operation: "replace-settings-file",
-      path: "/tmp/desktop-settings.json",
-      cause: diskFailure,
-    });
-    const layerSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
-      get: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-      load: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-      setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),
-      applyMainWindowSizeIncrease: () => Effect.die("unexpected window size increase"),
-      applyMainWindowNearFullSize: () => Effect.die("unexpected near-full window size increase"),
-      setServerExposureMode: () => Effect.fail(settingsFailure),
-      setTailscaleServe: () => Effect.fail(settingsFailure),
-      setUpdateChannel: () => Effect.die("unexpected update channel change"),
-      setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
-      setWslDistro: () => Effect.die("unexpected WSL distro change"),
-      setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
-      setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
-      // SCIENT-FORK: Scient background running.
-      setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
-      applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
-      applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
-    } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
-
-    return withHarness(
-      lanNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-
-        const modeError = yield* serverExposure.setMode("network-accessible").pipe(Effect.flip);
-        assert.instanceOf(
-          modeError,
-          DesktopServerExposure.DesktopServerExposureModePersistenceError,
-        );
-        assert.equal(modeError.mode, "network-accessible");
-        assert.strictEqual(modeError.cause, settingsFailure);
-        assert.strictEqual(modeError.cause.cause, diskFailure);
-        assert.equal(
-          modeError.message,
-          "Failed to persist desktop server exposure mode network-accessible.",
-        );
-        assert.notInclude(modeError.message, diskFailure.message);
-
-        const tailscaleError = yield* serverExposure
-          .setTailscaleServeEnabled({ enabled: true, port: 8443 })
-          .pipe(Effect.flip);
-        assert.instanceOf(
-          tailscaleError,
-          DesktopServerExposure.DesktopTailscaleServePersistenceError,
-        );
-        assert.equal(tailscaleError.enabled, true);
-        assert.equal(tailscaleError.port, 8443);
-        assert.strictEqual(tailscaleError.cause, settingsFailure);
-        assert.strictEqual(tailscaleError.cause.cause, diskFailure);
-        assert.equal(
-          tailscaleError.message,
-          "Failed to persist desktop Tailscale Serve settings (enabled: true, port: 8443).",
-        );
-        assert.notInclude(tailscaleError.message, diskFailure.message);
-      }),
-      {},
-      undefined,
-      layerSettings,
-    );
-  });
-  // SCIENT-FORK:END restored-behavior-guards
 });

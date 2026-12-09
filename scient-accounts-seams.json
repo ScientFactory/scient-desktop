@@ -31,7 +31,11 @@
     "scripts/dev-identity.mjs",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.ts",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.test.ts",
-    "apps/server/src/sign-in-codes-worker.ts"
+    "apps/server/src/sign-in-codes-worker.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts",
+    "apps/server/src/telemetry/CredentialInventories.ts",
+    "apps/server/src/telemetry/CredentialInventories.test.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -133,14 +137,19 @@
       "purpose": "Fail any server browser or Accounts test during which a promise was rejected with no handler."
     },
     {
-      "path": "apps/mobile/vite.config.ts",
-      "anchor": "src/features/home/HomeAccountWaits.test.tsx",
-      "purpose": "The home screen's sign-in waits are tested in the DOM test project."
-    },
-    {
       "path": "apps/mobile/src/features/home/HomeScreen.tsx",
       "anchor": "placement=\"empty-home\"",
       "purpose": "Home shows sign-ins waiting with no chat in the list, on an empty home and on an empty filtered list."
+    },
+    {
+      "path": "apps/mobile/src/App.tsx",
+      "anchor": "<TextedCodeSteps />",
+      "purpose": "The phone counts texted code steps on every known server, whatever Home or the screen shows."
+    },
+    {
+      "path": "apps/mobile/vite.config.ts",
+      "anchor": "\"src/features/threads/TextedCodeSteps.test.tsx\",",
+      "purpose": "Run the texted code steps test in the React test project."
     },
     {
       "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
@@ -581,7 +590,7 @@
     },
     {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
-      "anchor": "[WS_METHODS.accountsSave]: () => use(\"accounts.save\")",
+      "anchor": "[WS_METHODS.accountsRemove]: () => use(\"accounts.remove\")",
       "purpose": "Count Accounts and paper actions as Scient feature use in analytics, with no account details."
     },
     {
@@ -603,6 +612,16 @@
       "path": "apps/server/src/provider/ScientPersonWaitTools.ts",
       "anchor": "personWaitMs",
       "purpose": "Tools that wait for a person's card are direct-only on Codex, and each card closes before the calling agent would drop the call."
+    },
+    {
+      "path": "apps/server/src/mcp/ScientToolFacts.ts",
+      "anchor": "scient_account_add",
+      "purpose": "Declare account, connector, and paper tool facts (core load, person-wait cards, and local/external boundaries) once."
+    },
+    {
+      "path": "apps/server/src/mcp/scientToolFacts.snapshot.json",
+      "anchor": "scient_account_add",
+      "purpose": "Pin the reviewed resolved-facts snapshot for all registered MCP tools, including Accounts tools."
     },
     {
       "path": "apps/server/src/scient/extensions/PluginKeySessionCache.ts",
@@ -670,19 +689,9 @@
       "purpose": "Record the cross-feature mount for Accounts outbound policy reuse."
     },
     {
-      "path": "apps/server/src/scient/operations/AgentCapabilityBudget.test.ts",
-      "anchor": "\"scient_accounts_list\",",
-      "purpose": "Include the account tools in the eager schema inventory."
-    },
-    {
       "path": "apps/server/src/server.testkit.ts",
       "anchor": "Scient Accounts: isolate account storage and key handling",
       "purpose": "Provide a synthetic Accounts owner to the shared server test harness."
-    },
-    {
-      "path": "apps/server/src/mcp/toolkits/worktree/registration.test.ts",
-      "anchor": "Scient Accounts: keep MCP fixtures away",
-      "purpose": "Provide an in-memory Accounts owner to MCP registration tests."
     },
     {
       "path": "apps/server/src/scient/skills/ScientV2SkillTurn.test.ts",

@@ -26,105 +26,28 @@ describe("analytics contract conformance corpus", () => {
         entry.case,
       ).toBeNull();
   });
-  it("continues accepting the complete revision 11 corpus", () => {
-    for (const entry of revision11.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 10 corpus", () => {
-    for (const entry of revision10.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 9 corpus", () => {
-    for (const entry of revision9.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 8 corpus", () => {
-    for (const entry of revision8.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 7 corpus", () => {
-    for (const entry of revision7.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 6 corpus", () => {
-    for (const entry of revision6.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 5 corpus", () => {
-    for (const entry of revision5.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-  it("continues accepting the complete revision 3 corpus", () => {
-    for (const entry of legacy.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
-  });
-
-  it("continues accepting the complete revision 4 corpus", () => {
-    for (const entry of previous.cases)
-      expect(
-        eventContractViolation({
-          ...entry,
-          privacyLevel: entry.privacyLevel as PrivacyLevel,
-          consentLevel: entry.consentLevel as PrivacyLevel,
-        }),
-        entry.case,
-      ).toBeNull();
+  it("keeps accepting every earlier revision's complete corpus", () => {
+    for (const older of [
+      legacy,
+      previous,
+      revision5,
+      revision6,
+      revision7,
+      revision8,
+      revision9,
+      revision10,
+      revision11,
+    ]) {
+      for (const entry of older.cases)
+        expect(
+          eventContractViolation({
+            ...entry,
+            privacyLevel: entry.privacyLevel as PrivacyLevel,
+            consentLevel: entry.consentLevel as PrivacyLevel,
+          }),
+          entry.case,
+        ).toBeNull();
+    }
   });
 
   it("matches every registered normalizer exactly", () => {

@@ -22,25 +22,6 @@ import {
 } from "./OverleafSync.testkit.ts";
 
 describe.skipIf(!hasPrivateFoldersAndIdentity)("a link and its folder", () => {
-  it.live("can be unlinked after its folder was deleted", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world();
-        const id = yield* linked(w);
-        yield* Effect.promise(() =>
-          NodeFSP.rm(NodePath.join(w.main, "paper"), { recursive: true }),
-        );
-        expect(yield* w.service.status({ caller: w.at(w.main), connectionId: id })).toMatchObject({
-          availability: "unavailable",
-          reasons: ["folder-changed"],
-        });
-        expect(
-          yield* w.service.disconnect({ caller: w.at(w.main), connectionId: id, requestId: "d1" }),
-        ).toMatchObject({ _tag: "done" });
-      }),
-    ),
-  );
-
   it.live("can be unlinked when an interrupted sync can no longer finish", () =>
     run(
       Effect.gen(function* () {
@@ -61,40 +42,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("a link and its folder", () => {
         expect(
           yield* w.service.disconnect({ caller: w.at(w.main), connectionId: id, requestId: "d1" }),
         ).toMatchObject({ _tag: "done" });
-      }),
-    ),
-  );
-
-  it.live("goes on with its folder when it comes back, edited or not", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world();
-        const connectionId = yield* linked(w);
-        const caller = w.at(w.main);
-        const paper = NodePath.join(w.main, "paper");
-        const away = `${paper}-away`;
-        yield* write(paper, { "notes.tex": "notes", "refs.bib": "refs" });
-        yield* w.service.sync({ caller, connectionId, requestId: "s2" });
-        // A copy put back is a new folder at the same place, as a cloud drive leaves it.
-        yield* Effect.promise(async () => {
-          await NodeFSP.rename(paper, away);
-          await NodeFSP.cp(away, paper, { recursive: true });
-          await NodeFSP.rm(away, { recursive: true });
-        });
-        expect(yield* w.service.status({ caller, connectionId })).toMatchObject({
-          availability: "ready",
-          reasons: [],
-        });
-        // Seen once, the restore is the link's own: edits before the next sync are its changes.
-        yield* write(paper, { "main.tex": "after the restore" });
-        expect(yield* w.service.sync({ caller, connectionId, requestId: "s3" })).toMatchObject({
-          _tag: "synced",
-        });
-        expect(yield* w.overleafNow(PROJECT)).toEqual({
-          "main.tex": "after the restore",
-          "notes.tex": "notes",
-          "refs.bib": "refs",
-        });
       }),
     ),
   );

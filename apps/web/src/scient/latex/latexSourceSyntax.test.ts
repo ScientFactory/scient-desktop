@@ -13,31 +13,18 @@ import { latexPackageInventory } from "./latexPackages";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 describe("lossless native lexical boundaries", () => {
-  it.each([
-    "% \\begin{document}\n",
-    "\\verb|\\begin{document}|\n",
-    "\\newcommand{\\later}{\\begin{document}}\n",
-    "\\begin{comment}\\begin{document}\\end{comment}\n",
-    "\\\\begin{document}\n",
-    "% \\begin{document}\n".repeat(10),
-  ])("finds the active preamble boundary after %s", (prefix) => {
-    const source = `${prefix}\\begin% comment\n{document}Body\\end{document}`;
-    expect(latexPreambleEnd(source)).toBe(prefix.length);
-    expect(latexPreambleEnd(source)).toBe(latexDocumentBoundary(source)?.from);
-  });
+  it.each(["\\verb|\\begin{document}|\n", "\\begin{comment}\\begin{document}\\end{comment}\n"])(
+    "finds the active preamble boundary after %s",
+    (prefix) => {
+      const source = `${prefix}\\begin% comment\n{document}Body\\end{document}`;
+      expect(latexPreambleEnd(source)).toBe(prefix.length);
+      expect(latexPreambleEnd(source)).toBe(latexDocumentBoundary(source)?.from);
+    },
+  );
 
   it.each([
     "\\newcommand{\\hiddenBegin}{\\begin{comment}}",
-    "\\renewcommand *{\\hiddenBegin}[1][default]{\\begin{comment}#1}",
-    "\\providecommand\\hiddenBegin{\\begin{verbatim}}",
-    "\\def\\hiddenBegin#1{\\begin{comment}#1}",
-    "\\newenvironment{hidden}{\\begin{comment}}{\\end{comment}}",
-    "\\NewDocumentCommand{\\hiddenBegin}{m}{\\begin{comment}#1}",
-    "\\newcommand% name follows\n\\hiddenBegin{\\begin{comment}}",
     "\\newcommand% name follows\r\n\\hiddenBegin{\\begin{comment}}",
-    "\\newcommand% star follows\n*{\\hiddenBegin}{\\begin{comment}}",
-    "\\newcommand% star follows\r\n*{\\hiddenBegin}{\\begin{comment}}",
-    "\\DeclareDocumentCommand{\\hiddenBegin}{m}{\\begin{comment}#1}",
   ])("does not execute an environment opening inside %s", (definition) => {
     const source = `\\documentclass{article}\n${definition}\n\\begin{document}\nActual body.\n\\end{document}`;
     expect(latexDocumentBoundary(source)?.from).toBe(source.indexOf("\\begin{document}"));

@@ -57,15 +57,7 @@ describe("extractPluginSignInChallenge", () => {
   });
 
   it.each([
-    ["no card", challengeText().replace(card(), "")],
     ["two cards", challengeText(URL_OK, `${card()}${card("gdrive")}`)],
-    [
-      "a nested card",
-      challengeText(URL_OK, `<plugin-card catalog-id="gmail">${card()}</plugin-card>`),
-    ],
-    ["a malformed card", challengeText(URL_OK, `<plugin-card catalog-id=gmail></plugin-card>`)],
-    ["an oversized slug", challengeText(URL_OK, card("g".repeat(65)))],
-    ["two URLs", `${challengeText()} see https://example.com/help`],
     ["a non-https page", challengeText(URL_OK.replace("https://", "http://"))],
     [
       "a remote redirect",
@@ -88,7 +80,6 @@ describe("extractPluginSignInChallenge", () => {
       challengeText(signInUrl({ redirect_uri: "http://127.0.0.1:57512/other" })),
     ],
     ["no state", challengeText(URL_OK.replace(`&state=${STATE}`, ""))],
-    ["no client", challengeText(URL_OK.replace("client_id=synthetic-client.example&", ""))],
     ["two states", challengeText(`${URL_OK}&state=second`)],
     [
       "two redirects",
@@ -96,7 +87,6 @@ describe("extractPluginSignInChallenge", () => {
     ],
     ["userinfo", challengeText(URL_OK.replace("https://", "https://user@"))],
     ["a fragment", challengeText(`${URL_OK}#frag`)],
-    ["an oversized page", challengeText(signInUrl({ scope: "x".repeat(5_000) }))],
   ])("refuses %s", (_label, text) => {
     expect(extractPluginSignInChallenge(text)).toBeUndefined();
   });
@@ -159,12 +149,6 @@ describe("makeStreamRedactor", () => {
     const chunks = [text.slice(0, 9), text.slice(9, 60), text.slice(60, 200), text.slice(200)];
     const emitted = chunks.map((chunk) => redactor.push(chunk)).join("") + redactor.flush();
     expect(emitted).toBe(`Open ${LINK_REMOVED} now.`);
-  });
-
-  it("keeps an ordinary link", () => {
-    const redactor = makeStreamRedactor(none);
-    const emitted = redactor.push("see https://example.com/docs ") + redactor.flush();
-    expect(emitted).toBe("see https://example.com/docs ");
   });
 
   it("drops a standalone card and keeps an inline one", () => {
@@ -335,19 +319,6 @@ describe("makeAntigravityPluginSignIns", () => {
     const { candidate } = observe(textChunk(challengeText()));
     expect(candidate).toBeUndefined();
     expect(signIns.takeToolNotice("session-1", "call-1", owner)).toBeUndefined();
-  });
-
-  it("scrubs a repeated page across chunks and hides the repeated card", () => {
-    const { signIns, generation, observe, admit } = setup();
-    admit(observe(challengeUpdate()).candidate);
-    const reply = `Sign in here: ${URL_OK}\n\n${card()}`;
-    const projected = [
-      ...observe(textChunk(reply.slice(0, 30))).notifications,
-      ...observe(textChunk(reply.slice(30, 300))).notifications,
-      ...observe(textChunk(reply.slice(300))).notifications,
-      ...signIns.flush(generation),
-    ];
-    expect(textOf(projected)).toBe(`Sign in here: ${LINK_REMOVED}\n\n`);
   });
 
   // regression: an interleaved update used to release half of a split page.

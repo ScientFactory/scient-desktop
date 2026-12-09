@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import {
   isProviderConnectionActionError,
   ProviderConnectionActionError,
+  providerConnectionActionError as failure,
 } from "./ProviderConnectionActions.ts";
 import type {
   ProviderConnectionActions,
@@ -51,13 +52,6 @@ function isTerminalInstallPhase(
 ): phase is "succeeded" | "failed" | "cancelled" {
   return phase === "succeeded" || phase === "failed" || phase === "cancelled";
 }
-
-const failure = (message: string, cause?: unknown, reason?: ProviderConnectionFailureReason) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
 
 export const ANTIGRAVITY_STARTING_MESSAGE = "Antigravity can take up to a minute to start.";
 
@@ -421,6 +415,10 @@ export function makeAntigravityManagedRuntimeActions(input: {
     const replacesPaired =
       cli && Option.exists(yield* readResolution, (current) => current.harnessPath !== null);
     const verb = action === "repair" ? "Repair" : action === "update" ? "Update" : "Install";
+    const replacesSystem =
+      summary.source === "system"
+        ? " Scient will use it instead of the Antigravity installed on this computer, which stays untouched."
+        : "";
     return {
       action,
       target,
@@ -433,8 +431,8 @@ export function makeAntigravityManagedRuntimeActions(input: {
       // Only the agy CLI loads Antigravity plugins.
       nativePlugins: cli,
       message: cli
-        ? `${verb} Google's verified Antigravity CLI privately for Scient. It runs your Antigravity plugins in Scient chats.${replacesPaired ? signInAgain : ""}`
-        : `${verb} Google's verified Antigravity ACP runtime privately for Scient.`,
+        ? `${verb} Google's verified Antigravity CLI privately for Scient. It runs your Antigravity plugins in Scient chats.${replacesSystem}${replacesPaired ? signInAgain : ""}`
+        : `${verb} Google's verified Antigravity ACP runtime privately for Scient.${replacesSystem}`,
     };
   });
 
@@ -494,6 +492,15 @@ export function makeAntigravityManagedRuntimeActions(input: {
       }
       yield* awaitActivationWindow;
       yield* runInstall(asset, report);
+      // Installing, updating, or repairing Scient's runtime chooses it, so a compatible agy on
+      // PATH no longer takes precedence. Success means Scient now runs that runtime.
+      yield* input.installation.selectManaged;
+      const active = yield* readResolution;
+      if (Option.isNone(active) || active.value.source !== "managed") {
+        return yield* failure(
+          "Scient installed its Antigravity runtime but could not switch to it. Try again.",
+        );
+      }
     },
     (effect, action) =>
       effect.pipe(

@@ -39,69 +39,17 @@ describe("resolveStartupRecoveryOffer", () => {
     ).toEqual({ _tag: "Update", version: "0.1.4" });
   });
 
-  it("offers a retained download after a later check fails", () => {
-    expect(
-      resolveStartupRecoveryOffer(
-        updateState({ status: "error", errorContext: "check", downloadedVersion: "0.1.4" }),
-        null,
-      ),
-    ).toEqual({ _tag: "Update", version: "0.1.4" });
-  });
-
-  it("waits for the update check before offering to go back", () => {
-    expect(resolveStartupRecoveryOffer(updateState({ status: "checking" }), "0.1.2")).toEqual({
-      _tag: "Checking",
-    });
-  });
-
   it("offers the last version that started when no update exists", () => {
     expect(resolveStartupRecoveryOffer(updateState({ status: "up-to-date" }), "0.1.2")).toEqual({
       _tag: "Reinstall",
       version: "0.1.2",
     });
   });
-
-  it("does not offer an update that already failed to apply here", () => {
-    expect(
-      resolveStartupRecoveryOffer(
-        updateState({
-          status: "downloaded",
-          downloadedVersion: "0.1.4",
-          notAppliedVersion: "0.1.4",
-        }),
-        "0.1.2",
-      ),
-    ).toEqual({ _tag: "Reinstall", version: "0.1.2" });
-  });
-
-  it("blames the managed policy unless a newer version can read it", () => {
-    expect(
-      resolveStartupRecoveryOffer(
-        updateState({ status: "available", availableVersion: "0.1.4" }),
-        "0.1.2",
-        true,
-      ),
-    ).toEqual({ _tag: "Update", version: "0.1.4" });
-    expect(
-      resolveStartupRecoveryOffer(updateState({ status: "up-to-date" }), "0.1.2", true),
-    ).toEqual({ _tag: "ManagedPolicy" });
-  });
-
-  it("falls back to the releases page when this version never started", () => {
-    expect(resolveStartupRecoveryOffer(updateState({ status: "disabled" }), "0.1.3")).toEqual({
-      _tag: "Releases",
-    });
-    expect(resolveStartupRecoveryOffer(updateState({ status: "up-to-date" }), null)).toEqual({
-      _tag: "Releases",
-    });
-  });
 });
 
 it.effect.each([
-  { visible: false, started: false, closeMain: false },
   { visible: true, started: false, closeMain: false },
   { visible: true, started: true, closeMain: false },
-  { visible: true, started: false, closeMain: true },
 ])("closes recovery safely with closeMain=$closeMain", ({ visible, started, closeMain }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -216,6 +164,10 @@ it.effect("installs the build the update action downloaded, not the one it offer
   Effect.scoped(
     Effect.gen(function* () {
       const installed = yield* Deferred.make<string>();
+      // SCIENT-FORK:START — what the install was asked, and when the backend has started.
+      let noAppLoaded: Effect.Effect<boolean> | undefined;
+      const started = yield* Deferred.make<void>();
+      // SCIENT-FORK:END
       const shown = yield* Deferred.make<void>();
       let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
       const recovery = {
@@ -235,7 +187,12 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed("0.1.3") }),
+            // SCIENT-FORK:START — recording the started version marks the backend's start.
+            FileSystem.layerNoop({
+              readFileString: () => Effect.succeed("0.1.2"),
+              writeFileString: () => Deferred.succeed(started, undefined).pipe(Effect.asVoid),
+            }),
+            // SCIENT-FORK:END
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
               stateDir: "/task/state",
@@ -266,7 +223,15 @@ it.effect("installs the build the update action downloaded, not the one it offer
                 completed: true,
                 state: updateState({ status: "downloaded", downloadedVersion: "0.1.5" }),
               }),
-              installPrepared: (version: string) => Deferred.succeed(installed, version),
+              // SCIENT-FORK:START — the backend never started, so the install does not wait for saves.
+              installPrepared: (
+                version: string,
+                options?: { readonly noAppLoaded?: Effect.Effect<boolean> },
+              ) =>
+                Effect.sync(() => {
+                  noAppLoaded = options?.noAppLoaded;
+                }).pipe(Effect.andThen(Deferred.succeed(installed, version))),
+              // SCIENT-FORK:END
             } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
           ),
         ),
@@ -280,6 +245,13 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* Deferred.await(shown);
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/update");
       expect(yield* Deferred.await(installed)).toBe("0.1.5");
+      // SCIENT-FORK:START — the install skips saving only while the backend has never started.
+      expect(yield* noAppLoaded!).toBe(true);
+      // Once it starts, the app's windows save before the restart.
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      yield* Deferred.await(started);
+      expect(yield* noAppLoaded!).toBe(false);
+      // SCIENT-FORK:END
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );

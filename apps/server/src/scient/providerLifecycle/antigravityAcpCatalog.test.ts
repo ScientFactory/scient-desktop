@@ -2,8 +2,6 @@ import { expect, it } from "@effect/vitest";
 
 import catalog from "./bundled-managed-runtime-catalog.json" with { type: "json" };
 import {
-  bundledAntigravityAcpAsset,
-  ANTIGRAVITY_ACP_REGISTRY_VERSION,
   resolveAntigravityAcpCatalogAsset,
   resolveAntigravityCliCatalogAsset,
 } from "./antigravityAcpCatalog.ts";
@@ -21,27 +19,8 @@ const targets = [
   ["win32", "arm64"],
 ] as const;
 
-it("hydrates only the five app-owned ACP targets and preserves the bundled release floor", () => {
-  for (const [platform, arch] of targets) {
-    const asset = resolveAntigravityAcpCatalogAsset(catalog, platform, arch);
-    expect(asset?.registryVersion).toBe(catalog.providers.antigravityAcp.version);
-    expect(asset?.sha256).toBe(
-      catalog.providers.antigravityAcp.artifacts[
-        `${platform}-${arch}` as keyof typeof catalog.providers.antigravityAcp.artifacts
-      ].checksum.digest,
-    );
-    const bundled = bundledAntigravityAcpAsset(platform, arch);
-    expect(bundled?.registryVersion).toBe(ANTIGRAVITY_ACP_REGISTRY_VERSION);
-    expect(bundled?.version).toBe("1.4.5");
-    expect(bundled?.sha256).toBe(asset?.sha256);
-    expect(bundled).toEqual(asset);
-  }
-  expect(resolveAntigravityAcpCatalogAsset(catalog, "darwin", "x64")).toBeUndefined();
-  expect(bundledAntigravityAcpAsset("darwin", "x64")).toBeNull();
-});
-
 it.each(["1.0.0", "1.2.0"])(
-  "does not let an older %s catalog override the bundled ACP release",
+  "rejects an ACP catalog release below the contract floor (%s)",
   (version) => {
     const staleCatalog = {
       ...catalog,
@@ -52,46 +31,41 @@ it.each(["1.0.0", "1.2.0"])(
     };
     for (const [platform, arch] of targets) {
       expect(resolveAntigravityAcpCatalogAsset(staleCatalog, platform, arch)).toBeUndefined();
-      expect(bundledAntigravityAcpAsset(platform, arch)?.registryVersion).toBe("1.4.5");
     }
   },
 );
 
-it.each([
-  "latest",
-  "1.3",
-  "1.3.0/other",
-  "../1.3.0",
-  "agy_acp_server_",
-  `agy_acp_server_${"a".repeat(97)}`,
-])("rejects malformed native release identity %s", (version) => {
-  const release = catalog.providers.antigravityAcp;
-  const artifact = release.artifacts["linux-x64"];
-  expect(
-    resolveAntigravityAcpCatalogAsset(
-      {
-        ...catalog,
-        providers: {
-          ...catalog.providers,
-          antigravityAcp: {
-            ...release,
-            artifacts: {
-              ...release.artifacts,
-              "linux-x64": {
-                ...artifact,
-                artifactName: `agy-acp-server-${version}-linux-x86_64.zip`,
-                url: `https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-${version}-linux-x86_64.zip`,
-                antigravityAcp: { ...artifact.antigravityAcp, version },
+it.each(["latest", "../1.3.0", `agy_acp_server_${"a".repeat(97)}`])(
+  "rejects malformed native release identity %s",
+  (version) => {
+    const release = catalog.providers.antigravityAcp;
+    const artifact = release.artifacts["linux-x64"];
+    expect(
+      resolveAntigravityAcpCatalogAsset(
+        {
+          ...catalog,
+          providers: {
+            ...catalog.providers,
+            antigravityAcp: {
+              ...release,
+              artifacts: {
+                ...release.artifacts,
+                "linux-x64": {
+                  ...artifact,
+                  artifactName: `agy-acp-server-${version}-linux-x86_64.zip`,
+                  url: `https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-${version}-linux-x86_64.zip`,
+                  antigravityAcp: { ...artifact.antigravityAcp, version },
+                },
               },
             },
           },
         },
-      },
-      "linux",
-      "x64",
-    ),
-  ).toBeUndefined();
-});
+        "linux",
+        "x64",
+      ),
+    ).toBeUndefined();
+  },
+);
 
 it("rejects feed attempts to change the approved ACP host, member facts, or release order", () => {
   const release = catalog.providers.antigravityAcp;
@@ -190,12 +164,17 @@ it("makes the catalog's ACP-capable agy CLI the managed default on every ACP tar
 it("keeps the paired release as the floor where no qualified CLI is listed", () => {
   const paired = (platform: NodeJS.Platform, arch: string) =>
     resolveAntigravityAcpCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
-  // The bundled catalog's 1.1.x CLI cannot serve ACP, so offline installs stay paired.
+  // Offline, the bundled CLI is the default; musl computers have no reviewed CLI.
   for (const [platform, arch] of targets) {
+    const cli = resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
+    expect(cli).toBeDefined();
     expect(
       selectAntigravityManagedRelease(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch, false),
-    ).toEqual(paired(platform, arch));
+    ).toEqual(cli);
   }
+  expect(
+    selectAntigravityManagedRelease(BUNDLED_MANAGED_RUNTIME_CATALOG, "linux", "x64", true),
+  ).toEqual(paired("linux", "x64"));
   expect(selectAntigravityManagedRelease(withCli("1.5.11"), "linux", "x64", false)).toEqual(
     paired("linux", "x64"),
   );

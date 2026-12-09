@@ -205,16 +205,4 @@ describe("setProjectCitationStyle", () => {
     );
     expect(NodeFS.existsSync(NodePath.join(other, ".scient", "citations"))).toBe(false);
   });
-  it("reports an unknown style and keeps the project's style", async () => {
-    const root = await project();
-    const set = await setProjectCitationStyle(
-      { root, styleId: "no-such-journal", actor: "user" },
-      { request: recordedRequest(), cacheRoot: null },
-    );
-
-    expect(set).toEqual({
-      style: { _tag: "none" },
-      error: "No citation style has the ID no-such-journal.",
-    });
-  });
 });

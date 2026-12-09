@@ -552,7 +552,7 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
     const inventory = yield* connectorRuntime.value.list();
     for (const connector of inventory.connectors) {
       const registryName =
-        connector.source.type === "registry"
+        connector.source.type === "registry" || connector.source.type === "catalog"
           ? connector.source.name
           : connector.source.type === "local"
             ? connector.source.registry?.name

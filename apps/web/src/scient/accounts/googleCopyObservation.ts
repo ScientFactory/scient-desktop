@@ -4,10 +4,13 @@ import { randomUUID } from "~/lib/utils";
 import {
   ageBucket,
   beginAccountBrowserObservation,
+  GOOGLE_ACCOUNT_SITE,
   recordInAccountBrowserContext,
   type AccountBrowserObservation,
   type GoogleCopySource,
 } from "../analytics/accountBrowserAnalytics";
+
+const site = GOOGLE_ACCOUNT_SITE === undefined ? {} : { site: GOOGLE_ACCOUNT_SITE };
 
 const KEEP_MS = 30 * 86_400_000;
 const SOURCES: Record<GoogleCopySource, true> = {
@@ -140,6 +143,7 @@ export function observeGoogleCopy(
     record(environmentId, copy.context, "accounts.google_copy.checked", {
       variant: copy.source,
       outcome: valid ? "valid" : "invalid",
+      ...site,
     });
   if (valid) {
     writeLedger(environmentId, {
@@ -153,6 +157,7 @@ export function observeGoogleCopy(
       variant: copy.source,
       ageBucket: ageBucket(now - copy.copiedAt),
       lastValidBucket: ageBucket(copy.lastValidAt - copy.copiedAt),
+      ...site,
     });
   forget(environmentId, ledger, profileId);
 }

@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { shouldBundleCliDependency } from "./cli-external-packages.ts";
 import { resolveParcelWatcherNativeDependencies } from "./scient-parcel-watcher-build.ts";
 
 describe("Compute project watch packaging", () => {
@@ -17,11 +16,5 @@ describe("Compute project watch packaging", () => {
       "@parcel/watcher-linux-x64-musl": "2.6.0",
     });
     assert.deepStrictEqual(resolveParcelWatcherNativeDependencies("mac", "arm64", undefined), {});
-  });
-
-  it("keeps the watch and what it loads at runtime outside the server bundle", () => {
-    for (const id of ["@parcel/watcher", "@parcel/watcher-linux-x64-glibc", "picomatch"]) {
-      assert.strictEqual(shouldBundleCliDependency(id), false, id);
-    }
   });
 });

@@ -382,7 +382,7 @@ function TopModels({
 }) {
   const gt = useGT();
   return (
-    <section className="min-w-0 xl:border-l xl:border-border xl:pl-8">
+    <section className="min-w-0 xl:border-s xl:border-border xl:ps-8">
       <h2 className="text-sm font-medium text-foreground">
         <T>Top models</T>
       </h2>
@@ -448,16 +448,16 @@ function ApiKeyBreakdown({ rows }: { readonly rows: readonly AccountingDisplayRo
           <span>
             <T>API key</T>
           </span>
-          <span className="text-right">
+          <span className="text-end">
             <T context="billing metric">Spend</T>
           </span>
           <span>
             <T context="API key spending limit">Budget</T>
           </span>
-          <span className="text-right">
+          <span className="text-end">
             <T context="billing metric">Tokens</T>
           </span>
-          <span className="text-right">
+          <span className="text-end">
             <T context="billing metric">Requests</T>
           </span>
           <span>
@@ -477,7 +477,7 @@ function ApiKeyRow({ entry }: { readonly entry: KeySummary }) {
   const gt = useGT();
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border/60 px-1 py-3 text-left hover:bg-muted/30 md:min-w-[58rem] md:grid-cols-[minmax(11rem,1.35fr)_minmax(5rem,.5fr)_minmax(8rem,.75fr)_repeat(2,minmax(5rem,.5fr))_minmax(8rem,.9fr)_2rem] md:gap-4">
+      <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-border/60 px-1 py-3 text-start hover:bg-muted/30 md:min-w-[58rem] md:grid-cols-[minmax(11rem,1.35fr)_minmax(5rem,.5fr)_minmax(8rem,.75fr)_repeat(2,minmax(5rem,.5fr))_minmax(8rem,.9fr)_2rem] md:gap-4">
         <span className="min-w-0">
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-medium text-foreground">
@@ -493,14 +493,14 @@ function ApiKeyRow({ entry }: { readonly entry: KeySummary }) {
           </span>
           <KeyBudget compact keyData={entry.key} />
         </span>
-        <span className="text-right text-sm font-medium tabular-nums">
+        <span className="text-end text-sm font-medium tabular-nums">
           {formatUsdPrecise(entry.metrics.totalCostUsd)}
         </span>
         <KeyBudget keyData={entry.key} />
-        <span className="hidden text-right text-xs text-muted-foreground tabular-nums md:block">
+        <span className="hidden text-end text-xs text-muted-foreground tabular-nums md:block">
           {formatTokens(entry.metrics.totalTokens)}
         </span>
-        <span className="hidden text-right text-xs text-muted-foreground tabular-nums md:block">
+        <span className="hidden text-end text-xs text-muted-foreground tabular-nums md:block">
           {formatCount(entry.metrics.requests)}
         </span>
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground md:block">
@@ -643,7 +643,7 @@ function CostDetails({ totals }: { readonly totals: UsageAccountingMetrics }) {
   if (details.length === 0) return null;
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group flex w-full items-center gap-1.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
+      <CollapsibleTrigger className="group flex w-full items-center gap-1.5 text-start text-xs font-medium text-muted-foreground hover:text-foreground">
         <ChevronDownIcon
           className="size-3.5 transition-transform group-data-panel-open:rotate-180"
           aria-hidden

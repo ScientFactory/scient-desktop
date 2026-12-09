@@ -1,8 +1,13 @@
+import { withoutBidiControls } from "./textDirection.ts";
+
 export type RankedSearchResult<T> = {
   item: T;
   score: number;
   tieBreaker: string;
 };
+
+// A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
+export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
 
 export function normalizeSearchQuery(
   input: string,
@@ -10,7 +15,8 @@ export function normalizeSearchQuery(
     trimLeadingPattern?: RegExp;
   },
 ): string {
-  const trimmed = input.trim();
+  // Bidi isolates around a translated variable are layout: "ב־\u2068fixture" holds "ב־fixture".
+  const trimmed = withoutBidiControls(input).trim();
   if (!trimmed) {
     return "";
   }

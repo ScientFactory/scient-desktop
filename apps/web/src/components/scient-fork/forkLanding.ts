@@ -5,7 +5,7 @@
  */
 
 /** The longest a landing fork stays hidden, whatever its state. */
-export const FORK_LANDING_TIMEOUT_MS = 1_800;
+const FORK_LANDING_TIMEOUT_MS = 1_800;
 
 const pendingLandings = new Map<string, ReturnType<typeof setTimeout>>();
 const landingListeners = new Set<() => void>();

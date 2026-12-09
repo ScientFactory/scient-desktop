@@ -131,7 +131,8 @@ your default follow-up behavior; add **Shift** to use the opposite action. This
 applies only to multiline messages when you choose the multiline send option.
 
 Use `Cmd+Shift+Enter` on macOS or `Ctrl+Shift+Enter` on Windows and Linux to send
-the oldest queued message as a steer. This leaves the current draft intact and
+the oldest queued message as a steer. `Ctrl+Enter` sends the first queued message now
+instead, outside the terminal and other text inputs (on macOS while typing in the composer, on Windows and Linux when the composer is empty). The steer leaves the current draft intact and
 requires an active turn that supports steering. If that shortcut sends the opposite
 action for your draft, move focus outside the composer to steer the queued message. Change
 `thread.steerQueuedMessage` in **Settings → Shortcuts** to use another shortcut. To make
@@ -302,12 +303,15 @@ which can differ from Word's own pagination. Text in a slide's pictures cannot b
 
 ## Quote an assistant response
 
-On web and desktop, select text in an assistant response or an expanded proposed plan, then choose **Ask in chat** from the
-menu that appears when you release the selection. This inserts an inline quote chip at your cursor
-and opens an optional comment bubble beside the selected text; press `Enter` or choose **Save** to
-attach the comment, or leave it blank to keep just the quote. You can type before and after the
-chip, such as a quote followed by "what do you mean?". A selection must stay within one response
-and fit in 8,000 characters.
+On web and desktop, select text in an assistant response or an expanded proposed plan, then choose
+**Ask in chat** from the menu that appears when you release the selection. The menu sits below the
+selection, starting where you released the mouse, or above it when there is no room below. A
+keyboard selection lines it up with the response's left edge. **Ask in side chat** sends the quote
+to a side chat instead (see [Side chats](./thread-sidebar.md#side-chats)). **Ask in chat** inserts
+an inline quote chip at your cursor and opens an optional comment bubble beside the selected text;
+press `Enter` or choose **Save** to attach the comment, or leave it blank to keep just the quote.
+You can type before and after the chip, such as a quote followed by "what do you mean?". A
+selection must stay within one response and fit in 8,000 characters.
 
 The chip shows your comment when it has one, or a short quote preview otherwise. Use the pencil
 button to add or change the comment, and the remove button to delete the quote and its comment from
@@ -332,7 +336,7 @@ a draft or sent message, then choose **Go to message**.
 
 Press `ArrowUp` in an empty composer to bring back the last prompt you sent in this thread. Press
 `ArrowUp` again to go further back, and `ArrowDown` to come forward. Moving forward past the newest
-prompt clears the composer. Recall walks the prompts loaded in the thread. Attachments, terminal
+prompt clears the composer. Older prompts load as you reach them. Attachments, terminal
 context, and other extras from the original message are not restored, only the text you typed. A
 composer that holds an attachment or a picked element does not count as empty.
 
@@ -393,6 +397,49 @@ delete a stash to make room. Stashes are never discarded automatically.
 Stashes containing uploaded files must be restored in their original environment.
 Those files are retained for 24 hours. After an upload expires, restore the prompt
 and use **Attach again** or remove the missing file before sending.
+
+## Read replies aloud
+
+Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
+beside a completed assistant reply. Select it again to stop playback. Leaving the
+thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
+reading. Code blocks are skipped by default.
+
+The paragraph and the word being read are highlighted, and the thread scrolls along until
+you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local
+models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
+**Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
+audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
+written in the Latin alphabet are still estimated.
+
+While a reply is read, a small player above the composer pauses, stops, and changes the speed,
+and brings you back to the word being read after you scroll away. Click or tap any word in the
+reply to continue reading from it. You can also select text in a reply and choose **Read from
+here**.
+
+System voices run on your device. Grok TTS, OpenRouter, and ElevenLabs send the reply text
+through your selected environment and use API billing. They share the API keys saved for dictation.
+Choose a model and voice, then use the preview to try it. For OpenRouter, you can choose
+**Sign in with OpenRouter** instead of pasting a key: OpenRouter creates a key for your environment
+after you approve it. If your environment isn't reachable over HTTPS or on this computer,
+OpenRouter shows a code to paste back into Scient instead.
+
+**Local model** reads replies on your selected environment, so the text never leaves it.
+Download a model once from the same settings page, where you can search models and filter them by
+language. The list starts filtered to your language, so clear the filter to see every model.
+Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
+Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
+and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
+2 GB) is close behind and lighter. Tiny models such as Kale TTS, Piper, Kitten TTS Mini, and
+Pocket TTS stay fast without a GPU, while the largest need a GPU and several gigabytes of memory.
+Models with recorded voices imitate speakers from LibriTTS-R audiobook recordings. A few models
+are licensed for non-commercial use only, and their descriptions say so. Like dictation models,
+they reuse a copy already in the Hugging Face cache, and on web or desktop you can paste the path
+of a copy elsewhere and choose **Use existing**. Local models use the GPU through Metal on Apple
+silicon Macs and Vulkan on Windows and Linux, and run on macOS, Windows, and Linux with glibc 2.28
+or newer.
+
+On mobile, **Background playback** allows speech to continue while the app is in the background.
 
 ## Voice input on web and desktop
 
@@ -554,7 +601,7 @@ drop it on the composer; a multi-selection drops together. On any client, **Copy
 link to the thread that pastes into a composer as its chip. The chip shows the thread's
 current title and opens it when selected. Your prompt only carries a reference: the agent reads the thread's
 history on demand, so attaching a long thread costs nothing until the agent looks. Attaching a
-thread does not change it, and the agent cannot send messages to it unless you ask.
+thread does not change it, and the agent is told not to message or change it unless you ask.
 
 Type `@` and part of a project name to insert that project's folder path. Projects on the
 thread's machine are listed with their full paths, even outside the current workspace. This
@@ -599,15 +646,16 @@ highlighting; Markdown, HTML, Mermaid, CSV, and TSV offer rendered and raw views
 playback controls. Supported Office documents, notebooks, archives, fonts and SQLite files
 have read-only previews. A notebook shows its saved cells and outputs; opening it does not
 execute its code or load external chart data. Large text files load indexed pages as you
-scroll; save the original file when you need it outside Scient.
+scroll; save the original file when you need it outside Scient. When a remote
+attachment is larger than the preview download limit, select **Load anyway** to preview it.
 
 On web and desktop, files open beside the conversation with the same controls as a workspace
 file: a header row with the view toggle, **Copy contents** and **Save file**. On mobile, documents
 open in the same file screen as workspace files; its menu holds **Copy contents**, **Save or
 share** and **Open in file viewer**. Pictures, videos and PDFs keep their native viewers, and
 other document formats such as Word or Pages open in the device's own viewer when it has one.
-If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP up to
-50 MB opens as a folder list on every surface; on mobile, select a file inside it to preview,
+If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP opens as a
+folder list on every surface; on mobile, select a file inside it to preview,
 save, or add it to chat.
 
 When a preview asks for a file password, enter it and select **Unlock**. Scient uses the password on your device. Web and desktop can unlock supported PDF, ZIP, Office, and OpenDocument files. The mobile app can unlock ZIP attachments, and Android can unlock PDFs. Ebooks protected by DRM need a compatible reader.

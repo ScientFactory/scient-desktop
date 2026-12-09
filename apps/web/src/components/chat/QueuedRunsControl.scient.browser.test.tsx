@@ -37,8 +37,7 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
     resources.map(() => null)) as never,
 }));
 
-import { act, fakeTimers, render } from "../../../test/render";
-import { QUEUE_ADMISSION_STATUS_DELAY_MS } from "../../scient/threadQueue/useScientQueueParts";
+import { act, render } from "../../../test/render";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 const base = makeThreadProjectionFixture();
@@ -84,20 +83,14 @@ function queuedRun(ordinal: number, held: boolean): OrchestrationV2Run {
   };
 }
 
-/** A held queue on an idle thread, optionally behind a delegated completion. */
+/** A held queue on an idle thread. */
 function heldQueue(input: {
-  readonly before?: ReadonlyArray<OrchestrationV2Run>;
-  readonly automaticCompletion?: boolean;
   readonly turnItems?: OrchestrationV2ThreadProjection["turnItems"];
 }): OrchestrationV2ThreadProjection {
-  const runs = [
-    queuedRun(2, true),
-    queuedRun(3, true),
-    ...(input.automaticCompletion ? [queuedRun(4, false)] : []),
-  ];
+  const runs = [queuedRun(2, true), queuedRun(3, true)];
   return {
     ...base,
-    runs: [...(input.before ?? []), ...runs],
+    runs,
     messages: runs.map((run) => ({
       id: run.userMessageId,
       threadId: base.thread.id,
@@ -111,15 +104,6 @@ function heldQueue(input: {
       creationSource: "web" as const,
       createdAt: base.updatedAt,
       updatedAt: base.updatedAt,
-      ...(run.queueHeld
-        ? {}
-        : {
-            delegatedCompletion: {
-              parentRunId: RunId.make("parent"),
-              generation: 1,
-              taskIds: [NodeId.make("task")],
-            },
-          }),
     })),
     turnItems: input.turnItems ?? [],
   };
@@ -145,47 +129,7 @@ const errorItem = (runId: RunId, code: string, nodeId: NodeId | null = null) =>
     failure: { class: code, message: "Failed.", code, retryable: null },
   }) as OrchestrationV2ThreadProjection["turnItems"][number];
 
-// The client's snapshot of a thread whose last run hit the usage limit. A newer session
-// that lifts the limit may be missing from a windowed snapshot.
-function limitedQueue() {
-  const limited: OrchestrationV2Run = {
-    ...queuedRun(1, false),
-    id: RunId.make("limited"),
-    rootNodeId: NodeId.make("limited-root"),
-    status: "failed",
-    queueHeld: undefined,
-    queuePosition: undefined,
-    startedAt: base.updatedAt,
-    completedAt: base.updatedAt,
-  } as OrchestrationV2Run;
-  return heldQueue({
-    before: [limited],
-    turnItems: [errorItem(limited.id, "usage_limit", limited.rootNodeId)],
-  });
-}
-
-const sendButtons = (screen: Awaited<ReturnType<typeof render>>) =>
-  screen
-    .getByRole("button", { name: "Send now", exact: true })
-    .elements()
-    .filter((button) => button.checkVisibility());
-
 describe("held queue Send now", () => {
-  // regression: 7327b42210 fix(queue): Send on any queued message resumes the queue
-  it("offers Send now on every held row of an idle thread", async () => {
-    setup(heldQueue({}));
-    await using screen = await render(<QueuedRunsControl {...props} />);
-    expect(sendButtons(screen)).toHaveLength(2);
-    expect(screen.container.textContent).not.toMatch(/Queue held|Resume queue|Steer/);
-  });
-
-  it("keeps Send now on user rows while a hidden delegated completion waits to go first", async () => {
-    setup(heldQueue({ automaticCompletion: true }));
-    await using screen = await render(<QueuedRunsControl {...props} />);
-    expect(screen.getByRole("listitem").elements()).toHaveLength(2);
-    expect(sendButtons(screen)).toHaveLength(2);
-  });
-
   it("sends the head from the shortcut once, ignoring key repeats", async () => {
     setup(heldQueue({}));
     const ref = createRef<QueuedRunsControlHandle>();
@@ -200,14 +144,6 @@ describe("held queue Send now", () => {
       environmentId: props.environmentId,
       input: { threadId: props.threadId, runId: RunId.make("run-2") },
     });
-  });
-
-  // Upstream's queued-run.start: the server, not the row, refuses a usage-limited thread.
-  it("offers Send now after a usage limit and leaves the refusal to the server", async () => {
-    setup(limitedQueue(), { runtime: { lastErrorClass: "usage_limit" } });
-    await using screen = await render(<QueuedRunsControl {...props} />);
-    expect(screen.getByRole("listitem").elements()).toHaveLength(2);
-    expect(sendButtons(screen)).toHaveLength(2);
   });
 });
 
@@ -225,19 +161,6 @@ it("shows a failed start with Retry, keeps the row, and retries that message", a
   });
 });
 
-it("says why a queue command failed", async () => {
-  setup(heldQueue({}));
-  state.command.mockResolvedValue({
-    _tag: "Failure",
-    cause: Cause.fail(new Error("The run already started.")),
-  });
-  await using screen = await render(<QueuedRunsControl {...props} />);
-  await screen.getByRole("button", { name: "Remove queued message", exact: true }).first().click();
-  await vi.waitFor(() =>
-    expect(screen.getByRole("alert").element().textContent).toContain("The run already started."),
-  );
-});
-
 it("shows no notice when a queue command is interrupted", async () => {
   setup(heldQueue({}));
   const settled = Promise.withResolvers<unknown>();
@@ -251,35 +174,6 @@ it("shows no notice when a queue command is interrupted", async () => {
   settled.resolve({ _tag: "Failure", cause: Cause.interrupt() });
   await vi.waitFor(() => expect(removeButton.element()).toBeEnabled());
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
-});
-
-it("previews a follow-up being admitted, saying Queuing… only when admission is slow", async () => {
-  setup({ ...base, runs: [], messages: [] });
-  const preview = (accepted: boolean) => [
-    {
-      id: MessageId.make("follow-up"),
-      text: "Follow-up",
-      attachments: [],
-      queueAdmission: { accepted },
-    },
-  ];
-  using _clock = fakeTimers();
-  await using screen = await render(
-    <QueuedRunsControl {...props} optimisticMessages={preview(false)} />,
-  );
-  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? null;
-  const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-
-  expect(screen.container.textContent).toContain("Follow-up");
-  expect(screen.getByRole("button", { name: "Edit queued message" }).element()).toBeDisabled();
-  await advance(QUEUE_ADMISSION_STATUS_DELAY_MS - 1);
-  expect(status()).toBeNull();
-  await advance(1);
-  expect(status()).toBe("Queuing…");
-  // Acceptance retires the label within its short visible hold.
-  await screen.rerender(<QueuedRunsControl {...props} optimisticMessages={preview(true)} />);
-  await advance(400);
-  expect(status()).toBeNull();
 });
 
 it("steers the head into the running turn, and edits the latest message unless an edit is open", async () => {

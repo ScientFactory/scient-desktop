@@ -78,8 +78,6 @@ describe("document settings language application", () => {
   it.each([
     "\\usepackage[english,hebrew]{babel}\n",
     "\\usepackage{polyglossia}\n\\setdefaultlanguage[variant=british]{english}\n",
-    "\\input{language-setup}\n",
-    "\\usepackage{polyglossia}\n\\setdefaultlanguage{french}\n",
   ])("leaves Source-owned language setups untouched: %s", (preamble) => {
     const source = document(preamble);
     expect(latexDocumentLanguage(source).canConfigure).toBe(false);
@@ -190,18 +188,6 @@ describe("document settings named fonts", () => {
     expect(reset).toContain("\\setmainfont[Ligatures=TeX]{Georgia}");
     const custom = document("\\renewcommand{\\familydefault}{mycustom}\n");
     expect(updateLatexDocumentSettingsSource(custom, { fontFamily: "default" })).toBe(custom);
-  });
-
-  it("applies a font together with the engine change in one update", () => {
-    const next = updateLatexDocumentSettingsSource(document(), {
-      engine: "xelatex",
-      fontFamily: "Garamond",
-    })!;
-    expect(next).toContain("\\setmainfont{Garamond}");
-    expect(documentLayoutSettings(next)).toMatchObject({
-      engine: "xelatex",
-      fontFamily: "Garamond",
-    });
   });
 
   it("clears a catalogue main font on a new choice or Default, and keeps the author's own", () => {

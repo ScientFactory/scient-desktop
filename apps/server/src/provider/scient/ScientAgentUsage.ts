@@ -164,6 +164,17 @@ function providerIdsForReport(
   return [...ids];
 }
 
+/** Scopes a Codex window to every model except Spark, when Spark models are present. */
+const codexWindowScope = (
+  providerModels: ReadonlyArray<string>,
+): { readonly modelIds?: ReadonlyArray<string>; readonly gating: boolean } =>
+  providerModels.some((slug) => bareModelId(slug).includes("spark"))
+    ? {
+        modelIds: providerModels.filter((slug) => !bareModelId(slug).includes("spark")),
+        gating: true,
+      }
+    : { gating: true };
+
 function resolveLimitScope(
   report: UsageReport,
   limit: UsageLimit,
@@ -225,13 +236,7 @@ function resolveLimitScope(
     );
     if (limit.id === "openai-codex:spend-cap" || scope?.tier === "credits") {
       if (hasPlanWindows) return { gating: false };
-      const hasSparkModels = providerModels.some((slug) => bareModelId(slug).includes("spark"));
-      return hasSparkModels
-        ? {
-            modelIds: providerModels.filter((slug) => !bareModelId(slug).includes("spark")),
-            gating: true,
-          }
-        : { gating: true };
+      return codexWindowScope(providerModels);
     }
     const isAdditionalMeter =
       scope?.modelId !== undefined ||
@@ -250,13 +255,7 @@ function resolveLimitScope(
       );
       return { modelIds: matched, gating: isSpark };
     }
-    const hasSparkModels = providerModels.some((slug) => bareModelId(slug).includes("spark"));
-    return hasSparkModels
-      ? {
-          modelIds: providerModels.filter((slug) => !bareModelId(slug).includes("spark")),
-          gating: true,
-        }
-      : { gating: true };
+    return codexWindowScope(providerModels);
   }
 
   if (report.provider === "google-antigravity" || report.provider === "antigravity-cli") {

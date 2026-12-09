@@ -116,10 +116,17 @@ Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
 access** shows the reason.
 
-A computer is reachable only while Scient runs on it: the desktop app, or
-`scient serve` on a server (see [headless server](background-service.md)). This
-is the same on macOS, Windows and Linux; Scient does not install a background
-service.
+A computer is reachable only while Scient runs on it: the desktop app,
+`scient serve` on a server, or the Scient
+[background service](background-service.md), which keeps it reachable with no
+app open. `scient up` (or `scient connect`) on that computer sets up Scient
+Connect and the service together, on macOS, Windows and Linux.
+
+- **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+
+### Name your environments
+
+Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
 
 ### Approve new devices
 
@@ -207,6 +214,15 @@ You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
 reporting that address.
 
+Routes Scient finds for a machine you added through Scient Connect still sign in
+through Scient Connect, so they stop working if Scient Connect is unreachable. To
+make one independent, choose **Pair directly** on that route while you are
+connected through Scient Connect. The button appears only when the machine runs a
+Scient version that supports it; update the machine if you don't see it. The host
+then lists this device under **Sharing & access** like any paired device, and you
+can revoke it there. Signing out of Scient Connect, or switching accounts, removes
+these routes from the device.
+
 Scient connects over the first route that answers. Away from home, a LAN
 address that does not answer is checked briefly and skipped. It is only tried
 again, after the other routes, if none of them connect. While connected over a
@@ -227,6 +243,11 @@ shown there apply only to the route marked **In use**; other routes are not
 checked. Separately paired routes have separate sessions and may grant
 different permissions.
 
+To use Tailscale instead, pick one of these routes:
+
+- **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+- **CLI**: Run `scient serve --tailscale-serve` or `scient pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+
 ### Balance new threads across machines
 
 Auto balance is off by default. On web and desktop, enable it in
@@ -244,6 +265,10 @@ a specific machine to override it. Choosing a branch or worktree also keeps the 
 on that machine. Existing threads stay where they started. If resource checks are
 unavailable or all eligible machines are full, choose a machine manually to continue.
 Mobile keeps its manual environment selection.
+
+### Machines that are often offline
+
+Scient learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
 ### Tailscale HTTPS
 
@@ -268,7 +293,7 @@ pairing model.
 
 For a separately managed server, use the exact Scient release archive and
 `SCIENT_SERVER_PACKAGE` variable described in
-[Run a Scient server without the desktop app](background-service.md). Do not
+[Run a server by hand](background-service.md#run-a-server-by-hand). Do not
 substitute a package name for the release URL. For example, a Tailnet-only
 server can be started with:
 
@@ -546,6 +571,11 @@ an address you trust: the code is sent there.
   access, the link's agents can change only threads it started, not that
   machine's own threads, projects or settings, and they skip its project setup
   scripts.
+- Over a full-access link, agents here can read and send that machine's
+  [WhatsApp](./whatsapp.md) by naming the machine, and threads they start there
+  use its [Accounts](./accounts.md) sign-ins, connectors and WhatsApp like a
+  thread started there. Accounts and connectors belong to a thread, so to use
+  them an agent starts or messages a thread on that machine.
 - The link shows up in that machine's **Settings → Sharing & access** like any
   outside agent, and can be revoked there. **Forget** on this machine also ends
   it there when that machine confirms it. If it can't, such as when it is
@@ -641,15 +671,23 @@ any other thread on web and desktop, and a shorter read-only list on mobile.
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation. A single Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation. A thread in a Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add; for a project inside a larger checkout, that is the whole checkout. A thread in a folder outside Git moves with its conversation only. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. Projects inside a larger checkout, threads with additional Git repositories, and checkouts with Git submodules stay on the source machine. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Nothing is deleted here, so files that do not move stay on this machine. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. The project's other Git repositories do not move: the move is refused while they have uncommitted changes, and their commits reach the other machine only if you push them. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
 
-If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
+If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side.
+
+Update Scient on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
+
+Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
+
+Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
+
+If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t3code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 

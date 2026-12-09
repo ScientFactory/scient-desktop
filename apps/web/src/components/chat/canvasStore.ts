@@ -4,6 +4,10 @@ import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+// SCIENT-FORK:START
+import { currentInterfaceDirection } from "~/scient/bidi/interfaceDirection";
+import { resolvePreviewMiniPlayerFrame } from "../preview/previewMiniPlayerLayout";
+// SCIENT-FORK:END
 
 interface CanvasEdges {
   readonly left: number;
@@ -117,6 +121,8 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
+  // SCIENT-FORK: the interface's reading direction.
+  direction = currentInterfaceDirection(),
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -124,6 +130,7 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
+  direction?: "ltr" | "rtl";
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
@@ -139,45 +146,79 @@ export function resolveChatCanvasModel({
     frame: null,
     topInset: detailsCardTopInset,
   });
-  // The canvas outlives thread switches, so a measurement only counts for the
-  // thread whose card is shown now.
-  const detailsCardMeasured =
+  const measuredHeight =
     threadRef !== null &&
     detailsCardMeasurement !== null &&
     detailsCardMeasurement.threadRef.environmentId === threadRef.environmentId &&
-    detailsCardMeasurement.threadRef.threadId === threadRef.threadId
-      ? detailsCardMeasurement
+    detailsCardMeasurement.threadRef.threadId === threadRef.threadId &&
+    detailsCardMeasurement.width === preferredDetailsCard?.width
+      ? detailsCardMeasurement.fullContentHeight
       : null;
+  // Only the mini player uses detailsCard.bottom; reserve the card's lane immediately on thread
+  // switch when no preview is active so chat width stays steady until the card measures.
   const detailsCard =
     detailsCardInlineOpen &&
+    threadRef !== null &&
     preferredDetailsCard &&
-    detailsCardMeasured?.width === preferredDetailsCard.width &&
-    detailsCardMeasured.fullContentHeight > 0
+    (measuredHeight === null ? preview === null : measuredHeight > 0)
       ? {
           left: preferredDetailsCard.x,
           right: preferredDetailsCard.x + preferredDetailsCard.width,
           bottom:
-            preferredDetailsCard.y +
-            Math.min(detailsCardMeasured.fullContentHeight, preferredDetailsCard.height),
+            preferredDetailsCard.y + Math.min(measuredHeight ?? 0, preferredDetailsCard.height),
         }
       : null;
-  const layout = resolveChatCanvasLayout({
+  // SCIENT-FORK:START — the canvas is laid out along the reading direction: the page applies
+  // the chat lane's insets and the details card from the reading start. The floating preview is
+  // placed in screen pixels, so in a right-to-left interface its position is mirrored into the
+  // layout and its frame mirrored back out.
+  const mirrorX = (x: number, width: number) =>
+    direction === "rtl" ? container.width - x - width : x;
+  const readingPreview =
+    preview?.position && direction === "rtl"
+      ? {
+          ...preview,
+          position: {
+            ...preview.position,
+            x: mirrorX(
+              preview.position.x,
+              resolvePreviewMiniPlayerFrame({ ...preview, container }).width,
+            ),
+          },
+        }
+      : preview;
+  // The find bar sits at the reading end, measured in screen pixels.
+  const readingFindBar =
+    findBar && direction === "rtl"
+      ? { ...findBar, left: container.width - findBar.right, right: container.width - findBar.left }
+      : findBar;
+  const readingLayout = resolveChatCanvasLayout({
     container,
-    preview,
+    preview: readingPreview,
     padding: measurements.padding,
     maxChatWidth: measurements.maxChatWidth,
     maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
     minChatWidth: measurements.minChatWidth,
     composerHeight: measurements.composerHeight,
     detailsCard,
-    findBar,
+    findBar: readingFindBar,
   });
+  const layout = readingLayout.frame
+    ? {
+        ...readingLayout,
+        frame: {
+          ...readingLayout.frame,
+          x: mirrorX(readingLayout.frame.x, readingLayout.frame.width),
+        },
+      }
+    : readingLayout;
+  // SCIENT-FORK:END
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
     width: measurements.detailsCardWidth,
     lane,
-    frame: layout.frame,
+    frame: readingLayout.frame,
     overlapsDetailsCard: layout.overlapsDetailsCard,
     topInset: detailsCardTopInset,
   });

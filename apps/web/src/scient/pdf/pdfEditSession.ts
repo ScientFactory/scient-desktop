@@ -1,4 +1,3 @@
-import { sha256 } from "@noble/hashes/sha2";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -18,6 +17,7 @@ import {
   type PdfEditWorkerRequest,
   type PdfEditWorkerResponse,
 } from "./pdfPageEdits";
+import { sha256Hex } from "./sha256Hex";
 
 type WorkerInput =
   | Omit<Extract<PdfEditWorkerRequest, { kind: "load" }>, "id">
@@ -30,8 +30,22 @@ type Persist = (
   operationId: string,
 ) => Promise<ScientPdfEditSaveResult>;
 const EMPTY_FRAME: PdfEditFrame = { pages: [], selection: [] };
-const revisionForBytes = (bytes: Uint8Array) =>
-  "sha256:" + [...sha256(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const INITIAL_SNAPSHOT = {
+  active: false,
+  busy: false,
+  /** The PDF has a structure tree, so its original pages cannot be deleted or duplicated. */
+  tagged: false,
+  error: null as string | null,
+  frame: EMPTY_FRAME,
+  url: null as string | null,
+  bytes: null as Uint8Array | null,
+  canUndo: false,
+  canRedo: false,
+  savedPath: null as string | null,
+  savedSource: null as ScientPdfEditSaveResult["source"] | null,
+  copiedPath: null as string | null,
+  restorePage: 1,
+};
 
 export class PdfEditSession {
   private listeners = new Set<() => void>();
@@ -51,22 +65,7 @@ export class PdfEditSession {
   private queue: Promise<void> = Promise.resolve();
   private focusedId: string | null = null;
   private anchor: string | null = null;
-  private snapshot = {
-    active: false,
-    busy: false,
-    /** The PDF has a structure tree, so its original pages cannot be deleted or duplicated. */
-    tagged: false,
-    error: null as string | null,
-    frame: EMPTY_FRAME,
-    url: null as string | null,
-    bytes: null as Uint8Array | null,
-    canUndo: false,
-    canRedo: false,
-    savedPath: null as string | null,
-    savedSource: null as ScientPdfEditSaveResult["source"] | null,
-    copiedPath: null as string | null,
-    restorePage: 1,
-  };
+  private snapshot = INITIAL_SNAPSHOT;
 
   constructor(private readonly onUnused?: () => void) {}
 
@@ -159,7 +158,10 @@ export class PdfEditSession {
       if (this.snapshot.active) return;
       const bytes = await getBytes();
       const original = getOriginal ? await getOriginal() : bytes;
-      const result = await this.request({ kind: "load", sourceId: createPdfEditId(), bytes });
+      const [originalHash, result] = await Promise.all([
+        sha256Hex(original),
+        this.request({ kind: "load", sourceId: createPdfEditId(), bytes }),
+      ]);
       if (result.kind !== "loaded") throw new Error("Could not open this PDF for editing.");
       this.baseBytes = bytes;
       const previous = this.snapshot.frame;
@@ -169,7 +171,7 @@ export class PdfEditSession {
       }));
       this.basePages = pages;
       // The server checks a save against the file as it is on disk.
-      this.revision = revisionForBytes(original);
+      this.revision = "sha256:" + originalHash;
       this.focusedId = pages[pageNumber - 1]?.id ?? pages[0]!.id;
       this.update({
         active: true,
@@ -365,19 +367,7 @@ export class PdfEditSession {
     this.revision = "";
     this.focusedId = null;
     this.anchor = null;
-    this.update({
-      active: false,
-      tagged: false,
-      frame: EMPTY_FRAME,
-      url: null,
-      bytes: null,
-      canUndo: false,
-      canRedo: false,
-      savedPath: null,
-      savedSource: null,
-      copiedPath: null,
-      restorePage: 1,
-    });
+    this.update({ ...INITIAL_SNAPSHOT, busy: this.snapshot.busy, error: this.snapshot.error });
   }
   reset = () => this.run(async () => this.clearState());
   dismissError = () => this.update({ error: null });

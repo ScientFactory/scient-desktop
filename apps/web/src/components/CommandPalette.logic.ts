@@ -1,8 +1,11 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
+  projectSearchPathTerm,
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
@@ -10,7 +13,13 @@ import {
   type SearchRange,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchSubject,
+} from "@t3tools/client-runtime/state/thread-search";
+// SCIENT-FORK:START
+import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+// SCIENT-FORK:END
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -35,7 +44,6 @@ import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/fil
 // SCIENT-FORK:START — pasted browse paths
 import { isHostPath } from "@t3tools/shared/path";
 // SCIENT-FORK:END
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -43,7 +51,6 @@ import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
-const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
@@ -83,8 +90,14 @@ export function browseInputEndPaddingClass(input: {
 
 export type SearchOverlayMode = "command" | "files" | "content";
 
+export interface WorkspaceFolderPickerTarget {
+  readonly thread: ScopedThreadRef;
+  readonly mode: "directory" | "project-directory";
+}
+
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
+  | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
       readonly kind: "add-project";
       /** The draft a project is being picked for; one with user content moves to it. */
@@ -117,6 +130,7 @@ export type CommandPaletteUiAction =
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
+  | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | {
       readonly _tag: "OpenChildSearch";
@@ -179,6 +193,8 @@ export function reduceCommandPaletteUiState(
         kind: "add-project",
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
+    case "OpenWorkspaceFolder":
+      return openWithIntent({ kind: "change-workspace-folder", target: action.target });
     case "OpenNewThreadIn":
       return openWithIntent({ kind: "new-thread-in" });
     case "OpenChangeTheme":
@@ -205,6 +221,7 @@ export interface CommandPaletteThreadContentMatch {
   readonly source: "user" | "assistant";
   readonly snippet: string;
   readonly query: string;
+  readonly quality?: number | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -504,7 +521,8 @@ export function buildCommandPaletteProjectMetadata(
     const label =
       input.locationByEnvironmentId.get(project.environmentId)?.label ??
       resolve(msg({ context: "machine location" })`Remote`);
-    searchTerms.push(project.title, project.workspaceRoot, label);
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
     environmentLabels.add(label);
   }
 
@@ -523,13 +541,14 @@ export function buildProjectActionItems(input: {
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
     const pin = input.pin?.(project) ?? null;
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
     return {
       kind: "action",
       value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
       searchTerms: [
         project.displayName,
         project.title,
-        project.workspaceRoot,
+        ...(pathTerm ? [pathTerm] : []),
         ...(input.searchTerms?.(project) ?? []),
       ],
       title: project.displayName,
@@ -561,7 +580,16 @@ export type BuildThreadActionItemsThread = Pick<
   Partial<
     Pick<
       SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
+      | "pullRequests"
+      | "linkedPullRequest"
+      | "branchPullRequest"
+      | "opens"
+      | "latestUserMessageAt"
+      | "latestUserAuthoredMessageAt"
+      | "delegatedFrom"
+      | "handoff"
+      | "settledOverride"
+      | "pinnedAt"
     >
   > & {
     updatedAt: string;
@@ -571,7 +599,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   input: {
     threads: ReadonlyArray<TThread>;
     activeThread?: Pick<Thread, "environmentId" | "id">;
-    projectByKey: ReadonlyMap<string, Pick<Project, "title">>;
+    // SCIENT-FORK: the scratch fields let the scratch project's title follow the interface language.
+    projectByKey: ReadonlyMap<string, Pick<Project, "title" | "isScratch" | "hasCustomTitle">>;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
@@ -579,30 +608,20 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
-    /** Tasks linked environments run for a listed thread; they open from under that thread. */
-    delegatedUnderParent?: ReadonlySet<string>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
-  const delegatedUnderParent = input.delegatedUnderParent ?? NO_THREAD_KEYS;
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = input.threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      // SCIENT-FORK:START — threads without a project (scratch) stay out of the palette.
-      thread.projectId !== null &&
-      // SCIENT-FORK:END
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ),
+  const visibleThreads = filterSearchableThreads(input.threads).filter(
+    // SCIENT-FORK: threads without a project (scratch) stay out of the palette.
+    (thread) => thread.projectId !== null,
   );
 
   return visibleThreads.map((thread) => {
-    const projectTitle = input.projectByKey.get(
-      `${thread.environmentId}:${thread.projectId}`,
-    )?.title;
+    const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+    // SCIENT-FORK: the scratch project's stored English title follows the interface language.
+    const projectTitle = project ? projectDisplayTitle(project, resolve) : undefined;
+    const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
     if (projectTitle) {
@@ -636,7 +655,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
             latestUserMessageAt: thread.latestUserMessageAt ?? null,
             opens: thread.opens ?? null,
           },
-          projectTitle,
+          searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
@@ -704,7 +723,7 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Server message matches stay in a final group so late results cannot move earlier rows.
+ * Exact message phrases go after whole names and before weaker matches.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -798,42 +817,60 @@ export function filterCommandPaletteGroups(
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
-  const groups = ranked.map(({ group, ranked }): CommandPaletteGroup => {
+  const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
+  const currentQuery = searchQuery.trim();
+  const phraseItems = messageItems.filter(
+    (item) =>
+      item.threadContentMatch?.query === currentQuery &&
+      isMessagePhraseMatch(item.threadContentMatch.quality),
+  );
+  const phraseValues = new Set(phraseItems.map((item) => item.value));
+  const wholeNames: CommandPaletteGroup[] = [];
+  const groups: CommandPaletteGroup[] = [];
+  for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
       group.value === "threads-search"
         ? PALETTE_THREAD_LIMIT
         : group.value === "nested-search" || (searchesEverything && threadsMatch)
           ? PALETTE_SECONDARY_LIMIT
-          : ranked.length;
+          : entries.length;
     // Hints are built only for the rows shown.
-    const items = ranked
-      .toSorted(
-        (left, right) =>
-          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
-      )
-      .slice(0, limit)
-      .map(({ item, match }) => {
-        if (match.ranges.length > 0) return item;
-        // Built only for the rows shown.
-        const matchHint = match.explain?.();
-        return matchHint ? { ...item, matchHint } : item;
-      });
-    // SCIENT-FORK:START — spread the group so `pinned` survives filtering.
-    return { ...group, items };
-    // SCIENT-FORK:END
-  });
+    const exactItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    const items: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+    for (const { item, match } of entries.toSorted(
+      (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+    )) {
+      if (exactItems.length + items.length >= limit) break;
+      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
+      if (!wholeName && phraseValues.has(item.value)) continue;
+      const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
+      const result = matchHint ? { ...item, matchHint } : item;
+      (wholeName ? exactItems : items).push(result);
+    }
+    if (exactItems.length > 0) {
+      wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
+    }
+    if (items.length > 0) groups.push({ ...group, items });
+  }
 
-  if (!searchesEverything) return groups;
-  const listed = new Set(groups.flatMap((group) => group.items.map((item) => item.value)));
-  // The items arrive cut to what the palette shows; see `nextShownOrder`.
-  const messageItems = (input.threadMessageItems ?? []).filter((item) => !listed.has(item.value));
-  return messageItems.length === 0
-    ? groups
-    : [
-        ...groups,
-        { value: "threads-messages", label: resolve(msg("In messages")), items: messageItems },
-      ];
+  if (messageItems.length === 0) return groups;
+  const listed = new Set(
+    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+  );
+  const phrases = phraseItems.filter((item) => !listed.has(item.value));
+  const otherMessages = messageItems.filter(
+    (item) => !listed.has(item.value) && !phraseValues.has(item.value),
+  );
+  const label = resolve(msg("In messages"));
+  return [
+    ...wholeNames,
+    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
+    ...groups,
+    ...(otherMessages.length > 0
+      ? [{ value: "threads-messages", label, items: otherMessages }]
+      : []),
+  ];
 }
 
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
@@ -999,6 +1036,7 @@ export interface AddProjectEnvironmentOption {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly isPrimary: boolean;
+  readonly pinned?: boolean;
   readonly isConnected: boolean;
   readonly status: string;
 }

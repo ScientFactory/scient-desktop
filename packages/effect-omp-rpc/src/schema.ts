@@ -63,7 +63,6 @@ export const OmpRpcModelThinking = Schema.Struct({
   /** The model rejects requests that omit an effort. */
   requiresEffort: Schema.optional(Schema.Boolean),
 });
-export type OmpRpcModelThinking = typeof OmpRpcModelThinking.Type;
 
 export const OmpRpcModel = Schema.Struct({
   provider: Schema.String,
@@ -93,7 +92,6 @@ export const OmpRpcCommandDescriptor = Schema.Struct({
   source: Schema.optional(Schema.String),
   aliases: Schema.optional(Schema.Array(Schema.String)),
 });
-export type OmpRpcCommandDescriptor = typeof OmpRpcCommandDescriptor.Type;
 
 export const OmpRpcAvailableCommands = Schema.Struct({
   commands: Schema.Array(OmpRpcCommandDescriptor),
@@ -159,7 +157,6 @@ export const OmpPromptError = Schema.Struct({
   /** The agent's error classifier labels (`auth-failed`, `transient`, ...); older agents never send it. */
   kinds: Schema.optional(Schema.Array(Schema.String)),
 });
-export type OmpPromptError = typeof OmpPromptError.Type;
 
 /**
  * Normalized projection consumed by the server adapter. The client validates
@@ -300,7 +297,6 @@ export const OmpMessageEndEvent = Schema.Struct({
 export type OmpMessageEndEvent = typeof OmpMessageEndEvent.Type;
 
 export const OmpAgentStartEvent = Schema.Struct({ type: Schema.Literal("agent_start") });
-export type OmpAgentStartEvent = typeof OmpAgentStartEvent.Type;
 
 export const OmpAgentEndEvent = Schema.Struct({
   type: Schema.Literal("agent_end"),
@@ -313,14 +309,12 @@ export const OmpAgentEndEvent = Schema.Struct({
 export type OmpAgentEndEvent = typeof OmpAgentEndEvent.Type;
 
 export const OmpTurnStartEvent = Schema.Struct({ type: Schema.Literal("turn_start") });
-export type OmpTurnStartEvent = typeof OmpTurnStartEvent.Type;
 
 export const OmpTurnEndEvent = Schema.Struct({
   type: Schema.Literal("turn_end"),
   message: OmpAgentMessage,
   toolResults: Schema.optional(Schema.Array(Schema.Unknown)),
 });
-export type OmpTurnEndEvent = typeof OmpTurnEndEvent.Type;
 
 export const OmpToolExecutionStartEvent = Schema.Struct({
   type: Schema.Literal("tool_execution_start"),
@@ -330,7 +324,6 @@ export const OmpToolExecutionStartEvent = Schema.Struct({
   arguments: maybeUnknown,
   intent: maybeString,
 });
-export type OmpToolExecutionStartEvent = typeof OmpToolExecutionStartEvent.Type;
 
 export const OmpToolExecutionUpdateEvent = Schema.Struct({
   type: Schema.Literal("tool_execution_update"),
@@ -340,7 +333,6 @@ export const OmpToolExecutionUpdateEvent = Schema.Struct({
   arguments: maybeUnknown,
   partialResult: maybeUnknown,
 });
-export type OmpToolExecutionUpdateEvent = typeof OmpToolExecutionUpdateEvent.Type;
 
 export const OmpToolExecutionEndEvent = Schema.Struct({
   type: Schema.Literal("tool_execution_end"),
@@ -349,7 +341,6 @@ export const OmpToolExecutionEndEvent = Schema.Struct({
   result: Schema.Unknown,
   isError: maybeBoolean,
 });
-export type OmpToolExecutionEndEvent = typeof OmpToolExecutionEndEvent.Type;
 
 export const OmpToolStreamUpdateEvent = Schema.Struct({
   type: Schema.Literal("tool_stream_update"),
@@ -357,7 +348,6 @@ export const OmpToolStreamUpdateEvent = Schema.Struct({
   toolName: maybeString,
   update: Schema.Unknown,
 });
-export type OmpToolStreamUpdateEvent = typeof OmpToolStreamUpdateEvent.Type;
 
 export const OmpPromptResultEvent = Schema.Struct({
   type: Schema.Literal("prompt_result"),
@@ -370,24 +360,20 @@ export const OmpPromptResultEvent = Schema.Struct({
   /** OMP 18.3+: present with `status: "error"`. */
   error: Schema.optional(OmpPromptError),
 });
-export type OmpPromptResultEvent = typeof OmpPromptResultEvent.Type;
 
 /** OMP 18.3+: the session went quiet after agent activity. */
 export const OmpSessionSettledEvent = Schema.Struct({ type: Schema.Literal("session_settled") });
-export type OmpSessionSettledEvent = typeof OmpSessionSettledEvent.Type;
 
 export const OmpAvailableCommandsUpdateEvent = Schema.Struct({
   type: Schema.Literal("available_commands_update"),
   commands: Schema.Array(OmpRpcCommandDescriptor),
 });
-export type OmpAvailableCommandsUpdateEvent = typeof OmpAvailableCommandsUpdateEvent.Type;
 
 export const OmpSessionInfoUpdateEvent = Schema.Struct({
   type: Schema.Literal("session_info_update"),
   sessionFile: maybeString,
   sessionId: maybeString,
 });
-export type OmpSessionInfoUpdateEvent = typeof OmpSessionInfoUpdateEvent.Type;
 
 export const OmpExtensionErrorEvent = Schema.Struct({
   type: Schema.Literal("extension_error"),
@@ -395,7 +381,6 @@ export const OmpExtensionErrorEvent = Schema.Struct({
   extensionPath: maybeString,
   event: maybeString,
 });
-export type OmpExtensionErrorEvent = typeof OmpExtensionErrorEvent.Type;
 
 export const OmpHostToolCall = Schema.Struct({
   type: Schema.Literal("host_tool_call"),
@@ -404,14 +389,12 @@ export const OmpHostToolCall = Schema.Struct({
   toolName: Schema.String,
   arguments: Schema.Unknown,
 });
-export type OmpHostToolCall = typeof OmpHostToolCall.Type;
 
 export const OmpHostToolCancel = Schema.Struct({
   type: Schema.Literal("host_tool_cancel"),
   id: maybeString,
   targetId: Schema.String,
 });
-export type OmpHostToolCancel = typeof OmpHostToolCancel.Type;
 
 export const OmpHostToolResult = Schema.Struct({
   type: Schema.Literal("host_tool_result"),
@@ -419,7 +402,6 @@ export const OmpHostToolResult = Schema.Struct({
   isError: maybeBoolean,
   result: Schema.Unknown,
 });
-export type OmpHostToolResult = typeof OmpHostToolResult.Type;
 
 export const OmpHostUriRequest = Schema.Struct({
   type: Schema.Literal("host_uri_request"),
@@ -430,14 +412,12 @@ export const OmpHostUriRequest = Schema.Struct({
   url: Schema.String,
   content: maybeString,
 });
-export type OmpHostUriRequest = typeof OmpHostUriRequest.Type;
 
 export const OmpHostUriCancel = Schema.Struct({
   type: Schema.Literal("host_uri_cancel"),
   id: maybeString,
   targetId: Schema.String,
 });
-export type OmpHostUriCancel = typeof OmpHostUriCancel.Type;
 
 export const OmpHostUriResult = Schema.Struct({
   type: Schema.Literal("host_uri_result"),
@@ -448,7 +428,6 @@ export const OmpHostUriResult = Schema.Struct({
   contentType: maybeString,
   notes: maybeUnknown,
 });
-export type OmpHostUriResult = typeof OmpHostUriResult.Type;
 
 export const OmpExtensionUiRequest = Schema.Struct({
   type: Schema.Literal("extension_ui_request"),
@@ -472,7 +451,6 @@ export const OmpExtensionUiRequest = Schema.Struct({
   // SCIENT-FORK: dialog deadlines are supplied in milliseconds.
   timeout: maybeNumber,
 });
-export type OmpExtensionUiRequest = typeof OmpExtensionUiRequest.Type;
 
 export const OmpSubagentProgress = Schema.Struct({
   id: Schema.String,
@@ -498,7 +476,6 @@ export const OmpSubagentProgress = Schema.Struct({
   resolvedThinkingLevel: maybeString,
   retryFailure: maybeUnknown,
 });
-export type OmpSubagentProgress = typeof OmpSubagentProgress.Type;
 
 export const OmpSubagentLifecyclePayload = Schema.Struct({
   id: Schema.String,
@@ -530,7 +507,6 @@ export const OmpSubagentProgressPayload = Schema.Struct({
   sessionFile: maybeString,
   progress: OmpSubagentProgress,
 });
-export type OmpSubagentProgressPayload = typeof OmpSubagentProgressPayload.Type;
 
 export const OmpSubagentFrame = Schema.Union([
   Schema.Struct({
@@ -613,7 +589,6 @@ const OmpLifecycleEvent = Schema.Struct({
   stoppedAt: maybeNumber,
   // SCIENT-FORK:END
 });
-export type OmpLifecycleEvent = typeof OmpLifecycleEvent.Type;
 
 export const OmpRpcKnownEvent = Schema.Union([
   OmpAgentStartEvent,

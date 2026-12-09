@@ -325,9 +325,12 @@ async function verifyRpc(
     });
   } finally {
     // Removed only once the tree is known to have exited; never under an agent
-    // that may still be running.
+    // that may still be running. Scient Agent's per-user daemon leaves the tree
+    // and exits 3 s after its last client; until then Windows will not remove
+    // its working folder, so removal retries for about 11 s.
     const ended = (await treeEnded) ?? (provider !== "muse" || museNativeClosed);
-    if (home && ended) await NodeFSP.rm(home, { recursive: true, force: true });
+    if (home && ended)
+      await NodeFSP.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     else if (home) {
       process.stderr.write(
         `Left ${home} in place: the qualification's processes could not be confirmed to have exited.\n`,

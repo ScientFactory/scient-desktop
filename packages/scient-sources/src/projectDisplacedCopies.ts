@@ -9,11 +9,10 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
 import { assertScientProjectDirectory } from "./projectFiles.ts";
-import { isNodeError } from "./storeFiles.ts";
+import { formatJson, isNodeError, safeFileName } from "./storeFiles.ts";
 
 const DISPLACED_DIRECTORY = [".scient", "library", "displaced"] as const;
 const MAX_DISPLACED_BYTES = 64 * 1024 * 1024;
-const SAFE_FILE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 /** How a copy was captured, not what it says: two copies that differ only here are the same. */
 const CAPTURE_FIELDS = new Set(["capturedAt", "capturedRevision"]);
 /** macOS O_NOFOLLOW_ANY: refuses symlink traversal in any path component inside the kernel. */
@@ -54,9 +53,7 @@ export type ScientDisplacedHolder =
 
 function displacedPath(root: string, holder: ScientDisplacedHolder): string {
   if (holder.kind === "project") return NodePath.join(root, ...DISPLACED_DIRECTORY, "project.json");
-  const name = SAFE_FILE_ID.test(holder.reviewId)
-    ? holder.reviewId
-    : `id-${NodeCrypto.createHash("sha256").update(holder.reviewId).digest("hex").slice(0, 32)}`;
+  const name = safeFileName(holder.reviewId);
   return NodePath.join(root, ...DISPLACED_DIRECTORY, "reviews", `${name}.json`);
 }
 
@@ -271,8 +268,7 @@ async function writeVerifiedJson(
   expectedDir: FileIdentity,
   value: unknown,
 ): Promise<void> {
-  const serialized = `${JSON.stringify(value, null, 2)}
-`;
+  const serialized = formatJson(value);
   if (Buffer.byteLength(serialized, "utf8") > MAX_DISPLACED_BYTES) {
     throw new Error(`${NodePath.basename(filePath)} exceeds the safe size limit.`);
   }

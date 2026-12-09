@@ -151,13 +151,11 @@ async function writeReceipt({ github, context, core, needs, env = process.env })
     // The gates compared against the main this merge was made on, not the event's base.
     const pr = context.payload.pull_request;
     baseSha = comparisonBase(context.payload, commit.parents);
-    if (
-      !(
-        commit.parents.length === 2 &&
-        commit.parents[0] === baseSha &&
-        commit.parents[1] === pr.head.sha
-      )
-    ) {
+    if (!(
+      commit.parents.length === 2 &&
+      commit.parents[0] === baseSha &&
+      commit.parents[1] === pr.head.sha
+    )) {
       core.info("The tested commit is not a merge of this PR's head; nothing recorded.");
       return false;
     }

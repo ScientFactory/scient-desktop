@@ -6,9 +6,7 @@ import type {
 } from "@t3tools/contracts";
 
 import type { PreparedConnection } from "../connection/model.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 // Reading a document hashes its PDF on the server, which takes a moment for a large file.
 const READ_TIMEOUT_MS = 30_000;
@@ -20,10 +18,8 @@ export const getEnvironmentDocumentAnnotations = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientAnnotationsDocumentRequest;
 }) {
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer: yield* Effect.serviceOption(ManagedRelayDpopSigner),
-    remoteAuthorization: yield* Effect.serviceOption(RemoteEnvironmentAuthorization),
     method: "POST",
     url: (urls) => urls.annotationsForDocument(),
     timeoutMs: READ_TIMEOUT_MS,
@@ -39,10 +35,8 @@ export const getEnvironmentSourceAnnotations = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientAnnotationsSourceRequest;
 }) {
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer: yield* Effect.serviceOption(ManagedRelayDpopSigner),
-    remoteAuthorization: yield* Effect.serviceOption(RemoteEnvironmentAuthorization),
     method: "POST",
     url: (urls) => urls.annotationsForSource(),
     timeoutMs: READ_TIMEOUT_MS,
@@ -58,10 +52,8 @@ export const mutateEnvironmentAnnotation = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientAnnotationMutationRequest;
 }) {
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer: yield* Effect.serviceOption(ManagedRelayDpopSigner),
-    remoteAuthorization: yield* Effect.serviceOption(RemoteEnvironmentAuthorization),
     method: "POST",
     url: (urls) => urls.annotationsMutate(),
     timeoutMs: WRITE_TIMEOUT_MS,

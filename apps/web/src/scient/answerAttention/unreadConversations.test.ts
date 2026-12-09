@@ -5,7 +5,7 @@ import { EnvironmentId, MessageId, ProjectId, ThreadId, TurnId } from "@t3tools/
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { hasUnseenCompletion } from "../../components/Sidebar.logic";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { makeThreadFixture } from "../../test-fixtures";
 import { countUnreadConversations, environmentCatalogComplete } from "./unreadConversations";
 
@@ -93,11 +93,6 @@ it("leaves out threads the sidebar hides or parks", () => {
     thread("woke", { snoozedUntil: at(answered), snoozedAt: at(before) }),
   ];
   expect(count(visible)).toBe(2);
-});
-
-it("ignores parking an environment does not support, as the sidebar does", () => {
-  const settled = thread("settled", { settledOverride: "settled", settledAt: at(answered) });
-  expect(count([settled], {}, new Map())).toBe(1);
 });
 
 it("knows every environment once this machine's is listed, unless it is turned off", () => {

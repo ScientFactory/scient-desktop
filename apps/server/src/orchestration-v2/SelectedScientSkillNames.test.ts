@@ -114,6 +114,7 @@ const providerTextFor = (text: string, selectedScientSkillNames: ReadonlyArray<s
       projectRoot: undefined,
       text,
       selectedScientSkillNames,
+      disabledSkills: [],
     }).pipe(
       Effect.ensuring(
         previous === undefined ? mcpSessions.clear(threadId) : mcpSessions.set(previous),
@@ -238,6 +239,7 @@ it.effect(
         projectRoot: undefined,
         text: "User request",
         selectedScientSkillNames: [explicit.name],
+        disabledSkills: [],
       }).pipe(Effect.ensuring(mcpSessions.clear(threadId)));
       assert.equal(prepared.text, "User request");
     }).pipe(

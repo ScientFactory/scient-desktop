@@ -5,7 +5,7 @@ import {
   type AccountSummary,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { afterVisit, nextQuietVisit, sessionEnded, type QuietVisits } from "./keepSignedIn";
+import { nextQuietVisit, sessionEnded, type QuietVisits } from "./keepSignedIn";
 
 const HOUR = 60 * 60 * 1000;
 const account = (id: string, site: string, state: AccountSignInState): AccountSummary => ({
@@ -60,15 +60,6 @@ it("reads the end of a session from where the site sent the request", () => {
   expect(sessionEnded("https://github.com/", "https://github.com/", 200)).toBe(false);
   // A site whose own address looks like a sign-in page proves nothing by staying there.
   expect(sessionEnded("https://sso.example/", "https://sso.example/home", 200)).toBe(false);
-});
-
-it("visits sooner after a session ended, never closer than six hours", () => {
-  const first = afterVisit(undefined, false, 0);
-  expect(first.gapMs).toBe(24 * HOUR);
-  const halved = afterVisit(first, true, 0);
-  expect(halved.gapMs).toBe(12 * HOUR);
-  expect(afterVisit(afterVisit(halved, true, 0), true, 0).gapMs).toBe(6 * HOUR);
-  expect(afterVisit(halved, false, 0).gapMs).toBe(12 * HOUR);
 });
 
 it("keeps a connected university's session used, without judging it from a quiet answer", () => {

@@ -53,7 +53,7 @@ inherited T3 code:
 | `packages/client-runtime/package.json`                    | `./state/scient-latex`                     | Expose the Scient LaTeX HTTP client module through the package export map.                                                                                                                                   |
 | `scripts/build-desktop-artifact.ts`                       | `stageScientSyncTexRuntimeForDesktopBuild` | Mount verified helper staging into desktop, WSL-sidecar, and release packaging.                                                                                                                              |
 
-`scripts/verify-scient-latex-seams.mjs` (`pnpm latex:seams:check`) checks the
+`scripts/scient-seam-check.mjs --seam latex` (`pnpm latex:seams:check`) checks the
 manifest itself (schema version, owner), that every owned root/file and mount
 anchor still exists, that the owned roots are still absent from the official
 T3 upstream ref, and — given `--base`/`--head` — that any changed path
@@ -974,12 +974,8 @@ still finds what it `\input`s and `\include`s.
 Web-side coverage is `latexBuildStore.test.ts` (the watch-loop and coalescing
 contract, including immediate authoritative reconciliation after a binding
 event and the retained external-change poll), `latexToolchainSetupModel.test.ts` (setup-card state derivation),
-`scientLatexSurfaceModel.test.ts` (status-strip and diagnostics-row
-derivation), and `scientLatexSurfaceSeam.test.ts`, a static source audit of
-the `FilePreviewPanel` mount — lazy import, path-kind gating, exact prop
-parity between what the panel passes and what the surface declares, and that
-the surface never imports the chat Markdown pipeline — following the same
-pattern as `pdfFilePreviewSeam.test.ts` and `chatMarkdownMathSeam.test.ts`.
+and `scientLatexSurfaceModel.test.ts` (status-strip and diagnostics-row
+derivation).
 
 `.github/workflows/scient-latex-managed-install.yml` is the opt-in native
 release-asset lane. On relevant pull-request changes it runs
@@ -999,7 +995,7 @@ four helper artifacts, injects the matching one into every desktop package,
 injects Linux x64 into the Windows WSL sidecar, includes all four in the remote
 server asset, and verifies the nested helper's macOS signature.
 
-`scient-latex-seams.json` plus `scripts/verify-scient-latex-seams.mjs`
+`scient-latex-seams.json` plus `scripts/scient-seam-check.mjs --seam latex`
 (`pnpm latex:seams:check`) is the lane seam verifier described under
 Ownership, wired into `.github/workflows/scient-upstream-provenance.yml`.
 

@@ -41,7 +41,8 @@ export interface AntigravityAcpCatalogAsset {
   readonly harness: { readonly name: string; readonly bytes: number };
 }
 
-// Registry revision of the bundled native ACP release; advance both together during alignment.
+// Registry revision of T3's last pinned native ACP release; identifies its installs that
+// predate registry receipts. The offline floor is the bundled catalog's entry.
 export const ANTIGRAVITY_ACP_REGISTRY_VERSION = "1.4.5";
 /** Compatibility changes require a contract transition; default advances do not raise this floor. */
 const ANTIGRAVITY_ACP_MINIMUM_REGISTRY_VERSION = "1.3.0";

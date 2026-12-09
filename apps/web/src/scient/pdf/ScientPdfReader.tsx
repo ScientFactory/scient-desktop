@@ -24,6 +24,7 @@ import {
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type ReactNode,
   type RefObject,
   type SetStateAction,
 } from "react";
@@ -95,6 +96,9 @@ export interface PdfSyncNavigation {
 
 type Translate = ReturnType<typeof useGT>;
 
+/** The share of the visible height one Space press pages, as Chromium pages a scroller. */
+const PDF_SPACE_PAGE_FRACTION = 0.875;
+
 /** Scanned pages still being read, which a search's results do not include yet. */
 function searchRecognitionStatus(state: PdfReaderState, gt: Translate) {
   const ocr = state.ocr;
@@ -160,6 +164,39 @@ function PdfPasswordPrompt(props: {
         </button>
       </div>
     </form>
+  );
+}
+
+function PdfRetryButton(props: { readonly pending: boolean; readonly onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      disabled={props.pending}
+      aria-busy={props.pending}
+      onClick={props.onClick}
+    >
+      <RefreshIcon size="xs" refreshing={props.pending} />
+      <T>Try again</T>
+    </Button>
+  );
+}
+
+function PdfFailureCard(props: {
+  readonly children: ReactNode;
+  readonly pending: boolean;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <div className="scient-pdf-state-card" role="alert">
+      <FileText className="size-6 text-muted-foreground/70" aria-hidden="true" />
+      <h2>
+        <T>Couldn't open this PDF</T>
+      </h2>
+      <p>{props.children}</p>
+      <PdfRetryButton pending={props.pending} onClick={props.onRetry} />
+    </div>
   );
 }
 
@@ -230,26 +267,9 @@ export function ScientPdfReader(props: {
   if (asset._tag === "Failure" && displayed === null && !edit.url) {
     return (
       <div className="scient-pdf-reader">
-        <div className="scient-pdf-state-card" role="alert">
-          <FileText className="size-6 text-muted-foreground/70" aria-hidden="true" />
-          <h2>
-            <T>Couldn't open this PDF</T>
-          </h2>
-          <p>
-            <T>Scient could not create an authorized preview for this file.</T>
-          </p>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={asset.waiting === true}
-            aria-busy={asset.waiting === true}
-            onClick={retryLoad}
-          >
-            <RefreshIcon size="xs" refreshing={asset.waiting === true} />
-            <T>Try again</T>
-          </Button>
-        </div>
+        <PdfFailureCard pending={asset.waiting === true} onRetry={retryLoad}>
+          <T>Scient could not create an authorized preview for this file.</T>
+        </PdfFailureCard>
       </div>
     );
   }
@@ -648,8 +668,7 @@ function LoadedScientPdfReader(props: {
       props,
       saveCopyPendingRef,
       setSavingCopy,
-      editedCopy:
-        edit.url && edit.bytes ? { bytes: edit.bytes, fileName: props.source.fileName } : null,
+      editedBytes: edit.url && edit.bytes ? edit.bytes : null,
       fileName: props.source.fileName,
       runtime: reader.runtimeRef.current,
     })();
@@ -727,6 +746,13 @@ function LoadedScientPdfReader(props: {
         sidebarOpen={sidebar !== "closed"}
         searchOpen={searchOpen}
         onPage={reader.goToPage}
+        focusDocument={() => {
+          // The pages' own scroller, so Page Up and Page Down keep moving through the document.
+          const scroller = reader.presentation?.container;
+          if (scroller && !scroller.hasAttribute("tabindex"))
+            scroller.setAttribute("tabindex", "-1");
+          (scroller ?? container)?.focus({ preventScroll: true });
+        }}
         onZoom={reader.setZoom}
         onActualSize={() => reader.setZoomMode("page-actual")}
         onFitWidth={() => reader.setZoomMode("page-width")}
@@ -908,54 +934,52 @@ function LoadedScientPdfReader(props: {
                   estimatedItemSize={205}
                   drawDistance={410}
                   className="scient-pdf-thumbnails"
-                  renderItem={({ item: pageNumber }) => (
-                    <PdfThumbnail
-                      pageNumber={pageNumber}
-                      active={state.page === pageNumber}
-                      runtime={reader.runtimeRef.current!}
-                      editable={canEditPages}
-                      selected={edit.frame.selection.includes(
-                        edit.frame.pages[pageNumber - 1]?.id ?? "",
-                      )}
-                      disabled={edit.busy || !currentPresentation}
-                      dragScope={props.documentKey}
-                      dragPages={
-                        edit.frame.selection.includes(edit.frame.pages[pageNumber - 1]?.id ?? "")
-                          ? edit.frame.selection
-                          : [edit.frame.pages[pageNumber - 1]?.id ?? `page-${pageNumber}`]
-                      }
-                      dragged={
-                        draggedPages?.includes(edit.frame.pages[pageNumber - 1]?.id ?? "") ?? false
-                      }
-                      onDragState={setDraggedPages}
-                      onSelect={reader.goToPage}
-                      onToggle={(page, shift) => {
-                        void togglePage(page, shift);
-                      }}
-                      onContext={(page, position, anchor) => {
-                        void showPageContext(page, position, anchor);
-                      }}
-                      onMove={(boundary, pages) => {
-                        void ensureEdits().then((ready) => {
-                          if (!ready) return;
-                          const valid = new Set(
-                            editSession.getSnapshot().frame.pages.map((page) => page.id),
-                          );
-                          if (pages.every((id) => valid.has(id)))
-                            void editSession.move(boundary, pages);
-                        });
-                      }}
-                    >
-                      {canEditPages ? (
-                        <PdfPageInsertion
-                          boundary={pageNumber - 1}
-                          session={editSession}
-                          disabled={edit.busy || !currentPresentation}
-                          ensureReady={ensureEdits}
-                        />
-                      ) : null}
-                    </PdfThumbnail>
-                  )}
+                  renderItem={({ item: pageNumber }) => {
+                    const pageId = edit.frame.pages[pageNumber - 1]?.id;
+                    const selected = edit.frame.selection.includes(pageId ?? "");
+                    return (
+                      <PdfThumbnail
+                        pageNumber={pageNumber}
+                        active={state.page === pageNumber}
+                        runtime={reader.runtimeRef.current!}
+                        editable={canEditPages}
+                        selected={selected}
+                        disabled={edit.busy || !currentPresentation}
+                        dragScope={props.documentKey}
+                        dragPages={
+                          selected ? edit.frame.selection : [pageId ?? `page-${pageNumber}`]
+                        }
+                        dragged={draggedPages?.includes(pageId ?? "") ?? false}
+                        onDragState={setDraggedPages}
+                        onSelect={reader.goToPage}
+                        onToggle={(page, shift) => {
+                          void togglePage(page, shift);
+                        }}
+                        onContext={(page, position, anchor) => {
+                          void showPageContext(page, position, anchor);
+                        }}
+                        onMove={(boundary, pages) => {
+                          void ensureEdits().then((ready) => {
+                            if (!ready) return;
+                            const valid = new Set(
+                              editSession.getSnapshot().frame.pages.map((page) => page.id),
+                            );
+                            if (pages.every((id) => valid.has(id)))
+                              void editSession.move(boundary, pages);
+                          });
+                        }}
+                      >
+                        {canEditPages ? (
+                          <PdfPageInsertion
+                            boundary={pageNumber - 1}
+                            session={editSession}
+                            disabled={edit.busy || !currentPresentation}
+                            ensureReady={ensureEdits}
+                          />
+                        ) : null}
+                      </PdfThumbnail>
+                    );
+                  }}
                 />
               ) : (
                 <PdfOutline
@@ -978,8 +1002,29 @@ function LoadedScientPdfReader(props: {
             ref={setContainer}
             className="scient-pdf-presentation-mount"
             tabIndex={0}
+            // Space and Shift+Space page the document instead of typing into the composer.
+            aria-keyshortcuts="Space Shift+Space"
             onKeyDown={(event) => {
               const presented = reader.presentation?.container;
+              // The browser scrolls from the focused element upward, so with the mount itself
+              // focused its Space would miss the pages' scroller below it. Page that scroller as
+              // the browser would; focus inside the scroller keeps the native behavior.
+              if (
+                presented &&
+                event.key === " " &&
+                event.target === event.currentTarget &&
+                !event.defaultPrevented &&
+                !event.nativeEvent.isComposing &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                presented.scrollBy({
+                  top: (event.shiftKey ? -1 : 1) * presented.clientHeight * PDF_SPACE_PAGE_FRACTION,
+                });
+                return;
+              }
               const target = event.nativeEvent.composedPath()[0];
               if (
                 !presented ||
@@ -1033,17 +1078,7 @@ function LoadedScientPdfReader(props: {
             <div className="scient-pdf-update-notice" role="status">
               <span>{state.updateError ?? props.sourceNotice}</span>
               {props.authorizationFailed || state.updateError ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={props.authorizationPending}
-                  aria-busy={props.authorizationPending}
-                  onClick={props.onRetryLoad}
-                >
-                  <RefreshIcon size="xs" refreshing={props.authorizationPending} />
-                  <T>Try again</T>
-                </Button>
+                <PdfRetryButton pending={props.authorizationPending} onClick={props.onRetryLoad} />
               ) : null}
             </div>
           ) : null}
@@ -1077,24 +1112,9 @@ function LoadedScientPdfReader(props: {
             </div>
           ) : state.phase === "error" ? (
             <div className="scient-pdf-state-overlay">
-              <div className="scient-pdf-state-card" role="alert">
-                <FileText className="size-6 text-muted-foreground/70" aria-hidden="true" />
-                <h2>
-                  <T>Couldn't open this PDF</T>
-                </h2>
-                <p>{state.error}</p>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={props.authorizationPending}
-                  aria-busy={props.authorizationPending}
-                  onClick={props.onRetryLoad}
-                >
-                  <RefreshIcon size="xs" refreshing={props.authorizationPending} />
-                  <T>Try again</T>
-                </Button>
-              </div>
+              <PdfFailureCard pending={props.authorizationPending} onRetry={props.onRetryLoad}>
+                {state.error}
+              </PdfFailureCard>
             </div>
           ) : null}
         </div>
@@ -1108,7 +1128,7 @@ function createReaderSaveCopy({
   props,
   saveCopyPendingRef,
   setSavingCopy,
-  editedCopy,
+  editedBytes,
   fileName,
   runtime,
 }: {
@@ -1116,12 +1136,12 @@ function createReaderSaveCopy({
   props: { readonly actions: PdfSourceActions };
   saveCopyPendingRef: RefObject<boolean>;
   setSavingCopy: Dispatch<SetStateAction<boolean>>;
-  editedCopy: { readonly bytes: Uint8Array; readonly fileName: string } | null;
+  editedBytes: Uint8Array | null;
   fileName: string;
   runtime: ScientPdfRuntime | null;
 }) {
   return async () => {
-    if (saveCopyPendingRef.current || (presentedSource === null && editedCopy === null)) return;
+    if (saveCopyPendingRef.current || (presentedSource === null && editedBytes === null)) return;
     const bundle = presentedSource;
     saveCopyPendingRef.current = true;
     setSavingCopy(true);
@@ -1131,8 +1151,8 @@ function createReaderSaveCopy({
         announcePdfSaveCopyResult(
           await saveEditedPdfCopy(await runtime.document.saveDocument(), fileName),
         );
-      } else if (editedCopy) {
-        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedCopy.bytes, editedCopy.fileName));
+      } else if (editedBytes) {
+        announcePdfSaveCopyResult(await saveEditedPdfCopy(editedBytes, fileName));
       } else if (bundle) {
         const result = await observePdfCopy(EnvironmentId.make(bundle.source.authority), () =>
           props.actions.saveCopy(bundle.source, bundle.resolved),
@@ -1142,7 +1162,7 @@ function createReaderSaveCopy({
       }
     } catch {
       toastManager.add(
-        editedCopy
+        editedBytes
           ? { type: "error", title: resolveMessage(msg("The PDF copy could not be saved")) }
           : {
               type: "error",

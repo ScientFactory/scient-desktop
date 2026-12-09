@@ -28,7 +28,7 @@ const LIST_TOOL_TITLES = new Set([
 ]);
 
 /** A command that lists files or fetches from the web, by the program it runs. */
-export function traceCommandKind(command: string | undefined): "list" | "fetch" | null {
+function traceCommandKind(command: string | undefined): "list" | "fetch" | null {
   const program = command ? commandProgramName(command)?.toLowerCase() : undefined;
   if (!program) return null;
   if (LIST_PROGRAMS.has(program)) return "list";

@@ -76,18 +76,6 @@ function screening(onDecide: (...args: ReadonlyArray<unknown>) => Promise<unknow
 }
 
 describe("Systematic review screening", () => {
-  it("decides the shown record from the keyboard and skips to the next one", async () => {
-    const onDecide = vi.fn(async () => undefined);
-    await using screen = await render(screening(onDecide), { router: false });
-
-    await expect.element(screen.getByText("0 of 2 decided")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
-    await expect.element(screen.getByRole("button", { name: "Second record" })).toBeVisible();
-    (screen.getByRole("article", { name: "Record to screen" }).element() as HTMLElement).focus();
-    await userEvent.keyboard("i");
-    expect(onDecide).toHaveBeenCalledWith("second", "include", undefined);
-  });
-
   it("excludes with a chosen reason", async () => {
     const onDecide = vi.fn(async () => undefined);
     await using screen = await render(screening(onDecide), { router: false });

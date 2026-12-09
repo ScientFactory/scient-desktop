@@ -6,6 +6,11 @@ import {
   normalizeFontSize,
   parseMarkdownFontSpanStyle,
 } from "@scientfactory/scient-markdown";
+import {
+  MONOSPACE_MARKER_FONT,
+  PROPORTIONAL_MARKER_FONT,
+  type MarkerFont,
+} from "../markdown/orderedListGutter";
 import { LEADING_FRONT_MATTER, readMarkdownDocumentFont } from "../markdownEditor/documentFont";
 
 /**
@@ -89,4 +94,11 @@ const HEBREW_FALLBACKS = '"Noto Sans Hebrew", "Arial Hebrew", "Noto Sans Arabic"
 export function documentFontFamilyCss(name: string | null): string | null {
   const font = name === null ? null : catalogueFont(name);
   return font === null ? null : `${font.css}, ${HEBREW_FALLBACKS}`;
+}
+
+/** How the document font draws list markers: every font the page offers is proportional or monospace. */
+export function documentMarkerFont(name: string | null): MarkerFont {
+  return name !== null && catalogueFont(name)?.category === "monospace"
+    ? MONOSPACE_MARKER_FONT
+    : PROPORTIONAL_MARKER_FONT;
 }

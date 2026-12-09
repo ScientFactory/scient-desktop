@@ -4,26 +4,26 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  managedPolicyDeniedMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type SourceControlCloneRepositoryInput,
   ProjectId,
-  OrchestratorMcpFailure,
   ProviderInstanceId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -42,7 +42,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-// SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+// SCIENT-FORK:START — Scient MCP tools also require the clone guard.
 import { liveThreadShell, scientToolServicesLayer } from "../mcp/McpToolAccess.testkit.ts";
 // SCIENT-FORK:END
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -249,7 +249,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
     ).pipe(
       Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       Layer.provide(NodeCrypto.layer),
-      // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+      // SCIENT-FORK:START — Scient MCP tools also require the clone guard.
       Layer.provide(scientToolServicesLayer),
       // SCIENT-FORK:END
       Layer.provide(boxThreads(seen, linkSession)),
@@ -276,12 +276,15 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+      // SCIENT-FORK:START — one provide for these four keeps the pipe within Effect's 20 arguments
+      // after Scient's clone-guard layer above.
       Layer.provide([
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
         Layer.mock(PeerLinks.PeerLinks)({}),
         Layer.mock(ThreadImportService.ThreadImportService)({}),
         HandoffTestkit.layerUnused,
       ]),
+      // SCIENT-FORK:END
     ),
   );
 
@@ -327,7 +330,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(NodeCrypto.layer),
-    // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+    // SCIENT-FORK:START — Scient MCP tools also require the clone guard.
     Layer.provide(scientToolServicesLayer),
     // SCIENT-FORK:END
     Layer.provideMerge(
@@ -497,6 +500,74 @@ it.effect("an agent here works on a linked environment's threads within its own 
         `thread.stop ${boxThread}`,
         `delegated-tasks.stop ${boxThread}`,
       ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a policy lock stops existing links from reading threads or probing peers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+      yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), b);
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+      const readThread = Effect.gen(function* () {
+        const forwarding = yield* PeerForwarding.PeerForwarding;
+        return yield* forwarding.readThread(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "client:test",
+            thread: undefined,
+            client: { sessionId: "test", label: "Test", access: "full-access" },
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          },
+          box.environmentId,
+          { threadId: boxThread },
+        );
+      }).pipe(
+        Effect.provide(
+          PeerForwarding.layer.pipe(
+            Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+          ),
+        ),
+      );
+      yield* Context.get(linking, ServerSettings.ServerSettingsService).updateSettings({
+        linkedEnvironmentsEnabled: false,
+      });
+      yield* readThread.pipe(Effect.provideContext(linking));
+
+      const policy = {
+        organization: "Example Corp",
+        lockedSettings: ["linkedEnvironmentsEnabled"],
+      };
+      const locked = yield* Layer.build(
+        layerLinkingEnvironment(
+          laptop,
+          Layer.succeed(
+            ServerSecretStore.ServerSecretStore,
+            Context.get(linking, ServerSecretStore.ServerSecretStore),
+          ),
+          Layer.succeed(SqlClient.SqlClient, Context.get(linking, SqlClient.SqlClient)),
+          ServerSettings.layerTest({ linkedEnvironmentsEnabled: false }, policy),
+        ),
+      );
+      yield* Ref.set(b.probes, 0);
+      yield* Ref.set(b.bearers, []);
+      const read = yield* readThread.pipe(Effect.provideContext(locked), Effect.result);
+      const links = yield* Context.get(locked, PeerLinks.PeerLinks).list;
+      const message = managedPolicyDeniedMessage(policy.organization, "linked environments");
+      expect.soft(read).toMatchObject({ _tag: "Failure", failure: { message } });
+      expect
+        .soft(links)
+        .toMatchObject([
+          { environmentId: box.environmentId, status: "unreachable", lastError: message },
+        ]);
+      expect.soft(yield* Ref.get(b.probes)).toBe(0);
+      expect(yield* Ref.get(b.bearers)).toHaveLength(0);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -773,89 +844,4 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("refuses a launch there above the link's access, naming the link", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "auto");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
-
-      // A full-access agent here asks for more than the link allows there.
-      const launchAboveLink = a.call("thread:laptop-full", "scient_thread_launch", {
-        environmentId: box.environmentId,
-        projectId: boxProject,
-        title: "Run the suite there",
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-        message: "Run the suite.",
-        runtimeMode: "full-access",
-      });
-      const { message } = failureOf(yield* launchAboveLink);
-      expect(message).toContain('"Box"');
-      expect(message).toContain("auto");
-      expect(message).toContain("full-access");
-      expect(message).not.toContain("parent mode");
-      expect((yield* Ref.get(seen)).launches).toEqual([]);
-
-      // Once the link has expired, that is what the agent needs to hear.
-      yield* TestClock.adjust(Duration.days(31));
-      expect(failureOf(yield* launchAboveLink).message).toContain("expired");
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-const refusedRead = (message: string) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message });
-const beforePositionRefusal = refusedRead(
-  `Invalid parameters for tool 'scient_thread_inspect': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
-);
-
-it("recognizes only a validation refusal of beforePosition", () => {
-  const cases: Array<[OrchestratorMcpFailure, boolean]> = [
-    [beforePositionRefusal, true],
-    [
-      refusedRead(
-        `Invalid parameters for tool 'scient_thread_inspect': Unknown arguments "runLimit", "beforePosition". Accepted arguments: limit.`,
-      ),
-      true,
-    ],
-    [
-      refusedRead(`Invalid parameters for tool 'scient_thread_inspect': Unknown argument "limit".`),
-      false,
-    ],
-    // A thread id can carry the same words; only the refusal's code and prefix count.
-    [
-      new OrchestratorMcpFailure({
-        code: "thread_not_found",
-        message: `Thread Unknown argument "beforePosition". Accepted arguments: x. is no longer available.`,
-      }),
-      false,
-    ],
-  ];
-  for (const [failure, expected] of cases) {
-    expect(PeerForwarding.refusesBeforePosition(failure)).toBe(expected);
-  }
-});
-
-it.effect("retries a newest-page read without its cursor when the peer refuses the cursor", () =>
-  Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
-      sent.push(args);
-      return "beforePosition" in (args as object)
-        ? Effect.fail(beforePositionRefusal)
-        : Effect.succeed("forward page");
-    };
-    const params = { threadId: "thread:box-auto", limit: 35 };
-    const newest = { ...params, beforePosition: Number.MAX_SAFE_INTEGER };
-
-    const page = yield* PeerForwarding.readNewestOrRetry(olderPeer, newest, params);
-
-    expect(page).toBe("forward page");
-    expect(sent).toEqual([newest, params]);
-  }),
 );

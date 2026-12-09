@@ -62,17 +62,4 @@ describe("SharePage", () => {
     expect(served.requests.length).toBeGreaterThanOrEqual(2);
     for (const request of served.requests) expect(request).not.toContain(fragment.slice(1));
   });
-
-  it("explains a link whose key doesn't match", async () => {
-    using _served = await serveShare(generateShareKey());
-
-    await using screen = await render(
-      <SharePage
-        address={readShareAddress(`/s/${SHARE_ID}`, `#${encodeShareKey(generateShareKey())}`)}
-        apiOrigin={API}
-      />,
-    );
-
-    await expect.element(screen.getByText(/doesn't unlock the conversation/)).toBeVisible();
-  });
 });

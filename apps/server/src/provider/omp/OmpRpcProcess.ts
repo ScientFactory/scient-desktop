@@ -55,9 +55,9 @@ export const ompStartFailedDetail = (target: OmpTarget): string =>
  */
 const OMP_VERSION_PROBE_TIMEOUT = "20 seconds";
 // rpc-ui, not rpc: only it gives the agent its `ask` tool, and the UI requests it sends are the same.
-export const OMP_RPC_ARGS = ["--mode", "rpc-ui", "--approval-mode", "yolo"] as const;
+const OMP_RPC_ARGS = ["--mode", "rpc-ui", "--approval-mode", "yolo"] as const;
 
-export const ompRpcArgs = (
+const ompRpcArgs = (
   sessionDir?: string,
   extraArgs: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => [
@@ -191,27 +191,41 @@ const OMP_STDERR_TAIL_CHARS = 4096;
 /** Longest unterminated stderr line held back for redaction. */
 const OMP_STDERR_PENDING_CHARS = 8192;
 
-/** Redact credentials, bearer tokens, and the home path from diagnostic text. */
-const redactOmpText = (
-  text: string,
+/**
+ * Redact credentials, bearer tokens, and the home path from diagnostic text.
+ * The environment is scanned once, so a redactor reused across many strings
+ * does not repeat that work for each one.
+ */
+const ompTextRedactor = (
   env: Readonly<Record<string, string | undefined>> | undefined,
-): string => {
-  let next = text;
+): ((text: string) => string) => {
+  const secrets: Array<string> = [];
   for (const [key, value] of Object.entries(env ?? {})) {
     if (!value || value.length < 4) continue;
     if (/(?:KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE|CREDENTIAL|API)/iu.test(key)) {
-      next = next.split(value).join("[REDACTED]");
+      secrets.push(value);
     }
   }
+  const homes: Array<string> = [];
   for (const key of ["HOME", "USERPROFILE"] as const) {
     const value = env?.[key];
-    if (value && value.length > 1) next = next.split(value).join("~");
+    if (value && value.length > 1) homes.push(value);
   }
-  return next
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-    .replace(/\b(?:sk|rk)-[A-Za-z0-9_-]{12,}\b/gu, "[REDACTED]")
-    .replace(/([?&](?:api[_-]?key|token|secret)=)[^&\s]+/giu, "$1[REDACTED]");
+  return (text) => {
+    let next = text;
+    for (const secret of secrets) next = next.split(secret).join("[REDACTED]");
+    for (const home of homes) next = next.split(home).join("~");
+    return next
+      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
+      .replace(/\b(?:sk|rk)-[A-Za-z0-9_-]{12,}\b/gu, "[REDACTED]")
+      .replace(/([?&](?:api[_-]?key|token|secret)=)[^&\s]+/giu, "$1[REDACTED]");
+  };
 };
+
+const redactOmpText = (
+  text: string,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): string => ompTextRedactor(env)(text);
 
 /** Field names whose values are credentials wherever they appear. */
 const OMP_SECRET_FIELD =
@@ -244,12 +258,9 @@ export const ompRedactionEnvironment = (
   return next;
 };
 
-export const redactOmpLogValue = (
-  value: unknown,
-  env: Readonly<Record<string, string | undefined>> | undefined,
-): unknown => {
+const redactOmpLogValueWith = (value: unknown, redactText: (text: string) => string): unknown => {
   const visit = (current: unknown, depth: number): unknown => {
-    if (typeof current === "string") return redactOmpText(current, env);
+    if (typeof current === "string") return redactText(current);
     if (typeof current !== "object" || current === null) return current;
     if (depth >= OMP_LOG_MAX_DEPTH) return "[depth limit]";
     if (Array.isArray(current)) return current.map((item) => visit(item, depth + 1));
@@ -274,6 +285,11 @@ export const redactOmpLogValue = (
   };
   return visit(value, 0);
 };
+
+export const redactOmpLogValue = (
+  value: unknown,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): unknown => redactOmpLogValueWith(value, ompTextRedactor(env));
 
 export const redactOmpDiagnostic = (
   tail: string,
@@ -314,6 +330,7 @@ export const makeOmpRedaction = (
   secrets: ReadonlyArray<string | null | undefined> | undefined,
 ): OmpRedaction => {
   const redactionEnv = ompRedactionEnvironment(env, secrets);
+  const redactText = ompTextRedactor(redactionEnv);
   const exactSet = new Set<string>();
   for (const [key, value] of Object.entries(redactionEnv)) {
     if (value === undefined || value.length < OMP_EXACT_SECRET_MIN_CHARS) continue;
@@ -358,8 +375,8 @@ export const makeOmpRedaction = (
     return changed ? next : current;
   };
   return {
-    text: (text) => redactOmpText(text, redactionEnv),
-    log: (value) => redactOmpLogValue(value, redactionEnv),
+    text: redactText,
+    log: (value) => redactOmpLogValueWith(value, redactText),
     exact: <A>(value: A): A => (exactValues.length === 0 ? value : (visit(value, 0) as A)),
   };
 };
@@ -706,7 +723,7 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
             Effect.suspend(() =>
               onFrame({
                 direction: trace.direction,
-                frame: redactOmpLogValue(trace.frame, redactionEnv) as OmpRpcFrameTrace["frame"],
+                frame: redaction.log(trace.frame) as OmpRpcFrameTrace["frame"],
               }),
             ).pipe(
               Effect.catchCause((cause) =>

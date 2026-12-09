@@ -31,6 +31,8 @@ export function CitationActionBar({
   readonly onAskInSideChat?: (() => void) | undefined;
   readonly onHighlight?: (() => void) | undefined;
   readonly onNote?: (() => void) | undefined;
+  /** Reads the reply aloud from the selection's start. */
+  readonly onReadFromHere?: (() => void) | undefined;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const gt = useGT();
@@ -45,6 +47,7 @@ export function CitationActionBar({
       label: gt({ context: "verb, adds a note to the selection" })`Note`,
       onClick: props.onNote,
     },
+    { label: gt`Read from here`, onClick: props.onReadFromHere },
   ].flatMap((segment) => (segment.onClick ? [{ ...segment, onClick: segment.onClick }] : []));
   return (
     <div

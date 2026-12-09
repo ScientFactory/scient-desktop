@@ -2,7 +2,7 @@ import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages, Var } from "gt-react";
-import { ChevronRightIcon, SplitIcon, StarIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, SplitIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -12,6 +12,9 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 /** Build concise picker guidance without exposing server diagnostics in the composer. */
 function unavailableSettingsAction(
@@ -56,7 +59,7 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
     "inline-flex rounded bg-muted px-1 py-px text-2xs font-medium text-primary/80";
   const chevronClassName = "mx-0.5 inline size-3 align-[-0.1em] text-muted-foreground/70";
   return (
-    <span className="block text-left leading-snug [text-wrap:wrap]">
+    <span className="block text-start leading-snug [text-wrap:wrap]">
       <span className="block">
         {props.action === "enable" ? (
           <T>
@@ -92,7 +95,9 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const PICKER_TOOLTIP_CLASS = "max-w-64";
-const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-left";
+const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-start";
+const RAIL_BUTTON_CLASS_NAME =
+  "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
@@ -130,7 +135,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   const button = (
     <Toolbar.Button
       className={cn(
-        "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+        RAIL_BUTTON_CLASS_NAME,
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
       )}
       data-provider-accent-color={props.entry.accentColor}
@@ -190,7 +195,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           ) : isContextDisabled ? (
             <span className="flex items-center gap-1.5">
               <SplitIcon className="size-3.5 shrink-0 rotate-90 text-primary/80" aria-hidden />
-              <span className="min-w-0 text-left [text-wrap:wrap]">{tooltip}</span>
+              <span className="min-w-0 text-start [text-wrap:wrap]">{tooltip}</span>
             </span>
           ) : (
             tooltip
@@ -215,6 +220,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
    * selectable so connecting one provider never hides setup for the others.
    */
   setupAvailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
+  /** Pins an Add provider action under the scrolling provider list. */
+  onAddProvider?: () => void;
 }) {
   const m = useMessages();
   const showFavorites = props.showFavorites ?? true;
@@ -244,25 +251,27 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   return (
     <Toolbar.Root
-      className="w-11 shrink-0 overflow-hidden bg-muted/30"
+      className="flex w-11 shrink-0 flex-col overflow-hidden bg-muted/30"
       data-model-picker-sidebar="true"
       aria-label={m(msg("Providers"))}
       orientation="vertical"
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === "ArrowRight") {
+        // SCIENT-FORK:START — the search field sits on the interface's end side.
+        if (readingArrowKey(event.key, event.currentTarget) === "ArrowRight") {
+          // SCIENT-FORK:END
           event.preventDefault();
           props.onFocusSearch();
           return;
         }
       }}
     >
-      <div className="h-full overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div ref={sidebarContentRef} className="relative flex min-h-full flex-col gap-1 p-1">
           {selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
-              className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
+              className="pointer-events-none absolute end-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
               style={{ top: selectedIndicatorTop }}
             />
           ) : null}
@@ -273,9 +282,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   <TooltipTrigger
                     render={
                       <Toolbar.Button
-                        className={cn(
-                          "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
-                        )}
+                        className={RAIL_BUTTON_CLASS_NAME}
                         onClick={() => props.onSelectInstance("favorites")}
                         type="button"
                         aria-label={m(msg("Favorites"))}
@@ -316,6 +323,34 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ))}
         </div>
       </div>
+      {props.onAddProvider ? (
+        <div className="shrink-0 p-1 pt-0">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Toolbar.Button
+                  className={cn(
+                    RAIL_BUTTON_CLASS_NAME,
+                    "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+                  )}
+                  onClick={props.onAddProvider}
+                  type="button"
+                  aria-label={m(msg("Add provider"))}
+                >
+                  <PlusIcon className="size-5 shrink-0" aria-hidden />
+                </Toolbar.Button>
+              }
+            />
+            <TooltipPopup
+              side={PICKER_TOOLTIP_SIDE}
+              sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+              align="center"
+            >
+              <T>Add provider</T>
+            </TooltipPopup>
+          </Tooltip>
+        </div>
+      ) : null}
     </Toolbar.Root>
   );
 });

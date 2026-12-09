@@ -187,12 +187,8 @@ export function useSourcesOrganize(input: {
     else act();
   };
 
-  const run = <A>(work: () => Promise<A>, failureTitle: string): Promise<A | null> => {
-    if (partsRunning.current) {
-      refuse();
-      return Promise.resolve(null);
-    }
-    return runOrganizeWork({
+  const organizeWork = <A>(work: () => Promise<A>, failureTitle: string) =>
+    runOrganizeWork({
       work,
       failureTitle,
       refresh: input.refreshOverview,
@@ -200,6 +196,13 @@ export function useSourcesOrganize(input: {
       inFlight,
       changed,
     });
+
+  const run = <A>(work: () => Promise<A>, failureTitle: string): Promise<A | null> => {
+    if (partsRunning.current) {
+      refuse();
+      return Promise.resolve(null);
+    }
+    return organizeWork(work, failureTitle);
   };
 
   /** One change in parts at a time, with the progress line from its first part to its last. */
@@ -217,15 +220,7 @@ export function useSourcesOrganize(input: {
     setProgress({ context, kind, done: 0, total, stopping: false });
     return runPartsWork({
       running: partsRunning,
-      work: () =>
-        runOrganizeWork({
-          work,
-          failureTitle,
-          refresh: input.refreshOverview,
-          setPending,
-          inFlight,
-          changed,
-        }),
+      work: () => organizeWork(work, failureTitle),
       end: () => setProgress(null),
     });
   };

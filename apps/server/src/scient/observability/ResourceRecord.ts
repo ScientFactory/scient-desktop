@@ -112,7 +112,7 @@ const readProcessUse = Effect.callback<ReadonlyArray<ProcessUse> | undefined>((r
 
 const encodeLine = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const layerWith = (filePath: string) =>
+const layerWith = (filePath: string) =>
   Layer.effect(
     ResourceRecord,
     Effect.gen(function* () {

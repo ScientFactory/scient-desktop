@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 import type { ProviderManagedRuntimeAction, ServerProvider } from "@t3tools/contracts";
 
+import { providerLifecycleFailureMessage } from "./providerConnectionPresentation";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m } from "~/i18n/messages";
 
@@ -159,4 +160,29 @@ export function updateManagedOrExternalProviderRuntime(
   }
   if (hasExternalProviderUpdate(provider)) return controller.updateExternalRuntime();
   return Promise.reject(new Error(unavailableMessage));
+}
+
+/**
+ * Runs one setup-view action: clears the view's error, marks the action
+ * pending, shows a failure as the view's error, then clears the pending mark.
+ * A module function, so its `finally` stays out of React-compiled components.
+ */
+export async function runProviderSetupAction<Pending extends string>(
+  view: {
+    readonly setPending: (pending: Pending | null) => void;
+    readonly setError: (message: string | null) => void;
+  },
+  pending: Pending,
+  failureMessage: string,
+  action: () => Promise<unknown>,
+): Promise<void> {
+  view.setError(null);
+  view.setPending(pending);
+  try {
+    await action();
+  } catch (error) {
+    view.setError(providerLifecycleFailureMessage(error, failureMessage));
+  } finally {
+    view.setPending(null);
+  }
 }

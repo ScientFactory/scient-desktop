@@ -114,6 +114,40 @@ export interface XAiAcpSubagentEndNotice {
 }
 
 const XAI_UUID_RE = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+// Built once: these run on every Grok tool-call update. Global ones are used only with
+// matchAll/replace, which never read a stale lastIndex.
+const XAI_UUID_ONLY = new RegExp(`^${XAI_UUID_RE}$`, "i");
+const XAI_AGENT_ID_LINE = new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*(${XAI_UUID_RE})\\b`, "i");
+const XAI_SUBAGENT_ID_LINE = new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*(${XAI_UUID_RE})\\b`, "i");
+const XAI_SUBAGENT_ID_MENTION = new RegExp(`subagent_id:\\s*${XAI_UUID_RE}`, "i");
+const XAI_TASK_HEADER = new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i");
+const XAI_MONITOR_START_ACK = new RegExp(
+  `monitor started\\s*\\(\\s*task\\s+(${XAI_UUID_RE})\\b`,
+  "i",
+);
+const XAI_MONITOR_EVENTS = new RegExp(
+  `<monitor-event\\s+task_id=["']?(${XAI_UUID_RE})["']?\\s*>\\s*([\\s\\S]*?)\\s*</monitor-event>`,
+  "gi",
+);
+const XAI_MONITOR_BATCHES = new RegExp(
+  `<monitor\\s[^>]*task_id=["']?(${XAI_UUID_RE})["']?[^>]*>\\s*([\\s\\S]*?)\\s*</monitor>`,
+  "gi",
+);
+const XAI_MONITOR_ENDINGS = new RegExp(`Monitor\\s+["']?(${XAI_UUID_RE})["']?\\s+ended`, "gi");
+const XAI_BACKGROUND_SUBAGENT = new RegExp(
+  `Background subagent\\s+["']?(${XAI_UUID_RE})["']?`,
+  "i",
+);
+const XAI_AGENT_ID_LINES = new RegExp(
+  `(?:^|\\n)\\s*Agent ID:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`,
+  "gi",
+);
+const XAI_SUBAGENT_ID_LINES = new RegExp(
+  `(?:^|\\n)\\s*subagent_id:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`,
+  "gi",
+);
+
+const isXAiUuid = (value: string) => XAI_UUID_ONLY.test(value);
 
 function unknownRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -123,6 +157,23 @@ function unknownRecord(value: unknown): Record<string, unknown> | undefined {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+/** The task ids a tool call names in task_ids, task_id and taskId, in order and without repeats. */
+function requestedTaskIds(
+  rawInput: Record<string, unknown> | undefined,
+  options: { readonly uuidOnly: boolean },
+): string[] {
+  const values: unknown[] = [
+    ...(Array.isArray(rawInput?.task_ids) ? rawInput.task_ids : []),
+    rawInput?.task_id,
+    rawInput?.taskId,
+  ];
+  const ids = values.flatMap((value) => {
+    const id = nonEmptyString(value);
+    return id !== undefined && (!options.uuidOnly || isXAiUuid(id)) ? [id] : [];
+  });
+  return [...new Set(ids)];
 }
 
 function titleKey(toolCall: AcpToolCallState): string {
@@ -182,9 +233,9 @@ function firstUuidMatch(text: string, pattern: RegExp): string | undefined {
 function extractXAiChildSessionId(output: string | undefined): string | null {
   if (output === undefined) return null;
   return (
-    firstUuidMatch(output, new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*(${XAI_UUID_RE})\\b`, "i")) ??
-    firstUuidMatch(output, new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*(${XAI_UUID_RE})\\b`, "i")) ??
-    firstUuidMatch(output, new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i")) ??
+    firstUuidMatch(output, XAI_AGENT_ID_LINE) ??
+    firstUuidMatch(output, XAI_SUBAGENT_ID_LINE) ??
+    firstUuidMatch(output, XAI_TASK_HEADER) ??
     null
   );
 }
@@ -192,10 +243,7 @@ function extractXAiChildSessionId(output: string | undefined): string | null {
 function isXAiAsyncSpawnAck(output: string | undefined): boolean {
   if (output === undefined) return false;
   if (/subagent started in background/i.test(output)) return true;
-  return (
-    new RegExp(`subagent_id:\\s*${XAI_UUID_RE}`, "i").test(output) &&
-    /get_command_or_subagent_output/i.test(output)
-  );
+  return XAI_SUBAGENT_ID_MENTION.test(output) && /get_command_or_subagent_output/i.test(output);
 }
 
 function isXAiMonitorStartAck(output: string | undefined): boolean {
@@ -277,10 +325,7 @@ export function extractXAiMonitorTaskId(toolCall: AcpToolCallState): string | un
   }
   const output = xAiToolOutputText(toolCall);
   if (output !== undefined) {
-    const fromAck = firstUuidMatch(
-      output,
-      new RegExp(`monitor started\\s*\\(\\s*task\\s+(${XAI_UUID_RE})\\b`, "i"),
-    );
+    const fromAck = firstUuidMatch(output, XAI_MONITOR_START_ACK);
     if (fromAck !== undefined) return fromAck;
   }
   const rawInput = unknownRecord(toolCall.data.rawInput);
@@ -320,20 +365,11 @@ export function extractXAiBackgroundTaskCompletion(toolCall: AcpToolCallState): 
   if (resultTaskId !== undefined) {
     return [{ taskId: resultTaskId, status, appendOutput }];
   }
-  const requestIds: string[] = [];
-  const push = (value: unknown) => {
-    const id = nonEmptyString(value);
-    if (id !== undefined && new RegExp(`^${XAI_UUID_RE}$`, "i").test(id)) {
-      requestIds.push(id);
-    }
-  };
-  if (Array.isArray(rawInput?.task_ids)) {
-    for (const entry of rawInput.task_ids) push(entry);
-  }
-  push(rawInput?.task_id);
-  push(rawInput?.taskId);
-  const unique = [...new Set(requestIds)];
-  return unique.map((taskId) => ({ taskId, status, appendOutput }));
+  return requestedTaskIds(rawInput, { uuidOnly: true }).map((taskId) => ({
+    taskId,
+    status,
+    appendOutput,
+  }));
 }
 
 /**
@@ -358,17 +394,7 @@ export function extractXAiKilledBackgroundTasks(toolCall: AcpToolCallState): Rea
   const outcome = rawOutput?.outcome ?? unknownRecord(rawOutput?.Result)?.outcome;
   if (!legacy && outcome !== undefined && outcome !== "killed" && outcome !== "already_exited")
     return [];
-  const taskIds: string[] = [];
-  const push = (value: unknown) => {
-    const id = nonEmptyString(value);
-    if (id !== undefined) taskIds.push(id);
-  };
-  if (Array.isArray(rawInput?.task_ids)) {
-    for (const entry of rawInput.task_ids) push(entry);
-  }
-  push(rawInput?.task_id);
-  push(rawInput?.taskId);
-  return [...new Set(taskIds)].map((taskId) => ({
+  return requestedTaskIds(rawInput, { uuidOnly: false }).map((taskId) => ({
     taskId,
     status: "completed" as const,
     appendOutput: "",
@@ -557,7 +583,6 @@ function resolveXAiAcpToolTitle(toolCall: AcpToolCallState): string | undefined 
   return nonEmptyString(toolCall.title);
 }
 
-/** Grok 1.0.41 monitor ticks report exit_code 0 before ending via _x.ai/task_completed. */
 // Grok calls MCP tools through its `use_tool` built-in as "<server>__<tool>" and wraps results as
 // { type: "MCP", output: { OkayOutput } | { Error } }; rewrite both into the generic ACP MCP shapes.
 function normalizeXAiMcpToolCall(toolCall: AcpToolCallState): AcpToolCallState {
@@ -621,6 +646,7 @@ export function normalizeXAiAcpToolCallState(incoming: AcpToolCallState): AcpToo
       .map((key) => rawOutput?.[key])
       .find((value) => typeof value === "number" && Number.isInteger(value));
     if (typeof exitCode === "number") {
+      // Grok 1.0.41 monitor ticks report exit_code 0 before ending via _x.ai/task_completed.
       if (exitCode === 0 && (xAiToolOutputText(withTitle)?.trim().length ?? 0) === 0) {
         return { ...withTitle, status: "inProgress" };
       }
@@ -651,36 +677,20 @@ export function extractXAiAcpBackgroundToolMutation(
 ): ReadonlyArray<XAiAcpBackgroundToolMutation> {
   const mutations: XAiAcpBackgroundToolMutation[] = [];
 
-  const eventRe = new RegExp(
-    `<monitor-event\\s+task_id=["']?(${XAI_UUID_RE})["']?\\s*>\\s*([\\s\\S]*?)\\s*</monitor-event>`,
-    "gi",
-  );
-  for (const eventMatch of text.matchAll(eventRe)) {
-    if (eventMatch[1] === undefined) continue;
-    const line = (eventMatch[2] ?? "").trim();
-    mutations.push({
-      taskId: eventMatch[1],
-      status: "running",
-      appendOutput: line.length > 0 ? `${line}\n` : "",
-    });
+  // Single <monitor-event> ticks first, then batched <monitor> blocks.
+  for (const tickRe of [XAI_MONITOR_EVENTS, XAI_MONITOR_BATCHES]) {
+    for (const tickMatch of text.matchAll(tickRe)) {
+      if (tickMatch[1] === undefined) continue;
+      const lines = (tickMatch[2] ?? "").trim();
+      mutations.push({
+        taskId: tickMatch[1],
+        status: "running",
+        appendOutput: lines.length > 0 ? `${lines}\n` : "",
+      });
+    }
   }
 
-  const batchedRe = new RegExp(
-    `<monitor\\s[^>]*task_id=["']?(${XAI_UUID_RE})["']?[^>]*>\\s*([\\s\\S]*?)\\s*</monitor>`,
-    "gi",
-  );
-  for (const batchedMatch of text.matchAll(batchedRe)) {
-    if (batchedMatch[1] === undefined) continue;
-    const lines = (batchedMatch[2] ?? "").trim();
-    mutations.push({
-      taskId: batchedMatch[1],
-      status: "running",
-      appendOutput: lines.length > 0 ? `${lines}\n` : "",
-    });
-  }
-
-  const endedRe = new RegExp(`Monitor\\s+["']?(${XAI_UUID_RE})["']?\\s+ended`, "gi");
-  for (const endedMatch of text.matchAll(endedRe)) {
+  for (const endedMatch of text.matchAll(XAI_MONITOR_ENDINGS)) {
     if (endedMatch[1] === undefined) continue;
     // Only the monitor header describes outcome; output can contain error words without failure.
     const outcomeClause = (endedMatch[0] ?? "").trim();
@@ -719,7 +729,7 @@ function stripLeadingBalancedParenGroup(text: string): string {
 }
 
 export function extractXAiAcpSubagentEndNotice(text: string): XAiAcpSubagentEndNotice | undefined {
-  const match = text.match(new RegExp(`Background subagent\\s+["']?(${XAI_UUID_RE})["']?`, "i"));
+  const match = text.match(XAI_BACKGROUND_SUBAGENT);
   if (match?.[1] === undefined) return undefined;
   // Skip balanced descriptor parentheses so nested titles cannot supply false outcome verbs.
   const tail = stripLeadingBalancedParenGroup(text.slice((match.index ?? 0) + match[0].length));
@@ -739,21 +749,9 @@ function taskIdsFromGetOutputTool(
   toolCall: AcpToolCallState,
   rawInput: Record<string, unknown> | undefined,
 ): ReadonlyArray<string> {
-  const ids: string[] = [];
-  const push = (value: unknown) => {
-    const text = nonEmptyString(value);
-    if (text !== undefined && new RegExp(`^${XAI_UUID_RE}$`, "i").test(text)) {
-      ids.push(text);
-    }
-  };
-  if (Array.isArray(rawInput?.task_ids)) {
-    for (const entry of rawInput.task_ids) push(entry);
-  }
-  push(rawInput?.task_id);
-  push(rawInput?.taskId);
+  const ids = requestedTaskIds(rawInput, { uuidOnly: true });
   const resultId = resultTaskIdFromGetOutputTool(toolCall, xAiToolOutputText(toolCall));
-  if (resultId !== undefined) ids.push(resultId);
-  return [...new Set(ids)];
+  return resultId === undefined || ids.includes(resultId) ? ids : [...ids, resultId];
 }
 
 function structuredTaskIdFromGetOutputTool(toolCall: AcpToolCallState): string | undefined {
@@ -772,15 +770,11 @@ function resultTaskIdFromGetOutputTool(
   output: string | undefined,
 ): string | undefined {
   const structured = structuredTaskIdFromGetOutputTool(toolCall);
-  if (structured !== undefined && new RegExp(`^${XAI_UUID_RE}$`, "i").test(structured)) {
+  if (structured !== undefined && isXAiUuid(structured)) {
     return structured;
   }
   if (output === undefined) return undefined;
-  const taskHeader = firstUuidMatch(
-    output,
-    new RegExp(`===\\s*Task\\s+(${XAI_UUID_RE})\\s*===`, "i"),
-  );
-  return taskHeader;
+  return firstUuidMatch(output, XAI_TASK_HEADER);
 }
 
 function resultFromGetOutputTool(
@@ -845,12 +839,7 @@ export function extractXAiAcpSubagentUpdate(
 
   if (isXAiGetSubagentOutputTool(toolCall, rawInput)) {
     const structuredTaskId = structuredTaskIdFromGetOutputTool(toolCall);
-    if (
-      structuredTaskId !== undefined &&
-      !new RegExp(`^${XAI_UUID_RE}$`, "i").test(structuredTaskId)
-    ) {
-      return undefined;
-    }
+    if (structuredTaskId !== undefined && !isXAiUuid(structuredTaskId)) return undefined;
     const taskIds = taskIdsFromGetOutputTool(toolCall, rawInput);
     const childSessionId =
       resultTaskIdFromGetOutputTool(toolCall, output) ??
@@ -874,13 +863,7 @@ export function extractXAiAcpSubagentUpdate(
   const childSessionId = extractXAiChildSessionId(output);
   const asyncSpawnAck = isXAiAsyncSpawnAck(output);
   const legacyResult =
-    output
-      ?.replace(new RegExp(`(?:^|\\n)\\s*Agent ID:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`, "gi"), "\n")
-      .replace(
-        new RegExp(`(?:^|\\n)\\s*subagent_id:\\s*${XAI_UUID_RE}[^\\n]*(?:\\n|$)`, "gi"),
-        "\n",
-      )
-      .trim() || null;
+    output?.replace(XAI_AGENT_ID_LINES, "\n").replace(XAI_SUBAGENT_ID_LINES, "\n").trim() || null;
 
   let status: "running" | "completed" | "failed";
   if (toolCall.status === "failed") {
@@ -970,7 +953,7 @@ export function extractXAiExitPlanMarkdown(
   fallback?: string | null,
 ): string {
   const content = unwrapExitPlanModeParams(params).planContent;
-  const fromRequest = typeof content === "string" ? trimmed(content) : undefined;
+  const fromRequest = nonEmptyString(content);
   if (fromRequest) {
     return fromRequest;
   }
@@ -1099,8 +1082,8 @@ export function extractGrokPlanMarkdownFromToolCallData(
     return trimmed.length > 0 ? trimmed : undefined;
   };
 
-  const rawInput = data.rawInput;
-  if (isRecord(rawInput)) {
+  const rawInput = unknownRecord(data.rawInput);
+  if (rawInput !== undefined) {
     const filePath =
       (typeof rawInput.file_path === "string" ? rawInput.file_path : undefined) ??
       (typeof rawInput.path === "string" ? rawInput.path : undefined);
@@ -1113,8 +1096,9 @@ export function extractGrokPlanMarkdownFromToolCallData(
 
   const content = data.content;
   if (Array.isArray(content)) {
-    for (const block of content) {
-      if (!isRecord(block) || block.type !== "diff") {
+    for (const entry of content) {
+      const block = unknownRecord(entry);
+      if (block?.type !== "diff") {
         continue;
       }
       const path = typeof block.path === "string" ? block.path : undefined;
@@ -1127,15 +1111,6 @@ export function extractGrokPlanMarkdownFromToolCallData(
   }
 
   return sawPlanWrite ? "" : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function trimmed(value: string | undefined): string | undefined {
-  const text = value?.trim();
-  return text && text.length > 0 ? text : undefined;
 }
 
 function unwrapAskUserQuestionParams(
@@ -1197,11 +1172,11 @@ interface NormalizedXAiAnswer {
 function answerValues(answer: unknown): ReadonlyArray<string> {
   if (Array.isArray(answer)) {
     return answer.flatMap((entry) => {
-      const text = typeof entry === "string" ? trimmed(entry) : undefined;
+      const text = nonEmptyString(entry);
       return text ? [text] : [];
     });
   }
-  const text = typeof answer === "string" ? trimmed(answer) : undefined;
+  const text = nonEmptyString(answer);
   return text ? [text] : [];
 }
 
@@ -1226,7 +1201,7 @@ function normalizeAnswerForXAi(
   const preview =
     question.multiSelect === true
       ? undefined
-      : resolvedValues.map(({ option }) => trimmed(option?.preview)).find((value) => value);
+      : resolvedValues.map(({ option }) => nonEmptyString(option?.preview)).find((value) => value);
 
   const annotation =
     preview || notes.length > 0

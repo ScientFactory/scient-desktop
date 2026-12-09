@@ -46,7 +46,7 @@ export interface ManagedLatexPaths {
   readonly stagingRoot: string;
 }
 
-export const MANAGED_LATEX_STATE_FILE = "managed-state.json";
+const MANAGED_LATEX_STATE_FILE = "managed-state.json";
 
 export function managedLatexPaths(input: {
   readonly latexDir: string;

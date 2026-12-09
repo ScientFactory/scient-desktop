@@ -24,7 +24,7 @@ import type { ResolvedComputeOutputResource } from "../scient/compute/LocalCompu
 import type { ResolvedGeneratedDocumentRevision } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { decodeRelativePath, type ResolvedAsset } from "./AssetAccess.ts";
 import { optionOnNotFound } from "../project/ProjectFaviconResolver.ts";
-import type { ScientAssetClaims } from "./ScientAssetClaims.ts";
+import { ScientAssetClaimsSchemas, type ScientAssetClaims } from "./ScientAssetClaims.ts";
 
 /**
  * Names the file's bytes apart from its signed URL, like statFingerprint does for media: a
@@ -42,13 +42,9 @@ export const fileInfoRevision = (info: FileSystem.File.Info) =>
 const ENVIRONMENT_HTML_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const ENVIRONMENT_HTML_EXTENSIONS = new Set([".html", ".htm", ".xhtml"]);
 
-const SCIENT_ASSET_CLAIM_KINDS: ReadonlySet<string> = new Set<ScientAssetClaims["kind"]>([
-  "generated-document",
-  "analysis-artifact",
-  "compute-output",
-  "environment-file-exact",
-  "environment-html-document",
-]);
+const SCIENT_ASSET_CLAIM_KINDS: ReadonlySet<string> = new Set(
+  ScientAssetClaimsSchemas.map((schema) => schema.fields.kind.literal),
+);
 
 export const isScientAssetClaims = (claims: {
   readonly kind: string;
@@ -150,6 +146,17 @@ export const issueScientAssetClaims = Effect.fnUntraced(function* (
   let fileName: string;
   let sourcePath: string | undefined;
   let fileRevision: string | undefined;
+  /** The canonical file, which must sit strictly inside the canonical root. */
+  const canonicalInside = <E>(root: string, file: string, notFound: () => E) =>
+    Effect.all([fileSystem.realPath(root), fileSystem.realPath(file)]).pipe(
+      Effect.mapError(notFound),
+      Effect.flatMap(([canonicalRoot, canonicalFile]) => {
+        const relative = path.relative(canonicalRoot, canonicalFile);
+        return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
+          ? Effect.fail(notFound())
+          : Effect.succeed(canonicalFile);
+      }),
+    );
 
   switch (input.resource._tag) {
     case "generated-document": {
@@ -171,22 +178,11 @@ export const issueScientAssetClaims = Effect.fnUntraced(function* (
         expiresAt = input.generatedDocumentExpiresAtEpochMs;
       }
       const config = yield* ServerConfig.ServerConfig;
-      const [canonicalArtifactsRoot, canonicalGeneratedPath] = yield* Effect.all([
-        fileSystem.realPath(config.documentArtifactsDir),
-        fileSystem.realPath(input.generatedDocument.path),
-      ]).pipe(
-        Effect.mapError(
-          () => new AssetGeneratedDocumentNotFoundError({ resource: input.resource }),
-        ),
+      const canonicalGeneratedPath = yield* canonicalInside(
+        config.documentArtifactsDir,
+        input.generatedDocument.path,
+        () => new AssetGeneratedDocumentNotFoundError({ resource: input.resource }),
       );
-      const generatedRelativePath = path.relative(canonicalArtifactsRoot, canonicalGeneratedPath);
-      if (
-        generatedRelativePath === "" ||
-        generatedRelativePath.startsWith("..") ||
-        path.isAbsolute(generatedRelativePath)
-      ) {
-        return yield* new AssetGeneratedDocumentNotFoundError({ resource: input.resource });
-      }
       claims = {
         version: 1,
         kind: "generated-document",
@@ -212,20 +208,11 @@ export const issueScientAssetClaims = Effect.fnUntraced(function* (
         return yield* new AssetAnalysisArtifactNotFoundError({ resource: input.resource });
       }
       const config = yield* ServerConfig.ServerConfig;
-      const [canonicalAnalysisRoot, canonicalArtifactPath] = yield* Effect.all([
-        fileSystem.realPath(config.analysisDir),
-        fileSystem.realPath(resolved.path),
-      ]).pipe(
-        Effect.mapError(() => new AssetAnalysisArtifactNotFoundError({ resource: input.resource })),
+      const canonicalArtifactPath = yield* canonicalInside(
+        config.analysisDir,
+        resolved.path,
+        () => new AssetAnalysisArtifactNotFoundError({ resource: input.resource }),
       );
-      const analysisRelativePath = path.relative(canonicalAnalysisRoot, canonicalArtifactPath);
-      if (
-        analysisRelativePath === "" ||
-        analysisRelativePath.startsWith("..") ||
-        path.isAbsolute(analysisRelativePath)
-      ) {
-        return yield* new AssetAnalysisArtifactNotFoundError({ resource: input.resource });
-      }
       claims = {
         version: 1,
         kind: "analysis-artifact",
@@ -250,23 +237,14 @@ export const issueScientAssetClaims = Effect.fnUntraced(function* (
         return yield* new AssetComputeOutputNotFoundError({ resource: input.resource });
       }
       const config = yield* ServerConfig.ServerConfig;
-      const [canonicalComputeRoot, canonicalOutputPath] = yield* Effect.all([
-        fileSystem.realPath(config.computeDir),
-        fileSystem.realPath(resolved.path),
-      ]).pipe(
-        Effect.mapError(() => new AssetComputeOutputNotFoundError({ resource: input.resource })),
-      );
       // Re-established here rather than trusted from the store. This is the
       // last place a path becomes a signed URL, so containment is checked where
       // the consequence is, not only where the path was produced.
-      const computeRelativePath = path.relative(canonicalComputeRoot, canonicalOutputPath);
-      if (
-        computeRelativePath === "" ||
-        computeRelativePath.startsWith("..") ||
-        path.isAbsolute(computeRelativePath)
-      ) {
-        return yield* new AssetComputeOutputNotFoundError({ resource: input.resource });
-      }
+      const canonicalOutputPath = yield* canonicalInside(
+        config.computeDir,
+        resolved.path,
+        () => new AssetComputeOutputNotFoundError({ resource: input.resource }),
+      );
       claims = {
         version: 1,
         kind: "compute-output",
@@ -358,33 +336,11 @@ export const resolveScientAsset = Effect.fnUntraced(function* (
   claims: ScientAssetClaims,
   relativePath: string,
 ) {
-  if (claims.kind === "generated-document") {
-    const decodedPath = decodeRelativePath(relativePath);
-    if (decodedPath === null || decodedPath !== claims.fileName) return null;
-    return {
-      kind: "file",
-      path: claims.path,
-      revision: {
-        size: claims.revisionSize,
-        mtimeMs: claims.revisionMtimeMs,
-      },
-    } satisfies ResolvedAsset;
-  }
-
-  if (claims.kind === "analysis-artifact") {
-    const decodedPath = decodeRelativePath(relativePath);
-    if (decodedPath === null || decodedPath !== claims.fileName) return null;
-    return {
-      kind: "file",
-      path: claims.path,
-      revision: {
-        size: claims.revisionSize,
-        mtimeMs: claims.revisionMtimeMs,
-      },
-    } satisfies ResolvedAsset;
-  }
-
-  if (claims.kind === "compute-output") {
+  if (
+    claims.kind === "generated-document" ||
+    claims.kind === "analysis-artifact" ||
+    claims.kind === "compute-output"
+  ) {
     const decodedPath = decodeRelativePath(relativePath);
     if (decodedPath === null || decodedPath !== claims.fileName) return null;
     return {

@@ -3,6 +3,8 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import {
+  getDesktopUpdateCardTitle,
+  getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
 } from "../desktopUpdate.logic";
@@ -60,11 +62,15 @@ function ReleaseLink({
 export function SidebarUpdateReleaseNotes({
   shell,
   state,
+  // SCIENT-FORK:START — the plain tooltip stands in for notes on the stable track.
   tooltip,
+  // SCIENT-FORK:END
 }: {
   readonly shell: DesktopUpdateShell | undefined;
   readonly state: DesktopUpdateState;
+  // SCIENT-FORK:START
   readonly tooltip: string;
+  // SCIENT-FORK:END
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -75,29 +81,20 @@ export function SidebarUpdateReleaseNotes({
   ) {
     return <>{tooltip}</>;
   }
+  const version = getDesktopUpdateDownloadedVersion(state);
   const releasedAt = state.releaseNotes.find(
-    (releaseNote) => releaseNote.version === state.availableVersion,
+    (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
 
   return (
-    <div className="flex max-h-[calc(var(--available-height)-0.5rem)] min-h-0 w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col text-left text-pretty">
+    <div className="flex max-h-[calc(var(--available-height)-0.5rem)] min-h-0 w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col text-start text-pretty">
       <div className="shrink-0 px-1">
-        {state.status === "available" ? (
-          <div>
-            <div className="whitespace-nowrap text-sm leading-5 font-medium">
-              <T>Update ready to download</T>
-            </div>
-            {state.availableVersion ? (
-              <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
-                {releasedAt
-                  ? `${state.availableVersion} · ${formatReleaseAge(releasedAt, m)}`
-                  : state.availableVersion}
-              </div>
-            ) : null}
+        <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
+        {version ? (
+          <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
+            {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
           </div>
-        ) : (
-          <div className="text-sm leading-5 font-medium">{tooltip}</div>
-        )}
+        ) : null}
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
         {state.releaseNotes.map((releaseNote, index) => {
@@ -119,7 +116,7 @@ export function SidebarUpdateReleaseNotes({
           return (
             <section className={index > 0 ? "mt-4" : undefined} key={releaseNote.version}>
               {generated ? (
-                releaseNote.version !== state.availableVersion && (
+                releaseNote.version !== version && (
                   <h3 className="mb-1 text-xs leading-4 font-medium text-muted-foreground">
                     {releaseNote.releasedAt
                       ? `${releaseNote.version} · ${formatReleaseAge(releaseNote.releasedAt, m)}`
@@ -142,7 +139,7 @@ export function SidebarUpdateReleaseNotes({
                   {releaseNote.intro}
                 </p>
               ) : releaseNote.items.length > 0 ? (
-                <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
+                <ul className="space-y-1.5 ps-4 text-xs leading-5 text-popover-foreground/90">
                   {keyReleaseNoteItems(releaseNote.items).map(({ item, key }) => {
                     const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
                     return (

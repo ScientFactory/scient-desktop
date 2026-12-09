@@ -35,7 +35,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -47,6 +46,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { ASSET_TOKEN_TTL_MS } from "./AssetLifetime.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { optionOnNotFound } from "../../project/ProjectFaviconResolver.ts";
 
 const StoredGeneratedDocumentRevision = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -78,6 +78,12 @@ const RetainedRevisionRecord = Schema.Struct({
   assetLeaseExpiresAtEpochMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 type RetainedRevisionRecord = typeof RetainedRevisionRecord.Type;
+
+interface RevisionLocator {
+  readonly authority: ArtifactAuthority;
+  readonly artifactId: ArtifactId;
+  readonly revisionId: ArtifactRevisionId;
+}
 
 const RetentionIndex = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -233,29 +239,23 @@ export class GeneratedDocumentStore extends Context.Service<
     readonly getDescriptor: (
       logicalDocumentKey: LogicalDocumentKey,
     ) => Effect.Effect<PdfSourceDescriptor, GeneratedDocumentStoreError>;
-    readonly resolveRevision: (input: {
-      readonly authority: ArtifactAuthority;
-      readonly artifactId: ArtifactId;
-      readonly revisionId: ArtifactRevisionId;
-    }) => Effect.Effect<ResolvedGeneratedDocumentRevision, GeneratedDocumentStoreError>;
+    readonly resolveRevision: (
+      input: RevisionLocator,
+    ) => Effect.Effect<ResolvedGeneratedDocumentRevision, GeneratedDocumentStoreError>;
     /**
      * Cheap existence check for revision-scoped auxiliary data. Unlike
      * `resolveRevision`, this does not read or hash the PDF bytes.
      */
-    readonly revisionExists: (input: {
-      readonly authority: ArtifactAuthority;
-      readonly artifactId: ArtifactId;
-      readonly revisionId: ArtifactRevisionId;
-    }) => Effect.Effect<boolean, GeneratedDocumentStoreError>;
+    readonly revisionExists: (
+      input: RevisionLocator,
+    ) => Effect.Effect<boolean, GeneratedDocumentStoreError>;
     /**
      * Resolves immutable bytes and durably protects them for exactly as long as
      * the signed asset capability returned to the reader will remain valid.
      */
-    readonly resolveRevisionForAsset: (input: {
-      readonly authority: ArtifactAuthority;
-      readonly artifactId: ArtifactId;
-      readonly revisionId: ArtifactRevisionId;
-    }) => Effect.Effect<ResolvedGeneratedDocumentAsset, GeneratedDocumentStoreError>;
+    readonly resolveRevisionForAsset: (
+      input: RevisionLocator,
+    ) => Effect.Effect<ResolvedGeneratedDocumentAsset, GeneratedDocumentStoreError>;
     /**
      * Protects a revision from retention eviction for the lifetime of the
      * acquiring scope, for work that still references a revision the bindings no
@@ -281,15 +281,6 @@ const makeStoreError = (
   detail: string,
   cause?: unknown,
 ) => new GeneratedDocumentStoreError({ operation, reason, detail, ...(cause ? { cause } : {}) });
-
-const optionalOnNotFound = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) =>
-  effect.pipe(
-    Effect.asSome,
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(Option.none<A>()) : Effect.fail(error),
-    }),
-  );
 
 const revisionKey = (artifactId: ArtifactId, revisionId: ArtifactRevisionId) =>
   `${artifactId}/${revisionId}`;
@@ -377,7 +368,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     logicalDocumentKey: LogicalDocumentKey,
   ) {
     const filePath = bindingPath(logicalDocumentKey);
-    const source = yield* optionalOnNotFound(fileSystem.readFileString(filePath)).pipe(
+    const source = yield* optionOnNotFound(fileSystem.readFileString(filePath)).pipe(
       Effect.mapError((cause) =>
         makeStoreError("read-binding", "filesystem", "Unable to read document binding.", cause),
       ),
@@ -394,6 +385,18 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
         "authority-mismatch",
         "Document binding belongs to another authority.",
       );
+    }
+    return binding;
+  });
+
+  const requireBinding = Effect.fn("GeneratedDocumentStore.requireBinding")(function* (
+    logicalDocumentKey: LogicalDocumentKey,
+    operation: GeneratedDocumentStoreError["operation"],
+    detail = "Document production has not been started.",
+  ) {
+    const binding = yield* readBinding(logicalDocumentKey);
+    if (binding === null) {
+      return yield* makeStoreError(operation, "missing-binding", detail);
     }
     return binding;
   });
@@ -452,7 +455,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     revisionId: ArtifactRevisionId,
   ) {
     const metadataPath = revisionMetadataPath(artifactId, revisionId);
-    const source = yield* optionalOnNotFound(fileSystem.readFileString(metadataPath)).pipe(
+    const source = yield* optionOnNotFound(fileSystem.readFileString(metadataPath)).pipe(
       Effect.mapError((cause) =>
         makeStoreError("read-revision", "filesystem", "Unable to read PDF revision.", cause),
       ),
@@ -688,14 +691,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
 
   const ensureActiveProduction = Effect.fn("GeneratedDocumentStore.ensureActiveProduction")(
     function* (input: GeneratedDocumentProductionHandle) {
-      const current = yield* readBinding(input.logicalDocumentKey);
-      if (current === null) {
-        return yield* makeStoreError(
-          "publish",
-          "missing-binding",
-          "Document production has not been started.",
-        );
-      }
+      const current = yield* requireBinding(input.logicalDocumentKey, "publish");
       if (!isActiveDocumentProduction(current, input)) {
         yield* announce(current, "supersede");
         return yield* makeStoreError(
@@ -738,14 +734,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
 
   const failCurrentProduction = Effect.fn("GeneratedDocumentStore.failCurrentProduction")(
     function* (input: FailGeneratedDocumentProductionInput) {
-      const current = yield* readBinding(input.logicalDocumentKey);
-      if (current === null) {
-        return yield* makeStoreError(
-          "fail",
-          "missing-binding",
-          "Document production has not been started.",
-        );
-      }
+      const current = yield* requireBinding(input.logicalDocumentKey, "fail");
       const transition = failDocumentProduction(current, {
         generation: input.generation,
         operationId: input.operationId,
@@ -778,14 +767,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
   const abandonProduction = (input: AbandonGeneratedDocumentProductionInput) =>
     lock.withPermit(
       Effect.gen(function* () {
-        const current = yield* readBinding(input.logicalDocumentKey);
-        if (current === null) {
-          return yield* makeStoreError(
-            "abandon",
-            "missing-binding",
-            "Document production has not been started.",
-          );
-        }
+        const current = yield* requireBinding(input.logicalDocumentKey, "abandon");
         const transition = abandonDocumentProduction(current, {
           generation: input.generation,
           operationId: input.operationId,
@@ -863,14 +845,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
 
     return yield* lock.withPermit(
       Effect.gen(function* () {
-        const current = yield* readBinding(input.logicalDocumentKey);
-        if (current === null) {
-          return yield* makeStoreError(
-            "publish",
-            "missing-binding",
-            "Document production has not been started.",
-          );
-        }
+        const current = yield* requireBinding(input.logicalDocumentKey, "publish");
         const revisionId = ArtifactRevisionId.make(NodeCrypto.randomUUID());
         const revision = { artifactId: current.artifactId, revisionId };
         const nowEpochMs = yield* Clock.currentTimeMillis;
@@ -951,24 +926,17 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
   const getDescriptor = (logicalDocumentKey: LogicalDocumentKey) =>
     lock.withPermit(
       Effect.gen(function* () {
-        const binding = yield* readBinding(logicalDocumentKey);
-        if (binding === null) {
-          return yield* makeStoreError(
-            "resolve",
-            "missing-binding",
-            "Document binding was not found.",
-          );
-        }
+        const binding = yield* requireBinding(
+          logicalDocumentKey,
+          "resolve",
+          "Document binding was not found.",
+        );
         return yield* descriptorFromBinding(binding);
       }),
     );
 
   const resolveRevisionUnlocked = Effect.fn("GeneratedDocumentStore.resolveRevisionUnlocked")(
-    function* (input: {
-      readonly authority: ArtifactAuthority;
-      readonly artifactId: ArtifactId;
-      readonly revisionId: ArtifactRevisionId;
-    }) {
+    function* (input: RevisionLocator) {
       if (input.authority !== authority) {
         return yield* makeStoreError(
           "resolve",
@@ -978,7 +946,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
       }
       const stored = yield* readRevision(input.artifactId, input.revisionId);
       const filePath = revisionPdfPath(input.artifactId, input.revisionId);
-      const info = yield* optionalOnNotFound(fileSystem.stat(filePath)).pipe(
+      const info = yield* optionOnNotFound(fileSystem.stat(filePath)).pipe(
         Effect.mapError((cause) =>
           makeStoreError("resolve", "filesystem", "Unable to inspect generated PDF.", cause),
         ),
@@ -1018,32 +986,30 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
         yield* Clock.currentTimeMillis,
       );
       return {
-        artifact: stored.artifact,
-        path: filePath,
-        fileName: stored.fileName,
-        title: stored.title,
-        revision: {
-          size: Number(info.value.size),
-          mtimeMs: Option.match(info.value.mtime, {
-            onNone: () => null,
-            onSome: (mtime) => mtime.getTime(),
-          }),
+        stored,
+        document: {
+          artifact: stored.artifact,
+          path: filePath,
+          fileName: stored.fileName,
+          title: stored.title,
+          revision: {
+            size: Number(info.value.size),
+            mtimeMs: Option.match(info.value.mtime, {
+              onNone: () => null,
+              onSome: (mtime) => mtime.getTime(),
+            }),
+          },
         },
       };
     },
   );
 
-  const resolveRevision = (input: {
-    readonly authority: ArtifactAuthority;
-    readonly artifactId: ArtifactId;
-    readonly revisionId: ArtifactRevisionId;
-  }) => resolveRevisionUnlocked(input);
+  const resolveRevision = (input: RevisionLocator) =>
+    resolveRevisionUnlocked(input).pipe(Effect.map(({ document }) => document));
 
-  const revisionExists = Effect.fn("GeneratedDocumentStore.revisionExists")(function* (input: {
-    readonly authority: ArtifactAuthority;
-    readonly artifactId: ArtifactId;
-    readonly revisionId: ArtifactRevisionId;
-  }) {
+  const revisionExists = Effect.fn("GeneratedDocumentStore.revisionExists")(function* (
+    input: RevisionLocator,
+  ) {
     if (input.authority !== authority) return false;
     const [metadataExists, pdfExists] = yield* Effect.all([
       fileSystem.exists(revisionMetadataPath(input.artifactId, input.revisionId)),
@@ -1061,18 +1027,13 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     return metadataExists && pdfExists;
   });
 
-  const resolveRevisionForAsset = (input: {
-    readonly authority: ArtifactAuthority;
-    readonly artifactId: ArtifactId;
-    readonly revisionId: ArtifactRevisionId;
-  }) =>
+  const resolveRevisionForAsset = (input: RevisionLocator) =>
     Effect.scoped(
       Effect.gen(function* () {
         // The short scope closes the gap between verification and the durable
         // lease write without holding the global store lock while hashing a PDF.
         yield* retainRevision(input);
-        const document = yield* resolveRevisionUnlocked(input);
-        const storedRevision = yield* readRevision(input.artifactId, input.revisionId);
+        const { document, stored: storedRevision } = yield* resolveRevisionUnlocked(input);
         return yield* lock.withPermit(
           Effect.gen(function* () {
             const nowEpochMs = yield* Clock.currentTimeMillis;
@@ -1126,7 +1087,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     );
 
   const listDirectory = (directory: string) =>
-    optionalOnNotFound(fileSystem.readDirectory(directory)).pipe(
+    optionOnNotFound(fileSystem.readDirectory(directory)).pipe(
       Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])),
       Effect.catchCause((cause) =>
         Effect.logWarning("Unable to list a document artifact directory.", {
@@ -1192,7 +1153,7 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     return { found, strays } as const;
   });
 
-  const readRetentionIndex = optionalOnNotFound(fileSystem.readFileString(retentionIndexPath)).pipe(
+  const readRetentionIndex = optionOnNotFound(fileSystem.readFileString(retentionIndexPath)).pipe(
     Effect.map(
       Option.match({
         onNone: (): ReadonlyArray<RetainedRevisionRecord> => [],

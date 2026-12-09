@@ -4494,17 +4494,16 @@ project path instead (`upload`), and an endpoint that serves pixels or files
 for display (`display`); each names its tool or reason. "Not built yet" is not
 an exemption: such a command is a `gap` with its reason. The Library-only
 organize actions have their own table: each names the tool's actions that do
-the same, or is `exempt` or a `gap` with its reason. `libraryParity.test.ts`
-reports every gap as a test annotation in each run. One gap stands: an agent cannot take
+the same, or is `exempt` or a `gap` with its reason. One gap stands: an agent cannot take
 a note, a PDF or a whole paper from another Library's differences
 (`take-from-library`), because the list tool does not read a join's
 differences.
 
 Adding a Library command or read endpoint fails typecheck until the table has
-its entry. `libraryParity.test.ts` then checks that each named tool is
-registered by a Library toolkit and listed in the `scient.sources` plugin
-(`BuiltInPlugins.ts`), that a tool named for a change command requires
-`sources:write`, and that a named input is in the tool's input schema. Add the
+its entry. Each named tool must be registered by a Library toolkit and listed
+in the `scient.sources` plugin (`BuiltInPlugins.ts`), a tool named for a change
+command must require `sources:write`, and a named input must be in the tool's
+input schema. Add the
 tool, or the input on an existing tool, in the same change as the button.
 
 ## Deliberate exclusions

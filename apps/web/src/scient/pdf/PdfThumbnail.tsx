@@ -135,11 +135,9 @@ export function PdfThumbnail(props: {
         setDropSide(event.clientY < r.top + r.height / 2 ? "before" : "after");
       }}
       onDragLeave={(event) => {
-        if (
-          !(
-            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
-          )
-        )
+        if (!(
+          event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+        ))
           setDropSide(null);
       }}
       onDrop={(event) => {

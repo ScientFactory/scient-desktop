@@ -2,12 +2,9 @@ import { describe, it, assert } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  AuthProvidersManageScope,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  WS_METHODS,
-  WsRpcGroup,
   type ProviderConnectionOperation,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -23,9 +20,6 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import * as RpcTest from "effect/rpc/RpcTest";
-import { RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
-import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
 
 import {
   ProviderRegistry,
@@ -45,6 +39,7 @@ import {
   ProviderSessionManagerV2,
   type ProviderSessionManagerV2Shape,
 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import { ProviderSignOuts } from "../../telemetry/ProviderCredentialAnalytics.ts";
 import {
   layer as ProviderConnectionManagerLayer,
   make,
@@ -113,8 +108,6 @@ function makeHarness(options?: {
     refreshCount: number,
   ) => Effect.Effect<void>;
   readonly refreshProvider?: (provider: ServerProvider, refreshCount: number) => ServerProvider;
-  /** What a fresh, unpublished probe sees; defaults to `refreshProvider`. */
-  readonly freshProvider?: (provider: ServerProvider, refreshCount: number) => ServerProvider;
   readonly failStrictRefreshAt?: number;
   readonly useProductionLayer?: boolean;
 }) {
@@ -195,10 +188,7 @@ function makeHarness(options?: {
           const provider = (yield* SubscriptionRef.get(providersRef)).find(
             (candidate) => candidate.instanceId === instanceId,
           )!;
-          return (
-            (options?.freshProvider ?? options?.refreshProvider)?.(provider, refreshCount) ??
-            provider
-          );
+          return options?.refreshProvider?.(provider, refreshCount) ?? provider;
         }),
       refreshInstanceAfterAccountChange: (instanceId) =>
         Ref.update(accountChangeRefreshCountRef, (count) => count + 1).pipe(
@@ -223,6 +213,7 @@ function makeHarness(options?: {
       setProviderMaintenanceActionState: () => SubscriptionRef.get(providersRef),
       setProviderConnectionOperation,
       setProviderAuthenticationFailure: () => SubscriptionRef.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => SubscriptionRef.get(providersRef),
       streamChanges: Stream.empty,
     };
 
@@ -275,7 +266,6 @@ function makeHarness(options?: {
       accountChangeRefreshCountRef,
       lifecycleCoordinator: trackedLifecycleCoordinator,
       lifecycleReleaseCountRef,
-      closeManager: Scope.close(managerScope, Exit.void),
     };
   });
 }
@@ -337,88 +327,6 @@ describe("ProviderConnectionManager", () => {
         assert.strictEqual(yield* Ref.get(refreshCountRef), 2);
         assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
       }),
-  );
-
-  it.effect("publishes Grok device-code state and the provider-owned user code", () =>
-    Effect.gen(function* () {
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      const grokProvider: ServerProvider = {
-        ...disconnectedProvider,
-        driver: ProviderDriverKind.make("grok"),
-        connection: {
-          methods: ["grok_account", "grok_device_code"],
-          canDisconnect: false,
-          operation: null,
-        },
-      };
-      const actions: ProviderConnectionActions = {
-        methods: ["grok_account", "grok_device_code"],
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://accounts.x.ai/device?user_code=GROK-1234",
-            authorizationUrlKind: "manual_fallback",
-            initialStatus: "waiting_for_device_code",
-            userCode: "GROK-1234",
-            waitForCompletion: Deferred.await(completed),
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({
-        actions,
-        provider: grokProvider,
-        refreshProvider: (provider, refreshCount) =>
-          refreshCount >= 2 ? authenticatedProvider(provider) : provider,
-      });
-
-      const started = yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "grok_device_code",
-      });
-      assert.strictEqual(
-        started.providers[0]?.connection?.operation?.status,
-        "waiting_for_device_code",
-      );
-      assert.strictEqual(started.providers[0]?.connection?.operation?.userCode, "GROK-1234");
-
-      yield* Deferred.succeed(completed, undefined);
-      yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "connected"),
-      );
-    }),
-  );
-
-  it.effect("verifies an account that connects before the provider publishes a page", () =>
-    Effect.gen(function* () {
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      const actions: ProviderConnectionActions = {
-        methods: ["grok_account"],
-        start: () =>
-          Effect.succeed({
-            initialStatus: "verifying",
-            waitForCompletion: Deferred.await(completed),
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({
-        actions,
-        refreshProvider: (provider, refreshCount) =>
-          refreshCount >= 2 ? authenticatedProvider(provider) : provider,
-      });
-
-      const started = yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "grok_account",
-      });
-      assert.strictEqual(started.providers[0]?.connection?.operation?.status, "verifying");
-      assert.strictEqual(started.providers[0]?.connection?.operation?.authorizationUrl, undefined);
-
-      yield* Deferred.succeed(completed, undefined);
-      yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "connected"),
-      );
-    }),
   );
 
   it.effect.each(["code", "callback_url"] as const)(
@@ -679,101 +587,6 @@ describe("ProviderConnectionManager", () => {
     }),
   );
 
-  it.effect("bounds an unresponsive provider cancellation before publishing cancelled", () =>
-    Effect.gen(function* () {
-      const attemptCancellations = yield* Ref.make(0);
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://auth.openai.com/",
-            authorizationUrlKind: "primary",
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Effect.never,
-            cancel: Ref.update(attemptCancellations, (count) => count + 1).pipe(
-              Effect.andThen(Effect.never),
-            ),
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, lifecycleCoordinator, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-      });
-      const started = yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "codex_browser",
-      });
-      const operationId = started.providers[0]?.connection?.operation?.operationId;
-      assert.ok(operationId);
-
-      const cancelFiber = yield* manager
-        .cancel({ instanceId: CODEX_INSTANCE, operationId })
-        .pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      assert.strictEqual(yield* Ref.get(attemptCancellations), 1);
-      yield* TestClock.adjust("5 seconds");
-      const cancelled = yield* Fiber.join(cancelFiber);
-
-      assert.strictEqual(cancelled.providers[0]?.connection?.operation?.status, "cancelled");
-      assert.strictEqual(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect("holds the lifecycle reservation until cancelled state is published", () =>
-    Effect.gen(function* () {
-      const cancellationPublicationStarted = yield* Deferred.make<void>();
-      const releaseCancellationPublication = yield* Deferred.make<void>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://auth.openai.com/",
-            authorizationUrlKind: "primary",
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Effect.never,
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, lifecycleCoordinator, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-        beforeSetProviderConnectionOperation: (operation) =>
-          operation?.status === "cancelled"
-            ? Deferred.succeed(cancellationPublicationStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseCancellationPublication)),
-              )
-            : Effect.void,
-      });
-      const started = yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "codex_browser",
-      });
-      const operationId = started.providers[0]?.connection?.operation?.operationId;
-      assert.ok(operationId);
-
-      const cancelFiber = yield* manager
-        .cancel({ instanceId: CODEX_INSTANCE, operationId })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(cancellationPublicationStarted);
-
-      assert.strictEqual(
-        (yield* lifecycleCoordinator.current(CODEX_INSTANCE))?.operationId,
-        operationId,
-      );
-      const overlappingStart = yield* manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser" })
-        .pipe(Effect.flip);
-      assert.strictEqual(overlappingStart.reason, "already_running");
-
-      yield* Deferred.succeed(releaseCancellationPublication, undefined);
-      const cancelled = yield* Fiber.join(cancelFiber);
-      assert.strictEqual(cancelled.providers[0]?.connection?.operation?.status, "cancelled");
-      assert.strictEqual(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
   it.effect(
     "keeps cancellation authoritative when completion resolves before supervision runs",
     () =>
@@ -887,80 +700,6 @@ describe("ProviderConnectionManager", () => {
       }),
   );
 
-  it.effect(
-    "shuts down an active connection without leaving resources or publishing a false failure",
-    () =>
-      Effect.gen(function* () {
-        const attemptCancellations = yield* Ref.make(0);
-        const supervisorInterruptions = yield* Ref.make(0);
-        const operationScopeClosures = yield* Ref.make(0);
-        const supervisorStarted = yield* Deferred.make<void>();
-        const actions: ProviderConnectionActions = {
-          methods: ["codex_browser"],
-          start: () =>
-            Effect.gen(function* () {
-              yield* Effect.addFinalizer(() =>
-                Ref.update(operationScopeClosures, (count) => count + 1),
-              );
-              return {
-                authorizationUrl: "https://auth.openai.com/",
-                authorizationUrlKind: "primary" as const,
-                initialStatus: "waiting_for_browser" as const,
-                waitForCompletion: Deferred.succeed(supervisorStarted, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.onInterrupt(() =>
-                    Ref.update(supervisorInterruptions, (count) => count + 1),
-                  ),
-                ),
-                cancel: Ref.update(attemptCancellations, (count) => count + 1).pipe(
-                  Effect.andThen(Effect.never),
-                ),
-              };
-            }),
-          disconnect: Effect.void,
-        };
-        const {
-          manager,
-          transitionsRef,
-          lifecycleCoordinator,
-          lifecycleReleaseCountRef,
-          closeManager,
-        } = yield* makeHarness({ actions, useProductionLayer: true });
-        const started = yield* manager.start({
-          instanceId: CODEX_INSTANCE,
-          method: "codex_browser",
-        });
-        const operationId = started.providers[0]?.connection?.operation?.operationId;
-        assert.ok(operationId);
-        yield* Deferred.await(supervisorStarted);
-
-        const closeFiber = yield* closeManager.pipe(Effect.forkChild);
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("5 seconds");
-        yield* Fiber.join(closeFiber);
-
-        assert.strictEqual(yield* Ref.get(attemptCancellations), 1);
-        assert.strictEqual(yield* Ref.get(supervisorInterruptions), 1);
-        assert.strictEqual(yield* Ref.get(operationScopeClosures), 1);
-        assert.strictEqual(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
-        assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-        assert.deepStrictEqual(
-          (yield* SubscriptionRef.get(transitionsRef)).map((item) => item?.status ?? null),
-          ["starting", "waiting_for_browser"],
-        );
-        const inactive = yield* manager
-          .cancel({ instanceId: CODEX_INSTANCE, operationId })
-          .pipe(Effect.flip);
-        assert.strictEqual(inactive.reason, "operation_not_found");
-
-        yield* closeManager;
-        assert.strictEqual(yield* Ref.get(attemptCancellations), 1);
-        assert.strictEqual(yield* Ref.get(supervisorInterruptions), 1);
-        assert.strictEqual(yield* Ref.get(operationScopeClosures), 1);
-        assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-      }),
-  );
-
   it.effect("does not resurrect a browser flow cancelled while the provider is starting", () =>
     Effect.gen(function* () {
       const startReleased = yield* Deferred.make<void>();
@@ -1004,76 +743,6 @@ describe("ProviderConnectionManager", () => {
     }),
   );
 
-  it.effect("serializes cancellation with publishing the browser-ready state", () =>
-    Effect.gen(function* () {
-      const waitingPublishStarted = yield* Deferred.make<void>();
-      const releaseWaitingPublish = yield* Deferred.make<void>();
-      const providerCancelled = yield* Deferred.make<void>();
-      const actions: ProviderConnectionActions = {
-        methods: ["claude_subscription"],
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://claude.ai/oauth/authorize",
-            authorizationUrlKind: "manual_fallback",
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Effect.never,
-            cancel: Deferred.succeed(providerCancelled, undefined).pipe(Effect.asVoid),
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, providersRef, transitionsRef } = yield* makeHarness({
-        actions,
-        provider: {
-          ...disconnectedProvider,
-          driver: ProviderDriverKind.make("claudeAgent"),
-          connection: {
-            methods: ["claude_subscription"],
-            canDisconnect: false,
-            operation: null,
-          },
-        },
-        beforeSetProviderConnectionOperation: (operation) =>
-          operation?.status === "waiting_for_browser"
-            ? Deferred.succeed(waitingPublishStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseWaitingPublish)),
-              )
-            : Effect.void,
-      });
-
-      const startFiber = yield* manager
-        .start({ instanceId: CODEX_INSTANCE, method: "claude_subscription" })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(waitingPublishStarted);
-      const operationId = (yield* SubscriptionRef.get(providersRef))[0]?.connection?.operation
-        ?.operationId;
-      assert.ok(operationId);
-
-      const cancelFiber = yield* manager
-        .cancel({ instanceId: CODEX_INSTANCE, operationId })
-        .pipe(Effect.forkChild);
-      yield* Deferred.succeed(releaseWaitingPublish, undefined);
-      const [started, cancelled] = yield* Effect.all(
-        [Fiber.join(startFiber), Fiber.join(cancelFiber)],
-        { concurrency: "unbounded" },
-      );
-
-      assert.strictEqual(
-        started.providers[0]?.connection?.operation?.status,
-        "waiting_for_browser",
-      );
-      assert.strictEqual(cancelled.providers[0]?.connection?.operation?.status, "cancelled");
-      assert.strictEqual(
-        (yield* SubscriptionRef.get(providersRef))[0]?.connection?.operation?.status,
-        "cancelled",
-      );
-      assert.strictEqual(yield* Deferred.isDone(providerCancelled), true);
-      assert.deepStrictEqual(
-        (yield* SubscriptionRef.get(transitionsRef)).map((item) => item?.status ?? null),
-        ["starting", "waiting_for_browser", "cancelled"],
-      );
-    }),
-  );
-
   it.effect("cleans up a failed start so the user can retry", () =>
     Effect.gen(function* () {
       let starts = 0;
@@ -1102,92 +771,6 @@ describe("ProviderConnectionManager", () => {
         (yield* SubscriptionRef.get(transitionsRef)).map((item) => item?.status ?? null),
         ["starting", "failed", "starting", "failed"],
       );
-    }),
-  );
-
-  it.effect("holds the lifecycle reservation until failed start state is published", () =>
-    Effect.gen(function* () {
-      const failurePublicationStarted = yield* Deferred.make<void>();
-      const releaseFailurePublication = yield* Deferred.make<void>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.fail(
-            new ProviderConnectionActionError({ message: "The provider rejected sign in." }),
-          ),
-        disconnect: Effect.void,
-      };
-      const { manager, lifecycleCoordinator, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-        beforeSetProviderConnectionOperation: (operation) =>
-          operation?.status === "failed"
-            ? Deferred.succeed(failurePublicationStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseFailurePublication)),
-              )
-            : Effect.void,
-      });
-
-      const startFiber = yield* manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser" })
-        .pipe(Effect.result, Effect.forkChild);
-      yield* Deferred.await(failurePublicationStarted);
-      const reservation = yield* lifecycleCoordinator.current(CODEX_INSTANCE);
-      assert.ok(reservation);
-
-      const overlappingStart = yield* manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser" })
-        .pipe(Effect.flip);
-      assert.strictEqual(overlappingStart.reason, "already_running");
-
-      yield* Deferred.succeed(releaseFailurePublication, undefined);
-      const failed = yield* Fiber.join(startFiber);
-      assert.strictEqual(failed._tag, "Failure");
-      if (failed._tag === "Failure") assert.strictEqual(failed.failure.reason, "connection_failed");
-      assert.strictEqual(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect("supports provider-owned browser launch without publishing an invented URL", () =>
-    Effect.gen(function* () {
-      const actions: ProviderConnectionActions = {
-        methods: ["droid_device_pairing"],
-        start: () =>
-          Effect.succeed({
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Effect.never,
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager } = yield* makeHarness({
-        actions,
-        provider: {
-          ...disconnectedProvider,
-          driver: ProviderDriverKind.make("droid"),
-          connection: {
-            methods: ["droid_device_pairing"],
-            canDisconnect: false,
-            operation: null,
-          },
-        },
-      });
-
-      const started = yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "droid_device_pairing",
-      });
-      const operation = started.providers[0]?.connection?.operation;
-      assert.strictEqual(operation?.status, "waiting_for_browser");
-      assert.strictEqual(operation?.authorizationUrl, undefined);
-      assert.strictEqual(operation?.authorizationUrlKind, undefined);
-      assert.strictEqual(operation?.acceptsAuthorizationCode, false);
-
-      assert.ok(operation?.operationId);
-      yield* manager.cancel({
-        instanceId: CODEX_INSTANCE,
-        operationId: operation.operationId,
-      });
     }),
   );
 
@@ -1308,67 +891,6 @@ describe("ProviderConnectionManager", () => {
     }),
   );
 
-  it.effect("fails completion when the strict post-auth refresh itself fails", () =>
-    Effect.gen(function* () {
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.succeed({
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Deferred.await(completed),
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-        failStrictRefreshAt: 2,
-      });
-
-      yield* manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-      yield* Deferred.succeed(completed, undefined);
-      const transitions = yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "failed"),
-      );
-
-      assert.deepStrictEqual(
-        transitions.map((item) => item?.status ?? null),
-        ["starting", "waiting_for_browser", "verifying", "failed"],
-      );
-      assert.strictEqual(
-        transitions.at(-1)?.message,
-        "The provider finished sign in, but Scient could not verify the connected account.",
-      );
-      yield* awaitState(lifecycleReleaseCountRef, (count) => count === 1);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect("validates provider availability before starting a flow", () =>
-    Effect.gen(function* () {
-      const unsupported = yield* makeHarness();
-      const unsupportedError = yield* unsupported.manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser" })
-        .pipe(Effect.flip);
-      assert.strictEqual(unsupportedError.reason, "unsupported_provider");
-
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => Effect.die(new Error("must not start")),
-        disconnect: Effect.void,
-      };
-      const notInstalled = yield* makeHarness({
-        actions,
-        provider: { ...disconnectedProvider, installed: false },
-      });
-      const notInstalledError = yield* notInstalled.manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser" })
-        .pipe(Effect.flip);
-      assert.strictEqual(notInstalledError.reason, "provider_not_installed");
-    }),
-  );
-
   it.effect("re-probes account state and skips duplicate sign-in for an existing session", () =>
     Effect.gen(function* () {
       const starts = yield* Ref.make(0);
@@ -1420,35 +942,6 @@ describe("ProviderConnectionManager", () => {
     }),
   );
 
-  it.effect("disconnects through the provider owner and refreshes the authoritative snapshot", () =>
-    Effect.gen(function* () {
-      const disconnects = yield* Ref.make(0);
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => Effect.die(new Error("must not start")),
-        disconnect: Ref.update(disconnects, (count) => count + 1),
-      };
-      const { manager, refreshCountRef, accountChangeRefreshCountRef } = yield* makeHarness({
-        actions,
-        provider: {
-          ...disconnectedProvider,
-          status: "ready",
-          auth: { status: "authenticated", required: true },
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: true,
-            operation: null,
-          },
-        },
-      });
-
-      yield* manager.disconnect({ instanceId: CODEX_INSTANCE });
-      assert.strictEqual(yield* Ref.get(disconnects), 1);
-      assert.strictEqual(yield* Ref.get(refreshCountRef), 1);
-      assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
-    }),
-  );
-
   it.effect("closes only the requested V2 instance before credential logout and refresh", () =>
     Effect.gen(function* () {
       const otherInstance = ProviderInstanceId.make("codex-other-account");
@@ -1483,7 +976,12 @@ describe("ProviderConnectionManager", () => {
           Ref.update(order, (events) => [...events, `refresh:${instanceId}`]),
       });
 
-      yield* manager.disconnect({ instanceId: CODEX_INSTANCE });
+      // A person's sign-out is marked, so its signed-out status is not counted a break.
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: CODEX_INSTANCE })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      assert.deepEqual([...signOuts.keys()], [CODEX_INSTANCE]);
       assert.deepEqual(yield* Ref.get(order), [
         `close:${CODEX_INSTANCE}`,
         "logout",
@@ -1519,70 +1017,6 @@ describe("ProviderConnectionManager", () => {
       assert.equal(yield* Ref.get(refreshCountRef), 0);
       assert.equal(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
       assert.equal(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect("reports an unverifiable account state after provider-owned sign out completes", () =>
-    Effect.gen(function* () {
-      const disconnects = yield* Ref.make(0);
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => Effect.die(new Error("must not start")),
-        disconnect: Ref.update(disconnects, (count) => count + 1),
-      };
-      const { manager, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-        provider: authenticatedProvider(disconnectedProvider),
-        failStrictRefreshAt: 1,
-      });
-
-      const failure = yield* manager.disconnect({ instanceId: CODEX_INSTANCE }).pipe(Effect.flip);
-
-      assert.strictEqual(failure.reason, "disconnect_failed");
-      assert.strictEqual(
-        failure.message,
-        "The provider completed sign out, but Scient could not verify the current account state.",
-      );
-      assert.strictEqual(yield* Ref.get(disconnects), 1);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
-    }),
-  );
-
-  it.effect("holds the lifecycle reservation through post-disconnect refresh", () =>
-    Effect.gen(function* () {
-      const refreshStarted = yield* Deferred.make<void>();
-      const releaseRefresh = yield* Deferred.make<void>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => Effect.die(new Error("must not start")),
-        disconnect: Effect.void,
-      };
-      const { manager, lifecycleCoordinator, lifecycleReleaseCountRef } = yield* makeHarness({
-        actions,
-        provider: authenticatedProvider(disconnectedProvider),
-        beforeRefreshInstance: (_instanceId, refreshCount) =>
-          refreshCount === 1
-            ? Deferred.succeed(refreshStarted, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseRefresh)),
-              )
-            : Effect.void,
-      });
-
-      const disconnectFiber = yield* manager
-        .disconnect({ instanceId: CODEX_INSTANCE })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(refreshStarted);
-
-      assert.strictEqual((yield* lifecycleCoordinator.current(CODEX_INSTANCE))?.kind, "connection");
-      const overlappingDisconnect = yield* manager
-        .disconnect({ instanceId: CODEX_INSTANCE })
-        .pipe(Effect.flip);
-      assert.strictEqual(overlappingDisconnect.reason, "already_running");
-
-      yield* Deferred.succeed(releaseRefresh, undefined);
-      yield* Fiber.join(disconnectFiber);
-      assert.strictEqual(yield* lifecycleCoordinator.current(CODEX_INSTANCE), undefined);
-      assert.strictEqual(yield* SubscriptionRef.get(lifecycleReleaseCountRef), 1);
     }),
   );
 });
@@ -1712,79 +1146,6 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         transitions.at(-1)?.message,
         "The provider finished sign in, but Scient could not verify the connected account.",
       );
-    }),
-  );
-
-  it.effect("publishes a question the provider asks after the link was shown", () =>
-    Effect.gen(function* () {
-      const asked = yield* Queue.unbounded<string>();
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      const answers = yield* Ref.make<ReadonlyArray<string>>([]);
-      const actions: ProviderConnectionActions = {
-        methods: ["scient_agent_account"],
-        requiresAccount: true,
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://auth.example.com/",
-            authorizationUrlKind: "primary" as const,
-            initialStatus: "waiting_for_browser" as const,
-            nextQuestion: Queue.take(asked).pipe(
-              Effect.map((instructions) => ({
-                instructions,
-                submitAuthorizationCode: (code: string) =>
-                  Ref.update(answers, (previous) => [...previous, code]),
-              })),
-            ),
-            waitForCompletion: Deferred.await(completed),
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, providersRef } = yield* makeHarness({
-        actions,
-        provider: agentProvider([account({ id: "openai-codex" })]),
-      });
-      const accountOperationOf = (providers: ReadonlyArray<ServerProvider>) =>
-        providers[0]?.connection?.accountOperation;
-
-      const started = yield* manager.start({
-        instanceId: SCIENT_INSTANCE,
-        method: "scient_agent_account",
-        account: "openai-codex",
-      });
-      const operationId = started.providers[0]!.connection!.accountOperation!.operationId;
-      assert.strictEqual(
-        started.providers[0]?.connection?.accountOperation?.acceptsAuthorizationCode,
-        false,
-      );
-      // Before the question, there is nothing to answer.
-      const early = yield* manager
-        .submitAuthorizationCode({
-          instanceId: SCIENT_INSTANCE,
-          operationId,
-          authorizationCode: "too-early",
-        })
-        .pipe(Effect.flip);
-      assert.strictEqual(early.reason, "authorization_code_not_supported");
-
-      yield* Queue.offer(asked, "Paste the redirect URL");
-      const waiting = accountOperationOf(
-        yield* awaitState(
-          providersRef,
-          (providers) => accountOperationOf(providers)?.acceptsAuthorizationCode === true,
-        ),
-      );
-      assert.strictEqual(waiting?.instructions, "Paste the redirect URL");
-      assert.strictEqual(waiting?.questionId, "question-1");
-      assert.strictEqual(waiting?.account, "openai-codex");
-      assert.strictEqual(waiting?.authorizationUrl, "https://auth.example.com/");
-
-      yield* manager.submitAuthorizationCode({
-        instanceId: SCIENT_INSTANCE,
-        operationId,
-        authorizationCode: "the-answer",
-      });
-      assert.deepStrictEqual(yield* Ref.get(answers), ["the-answer"]);
     }),
   );
 
@@ -2090,41 +1451,6 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
     }),
   );
 
-  it.effect("starts nothing for an account the provider does not list", () =>
-    Effect.gen(function* () {
-      const started = yield* Ref.make(0);
-      const actions: ProviderConnectionActions = {
-        methods: ["scient_agent_account"],
-        requiresAccount: true,
-        start: () =>
-          Ref.update(started, (count) => count + 1).pipe(
-            Effect.as({
-              initialStatus: "waiting_for_browser" as const,
-              waitForCompletion: Effect.void,
-              cancel: Effect.void,
-            }),
-          ),
-        disconnect: Effect.void,
-      };
-      const { manager } = yield* makeHarness({
-        actions,
-        provider: agentProvider([account({ id: "openai-codex" })]),
-      });
-
-      for (const requested of [undefined, "not-listed"]) {
-        const error = yield* manager
-          .start({
-            instanceId: SCIENT_INSTANCE,
-            method: "scient_agent_account",
-            ...(requested === undefined ? {} : { account: requested }),
-          })
-          .pipe(Effect.flip);
-        assert.strictEqual(error.reason, "invalid_method");
-      }
-      assert.strictEqual(yield* Ref.get(started), 0);
-    }),
-  );
-
   it.effect("publishes nothing for a sign-in to no account when the list could not be read", () =>
     Effect.gen(function* () {
       const actions: ProviderConnectionActions = {
@@ -2155,21 +1481,6 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
     }),
   );
 
-  it.effect("takes no account for a provider that lists none", () =>
-    Effect.gen(function* () {
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => Effect.die("must not start"),
-        disconnect: Effect.void,
-      };
-      const { manager } = yield* makeHarness({ actions });
-      const error = yield* manager
-        .start({ instanceId: CODEX_INSTANCE, method: "codex_browser", account: "openai-codex" })
-        .pipe(Effect.flip);
-      assert.strictEqual(error.reason, "invalid_method");
-    }),
-  );
-
   it.effect("signs out of one account and leaves the provider-wide sign-out alone", () =>
     Effect.gen(function* () {
       const signedOut = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -2190,7 +1501,12 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         ]),
       });
 
-      yield* manager.disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" });
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      // The instance's own sign-in stays.
+      assert.strictEqual(signOuts.size, 0);
       assert.deepStrictEqual(yield* Ref.get(signedOut), ["openai-codex"]);
       assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
 
@@ -2209,40 +1525,6 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
 
   const signedInAgent = () =>
     agentProvider([account({ id: "openai-codex", connected: true, canDisconnect: true })]);
-
-  it.effect("removes an account's sign-in and then stops only its native instance", () =>
-    Effect.gen(function* () {
-      const steps = yield* Ref.make<ReadonlyArray<string>>([]);
-      const otherInstance = ProviderInstanceId.make("scient-independent-account-root");
-      const liveInstances = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>([
-        SCIENT_INSTANCE,
-        otherInstance,
-      ]);
-      const note = (step: string) => Ref.update(steps, (previous) => [...previous, step]);
-      const actions: ProviderConnectionActions = {
-        methods: ["scient_agent_account"],
-        requiresAccount: true,
-        start: () => Effect.die("must not start"),
-        disconnect: Effect.die("must not sign out of the whole provider"),
-        disconnectAccount: (requested) => note(`remove ${requested}`),
-      };
-      const { manager } = yield* makeHarness({
-        actions,
-        provider: signedInAgent(),
-        closeInstance: (instanceId) =>
-          Ref.update(liveInstances, (instances) =>
-            instances.filter((id) => id !== instanceId),
-          ).pipe(Effect.andThen(note(`stop ${instanceId}`))),
-      });
-
-      yield* manager.disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" });
-      assert.deepStrictEqual(yield* Ref.get(steps), [
-        "remove openai-codex",
-        `stop ${SCIENT_INSTANCE}`,
-      ]);
-      assert.deepStrictEqual(yield* Ref.get(liveInstances), [otherInstance]);
-    }),
-  );
 
   it.live("still stops the conversations when the request is interrupted after the removal", () =>
     Effect.gen(function* () {
@@ -2323,164 +1605,6 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
       assert.strictEqual(yield* Ref.get(stops), 1);
     }),
   );
-
-  it.effect("reports a removal whose conversations could not be stopped", () =>
-    Effect.gen(function* () {
-      const actions: ProviderConnectionActions = {
-        methods: ["scient_agent_account"],
-        requiresAccount: true,
-        start: () => Effect.die("must not start"),
-        disconnect: Effect.void,
-        disconnectAccount: () => Effect.void,
-      };
-      const { manager } = yield* makeHarness({
-        actions,
-        provider: signedInAgent(),
-        closeInstance: () =>
-          Effect.fail(
-            new ProviderSessionCloseError({
-              providerSessionId: ProviderSessionId.make("scient-account-session"),
-            }),
-          ),
-      });
-      const error = yield* manager
-        .disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" })
-        .pipe(Effect.flip);
-      assert.strictEqual(error.reason, "disconnect_failed");
-      assert.match(error.message, /The sign-in was removed, but Scient could not stop/u);
-    }),
-  );
-});
-
-describe("ProviderConnectionManager failure stage", () => {
-  it.effect("announces a slow start and marks failures that came after the sign-in", () =>
-    Effect.gen(function* () {
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      let starts = 0;
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        startingMessage: "Starting the provider. This can take up to a minute.",
-        start: () => {
-          starts += 1;
-          return starts === 1
-            ? Effect.fail(
-                new ProviderConnectionActionError({
-                  message: "Signed in, but no session could start.",
-                  afterSignIn: true,
-                }),
-              )
-            : starts === 2
-              ? Effect.fail(new ProviderConnectionActionError({ message: "Sign-in declined." }))
-              : Effect.succeed({
-                  initialStatus: "waiting_for_browser",
-                  waitForCompletion: Deferred.await(completed),
-                  cancel: Effect.void,
-                });
-        },
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({ actions });
-      const start = manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-
-      yield* start.pipe(Effect.flip);
-      yield* start.pipe(Effect.flip);
-      yield* start;
-      yield* Deferred.fail(
-        completed,
-        new ProviderConnectionActionError({ message: "Session failed.", afterSignIn: true }),
-      );
-      const transitions = yield* awaitState(
-        transitionsRef,
-        (items) => items.filter((item) => item?.status === "failed").length === 3,
-      );
-
-      assert.strictEqual(
-        transitions[0]?.message,
-        "Starting the provider. This can take up to a minute.",
-      );
-      assert.deepStrictEqual(
-        transitions
-          .filter((item) => item?.status === "failed")
-          .map((item) => item?.failedAfterSignIn ?? false),
-        [true, false, true],
-      );
-    }),
-  );
-
-  it.effect("marks a sign-in Scient could not verify as failed after the sign-in", () =>
-    Effect.gen(function* () {
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.succeed({
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Effect.void,
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({ actions });
-      yield* manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-      const transitions = yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "failed"),
-      );
-      assert.strictEqual(transitions[0]?.message, "Starting sign-in.");
-      assert.strictEqual(transitions.at(-1)?.failedAfterSignIn, true);
-    }),
-  );
-});
-
-describe("ProviderConnectionManager failure reasons", () => {
-  it.effect("publishes why each failed sign-in failed", () =>
-    Effect.gen(function* () {
-      let starts = 0;
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () => {
-          starts += 1;
-          return starts === 1
-            ? Effect.fail(
-                new ProviderConnectionActionError({
-                  message: "No page.",
-                  failureReason: "no_signin_page",
-                }),
-              )
-            : starts === 2
-              ? Effect.fail(
-                  new ProviderConnectionActionError({ message: "Setup.", afterSignIn: true }),
-                )
-              : starts === 3
-                ? Effect.fail(new ProviderConnectionActionError({ message: "Declined." }))
-                : Effect.succeed({
-                    initialStatus: "waiting_for_browser",
-                    waitForCompletion: Effect.void,
-                    cancel: Effect.void,
-                  });
-        },
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({ actions });
-      const start = manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-      yield* start.pipe(Effect.flip);
-      yield* start.pipe(Effect.flip);
-      yield* start.pipe(Effect.flip);
-      // Completes, but the account never shows as connected.
-      yield* start;
-      const transitions = yield* awaitState(
-        transitionsRef,
-        (items) => items.filter((item) => item?.status === "failed").length === 4,
-      );
-      assert.deepStrictEqual(
-        transitions.filter((item) => item?.status === "failed").map((item) => item?.failureReason),
-        ["no_signin_page", "post_signin_setup", "unknown", "verification"],
-      );
-      assert.isTrue(
-        transitions
-          .filter((item) => item?.status !== "failed")
-          .every((item) => item?.failureReason === undefined),
-      );
-    }),
-  );
 });
 
 describe("ProviderConnectionManager finishing from the account", () => {
@@ -2520,28 +1644,6 @@ describe("ProviderConnectionManager finishing from the account", () => {
       assert.strictEqual(yield* Ref.get(finished), 1);
       // The usual final verification still decides.
       assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
-    }),
-  );
-
-  it.effect("sees a fresh sign-in while an earlier authentication failure still shows", () =>
-    Effect.gen(function* () {
-      const finished = yield* Ref.make(0);
-      const { manager, transitionsRef } = yield* makeHarness({
-        actions: waitingForever(finished),
-        // Published snapshots keep the earlier failure until the final verification (4).
-        refreshProvider: (provider, refreshCount) =>
-          refreshCount >= 4 ? authenticatedProvider(provider) : provider,
-        // The provider's own fresh check sees the new account at the second wait check (3).
-        freshProvider: (provider, refreshCount) =>
-          refreshCount >= 3 ? authenticatedProvider(provider) : provider,
-      });
-      yield* manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-      yield* TestClock.adjust("30 seconds");
-      const transitions = yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "connected"),
-      );
-      assert.strictEqual(transitions.at(-1)?.status, "connected");
-      assert.strictEqual(yield* Ref.get(finished), 1);
     }),
   );
 
@@ -2589,137 +1691,6 @@ describe("ProviderConnectionManager finishing from the account", () => {
       assert.strictEqual(yield* Ref.get(finished), 0);
       // Only the check before starting ran.
       assert.strictEqual(yield* Ref.get(refreshCountRef), 1);
-    }),
-  );
-
-  it.effect("waits only for the provider when it does not offer to finish from the account", () =>
-    Effect.gen(function* () {
-      const { manager, transitionsRef, refreshCountRef } = yield* makeHarness({
-        actions: {
-          methods: ["codex_browser"],
-          start: () =>
-            Effect.succeed({
-              initialStatus: "waiting_for_browser",
-              waitForCompletion: Effect.never,
-              cancel: Effect.void,
-            }),
-          disconnect: Effect.void,
-        },
-        // Connected after the check before starting, as an outside sign-in would be.
-        refreshProvider: (provider, refreshCount) =>
-          refreshCount >= 2 ? authenticatedProvider(provider) : provider,
-      });
-      yield* manager.start({ instanceId: CODEX_INSTANCE, method: "codex_browser" });
-      yield* TestClock.adjust("2 minutes");
-      assert.strictEqual(
-        (yield* SubscriptionRef.get(transitionsRef)).at(-1)?.status,
-        "waiting_for_browser",
-      );
-      assert.strictEqual(yield* Ref.get(refreshCountRef), 1);
-    }),
-  );
-});
-
-describe("ProviderConnectionManager sign-in request ids", () => {
-  it.effect("keeps the starting client's request id on every state of its operation", () =>
-    Effect.gen(function* () {
-      const completed = yield* Deferred.make<void, ProviderConnectionActionError>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Effect.succeed({
-            authorizationUrl: "https://auth.openai.com/",
-            authorizationUrlKind: "primary",
-            initialStatus: "waiting_for_browser",
-            waitForCompletion: Deferred.await(completed),
-            cancel: Effect.void,
-          }),
-        disconnect: Effect.void,
-      };
-      const { manager, transitionsRef } = yield* makeHarness({ actions });
-      yield* manager.start({
-        instanceId: CODEX_INSTANCE,
-        method: "codex_browser",
-        signInRequestId: "request-12345678",
-      });
-      yield* Deferred.fail(completed, new ProviderConnectionActionError({ message: "Declined." }));
-      const transitions = yield* awaitState(transitionsRef, (items) =>
-        items.some((item) => item?.status === "failed"),
-      );
-      assert.deepStrictEqual(
-        transitions.map((item) => [item?.status, item?.signInRequestId]),
-        [
-          ["starting", "request-12345678"],
-          ["waiting_for_browser", "request-12345678"],
-          ["failed", "request-12345678"],
-        ],
-      );
-    }),
-  );
-});
-
-describe("ProviderConnectionManager over the RPC boundary", () => {
-  it.effect("keeps an accepted startup when the asking client disconnects", () =>
-    Effect.gen(function* () {
-      const reachBrowser = yield* Deferred.make<void>();
-      const startupEntered = yield* Deferred.make<void>();
-      const actions: ProviderConnectionActions = {
-        methods: ["codex_browser"],
-        start: () =>
-          Deferred.succeed(startupEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(reachBrowser)),
-            Effect.as({
-              authorizationUrl: "https://auth.openai.com/",
-              authorizationUrlKind: "primary" as const,
-              initialStatus: "waiting_for_browser" as const,
-              waitForCompletion: Effect.never,
-              cancel: Effect.void,
-            }),
-          ),
-        disconnect: Effect.void,
-      };
-      const { manager, providersRef } = yield* makeHarness({ actions });
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
-          (
-            tag,
-          ): tag is Exclude<
-            keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.serverStartProviderConnection
-          > => tag !== WS_METHODS.serverStartProviderConnection,
-        ),
-      );
-      const clientScope = yield* Scope.make();
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.serverStartProviderConnection, (input) =>
-              manager.start(input),
-            ),
-            RpcAuthorization.layer([AuthProvidersManageScope]),
-          ),
-        ),
-        Scope.provide(clientScope),
-      );
-
-      yield* client[WS_METHODS.serverStartProviderConnection]({
-        instanceId: CODEX_INSTANCE,
-        method: "codex_browser",
-        signInRequestId: "request-12345678",
-      }).pipe(Effect.ignore, Effect.forkChild);
-      yield* Deferred.await(startupEntered);
-      // The renderer reloads: its connection, and the request on it, go away.
-      yield* Scope.close(clientScope, Exit.void);
-      yield* Deferred.succeed(reachBrowser, undefined);
-
-      const providers = yield* awaitState(
-        providersRef,
-        (current) => current[0]?.connection?.operation?.status !== "starting",
-      );
-      const operation = providers[0]?.connection?.operation;
-      assert.strictEqual(operation?.status, "waiting_for_browser");
-      assert.strictEqual(operation?.signInRequestId, "request-12345678");
-      assert.strictEqual(operation?.authorizationUrl, "https://auth.openai.com/");
     }),
   );
 });

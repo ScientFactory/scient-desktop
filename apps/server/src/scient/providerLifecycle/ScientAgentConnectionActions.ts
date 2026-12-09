@@ -2,11 +2,7 @@
  * The agent owns sign-in credentials and storage. Forward pasted answers directly to the isolated
  * attempt process and never retain them in Scient state; its scope owns process lifetime.
  */
-import type {
-  ProviderConnectionAccount,
-  ProviderConnectionFailureReason,
-  ProviderConnectionMethod,
-} from "@t3tools/contracts";
+import type { ProviderConnectionAccount, ProviderConnectionMethod } from "@t3tools/contracts";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type * as Duration from "effect/Duration";
@@ -24,7 +20,10 @@ import type {
   ProviderConnectionActions,
   ProviderConnectionAttempt,
 } from "../../provider/ScientProviderInstanceSeams.ts";
-import { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
+import {
+  hasControlCharacter,
+  providerConnectionActionError as connectionError,
+} from "./ProviderConnectionActions.ts";
 
 const SCIENT_AGENT_ACCOUNT_METHOD = "scient_agent_account" satisfies ProviderConnectionMethod;
 
@@ -48,17 +47,6 @@ export interface ScientAgentSignInClient {
 }
 
 const isCommandError = Schema.is(OmpRpcCommandError);
-
-const connectionError = (
-  message: string,
-  cause?: unknown,
-  reason?: ProviderConnectionFailureReason,
-) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
 
 const SignInList = Schema.Struct({
   providers: Schema.Array(
@@ -145,14 +133,6 @@ export const readScientAgentAccounts = (
     }),
     Effect.orElseSucceed(() => undefined),
   );
-
-const hasControlCharacter = (value: string): boolean => {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-  return false;
-};
 
 /** The agent's link, kept only when it is one a browser can open safely. */
 const authorizationUrl = (value: string | undefined): string | undefined => {

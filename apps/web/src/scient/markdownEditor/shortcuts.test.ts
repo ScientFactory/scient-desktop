@@ -1,12 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_KEYBINDINGS, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
-import {
-  SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS,
-  matchesScientMarkdownShortcut,
-  scientMarkdownKeymapNames,
-  scientMarkdownShortcut,
-} from "./shortcuts";
+import { SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS, matchesScientMarkdownShortcut } from "./shortcuts";
 
 function keyEvent(
   key: string,
@@ -23,50 +18,6 @@ function keyEvent(
 }
 
 describe("Scient Markdown shortcut catalog", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("renders compact macOS labels and machine-readable alternatives", () => {
-    expect(scientMarkdownShortcut("bold", "MacIntel")).toEqual({
-      display: "⌘B",
-      ariaKeyShortcuts: "Meta+B",
-    });
-    expect(scientMarkdownShortcut("redo", "MacIntel")).toEqual({
-      display: "⇧⌘Z",
-      ariaKeyShortcuts: "Meta+Shift+Z Meta+Y",
-    });
-    expect(scientMarkdownShortcut("hardBreak", "MacIntel")).toEqual({
-      display: "⇧↩",
-      ariaKeyShortcuts: "Shift+Enter Meta+Enter",
-    });
-    expect(scientMarkdownShortcut("duplicateBlock", "MacIntel").display).toBe("⌥⇧↓");
-  });
-
-  it.each(["Win32", "Linux x86_64"])("renders familiar non-Mac labels on %s", (platform) => {
-    expect(scientMarkdownShortcut("redo", platform)).toEqual({
-      display: "Ctrl+Y",
-      ariaKeyShortcuts: "Control+Y Control+Shift+Z",
-    });
-    expect(scientMarkdownShortcut("heading1", platform)).toEqual({
-      display: "Ctrl+Alt+1",
-      ariaKeyShortcuts: "Control+Alt+1",
-    });
-    expect(scientMarkdownShortcut("moveBlockUp", platform).display).toBe("Alt+Up");
-  });
-
-  it("is safe when rendered without a browser navigator", () => {
-    vi.stubGlobal("navigator", undefined);
-    expect(scientMarkdownShortcut("bold")).toEqual({
-      display: "Ctrl+B",
-      ariaKeyShortcuts: "Control+B",
-    });
-  });
-
-  it("derives every ProseMirror binding from the same catalog", () => {
-    expect(scientMarkdownKeymapNames("redo")).toEqual(["Mod-y", "Mod-Shift-z"]);
-    expect(scientMarkdownKeymapNames("clearFormatting")).toEqual(["Mod-\\"]);
-    expect(scientMarkdownKeymapNames("orderedList")).toEqual(["Mod-Shift-7"]);
-  });
-
   it("matches exact modifiers and falls back to physical keys for non-Latin layouts", () => {
     expect(
       matchesScientMarkdownShortcut(

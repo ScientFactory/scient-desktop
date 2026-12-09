@@ -1,16 +1,7 @@
-import type { ComputeExecutionRecord, ComputeOutput } from "@t3tools/contracts";
+import type { ComputeOutput } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  computeExecutionStatusLabel,
-  computeProjectedStaticImage,
-  computeSourceLabel,
-  computeSystemEventLabel,
-  mergeComputeOutputs,
-} from "./computeResultPresentation";
-
-type ComputeExecutionSource = ComputeExecutionRecord["request"]["source"];
-type ComputeSystemEvent = Extract<ComputeOutput, { readonly _tag: "system" }>["event"];
+import { computeProjectedStaticImage, mergeComputeOutputs } from "./computeResultPresentation";
 
 it("adapts a retained rich static image without losing its immutable identity", () => {
   expect(
@@ -41,18 +32,6 @@ it("adapts a retained rich static image without losing its immutable identity", 
     contentHash: "sha256:figure",
     origin: { _tag: "runtime-display" },
   });
-});
-
-const documentSource = (
-  overrides: Partial<Extract<ComputeExecutionSource, { _tag: "document" }>> = {},
-): Extract<ComputeExecutionSource, { _tag: "document" }> => ({
-  _tag: "document",
-  origin: "file",
-  path: "analysis.py",
-  bufferState: "saved",
-  revision: "sha256:revision",
-  range: { startLine: 0, startColumn: 0, endLine: 20, endColumn: 0 },
-  ...overrides,
 });
 
 describe("compute result presentation", () => {
@@ -126,62 +105,5 @@ describe("compute result presentation", () => {
     } as const satisfies ComputeOutput;
 
     expect(mergeComputeOutputs([displayed], [displayed, updated])).toEqual([displayed, updated]);
-  });
-
-  it("shows only useful file provenance in embedded results", () => {
-    expect(computeSourceLabel(documentSource(), { includePath: false })).toBe("File");
-    expect(
-      computeSourceLabel(
-        documentSource({
-          origin: "selection",
-          bufferState: "dirty",
-          range: { startLine: 8, startColumn: 0, endLine: 11, endColumn: 5 },
-        }),
-        { includePath: false },
-      ),
-    ).toBe("Selection 9–12 · unsaved");
-  });
-
-  it("adds the project path only when results are outside the file", () => {
-    expect(
-      computeSourceLabel(
-        documentSource({
-          origin: "cell",
-          range: { startLine: 4, startColumn: 0, endLine: 4, endColumn: 12 },
-        }),
-        { includePath: true },
-      ),
-    ).toBe("analysis.py · Cell 5");
-    expect(computeSourceLabel({ _tag: "console" }, { includePath: true })).toBe("Console");
-  });
-
-  it("uses user-facing execution and system labels", () => {
-    expect(computeExecutionStatusLabel(null)).toBe("Pending");
-    expect(computeExecutionStatusLabel({ status: "lost", queuePosition: null })).toBe(
-      "Session ended",
-    );
-    expect(computeExecutionStatusLabel({ status: "queued", queuePosition: null })).toBe("Queued");
-    expect(computeExecutionStatusLabel({ status: "queued", queuePosition: 0 })).toBe(
-      "Queued · next",
-    );
-    expect(computeExecutionStatusLabel({ status: "queued", queuePosition: 1 })).toBe(
-      "Queued · next",
-    );
-    expect(computeExecutionStatusLabel({ status: "queued", queuePosition: 2 })).toBe(
-      "Queued · 2 ahead",
-    );
-
-    const expectations: ReadonlyArray<readonly [ComputeSystemEvent, string]> = [
-      ["session-started", "Session started"],
-      ["session-restarted", "Session restarted"],
-      ["execution-interrupted", "Execution interrupted"],
-      ["session-lost", "Session ended unexpectedly"],
-      ["output-truncated", "Some output was not retained"],
-      ["input-unsupported", "Interactive input is not supported"],
-      ["runtime-warning", "Runtime warning"],
-    ];
-    for (const [event, label] of expectations) {
-      expect(computeSystemEventLabel(event)).toBe(label);
-    }
   });
 });

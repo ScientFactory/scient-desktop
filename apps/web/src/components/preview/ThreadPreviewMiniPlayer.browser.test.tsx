@@ -1,38 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
 import { useRightPanelStore } from "~/rightPanelStore";
-import {
-  applyPreviewServerEvent,
-  previewStateAtom,
-  readThreadPreviewState,
-} from "~/previewStateStore";
+import { previewStateAtom, readThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import "../../index.css";
 import { page } from "vitest/browser";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  type DeviceServiceState,
-  EnvironmentId,
-  ThreadId,
-  PreviewTabId,
-  FILL_PREVIEW_VIEWPORT,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { expect, it, vi } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type PreviewMiniPlayerSource,
-  selectThreadPreviewMiniPlayer,
-  usePreviewMiniPlayerStore,
-} from "~/previewMiniPlayerStore";
+import { selectThreadPreviewMiniPlayer, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
-import { deviceEnvironment } from "../../state/device";
-import { ChatCanvas } from "../chat/ChatCanvas";
-import { createChatCanvasStore } from "../chat/canvasStore";
-import { ThreadPreviewMiniPlayer, useThreadPreviewCanvasSource } from "./ThreadPreviewMiniPlayer";
+import { ThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayer";
 
 const mocks = vi.hoisted(() => ({
   openArtifact: vi.fn(),
@@ -65,36 +45,6 @@ const artifact: PreviewStaticImageSurfaceDescriptor = {
   sourcePath: "figure.png",
   resource: { _tag: "workspace-file", cwd: "/fixture", relativePath: "figure.png" },
 };
-
-const defaultThreadRef = threadRef;
-const phone: PreviewMiniPlayerSource = {
-  kind: "device",
-  hostId: "local",
-  deviceId: "phone",
-  platform: "ios",
-  name: "Phone",
-};
-
-function Harness({ threadRef = defaultThreadRef }: { readonly threadRef?: ScopedThreadRef }) {
-  const [store] = useState(createChatCanvasStore);
-  const miniPlayer = usePreviewMiniPlayerStore((state) =>
-    selectThreadPreviewMiniPlayer(state.byThreadKey, threadRef),
-  );
-  const preview = useThreadPreviewCanvasSource(threadRef, miniPlayer);
-  return (
-    <ChatCanvas
-      store={store}
-      rightPanelOpen={false}
-      threadRef={threadRef}
-      preview={preview}
-      composerOverlayElement={null}
-    >
-      {miniPlayer ? (
-        <ThreadPreviewMiniPlayer threadRef={threadRef} miniPlayer={miniPlayer} />
-      ) : null}
-    </ChatCanvas>
-  );
-}
 
 async function _setupFixture0(_fixture: _Fixture) {
   const previousViewport = { width: innerWidth, height: innerHeight };
@@ -154,135 +104,51 @@ const render = async (_fixture: _Fixture) => {
   });
 };
 const player = () => document.querySelector<HTMLElement>("[data-preview-mini-player]");
-async function key(target: Element, key: string) {
-  await act(() => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
-}
 
-it("measures and mounts a browser surface when its session arrives after the first render", async () => {
+// SCIENT-FORK:START — resize handles right to left; needs this file's fixture.
+// Resize handles are named by compass side and resize along screen axes, so a west handle stays on
+// the left in a right-to-left interface.
+it("keeps each resize handle on its compass side right to left", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
-
-  usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "browser", tabId: "browser" });
-  await render(_fixture);
-  expect(player()).toBeNull();
-  await act(() =>
-    applyPreviewServerEvent(threadRef, {
-      type: "opened",
-      threadId: threadRef.threadId,
-      tabId: PreviewTabId.make("browser"),
-      snapshot: {
-        threadId: threadRef.threadId,
-        tabId: PreviewTabId.make("browser"),
-        viewport: FILL_PREVIEW_VIEWPORT,
-        navStatus: { _tag: "Success", url: "about:blank", title: "" },
-        canGoBack: false,
-        canGoForward: false,
-        updatedAt: "2026-10-20T00:00:00.000Z",
-      },
-      serverEpoch: "fixture-epoch",
-      revision: 1,
-      createdAt: "2026-10-20T00:00:00.000Z",
-    }),
-  );
-  await render(_fixture);
-  expect(_fixture.container.querySelector("[data-browser-surface]")).not.toBeNull();
-  expect(parseFloat(player()!.style.top) + parseFloat(player()!.style.height)).toBeLessThanOrEqual(
-    500,
-  );
-  (page.getByRole("toolbar").element() as HTMLElement).focus();
-  await page.getByRole("button", { name: "Close floating preview" }).click();
-  await render(_fixture);
-  expect(player()).toBeNull();
-  expect(
-    selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, threadRef),
-  ).toBeNull();
-});
-
-it("keeps artifact sizing independent and supports keyboard move, resize, and panel handoff", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  document.documentElement.dir = "rtl";
+  _fixture.cleanup.defer(() => document.documentElement.removeAttribute("dir"));
 
   usePreviewMiniPlayerStore.getState().openArtifact(threadRef, artifact);
   await render(_fixture);
-  expect(_fixture.container.querySelector("[data-artifact-surface]")).toBeNull();
-  expect(document.querySelector("[data-artifact-surface]")).not.toBeNull();
-  const originalX = parseFloat(player()!.style.left);
-  const originalHeight = player()!.style.height;
-  await key(document.querySelector('[role="toolbar"]')!, "ArrowRight");
-  await render(_fixture);
-  expect(parseFloat(player()!.style.left)).toBe(originalX + 8);
-  await key(document.querySelector('[data-preview-mini-player-resize="east"]')!, "ArrowRight");
-  await render(_fixture);
-  expect(player()!.style.width).toBe("412px");
-  expect(player()!.style.height).toBe(originalHeight);
-  await act(() =>
-    document
-      .querySelector<HTMLButtonElement>('[aria-label="Open preview in right panel"]')!
-      .click(),
-  );
-  await render(_fixture);
-  expect(mocks.openArtifact).toHaveBeenCalledWith(threadRef, artifact);
-  expect(mocks.openBrowser).not.toHaveBeenCalled();
-  expect(player()).toBeNull();
+  const frame = player()!.getBoundingClientRect();
+  const centreX = (direction: string) => {
+    const box = document
+      .querySelector(`[data-preview-mini-player-resize="${direction}"]`)!
+      .getBoundingClientRect();
+    return box.left + box.width / 2;
+  };
+  for (const direction of ["west", "northwest", "southwest"]) {
+    expect(centreX(direction)).toBeCloseTo(frame.left, 0);
+  }
+  for (const direction of ["east", "northeast", "southeast"]) {
+    expect(centreX(direction)).toBeCloseTo(frame.right, 0);
+  }
 });
 
-it("closes the shared floating surface with Escape without leaving a portal behind", async () => {
+// The controls sit at the frame's reading end, top left in a right-to-left interface, and stay
+// inside the frame.
+it("keeps the floating preview's controls inside its frame right to left", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
+  document.documentElement.dir = "rtl";
+  _fixture.cleanup.defer(() => document.documentElement.removeAttribute("dir"));
 
   usePreviewMiniPlayerStore.getState().openArtifact(threadRef, artifact);
   await render(_fixture);
-  await key(document.querySelector('[role="toolbar"]')!, "Escape");
-  await render(_fixture);
-  expect(player()).toBeNull();
+  const frame = player()!.getBoundingClientRect();
+  const controls = document.querySelector('[role="toolbar"]')!.getBoundingClientRect();
+  expect(controls.left).toBeGreaterThanOrEqual(frame.left);
+  expect(controls.right).toBeLessThanOrEqual(frame.left + frame.width / 2);
 });
-
-it("ends a resize whose release never reached its handle", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  usePreviewMiniPlayerStore.getState().openArtifact(threadRef, artifact);
-  await render(_fixture);
-  const handle = document.querySelector<HTMLElement>('[data-preview-mini-player-resize="east"]')!;
-  const point = (type: string, x: number, buttons: number) =>
-    act(() =>
-      handle.dispatchEvent(
-        new PointerEvent(type, {
-          pointerId: 1,
-          pointerType: "mouse",
-          isPrimary: true,
-          button: type === "pointermove" ? -1 : 0,
-          buttons,
-          clientX: x,
-          clientY: 300,
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
-  const width = () => parseFloat(player()!.style.width);
-  const start = width();
-
-  await point("pointerdown", 500, 1);
-  await point("pointermove", 540, 1);
-  await render(_fixture);
-  expect(width()).toBe(start + 40);
-  // A buttonless move is all that is left of a release over a native view or another window.
-  await point("pointermove", 560, 0);
-  await point("pointermove", 620, 1);
-  await render(_fixture);
-  expect(width()).toBe(start + 40);
-
-  await point("pointerdown", 540, 1);
-  await act(() => window.dispatchEvent(new Event("blur")));
-  await point("pointermove", 640, 1);
-  await render(_fixture);
-  expect(width()).toBe(start + 40);
-});
+// SCIENT-FORK:END
 
 function _createFixture() {
   const stack = new AsyncDisposableStack();
@@ -301,33 +167,5 @@ function _createFixture() {
     },
   };
 }
+
 type _Fixture = ReturnType<typeof _createFixture>;
-
-it("keeps one stream when switching between threads floating the same device", async () => {
-  using _state = vi
-    .spyOn(deviceEnvironment, "state")
-    .mockReturnValue(Atom.make<AsyncResult.AsyncResult<DeviceServiceState>>(AsyncResult.initial()));
-  const otherThreadRef = scopeThreadRef(threadRef.environmentId, ThreadId.make("thread-2"));
-  using _store = {
-    [Symbol.dispose]: () => {
-      usePreviewMiniPlayerStore.getState().removeThread(threadRef);
-      usePreviewMiniPlayerStore.getState().removeThread(otherThreadRef);
-    },
-  };
-  usePreviewMiniPlayerStore.getState().open(threadRef, phone);
-  usePreviewMiniPlayerStore.getState().open(otherThreadRef, phone);
-  const harness = (ref: ScopedThreadRef) => (
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <Harness threadRef={ref} />
-    </RegistryContext.Provider>
-  );
-  const container = document.createElement("div");
-  container.style.cssText = "display:flex;position:fixed;inset:0;width:1200px;height:800px";
-  await using screen = await _fixtureRender(harness(threadRef), { container });
-  const viewId = () => screen.getByTestId("stream").element().getAttribute("data-view-id");
-  const first = viewId();
-
-  // The stream session is keyed by view, so a new view id reconnects the device.
-  await screen.rerender(harness(otherThreadRef));
-  expect(viewId()).toBe(first);
-});

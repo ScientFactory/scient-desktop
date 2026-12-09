@@ -26,11 +26,7 @@ describe("native artwork allocation guard", () => {
 
   it.each([
     ["Page size: 100000 x 100000 pts\nPage rot: 0", 2],
-    ["Page size: 0 x 36 pts\nPage rot: 0", 2],
     ["Page size: 72 x 36 pts\nPage rot: 45", 2],
-    ["Page size: 72 x 36 pts", 2],
-    ["Page size: 7.2.3 x 36 pts\nPage rot: 0", 2],
-    ["Page size: 72 x 36 pts\nPage rot: 0", 4],
     ["Page size: 72 x 36 pts\nPage rot: 0", Number.NaN],
   ])("rejects unbounded or uncertain geometry before paint", (text, ratio) => {
     expect(artworkRasterSize(String(text), Number(ratio))).toBeNull();

@@ -82,6 +82,7 @@ export function ThemeCssEditor({
         <textarea
           aria-label={gt`Custom CSS`}
           aria-describedby={hintId}
+          dir="ltr"
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"

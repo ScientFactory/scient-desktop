@@ -1,6 +1,10 @@
 import { SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { getTranslationsSnapshot } from "gt-react";
 
+// SCIENT-FORK:START
+import { interfaceDirection } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
+
 import { initializeI18n } from "./initializeI18n";
 import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 import { setActiveLocale } from "./messages";
@@ -19,6 +23,9 @@ let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
 
 function activateLocale(locale: string): void {
   if (requestedLocale.catalogLocale !== locale) return;
+  // SCIENT-FORK: the direction is on the document before the first frame in the new language.
+  // The runtime's unit tests run without a document.
+  if (typeof document !== "undefined") document.documentElement.dir = interfaceDirection(locale);
   const { formattingLocale } = requestedLocale;
   if (snapshot.locale === locale && snapshot.formattingLocale === formattingLocale) return;
   snapshot = { locale, formattingLocale };
@@ -59,12 +66,21 @@ export function startI18n(): void {
  * Resolves once the requested locale's catalog is in GT's cache; immediate for English. GT's
  * provider then renders that locale without a fallback first, so the splash screen is replaced
  * by the app and the language, dates and call-time formatting switch together. A catalog that
- * fails to load still activates: GT renders English and warns.
+ * fails to load does not activate (SCIENT-FORK): GT warns and the current language stays.
  */
 export function whenLocaleReady(): Promise<void> {
   const locale = requestedLocale.catalogLocale;
-  const activate = () => activateLocale(locale);
-  return getTranslationsSnapshot(locale).then(activate, activate);
+  // SCIENT-FORK:START — GT resolves a failed load to an empty catalog. The current language and
+  // direction then stay, as they do when the load rejects.
+  return getTranslationsSnapshot(locale).then(
+    (loaded) => {
+      if (locale === DEFAULT_LOCALE || Object.keys(loaded[locale] ?? {}).length > 0) {
+        activateLocale(locale);
+      }
+    },
+    () => {},
+  );
+  // SCIENT-FORK:END
 }
 
 export function subscribeI18n(listener: () => void): () => void {

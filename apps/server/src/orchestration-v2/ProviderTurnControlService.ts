@@ -18,10 +18,16 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+// SCIENT-FORK:START — a steer's Scient skill scope follows current settings and native skills.
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
+  currentDisabledSkills,
+  nativeSkillNamesFor,
   prepareScientV2SkillScopeForSteer,
   validateScientV2SteerInput,
 } from "../scient/skills/ScientV2SkillTurn.ts";
+// SCIENT-FORK:END
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ServerConfig } from "../config.ts";
@@ -145,6 +151,10 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
+    // SCIENT-FORK:START — settings and native skill inventory for a steer's skill scope.
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    // SCIENT-FORK:END
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const serverConfig = yield* ServerConfig;
@@ -477,6 +487,15 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             session: loaded.session.value,
             message,
+            disabledSkills: yield* currentDisabledSkills(
+              serverSettings,
+              projections.getThread(input.threadId),
+            ),
+            nativeSkillNames: yield* nativeSkillNamesFor(
+              providerRegistry,
+              run.providerInstanceId,
+              loaded.session.value.providerSession.cwd,
+            ),
             skillPlanner,
           }).pipe(Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions));
           let text = prepared.text;

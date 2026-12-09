@@ -1,6 +1,8 @@
 export const ANALYTICS_SCHEMA_VERSION = 1 as const;
 export const ANALYTICS_SOURCE = "desktop" as const;
-import { analyticsFailureCode } from "./failureCodes.ts";
+import { parse as parseDomain } from "tldts";
+
+import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
   ANALYTICS_CONTRACT_REVISION,
   EVENT_NAME_PATTERN,
@@ -94,6 +96,22 @@ export const ANALYTICS_EVENT_NAMES = [
   "scient.operation.cancelled",
   "scient.operation.skipped",
   "provider.commands.observed",
+  "browser.page.loaded",
+  "browser.tab.closed",
+  "browser.page.blocked",
+  "browser.download.finished",
+  "browser.site.viewed",
+  "browser.turn.summary",
+  "credential.broke",
+  "credential.restored",
+  "credential.inventory",
+  "credential.repair",
+  "credential.renewal",
+  "credential.needs_you",
+  "credential.check",
+  "credential.resumed",
+  "credential.transfer",
+  "credential.key",
 ] as const;
 
 /**
@@ -110,6 +128,27 @@ const FAILURE_OWNERS = [
   "unknown",
 ] as const;
 export type FailureOwner = (typeof FAILURE_OWNERS)[number];
+
+/** Why figure and table capture fell short: a capture reason, and a failure category. */
+const CAPTURE_FAILURE_REASONS = [
+  "scan-timeout",
+  "scan-entry-limit",
+  "scan-depth-limit",
+  "scan-unreadable",
+  "watch-unavailable",
+  "watch-overflow",
+  "watch-unverifiable",
+  "observation-unavailable",
+  "output-limit",
+  "image-limit",
+  "unsafe-image",
+  "invalid-image",
+  "image-changed",
+  "missing-resource",
+  "resource-mismatch",
+  "persistence-failed",
+  "artifact-collection-failed",
+] as const;
 
 /** The closed reasons a failure is filed under; an error's own name is never one of them. */
 const FAILURE_CATEGORIES = [
@@ -170,23 +209,7 @@ const FAILURE_CATEGORIES = [
   "workspace",
   "internal",
   // Figure and table capture
-  "scan-timeout",
-  "scan-entry-limit",
-  "scan-depth-limit",
-  "scan-unreadable",
-  "watch-unavailable",
-  "watch-overflow",
-  "watch-unverifiable",
-  "observation-unavailable",
-  "output-limit",
-  "image-limit",
-  "unsafe-image",
-  "invalid-image",
-  "image-changed",
-  "missing-resource",
-  "resource-mismatch",
-  "persistence-failed",
-  "artifact-collection-failed",
+  ...CAPTURE_FAILURE_REASONS,
   "unknown",
 ] as const;
 export type FailureCategory = (typeof FAILURE_CATEGORIES)[number];
@@ -233,14 +256,12 @@ const COMPUTE_RUNTIME_SOURCES = new Set([
 
 function attributionProperties(input: Readonly<Record<string, unknown>>) {
   return {
-    ...(property(input, "failureOwner") === undefined
-      ? {}
-      : { failureOwner: closedCategory(property(input, "failureOwner"), FAILURE_OWNERS) }),
-    ...(property(input, "failureCategory") === undefined
-      ? {}
-      : {
-          failureCategory: closedCategory(property(input, "failureCategory"), FAILURE_CATEGORIES),
-        }),
+    ...whenPresent(input, "failureOwner", (value) => ({
+      failureOwner: closedCategory(value, FAILURE_OWNERS),
+    })),
+    ...whenPresent(input, "failureCategory", (value) => ({
+      failureCategory: closedCategory(value, FAILURE_CATEGORIES),
+    })),
   };
 }
 
@@ -649,23 +670,7 @@ function captureProperties(input: Readonly<Record<string, unknown>>, terminal: b
     ]),
     captureReason: closedCategory(property(input, "captureReason"), [
       "none",
-      "scan-timeout",
-      "scan-entry-limit",
-      "scan-depth-limit",
-      "scan-unreadable",
-      "watch-unavailable",
-      "watch-overflow",
-      "watch-unverifiable",
-      "observation-unavailable",
-      "output-limit",
-      "image-limit",
-      "unsafe-image",
-      "invalid-image",
-      "image-changed",
-      "missing-resource",
-      "resource-mismatch",
-      "persistence-failed",
-      "artifact-collection-failed",
+      ...CAPTURE_FAILURE_REASONS,
     ]),
     retainedOutputCountBucket: countBucket(property(input, "retainedOutputCount")),
     rejectedOutputCountBucket: countBucket(property(input, "rejectedOutputCount")),
@@ -677,27 +682,21 @@ function voiceProperties(input: Readonly<Record<string, unknown>>) {
   if (property(input, "voiceSchemaVersion") !== 2) return {};
   return {
     voiceSchemaVersion: 2,
-    ...(property(input, "transcriptionDurationMs") === undefined
-      ? {}
-      : {
-          transcriptionDurationBucket: durationBucket(property(input, "transcriptionDurationMs")),
-        }),
-    ...(property(input, "correctionDurationMs") === undefined
-      ? {}
-      : {
-          correctionDurationBucket: durationBucket(property(input, "correctionDurationMs")),
-        }),
-    ...(property(input, "correctionOutcome") === undefined
-      ? {}
-      : {
-          correctionOutcome: closedCategory(property(input, "correctionOutcome"), [
-            "disabled",
-            "corrected",
-            "fallback",
-            "bypassed",
-            "cancelled",
-          ]),
-        }),
+    ...whenPresent(input, "transcriptionDurationMs", (value) => ({
+      transcriptionDurationBucket: durationBucket(value),
+    })),
+    ...whenPresent(input, "correctionDurationMs", (value) => ({
+      correctionDurationBucket: durationBucket(value),
+    })),
+    ...whenPresent(input, "correctionOutcome", (value) => ({
+      correctionOutcome: closedCategory(value, [
+        "disabled",
+        "corrected",
+        "fallback",
+        "bypassed",
+        "cancelled",
+      ]),
+    })),
   };
 }
 const OWNER_SOURCES = new Set(["connect", "openai", "claude", "device"]);
@@ -812,9 +811,14 @@ function property(input: Readonly<Record<string, unknown>>, key: string): unknow
   return Object.hasOwn(input, key) ? input[key] : undefined;
 }
 
-// These events have a closed payload even though the wire supports inherited properties.
-function restrictProperties(input: Readonly<Record<string, unknown>>) {
-  for (const key of Object.keys(input)) readKeys?.add(key);
+/** Fields built from `key`, only when the input has it (even with an invalid value). */
+function whenPresent<T extends object>(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  build: (value: unknown) => T,
+): Partial<T> {
+  const value = property(input, key);
+  return value === undefined ? {} : build(value);
 }
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/u;
@@ -831,10 +835,6 @@ function shortLabel(value: unknown, maxLength = 64): string | undefined {
   if (typeof value !== "string") return undefined;
   const label = value.replace(/\s+/gu, " ").trim().slice(0, maxLength);
   return label === "" || isPrivateLooking(label) ? undefined : label;
-}
-
-function normalizedRuntimeMode(value: unknown): string {
-  return isIdentifier(value) ? value : "other";
 }
 
 function normalizedBoolean(value: unknown): boolean {
@@ -914,6 +914,28 @@ function httpStatusProperty(input: Readonly<Record<string, unknown>>): { httpSta
   return typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599
     ? { httpStatus: value }
     : {};
+}
+
+const AUTH_FAILURES = ["expired", "revoked", "wrong_account", "plan", "policy", "invalid"];
+
+/**
+ * What a failed turn means for the account, the same field for every agent: an adapter's own
+ * reading where it has one, otherwise read from the failure code and HTTP status.
+ */
+function authFailureProperty(
+  provider: string,
+  input: Readonly<Record<string, unknown>>,
+): { authFailure?: string } {
+  const stated = property(input, "authFailure");
+  if (typeof stated === "string" && AUTH_FAILURES.includes(stated)) return { authFailure: stated };
+  const code = property(input, "failureCode");
+  const status = httpStatusProperty(input).httpStatus;
+  const derived = analyticsAuthFailure(
+    provider,
+    typeof code === "string" ? code : undefined,
+    status,
+  );
+  return derived === undefined ? {} : { authFailure: derived };
 }
 
 function clientProperties(input: Readonly<Record<string, unknown>>) {
@@ -1100,6 +1122,290 @@ function optionalBucket(
 ): Record<string, string> {
   const value = bucket(property(input, key));
   return value === "unknown" ? {} : { [name]: value };
+}
+
+// Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host
+// name, or `local`, `file`, `internal` or `ip` (any public IP address). Anything else, such as a
+// link, a path, an IP address or a single private network name, is dropped, never sent.
+const BROWSER_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
+const BROWSER_SITE_PATTERN = new RegExp(
+  `^(?:local|file|internal|ip|(?![0-9.]+$)(?:${BROWSER_HOST_LABEL}\\.)+${BROWSER_HOST_LABEL})$`,
+  "u",
+);
+const MAX_BROWSER_SITE_LENGTH = 253;
+/** At most this many values in a browser list, so two lists of long hosts fit an event. */
+const MAX_BROWSER_LIST_ITEMS = 16;
+const BROWSER_TOOL_GROUPS = [
+  "open",
+  "navigate",
+  "snapshot",
+  "act",
+  "evaluate",
+  "waitFor",
+  "status",
+  "other",
+];
+/** Call-time buckets per tool group: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower. */
+const BROWSER_CALL_MS_BUCKET_COUNT = 7;
+/** `preview_act` actions (`PreviewAutomationActInput` in contracts). */
+const BROWSER_ACT_ACTIONS = new Set([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+]);
+const CHROMIUM_ERROR_NAME_PATTERN = /^ERR_[A-Z0-9_]{1,60}$/u;
+const BROWSER_OWNERS = new Set(["user", "agent"]);
+const BROWSER_RUNTIMES = new Set(["desktop", "server"]);
+const BROWSER_PROFILES = new Set(["main", "incognito", "other"]);
+const BROWSER_FEATURES = new Set(["papers"]);
+const BROWSER_LOAD_OUTCOMES = new Set(["loaded", "failed", "download"]);
+const BROWSER_BLOCKS = new Set([
+  "sign_in",
+  "bot_check",
+  "paywall",
+  "terms",
+  "institution",
+  "refused",
+]);
+const BROWSER_DOWNLOAD_OUTCOMES = new Set(["saved", "failed", "too_large", "discarded"]);
+/** The terminal run states a turn summary carries. */
+const TURN_OUTCOMES = new Set(["completed", "failed", "interrupted", "cancelled", "rolled_back"]);
+/**
+ * Codes a failed browser tool call can end with: Scient's browser errors, the orchestrator's and
+ * Accounts' failures, and a call with no result. Producers name them with `closedErrorCode`.
+ */
+export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
+  "client_disconnected",
+  "control_interrupted",
+  "debugger_attached",
+  "dev_tools_open",
+  "execution",
+  "invalid_selector",
+  "malformed_response",
+  "no_host",
+  "recording_deadline_expired",
+  "recording_desktop_update_required",
+  "recording_not_active",
+  "recording_too_large",
+  "recording_transfer",
+  "remote_unavailable",
+  "request_queue_closed",
+  "result_too_large",
+  "tab_not_found",
+  "target_not_editable",
+  "timeout",
+  "unavailable",
+  "unknown_profile",
+  "unsupported_client",
+  "accounts",
+  "preview_account_check_timeout",
+  "capability_denied",
+  "parent_not_active",
+  "provider_unavailable",
+  "model_unavailable",
+  "runtime_mode_escalation_denied",
+  "interaction_mode_escalation_denied",
+  "task_not_found",
+  "task_not_cancellable",
+  "thread_not_found",
+  "run_not_found",
+  "thread_not_sendable",
+  "thread_not_interruptible",
+  "invalid_request",
+  "orchestration_error",
+  "thread_credential_required",
+  "target_required",
+  "invalid_params",
+  "cancelled",
+  "exception",
+  "unknown",
+]);
+
+/** A value from `allowed` only; any other value, however code-like, is not a browser value. */
+function listedValue(value: unknown, allowed: ReadonlySet<string>): string | undefined {
+  return typeof value === "string" && allowed.has(value) ? value : undefined;
+}
+
+/** Copies each field whose value is listed for it; unlisted values leave the field absent. */
+function listedProperties(
+  input: Readonly<Record<string, unknown>>,
+  rules: Readonly<Record<string, ReadonlySet<string>>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(rules).flatMap(([key, allowed]) => {
+      const value = listedValue(property(input, key), allowed);
+      return value === undefined ? [] : [[key, value]];
+    }),
+  );
+}
+
+function browserSiteValue(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length <= MAX_BROWSER_SITE_LENGTH &&
+    BROWSER_SITE_PATTERN.test(value)
+    ? value
+    : undefined;
+}
+
+function isCount(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
+  );
+}
+
+function optionalSite(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const site = browserSiteValue(property(input, "site"));
+  return site === undefined ? {} : { site };
+}
+
+/** A Chromium network error number, such as -105; negative by Chromium's convention. */
+function optionalErrorCode(input: Readonly<Record<string, unknown>>): { errorCode?: number } {
+  const value = property(input, "errorCode");
+  return typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+    ? { errorCode: value }
+    : {};
+}
+
+/** Who opened a tab and where it runs, shared by every tab-level browser event. */
+function browserTabProperties(input: Readonly<Record<string, unknown>>) {
+  const flags = optionalProperties(input, {
+    takenOver: "boolean",
+    popup: "boolean",
+    headless: "boolean",
+  });
+  const listed = listedProperties(input, {
+    owner: BROWSER_OWNERS,
+    openedFor: BROWSER_FEATURES,
+    runtime: BROWSER_RUNTIMES,
+    profile: BROWSER_PROFILES,
+  });
+  const fields = ["owner", "takenOver", "popup", "openedFor", "runtime", "headless", "profile"];
+  return Object.fromEntries(
+    fields.flatMap((key) => {
+      const value = listed[key] ?? flags[key];
+      return value === undefined ? [] : [[key, value] as const];
+    }),
+  );
+}
+
+/** Visible time of one site in one tab. */
+function visibleTimeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 10_000) return "under-10s";
+  if (value < 60_000) return "10-60s";
+  if (value < 300_000) return "1-5m";
+  if (value < 900_000) return "5-15m";
+  if (value < 3_600_000) return "15-60m";
+  return "over-1h";
+}
+
+/**
+ * A list of keys with count lists that follow it item by item. An invalid key drops its counts
+ * with it; count lists that do not match the keys are dropped whole.
+ */
+function alignedCounts(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => string | undefined,
+  countKeys: ReadonlyArray<string>,
+): Record<string, ReadonlyArray<string | number>> {
+  const raw = property(input, key);
+  const counts = countKeys.map((countKey) => property(input, countKey));
+  if (!Array.isArray(raw)) return {};
+  const aligned = counts.map(
+    (list) => Array.isArray(list) && list.length === raw.length && list.every(isCount),
+  );
+  const kept = raw.flatMap((value, index) => {
+    const item = valid(value);
+    return item === undefined ? [] : [{ item, index }];
+  });
+  const top = kept.slice(0, MAX_BROWSER_LIST_ITEMS);
+  if (top.length === 0) return {};
+  return {
+    [key]: top.map(({ item }) => item),
+    ...Object.fromEntries(
+      countKeys.flatMap((countKey, position) =>
+        aligned[position]
+          ? [[countKey, top.map(({ index }) => (counts[position] as Array<number>)[index]!)]]
+          : [],
+      ),
+    ),
+  };
+}
+
+function optionalList<A extends string | number>(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  valid: (value: unknown) => A | undefined,
+): Record<string, ReadonlyArray<A>> {
+  const raw = property(input, key);
+  if (!Array.isArray(raw)) return {};
+  const items = raw.flatMap((value) => {
+    const item = valid(value);
+    return item === undefined ? [] : [item];
+  });
+  return items.length === 0 ? {} : { [key]: items.slice(0, MAX_BROWSER_LIST_ITEMS) };
+}
+
+/** One agent turn's browser work: counts, times and closed values, per tool group and site. */
+function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const runRef = property(input, "runRef");
+  const groups = BROWSER_TOOL_GROUPS.flatMap((group) => {
+    const buckets = property(input, `${group}MsBuckets`);
+    return [
+      ...Object.entries(
+        optionalProperties(input, {
+          [`${group}Calls`]: "count",
+          [`${group}Failures`]: "count",
+          [`${group}Ms`]: "count",
+        }),
+      ),
+      ...(Array.isArray(buckets) &&
+      buckets.length === BROWSER_CALL_MS_BUCKET_COUNT &&
+      buckets.every(isCount)
+        ? [[`${group}MsBuckets`, buckets] as const]
+        : []),
+    ];
+  });
+  return {
+    provider: normalizedProvider(property(input, "provider")),
+    modelKey: modelKey(property(input, "modelKey")),
+    ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
+    ...optionalProperties(input, {
+      calls: "count",
+      failures: "count",
+      recoveredFailures: "count",
+      longestFailureStreak: "count",
+      endedOnFailure: "boolean",
+      totalMs: "count",
+      p50Ms: "count",
+      p95Ms: "count",
+      maxMs: "count",
+      siteCount: "count",
+      loadErrors: "count",
+      accountNotes: "count",
+    }),
+    ...Object.fromEntries(groups),
+    ...alignedCounts(input, "sites", browserSiteValue, ["siteCalls", "siteFailures"]),
+    ...alignedCounts(input, "actActions", (value) => listedValue(value, BROWSER_ACT_ACTIONS), [
+      "actActionCalls",
+      "actActionFailures",
+    ]),
+    ...optionalList(input, "failedSites", browserSiteValue),
+    ...optionalList(input, "errorCodes", (value) => listedValue(value, BROWSER_ERROR_CODES)),
+    ...optionalList(input, "loadErrorCodes", (value) =>
+      typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
+        ? value
+        : undefined,
+    ),
+  };
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
@@ -1311,6 +1617,341 @@ function backgroundEventProperties(input: Readonly<Record<string, unknown>>) {
   };
 }
 
+/** Every holder of a sign-in or secret, so lifetimes and repairs compare across them. */
+const CREDENTIAL_KINDS = [
+  "provider",
+  "connector",
+  "website",
+  "university",
+  "api_key",
+  "source_control",
+  "dictation",
+];
+/** What noticed that a credential stopped working. */
+const CREDENTIAL_DETECTORS = [
+  "turn_failure",
+  "status_probe",
+  "page",
+  "account_check",
+  "renewal",
+  "scheduled_check",
+  "connector_call",
+  "session_check",
+];
+const CREDENTIAL_STATES = [
+  "expired",
+  "revoked",
+  "needs_2fa",
+  "wrong_account",
+  "plan",
+  "policy",
+  "invalid",
+  "signed_out",
+  "rejected",
+  "limited",
+  "unknown",
+];
+const CREDENTIAL_RESTORED_VIA = ["person", "agent", "renewal", "provider", "unknown"];
+const CREDENTIAL_INVENTORY_STATUSES = ["working", "broken"];
+const CREDENTIAL_SURFACES = [
+  "composer",
+  "accounts",
+  "needs_you",
+  "notification",
+  "connector_card",
+  "provider_settings",
+  "browser",
+];
+const CREDENTIAL_REPAIR_ACTIONS = ["reconnect", "opened", "dismissed", "ignored"];
+const CREDENTIAL_ACTION_OUTCOMES = ["ok", "error", "cancelled"];
+const CREDENTIAL_RENEWAL_TRIGGERS = ["tab_autofill", "agent", "scheduled", "background", "person"];
+const CREDENTIAL_RENEWAL_OUTCOMES = [
+  "ok",
+  "wrong_password",
+  "needs_2fa",
+  "code_rejected",
+  "locked",
+  "site_changed",
+  "blocked_by_policy",
+  "limited",
+  "unreachable",
+  "failed",
+];
+const CREDENTIAL_TWO_FACTOR = [
+  "totp",
+  "messages",
+  "whatsapp",
+  "mail",
+  "push",
+  "passkey",
+  "code",
+  "none",
+];
+const CREDENTIAL_NEEDS_YOU_REASONS = [
+  "sign_in",
+  "code",
+  "approval",
+  "secret",
+  "profile",
+  "renewal",
+  "other",
+];
+const CREDENTIAL_RAISERS = ["scheduled_task", "agent", "renewal", "person", "connector", "unknown"];
+const CREDENTIAL_NEEDS_YOU_OUTCOMES = ["raised", "answered", "dismissed", "abandoned", "expired"];
+const CREDENTIAL_CHECK_OUTCOMES = ["pass", "fail", "error", "skipped"];
+const CREDENTIAL_CHECK_VERDICTS = [
+  "worked",
+  "signed_out",
+  "not_allowed",
+  "unreachable",
+  "awaits_person",
+  "unreadable",
+  "internal_error",
+];
+const CREDENTIAL_RESUME_OUTCOMES = ["ran", "busy", "refused", "dropped"];
+const CREDENTIAL_TRANSFER_STAGES = ["sent", "applied", "rejected", "ended"];
+const CREDENTIAL_KEY_ACTIONS = ["delivered", "refused", "replaced_in_use", "linked"];
+const CREDENTIAL_KEY_DELIVERY = ["env", "file", "header"];
+const CREDENTIAL_KEY_REASONS = [
+  "denied",
+  "not_found",
+  "invalid_input",
+  "unavailable",
+  "conflict",
+  "unsupported",
+  "service_refused",
+  "other_use",
+];
+const CREDENTIAL_TRANSFER_REASONS = [
+  // A receiving computer refused copies.
+  "denied",
+  "cap",
+  "blocked",
+  "failed",
+  "unavailable",
+  // A sender's copies ended.
+  "withdrawn",
+  "forgotten",
+  "expired",
+  "revoked",
+  "replaced",
+];
+/** Scient's own title and commit-message generators, by kind. */
+const CREDENTIAL_TEXT_GENERATORS = ["openaiCompatible", "anthropic"];
+const CREDENTIAL_DICTATION_ENGINES = ["compatible", "openai", "xai", "openrouter"];
+const CREDENTIAL_FORGES = [
+  "github",
+  "gitlab",
+  "bitbucket",
+  "azure-devops",
+  "forgejo",
+  "gitcafe",
+  "cursor-origin",
+  "tanstack-source",
+];
+// An MCP Registry or Scient catalog name: a reverse-DNS namespace, then the server's name.
+const CONNECTOR_NAME_PATTERN =
+  /^(?=.{1,128}$)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+// A DNS name, as the browser events allow it; local and non-web pages are named as such.
+const SITE_HOST_LABEL = "[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?";
+const SITE_HOST_PATTERN = new RegExp(
+  `^(?=.{1,253}$)(?:${SITE_HOST_LABEL}\\.)+${SITE_HOST_LABEL}$`,
+  "u",
+);
+const SITE_NAMES = ["local", "file", "internal", "ip"];
+const IPV4_HOST_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
+const IPV6_HOST_PATTERN = /^\[[0-9a-f:.]{2,45}\]$/u;
+// The same private ranges `browserSite` names `local`, carrier-grade NAT included.
+const PRIVATE_IPV4_PATTERN =
+  /^(?:0|10|127)\.|^192\.168\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./u;
+const PRIVATE_IPV6_PATTERN = /^\[(?:::1?|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:)/u;
+
+const LOCAL_SITE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa"];
+
+/**
+ * A site as account events send it: a host name under a public suffix, or `local`, `file`,
+ * `internal` or `ip`, folded as `browserSite` folds them: a numeric address by its range, a name
+ * with no public suffix (`server.corp`, `john.smith`) as `local`. Anything else is left out.
+ */
+function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const value = property(input, "site");
+  if (typeof value !== "string") return {};
+  const host = value.toLowerCase().replace(/\.$/u, "");
+  if (SITE_NAMES.includes(host)) return { site: host };
+  if (IPV4_HOST_PATTERN.test(host))
+    return { site: PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip" };
+  if (IPV6_HOST_PATTERN.test(host))
+    return { site: PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip" };
+  if (!SITE_HOST_PATTERN.test(host)) return {};
+  return LOCAL_SITE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+    parseDomain(host).isIcann !== true
+    ? { site: "local" }
+    : { site: host };
+}
+
+/**
+ * Who a credential belongs to, from a closed list for its kind: an agent's driver, a generator's
+ * or speech engine's kind, a forge, or a connector's public registry name. A website's owner is
+ * its site. Anything else, a name the person chose above all, is left out.
+ */
+function credentialOwnerProperty(
+  kind: string,
+  owner: unknown,
+  site: string | undefined,
+): { credentialOwner?: string } {
+  const listed = (allowed: ReadonlyArray<string>) =>
+    typeof owner === "string" && allowed.includes(owner) ? { credentialOwner: owner } : {};
+  switch (kind) {
+    case "provider":
+      return listed(READINESS_PROVIDERS);
+    case "api_key":
+      return listed([...READINESS_PROVIDERS, ...CREDENTIAL_TEXT_GENERATORS]);
+    case "dictation":
+      return listed(CREDENTIAL_DICTATION_ENGINES);
+    case "source_control":
+      return listed(CREDENTIAL_FORGES);
+    case "connector":
+      return typeof owner === "string" && CONNECTOR_NAME_PATTERN.test(owner)
+        ? { credentialOwner: owner }
+        : {};
+    case "website":
+    case "university":
+      return site === undefined ? {} : { credentialOwner: site };
+    default:
+      return {};
+  }
+}
+
+const CREDENTIAL_AGE_BUCKETS = [
+  "under-5m",
+  "5-30m",
+  "30m-2h",
+  "2-24h",
+  "1-7d",
+  "7-30d",
+  "30-90d",
+  "over-90d",
+];
+
+/** How long a credential has worked or waited: minutes to months, since sign-ins last that long. */
+export function credentialAgeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 5 * 60_000) return "under-5m";
+  if (value < 30 * 60_000) return "5-30m";
+  if (value < 2 * 3_600_000) return "30m-2h";
+  if (value < 86_400_000) return "2-24h";
+  if (value < 7 * 86_400_000) return "1-7d";
+  if (value < 30 * 86_400_000) return "7-30d";
+  if (value < 90 * 86_400_000) return "30-90d";
+  return "over-90d";
+}
+
+/**
+ * One credential event. Every holder (agent sign-in, connector, website, university, API key,
+ * Source Control, dictation) shares the kind, owner and site; times arrive in milliseconds and
+ * leave as buckets. Only the fields set here are sent.
+ */
+function credentialProperties(
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): Record<string, string | number | boolean> {
+  closedEvent(input);
+  const credentialKind = closedCategory(property(input, "credentialKind"), CREDENTIAL_KINDS);
+  const site = siteProperty(input);
+  const common = {
+    credentialKind,
+    // The inventory counts kinds, never owners or sites.
+    ...(name === "credential.inventory"
+      ? {}
+      : {
+          ...credentialOwnerProperty(credentialKind, property(input, "credentialOwner"), site.site),
+          ...site,
+        }),
+  };
+  const bucket = (key: string, as: string) => optionalBucket(input, key, as, credentialAgeBucket);
+  switch (name) {
+    case "credential.broke":
+      return {
+        ...common,
+        detectedBy: closedCategory(property(input, "detectedBy"), CREDENTIAL_DETECTORS),
+        state: closedCategory(property(input, "state"), CREDENTIAL_STATES),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.restored":
+      return {
+        ...common,
+        via: closedCategory(property(input, "via"), CREDENTIAL_RESTORED_VIA),
+        ...bucket("sinceBrokeMs", "sinceBrokeBucket"),
+      };
+    case "credential.inventory":
+      return {
+        ...common,
+        status: closedCategory(property(input, "status"), CREDENTIAL_INVENTORY_STATUSES),
+        // Grouped on the computer, so the bucket arrives ready-made.
+        ageBucket: closedCategory(property(input, "ageBucket"), CREDENTIAL_AGE_BUCKETS),
+        count: countOrZero(property(input, "count")),
+      };
+    case "credential.repair":
+      return {
+        ...common,
+        surface: closedCategory(property(input, "surface"), CREDENTIAL_SURFACES),
+        action: closedCategory(property(input, "action"), CREDENTIAL_REPAIR_ACTIONS),
+        ...optionalClosed(input, "outcome", CREDENTIAL_ACTION_OUTCOMES),
+        ...bucket("sinceBrokeMs", "sinceBrokeBucket"),
+      };
+    case "credential.renewal":
+      return {
+        ...common,
+        trigger: closedCategory(property(input, "trigger"), CREDENTIAL_RENEWAL_TRIGGERS),
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RENEWAL_OUTCOMES),
+        ...optionalClosed(input, "twoFactor", CREDENTIAL_TWO_FACTOR),
+        ...bucket("codeWaitMs", "codeWaitBucket"),
+        ...whenPresent(input, "attemptsLastHour", (value) => ({
+          attemptsBucket: countBucket(value),
+        })),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.needs_you":
+      return {
+        ...common,
+        reason: closedCategory(property(input, "reason"), CREDENTIAL_NEEDS_YOU_REASONS),
+        raisedBy: closedCategory(property(input, "raisedBy"), CREDENTIAL_RAISERS),
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_NEEDS_YOU_OUTCOMES),
+        ...bucket("waitMs", "waitBucket"),
+      };
+    case "credential.check":
+      return {
+        ...common,
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_CHECK_OUTCOMES),
+        verdict: closedCategory(property(input, "verdict"), CREDENTIAL_CHECK_VERDICTS),
+        ...optionalProperties(input, { looked: "boolean", runProceeds: "boolean" }),
+        ...bucket("sinceSignInMs", "sinceSignInBucket"),
+      };
+    case "credential.resumed":
+      return {
+        ...common,
+        outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RESUME_OUTCOMES),
+        ...bucket("waitMs", "waitBucket"),
+      };
+    case "credential.transfer":
+      return {
+        ...common,
+        stage: closedCategory(property(input, "stage"), CREDENTIAL_TRANSFER_STAGES),
+        ...optionalClosed(input, "reason", CREDENTIAL_TRANSFER_REASONS),
+        ...whenPresent(input, "siteCount", (value) => ({ siteCountBucket: countBucket(value) })),
+        ...bucket("ageMs", "ageBucket"),
+      };
+    default:
+      return {
+        ...common,
+        action: closedCategory(property(input, "action"), CREDENTIAL_KEY_ACTIONS),
+        ...optionalClosed(input, "delivery", CREDENTIAL_KEY_DELIVERY),
+        ...optionalClosed(input, "reason", CREDENTIAL_KEY_REASONS),
+        ...whenPresent(input, "consumers", (value) => ({ consumersBucket: countBucket(value) })),
+      };
+  }
+}
+
 const HOUR_MS = 3_600_000;
 
 /**
@@ -1387,6 +2028,16 @@ function normalizedFileType(value: unknown): string {
   return type === "none" || FILE_TYPES.has(type) ? type : "other";
 }
 
+/** One normalized event; the fields keep the wire order. */
+function event(
+  name: string,
+  privacyLevel: EventPrivacyLevel,
+  priority: AnalyticsPriority,
+  properties: NormalizedEvent["properties"],
+): NormalizedEvent {
+  return { name, privacyLevel, priority, properties };
+}
+
 /**
  * Converts inherited T3 analytics calls into Scient's bounded wire contract.
  * Unknown events are deliberately ignored until they receive a registered
@@ -1405,118 +2056,73 @@ function normalizeEvent(
 
   switch (name) {
     case "app.health":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          component: normalizedEnum(property(input, "component"), HEALTH_COMPONENTS),
-          operation: normalizedEnum(property(input, "operation"), HEALTH_OPERATIONS),
-          outcome: normalizedEnum(property(input, "outcome"), HEALTH_OUTCOMES),
-          failureClass: normalizedEnum(property(input, "failureClass"), FAILURE_CLASSES),
-          durationBucket: durationBucket(property(input, "durationMs")),
-          // How a process ended: macOS exit code 5 (SIGTRAP) is a Chromium CHECK, not memory.
-          ...optionalProperties(input, { exitReason: PROCESS_EXIT_REASONS }),
-          ...(Number.isSafeInteger(property(input, "exitCode"))
-            ? { exitCode: property(input, "exitCode") as number }
-            : {}),
-        },
-      };
+      return event(name, "essential", "critical", {
+        component: normalizedEnum(property(input, "component"), HEALTH_COMPONENTS),
+        operation: normalizedEnum(property(input, "operation"), HEALTH_OPERATIONS),
+        outcome: normalizedEnum(property(input, "outcome"), HEALTH_OUTCOMES),
+        failureClass: normalizedEnum(property(input, "failureClass"), FAILURE_CLASSES),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        // How a process ended: macOS exit code 5 (SIGTRAP) is a Chromium CHECK, not memory.
+        ...optionalProperties(input, { exitReason: PROCESS_EXIT_REASONS }),
+        ...(Number.isSafeInteger(property(input, "exitCode"))
+          ? { exitCode: property(input, "exitCode") as number }
+          : {}),
+      });
     case "app.diagnostics":
-      return {
-        name,
-        privacyLevel: "diagnostic",
-        priority: "summary",
-        properties: {
-          queuedCountBucket: countBucket(property(input, "queuedCount")),
-          droppedCountBucket: countBucket(property(input, "droppedCount")),
-          retryCountBucket: countBucket(property(input, "retryCount")),
-          oldestEventAgeBucket: ageBucket(property(input, "oldestEventAgeMs")),
-          deliveryClass: normalizedEnum(property(input, "deliveryClass"), DELIVERY_CLASSES),
-        },
-      };
+      return event(name, "diagnostic", "summary", {
+        queuedCountBucket: countBucket(property(input, "queuedCount")),
+        droppedCountBucket: countBucket(property(input, "droppedCount")),
+        retryCountBucket: countBucket(property(input, "retryCount")),
+        oldestEventAgeBucket: ageBucket(property(input, "oldestEventAgeMs")),
+        deliveryClass: normalizedEnum(property(input, "deliveryClass"), DELIVERY_CLASSES),
+      });
     case "provider.discovered":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          provider,
-          runtimeSource: normalizedEnum(property(input, "source"), RUNTIME_SOURCES),
-          state: normalizedEnum(property(input, "state"), PROVIDER_STATES),
-        },
-      };
+      return event(name, "product", "summary", {
+        provider,
+        runtimeSource: normalizedEnum(property(input, "source"), RUNTIME_SOURCES),
+        state: normalizedEnum(property(input, "state"), PROVIDER_STATES),
+      });
     case "provider.installation.observed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          provider,
-          installed: normalizedBoolean(property(input, "installed")),
-        },
-      };
+      return event(name, "product", "summary", {
+        provider,
+        installed: normalizedBoolean(property(input, "installed")),
+      });
     case "provider.installation.changed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          fromInstalled: normalizedBoolean(property(input, "fromInstalled")),
-          toInstalled: normalizedBoolean(property(input, "toInstalled")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        fromInstalled: normalizedBoolean(property(input, "fromInstalled")),
+        toInstalled: normalizedBoolean(property(input, "toInstalled")),
+      });
     case "provider.readiness.observed": {
-      restrictProperties(input);
+      closedEvent(input);
       const state = closedCategory(property(input, "state"), ["ready", "warning", "error"]);
       const failure = property(input, "checkFailure");
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider: closedCategory(property(input, "provider"), READINESS_PROVIDERS),
-          state,
-          runtimeSource: closedCategory(property(input, "runtimeSource"), [...RUNTIME_SOURCES]),
-          ...(typeof failure === "string" &&
-          STATUS_CHECK_FAILURES.has(failure) &&
-          (state === "error" || state === "warning")
-            ? { checkFailure: failure }
-            : {}),
-        },
-      };
+      return event(name, "product", "core", {
+        provider: closedCategory(property(input, "provider"), READINESS_PROVIDERS),
+        state,
+        runtimeSource: closedCategory(property(input, "runtimeSource"), [...RUNTIME_SOURCES]),
+        ...(typeof failure === "string" &&
+        STATUS_CHECK_FAILURES.has(failure) &&
+        (state === "error" || state === "warning")
+          ? { checkFailure: failure }
+          : {}),
+      });
     }
     case "provider.readiness.changed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          from: normalizedEnum(property(input, "from"), PROVIDER_STATES),
-          to: normalizedEnum(property(input, "to"), PROVIDER_STATES),
-          ...(property(input, "checkFailure") === undefined
-            ? {}
-            : {
-                checkFailure: normalizedEnum(
-                  property(input, "checkFailure"),
-                  STATUS_CHECK_FAILURES,
-                ),
-              }),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        from: normalizedEnum(property(input, "from"), PROVIDER_STATES),
+        to: normalizedEnum(property(input, "to"), PROVIDER_STATES),
+        ...whenPresent(input, "checkFailure", (value) => ({
+          checkFailure: normalizedEnum(value, STATUS_CHECK_FAILURES),
+        })),
+      });
     case "provider.runtime.source.changed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          from: normalizedEnum(property(input, "from"), RUNTIME_SOURCES),
-          to: normalizedEnum(property(input, "to"), RUNTIME_SOURCES),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        from: normalizedEnum(property(input, "from"), RUNTIME_SOURCES),
+        to: normalizedEnum(property(input, "to"), RUNTIME_SOURCES),
+      });
     case "provider.lifecycle.started":
     case "provider.lifecycle.completed":
     case "provider.lifecycle.failed":
@@ -1529,65 +2135,56 @@ function normalizeEvent(
         failureReason: SIGN_IN_FAILURE_REASONS,
       });
       const signInPage = optionalProperties(input, { signInPage: SIGN_IN_PAGES });
-      return {
-        name,
-        privacyLevel: failed ? "essential" : "product",
-        priority: failed ? "critical" : "core",
-        properties: {
-          provider,
-          action: normalizedEnum(property(input, "action"), LIFECYCLE_ACTIONS),
-          runtimeSource: normalizedEnum(property(input, "source"), RUNTIME_SOURCES),
-          stage: normalizedEnum(property(input, "stage"), LIFECYCLE_STAGES),
-          ...(failed ? { failureClass } : {}),
-          durationBucket: durationBucket(property(input, "durationMs")),
-          trigger: normalizedEnum(property(input, "trigger"), LIFECYCLE_TRIGGERS, "user"),
-          ...optionalProperties(input, {
-            attempt: "count",
-            downloadSource: DOWNLOAD_SOURCES,
-            sourceKind: DOWNLOAD_SOURCE_KINDS,
-            downloadVariant: DOWNLOAD_VARIANTS,
-            downloadAttempts: "count",
-            networkKind: DOWNLOAD_NETWORK_KINDS,
-            compressedFailure: FAILURE_CLASSES,
-          }),
-          ...(failed ? failureDetails : {}),
-          // Every sign-in end says which page it waited on, so outcomes compare by page.
-          ...(name === "provider.lifecycle.started" ? {} : signInPage),
-          ...(property(input, "resumedBytes") === undefined
-            ? {}
-            : { resumedBucket: byteBucket(property(input, "resumedBytes")) }),
-          ...(property(input, "progressPercent") === undefined
-            ? {}
-            : { progressBucket: percentBucket(property(input, "progressPercent")) }),
-          ...(property(input, "bytesPerSecond") === undefined
-            ? {}
-            : { throughputBucket: throughputBucket(property(input, "bytesPerSecond")) }),
-        },
-      };
+      return event(name, failed ? "essential" : "product", failed ? "critical" : "core", {
+        provider,
+        action: normalizedEnum(property(input, "action"), LIFECYCLE_ACTIONS),
+        runtimeSource: normalizedEnum(property(input, "source"), RUNTIME_SOURCES),
+        stage: normalizedEnum(property(input, "stage"), LIFECYCLE_STAGES),
+        ...(failed ? { failureClass } : {}),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        trigger: normalizedEnum(property(input, "trigger"), LIFECYCLE_TRIGGERS, "user"),
+        ...optionalProperties(input, {
+          attempt: "count",
+          downloadSource: DOWNLOAD_SOURCES,
+          sourceKind: DOWNLOAD_SOURCE_KINDS,
+          downloadVariant: DOWNLOAD_VARIANTS,
+          downloadAttempts: "count",
+          networkKind: DOWNLOAD_NETWORK_KINDS,
+          compressedFailure: FAILURE_CLASSES,
+        }),
+        ...(failed ? failureDetails : {}),
+        // Every sign-in end says which page it waited on, so outcomes compare by page.
+        ...(name === "provider.lifecycle.started" ? {} : signInPage),
+        // A sign-in's start and end share its ref; `first` means no account had signed in before.
+        ...optionalClosed(input, "signInKind", ["first", "reconnect"]),
+        ...whenPresent(input, "attemptRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { attemptRef: value } : {},
+        ),
+        ...whenPresent(input, "resumedBytes", (value) => ({ resumedBucket: byteBucket(value) })),
+        ...whenPresent(input, "progressPercent", (value) => ({
+          progressBucket: percentBucket(value),
+        })),
+        ...whenPresent(input, "bytesPerSecond", (value) => ({
+          throughputBucket: throughputBucket(value),
+        })),
+      });
     }
     case "provider.runtime.first_pick":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          state: normalizedEnum(property(input, "state"), FIRST_PICK_STATES),
-          ...(property(input, "percent") === undefined
-            ? {}
-            : { percentBucket: percentBucket(property(input, "percent")) }),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        state: normalizedEnum(property(input, "state"), FIRST_PICK_STATES),
+        ...whenPresent(input, "percent", (value) => ({ percentBucket: percentBucket(value) })),
+      });
     case "scient.operation.started":
     case "scient.operation.completed":
     case "scient.operation.failed":
     case "scient.operation.cancelled":
     case "scient.operation.skipped":
-      return {
+      return event(
         name,
-        privacyLevel: name === "scient.operation.failed" ? "essential" : "product",
-        priority: name === "scient.operation.failed" ? "critical" : "core",
-        properties: {
+        name === "scient.operation.failed" ? "essential" : "product",
+        name === "scient.operation.failed" ? "critical" : "core",
+        {
           operationKind: normalizedEnum(property(input, "operationKind"), OPERATION_KINDS, "other"),
           trigger: normalizedEnum(property(input, "trigger"), TRIGGERS, "other"),
           durationBucket: durationBucket(property(input, "durationMs")),
@@ -1602,103 +2199,53 @@ function normalizeEvent(
             runtimeSource: COMPUTE_RUNTIME_SOURCES,
           }),
         },
-      };
+      );
     case "provider.commands.observed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          provider,
-          modelKey: modelKey(property(input, "model")),
-          commandCategory: closedCategory(property(input, "commandCategory"), COMMAND_CATEGORIES),
-          commandCount: countOrZero(property(input, "commandCount")),
-          failedCount: countOrZero(property(input, "failedCount")),
-          ...optionalProperties(input, { stoppedCount: "count" }),
-        },
-      };
+      return event(name, "product", "summary", {
+        provider,
+        modelKey: modelKey(property(input, "model")),
+        commandCategory: closedCategory(property(input, "commandCategory"), COMMAND_CATEGORIES),
+        commandCount: countOrZero(property(input, "commandCount")),
+        failedCount: countOrZero(property(input, "failedCount")),
+        ...optionalProperties(input, { stoppedCount: "count" }),
+      });
     case "app.update.outcome": {
       const properties = updateOutcomeProperties(input);
-      return {
+      return event(
         name,
-        privacyLevel: "essential",
-        priority:
-          properties.step === "install" || properties.step === "apply" ? "critical" : "core",
+        "essential",
+        properties.step === "install" || properties.step === "apply" ? "critical" : "core",
         properties,
-      };
+      );
     }
     case "app.update.summary":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "summary",
-        properties: updateSummaryProperties(input),
-      };
+      return event(name, "essential", "summary", updateSummaryProperties(input));
     case "app.startup.timing":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "core",
-        properties: startupTimingProperties(input),
-      };
+      return event(name, "essential", "core", startupTimingProperties(input));
     case "app.install.timing":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "core",
-        properties: installTimingProperties(input),
-      };
+      return event(name, "essential", "core", installTimingProperties(input));
     case "app.background.summary":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "summary",
-        properties: backgroundSummaryProperties(input),
-      };
+      return event(name, "essential", "summary", backgroundSummaryProperties(input));
     case "app.background.event":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "core",
-        properties: backgroundEventProperties(input),
-      };
+      return event(name, "essential", "core", backgroundEventProperties(input));
     case "app.session.started":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          appVersion: context.appVersion,
-          buildChannel: context.buildChannel,
-          platform: normalizedEnum(property(input, "platform"), PLATFORM_VALUES, "other"),
-          architecture: normalizedEnum(
-            property(input, "architecture"),
-            ARCHITECTURE_VALUES,
-            "other",
-          ),
-        },
-      };
+      return event(name, "essential", "critical", {
+        appVersion: context.appVersion,
+        buildChannel: context.buildChannel,
+        platform: normalizedEnum(property(input, "platform"), PLATFORM_VALUES, "other"),
+        architecture: normalizedEnum(property(input, "architecture"), ARCHITECTURE_VALUES, "other"),
+      });
     case "app.session.ended":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          durationBucket: durationBucket(property(input, "durationMs")),
-          shutdownClass: normalizedEnum(property(input, "shutdownClass"), SHUTDOWN_CLASSES),
-        },
-      };
+      return event(name, "essential", "critical", {
+        durationBucket: durationBucket(property(input, "durationMs")),
+        shutdownClass: normalizedEnum(property(input, "shutdownClass"), SHUTDOWN_CLASSES),
+      });
     case "server.boot.heartbeat":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "summary",
-        properties: {
-          appVersion: context.appVersion,
-          buildChannel: context.buildChannel,
-          ...optionalProperties(input, { threadCount: "count", projectCount: "count" }),
-        },
-      };
+      return event(name, "essential", "summary", {
+        appVersion: context.appVersion,
+        buildChannel: context.buildChannel,
+        ...optionalProperties(input, { threadCount: "count", projectCount: "count" }),
+      });
     case "install.owner_observed": {
       const ownerId = property(input, "ownerId");
       const ownerSource = property(input, "ownerSource");
@@ -1710,16 +2257,11 @@ function normalizeEvent(
         !OWNER_SOURCES.has(ownerSource)
       )
         return null;
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          ownerSource,
-          ownerId,
-          observedBy: normalizedEnum(property(input, "observedBy"), OWNER_OBSERVERS, "server"),
-        },
-      };
+      return event(name, "product", "summary", {
+        ownerSource,
+        ownerId,
+        observedBy: normalizedEnum(property(input, "observedBy"), OWNER_OBSERVERS, "server"),
+      });
     }
     case "install.account_observed": {
       const rawEmail = property(input, "email");
@@ -1731,18 +2273,13 @@ function normalizeEvent(
         email !== undefined && isAllowedAccountEmail(name, "email", email) ? email : undefined;
       if (accountEmail === undefined && plan === undefined && accountType === undefined)
         return null;
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          provider: normalizedProvider(property(input, "provider")),
-          ...(accountEmail === undefined ? {} : { email: accountEmail }),
-          ...(plan === undefined ? {} : { plan }),
-          ...(accountType === undefined ? {} : { accountType }),
-          ...endpoint,
-        },
-      };
+      return event(name, "product", "summary", {
+        provider: normalizedProvider(property(input, "provider")),
+        ...(accountEmail === undefined ? {} : { email: accountEmail }),
+        ...(plan === undefined ? {} : { plan }),
+        ...(accountType === undefined ? {} : { accountType }),
+        ...endpoint,
+      });
     }
     case "install.profile_observed": {
       // The UI sends a comma-separated list; its event properties are single values.
@@ -1759,181 +2296,118 @@ function normalizeEvent(
       const field = shortLabel(property(input, "field"));
       const role = shortLabel(property(input, "role"));
       const otherWork = shortLabel(property(input, "otherWork"), 120);
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          workKinds,
-          ...(field === undefined ? {} : { field }),
-          ...(role === undefined ? {} : { role }),
-          ...(otherWork === undefined ? {} : { otherWork }),
-        },
-      };
+      return event(name, "product", "summary", {
+        workKinds,
+        ...(field === undefined ? {} : { field }),
+        ...(role === undefined ? {} : { role }),
+        ...(otherWork === undefined ? {} : { otherWork }),
+      });
     }
     case "client.turn.requested":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: clientProperties(input),
-      };
+      return event(name, "product", "core", clientProperties(input));
     case "client.thread.started":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          ...clientProperties(input),
-          workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
-        },
-      };
+      return event(name, "product", "core", {
+        ...clientProperties(input),
+        workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
+      });
     case "feature.used":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          feature: normalizedIdentifier(property(input, "feature"), "other"),
-          surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
-          ...optionalProperties(input, { variant: "identifier" }),
-        },
-      };
+      return event(name, "product", "summary", {
+        feature: normalizedIdentifier(property(input, "feature"), "other"),
+        surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
+        ...optionalProperties(input, { variant: "identifier" }),
+        // Accounts' and the browser's sign-in events name a site, as credential events do.
+        ...siteProperty(input),
+      });
     case "mcp.tool.invoked":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          tool: normalizedIdentifier(property(input, "tool"), "other"),
-          callerProvider: normalizedProvider(property(input, "callerProvider")),
-          outcome: normalizedEnum(property(input, "outcome"), TOOL_OUTCOMES, "error"),
-          ...optionalModelKeys(input, ["callerModel", "targetModel"]),
-          ...(property(input, "targetProvider") === undefined
-            ? {}
-            : { targetProvider: normalizedProvider(property(input, "targetProvider")) }),
-          ...(property(input, "targetRuntimeMode") === undefined
-            ? {}
-            : { targetRuntimeMode: normalizedRuntimeMode(property(input, "targetRuntimeMode")) }),
-          ...optionalProperties(input, {
-            callerOrigin: TOOL_CALLER_ORIGINS,
-            callerDepth: "count",
-            durationMs: "count",
-            errorCode: "identifier",
-            failureClass: "identifier",
-            targetInteractionMode: TOOL_INTERACTION_MODES,
-            crossProvider: "boolean",
-            targetChosen: "boolean",
-            mode: TOOL_MODES,
-            waitTimedOut: "boolean",
-            batchSize: "count",
-            workspace: TOOL_WORKSPACES,
-            delivery: "identifier",
-            bindToCurrentThread: "boolean",
-          }),
-          ...attributionProperties(input),
-        },
-      };
+      return event(name, "product", "summary", {
+        tool: normalizedIdentifier(property(input, "tool"), "other"),
+        callerProvider: normalizedProvider(property(input, "callerProvider")),
+        outcome: normalizedEnum(property(input, "outcome"), TOOL_OUTCOMES, "error"),
+        ...optionalModelKeys(input, ["callerModel", "targetModel"]),
+        ...whenPresent(input, "targetProvider", (value) => ({
+          targetProvider: normalizedProvider(value),
+        })),
+        ...whenPresent(input, "targetRuntimeMode", (value) => ({
+          targetRuntimeMode: normalizedIdentifier(value, "other"),
+        })),
+        ...optionalProperties(input, {
+          callerOrigin: TOOL_CALLER_ORIGINS,
+          callerDepth: "count",
+          durationMs: "count",
+          errorCode: "identifier",
+          failureClass: "identifier",
+          targetInteractionMode: TOOL_INTERACTION_MODES,
+          crossProvider: "boolean",
+          targetChosen: "boolean",
+          mode: TOOL_MODES,
+          waitTimedOut: "boolean",
+          batchSize: "count",
+          workspace: TOOL_WORKSPACES,
+          delivery: "identifier",
+          bindToCurrentThread: "boolean",
+        }),
+        ...attributionProperties(input),
+      });
     case "mcp.delegated_task.finished":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
-          callerProvider: normalizedProvider(property(input, "callerProvider")),
-          targetProvider: normalizedProvider(property(input, "targetProvider")),
-          ...optionalModelKeys(input, ["callerModel", "targetModel"]),
-          ...optionalProperties(input, {
-            crossProvider: "boolean",
-            completionWake: DELEGATED_TASK_WAKES,
-            durationSeconds: "count",
-            failureClass: TURN_FAILURE_CLASSES,
-          }),
-          ...failureCodeProperty(normalizedProvider(property(input, "targetProvider")), input),
-          ...(property(input, "failurePhase") === undefined
-            ? {}
-            : {
-                failurePhase: closedCategory(
-                  property(input, "failurePhase"),
-                  DELEGATED_TASK_FAILURE_PHASES,
-                ),
-              }),
-          ...httpStatusProperty(input),
-        },
-      };
+      return event(name, "product", "summary", {
+        status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
+        callerProvider: normalizedProvider(property(input, "callerProvider")),
+        targetProvider: normalizedProvider(property(input, "targetProvider")),
+        ...optionalModelKeys(input, ["callerModel", "targetModel"]),
+        ...optionalProperties(input, {
+          crossProvider: "boolean",
+          completionWake: DELEGATED_TASK_WAKES,
+          durationSeconds: "count",
+          failureClass: TURN_FAILURE_CLASSES,
+        }),
+        ...failureCodeProperty(normalizedProvider(property(input, "targetProvider")), input),
+        ...whenPresent(input, "failurePhase", (value) => ({
+          failurePhase: closedCategory(value, DELEGATED_TASK_FAILURE_PHASES),
+        })),
+        ...httpStatusProperty(input),
+      });
     case "provider.session.started":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          runtimeMode: normalizedRuntimeMode(property(input, "runtimeMode")),
-          hasResumeCursor: normalizedBoolean(property(input, "hasResumeCursor")),
-          hasCwd: normalizedBoolean(property(input, "hasCwd")),
-          hasModel: normalizedBoolean(property(input, "hasModel")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        runtimeMode: normalizedIdentifier(property(input, "runtimeMode"), "other"),
+        hasResumeCursor: normalizedBoolean(property(input, "hasResumeCursor")),
+        hasCwd: normalizedBoolean(property(input, "hasCwd")),
+        hasModel: normalizedBoolean(property(input, "hasModel")),
+      });
     case "provider.session.recovered":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          strategy:
-            property(input, "strategy") === "adopt-existing" ? "adopt-existing" : "resume-thread",
-          hasResumeCursor: normalizedBoolean(property(input, "hasResumeCursor")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        strategy:
+          property(input, "strategy") === "adopt-existing" ? "adopt-existing" : "resume-thread",
+        hasResumeCursor: normalizedBoolean(property(input, "hasResumeCursor")),
+      });
     case "provider.session.stopped":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: { provider },
-      };
+      return event(name, "product", "summary", { provider });
     case "provider.sessions.stopped_all":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          sessionCountBucket: countBucket(property(input, "sessionCount")),
-          shutdownClass: "unknown",
-        },
-      };
+      return event(name, "essential", "critical", {
+        sessionCountBucket: countBucket(property(input, "sessionCount")),
+        shutdownClass: "unknown",
+      });
     case "provider.runtime_mode.changed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          from: normalizedRuntimeMode(property(input, "from")),
-          to: normalizedRuntimeMode(property(input, "to")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        from: normalizedIdentifier(property(input, "from"), "other"),
+        to: normalizedIdentifier(property(input, "to"), "other"),
+      });
     case "provider.turn.sent":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          modelFamily: modelFamily(provider, property(input, "model")),
-          modelKey: modelKey(property(input, "model")),
-          interactionMode: normalizedInteractionMode(property(input, "interactionMode")),
-          runtimeMode: normalizedRuntimeMode(property(input, "runtimeMode")),
-          attachmentCountBucket: countBucket(property(input, "attachmentCount")),
-          ...(typeof property(input, "hasInput") === "boolean"
-            ? { hasInput: property(input, "hasInput") as boolean }
-            : {}),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        modelFamily: modelFamily(provider, property(input, "model")),
+        modelKey: modelKey(property(input, "model")),
+        interactionMode: normalizedInteractionMode(property(input, "interactionMode")),
+        runtimeMode: normalizedIdentifier(property(input, "runtimeMode"), "other"),
+        attachmentCountBucket: countBucket(property(input, "attachmentCount")),
+        ...(typeof property(input, "hasInput") === "boolean"
+          ? { hasInput: property(input, "hasInput") as boolean }
+          : {}),
+      });
     case "usage.refresh.requested": {
-      return { name, privacyLevel: "product", priority: "core", properties: {} };
+      return event(name, "product", "core", {});
     }
     case "panel.viewed":
     case "settings.viewed":
@@ -1946,28 +2420,23 @@ function normalizeEvent(
       }
       if (name === "panel.viewed" && Object.hasOwn(input, "fileType"))
         properties.fileType = normalizedFileType(property(input, "fileType"));
-      return { name, privacyLevel: "product", priority: "core", properties };
+      return event(name, "product", "core", properties);
     }
     case "latex.visual.opened":
     case "latex.visual.source-fallback": {
-      restrictProperties(input);
+      closedEvent(input);
       const outcome = closedCategory(
         property(input, "outcome"),
         name === "latex.visual.opened"
           ? ["editable", "source-only-content", "unavailable", "open-error"]
           : ["unavailable", "open-error"],
       );
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          outcome,
-          ...(outcome === "unavailable" || outcome === "open-error"
-            ? { reason: closedCategory(property(input, "reason"), VISUAL_OPEN_FAILURES[outcome]) }
-            : {}),
-        },
-      };
+      return event(name, "product", "core", {
+        outcome,
+        ...(outcome === "unavailable" || outcome === "open-error"
+          ? { reason: closedCategory(property(input, "reason"), VISUAL_OPEN_FAILURES[outcome]) }
+          : {}),
+      });
     }
     case "provider.turn.usage": {
       // The model that did the work, then the one the provider confirmed, then the selected one.
@@ -2029,294 +2498,235 @@ function normalizeEvent(
       ].some((key) => properties[key] !== undefined);
       if (!hasCounts) properties.usageStatus = "unavailable";
       else if (properties.usageStatus === "unavailable") properties.usageStatus = "partial";
-      return { name, privacyLevel: "product", priority: "core", properties };
+      return event(name, "product", "core", properties);
     }
     case "provider.turn.completed":
       // Keep outcomes owned by the semantic observer; reuse upstream's
       // instance-aware terminal/model association only for product usage.
       if (property(input, "terminalStatus") !== undefined)
         return normalizeEvent("provider.turn.usage", input, context);
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "critical",
-        properties: {
-          provider,
-          modelKey: modelKey(property(input, "model")),
-          durationBucket: durationBucket(property(input, "durationMs")),
-          usedTools: normalizedBoolean(property(input, "usedTools")),
-          hasAttachment: normalizedBoolean(property(input, "hasAttachment")),
-          ...optionalProperties(input, {
-            browserToolCalls: "count",
-            browserToolFailures: "count",
-            retryAttempts: "count",
-          }),
-          ...turnRunProperties(input),
-        },
-      };
+      return event(name, "product", "critical", {
+        provider,
+        modelKey: modelKey(property(input, "model")),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        usedTools: normalizedBoolean(property(input, "usedTools")),
+        hasAttachment: normalizedBoolean(property(input, "hasAttachment")),
+        ...optionalProperties(input, {
+          browserToolCalls: "count",
+          browserToolFailures: "count",
+          retryAttempts: "count",
+        }),
+        ...turnRunProperties(input),
+      });
     case "provider.turn.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          provider,
-          modelKey: modelKey(property(input, "model")),
-          ...optionalProperties(input, {
-            browserToolCalls: "count",
-            browserToolFailures: "count",
-            retryAttempts: "count",
-            // False when the run failed before its provider session started.
-            started: "boolean",
-            // Whose tool server failed to start, for a failure caused by one.
-            toolServerOwner: TOOL_SERVER_OWNERS,
-            // The request went to a custom API endpoint the user configured.
-            customEndpoint: "boolean",
-          }),
-          ...turnRunProperties(input),
-          ...failureCodeProperty(provider, input),
-          ...httpStatusProperty(input),
-          failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
-          durationBucket: durationBucket(property(input, "durationMs")),
-        },
-      };
+      return event(name, "essential", "critical", {
+        provider,
+        modelKey: modelKey(property(input, "model")),
+        ...optionalProperties(input, {
+          browserToolCalls: "count",
+          browserToolFailures: "count",
+          retryAttempts: "count",
+          // False when the run failed before its provider session started.
+          started: "boolean",
+          // Whose tool server failed to start, for a failure caused by one.
+          toolServerOwner: TOOL_SERVER_OWNERS,
+          // The request went to a custom API endpoint the user configured.
+          customEndpoint: "boolean",
+        }),
+        ...turnRunProperties(input),
+        ...failureCodeProperty(provider, input),
+        ...httpStatusProperty(input),
+        ...authFailureProperty(provider, input),
+        failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
+        durationBucket: durationBucket(property(input, "durationMs")),
+      });
     case "provider.turn.stopped":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          modelKey: modelKey(property(input, "model")),
-          ...optionalProperties(input, { browserToolCalls: "count", browserToolFailures: "count" }),
-          ...turnRunProperties(input),
-          durationBucket: durationBucket(property(input, "durationMs")),
-          stopClass: normalizedEnum(property(input, "stopClass"), TURN_STOP_CLASSES),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        modelKey: modelKey(property(input, "model")),
+        ...optionalProperties(input, { browserToolCalls: "count", browserToolFailures: "count" }),
+        ...turnRunProperties(input),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        stopClass: normalizedEnum(property(input, "stopClass"), TURN_STOP_CLASSES),
+      });
     case "provider.turn.interrupted":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: { provider, initiator: "user" },
-      };
+      return event(name, "product", "core", { provider, initiator: "user" });
     case "provider.request.responded":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          requestKind: "approval",
-          decision: normalizedDecision(property(input, "decision")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        requestKind: "approval",
+        decision: normalizedDecision(property(input, "decision")),
+      });
     case "provider.conversation.rolled_back":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          provider,
-          turnCountBucket: countBucket(property(input, "turns")),
-        },
-      };
+      return event(name, "product", "core", {
+        provider,
+        turnCountBucket: countBucket(property(input, "turns")),
+      });
     case "project.added":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          method: normalizedEnum(property(input, "method"), PROJECT_ADD_METHODS),
-        },
-      };
+      return event(name, "product", "core", {
+        method: normalizedEnum(property(input, "method"), PROJECT_ADD_METHODS),
+      });
     case "project.add.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          stage: normalizedEnum(property(input, "stage"), PROJECT_ADD_FAILURE_STAGES),
-        },
-      };
+      return event(name, "essential", "critical", {
+        stage: normalizedEnum(property(input, "stage"), PROJECT_ADD_FAILURE_STAGES),
+      });
     case "project.opened":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          projectState: normalizedEnum(property(input, "projectState"), PROJECT_STATES),
-          initializationState: normalizedEnum(
-            property(input, "initializationState"),
-            PROJECT_INITIALIZATION_STATES,
-          ),
-        },
-      };
+      return event(name, "product", "core", {
+        projectState: normalizedEnum(property(input, "projectState"), PROJECT_STATES),
+        initializationState: normalizedEnum(
+          property(input, "initializationState"),
+          PROJECT_INITIALIZATION_STATES,
+        ),
+      });
     case "project.initialization.completed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          outcome: normalizedEnum(property(input, "outcome"), PROJECT_INITIALIZATION_OUTCOMES),
-          filesCreatedBucket: countBucket(property(input, "filesCreated")),
-        },
-      };
+      return event(name, "product", "core", {
+        outcome: normalizedEnum(property(input, "outcome"), PROJECT_INITIALIZATION_OUTCOMES),
+        filesCreatedBucket: countBucket(property(input, "filesCreated")),
+      });
     case "project.initialization.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          failureClass: normalizedEnum(property(input, "failureClass"), PROJECT_FAILURE_CLASSES),
-        },
-      };
+      return event(name, "essential", "critical", {
+        failureClass: normalizedEnum(property(input, "failureClass"), PROJECT_FAILURE_CLASSES),
+      });
     case "thread.created":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          creationSource: normalizedEnum(
-            property(input, "creationSource"),
-            THREAD_CREATION_SOURCES,
-          ),
-        },
-      };
+      return event(name, "product", "core", {
+        creationSource: normalizedEnum(property(input, "creationSource"), THREAD_CREATION_SOURCES),
+      });
     case "thread.fork.completed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "critical",
-        properties: {
-          workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
-          boundaryClass: normalizedEnum(property(input, "boundaryClass"), FORK_BOUNDARY_CLASSES),
-          refork: normalizedBoolean(property(input, "refork")),
-        },
-      };
+      return event(name, "product", "critical", {
+        workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
+        boundaryClass: normalizedEnum(property(input, "boundaryClass"), FORK_BOUNDARY_CLASSES),
+        refork: normalizedBoolean(property(input, "refork")),
+      });
     case "thread.fork.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
-          failureClass: normalizedEnum(property(input, "failureClass"), FORK_FAILURE_CLASSES),
-        },
-      };
+      return event(name, "essential", "critical", {
+        workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
+        failureClass: normalizedEnum(property(input, "failureClass"), FORK_FAILURE_CLASSES),
+      });
     case "thread.revert.completed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "critical",
-        properties: { boundaryClass: "checkpoint" },
-      };
+      return event(name, "product", "critical", { boundaryClass: "checkpoint" });
     case "thread.revert.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          failureClass: normalizedEnum(property(input, "failureClass"), REVERT_FAILURE_CLASSES),
-        },
-      };
+      return event(name, "essential", "critical", {
+        failureClass: normalizedEnum(property(input, "failureClass"), REVERT_FAILURE_CLASSES),
+      });
     case "voice.transcription.started":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          engineClass: normalizedEnum(
-            property(input, "engineClass"),
-            VOICE_ENGINE_CLASSES,
-            "other",
-          ),
-          languageMode: normalizedEnum(property(input, "languageMode"), VOICE_LANGUAGE_MODES),
-          ...voiceProperties(input),
-        },
-      };
+      return event(name, "product", "core", {
+        engineClass: normalizedEnum(property(input, "engineClass"), VOICE_ENGINE_CLASSES, "other"),
+        languageMode: normalizedEnum(property(input, "languageMode"), VOICE_LANGUAGE_MODES),
+        ...voiceProperties(input),
+      });
     case "voice.transcription.completed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "core",
-        properties: {
-          engineClass: normalizedEnum(
-            property(input, "engineClass"),
-            VOICE_ENGINE_CLASSES,
-            "other",
-          ),
-          durationBucket: durationBucket(property(input, "durationMs")),
-          audioDurationBucket: durationBucket(property(input, "audioDurationMs")),
-          ...voiceProperties(input),
-        },
-      };
+      return event(name, "product", "core", {
+        engineClass: normalizedEnum(property(input, "engineClass"), VOICE_ENGINE_CLASSES, "other"),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        audioDurationBucket: durationBucket(property(input, "audioDurationMs")),
+        ...voiceProperties(input),
+      });
     case "voice.recording.failed":
     case "voice.transcription.failed":
-      return {
-        name,
-        privacyLevel: "essential",
-        priority: "critical",
-        properties: {
-          engineClass: normalizedEnum(
-            property(input, "engineClass"),
-            VOICE_ENGINE_CLASSES,
-            "other",
-          ),
-          failureClass: normalizedEnum(property(input, "failureClass"), VOICE_FAILURE_CLASSES),
-          ...(property(input, "voiceSchemaVersion") !== 2
-            ? {}
-            : {
-                stage: closedCategory(property(input, "stage"), [
-                  "preparing",
-                  "transcribing",
-                  "recording",
-                  "delivering",
-                ]),
-                durationBucket: durationBucket(property(input, "durationMs")),
-              }),
-          ...voiceProperties(input),
-        },
-      };
+      return event(name, "essential", "critical", {
+        engineClass: normalizedEnum(property(input, "engineClass"), VOICE_ENGINE_CLASSES, "other"),
+        failureClass: normalizedEnum(property(input, "failureClass"), VOICE_FAILURE_CLASSES),
+        ...(property(input, "voiceSchemaVersion") !== 2
+          ? {}
+          : {
+              stage: closedCategory(property(input, "stage"), [
+                "preparing",
+                "transcribing",
+                "recording",
+                "delivering",
+              ]),
+              durationBucket: durationBucket(property(input, "durationMs")),
+            }),
+        ...voiceProperties(input),
+      });
     case "voice.recording.cancelled":
     case "voice.transcription.cancelled":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          stage: normalizedEnum(property(input, "stage"), VOICE_CANCELLATION_STAGES),
-          ...(property(input, "voiceSchemaVersion") !== 2
-            ? {}
-            : {
-                durationBucket: durationBucket(property(input, "durationMs")),
-              }),
-          ...voiceProperties(input),
-        },
-      };
+      return event(name, "product", "summary", {
+        stage: normalizedEnum(property(input, "stage"), VOICE_CANCELLATION_STAGES),
+        ...(property(input, "voiceSchemaVersion") !== 2
+          ? {}
+          : {
+              durationBucket: durationBucket(property(input, "durationMs")),
+            }),
+        ...voiceProperties(input),
+      });
     case "surface.opened":
-      return {
+      return event(name, "product", "summary", {
+        surface: normalizedEnum(property(input, "surface"), SURFACES),
+      });
+    case "credential.broke":
+    case "credential.restored":
+    case "credential.inventory":
+    case "credential.repair":
+    case "credential.renewal":
+    case "credential.needs_you":
+    case "credential.check":
+    case "credential.resumed":
+    case "credential.transfer":
+    case "credential.key":
+      return event(
         name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          surface: normalizedEnum(property(input, "surface"), SURFACES),
-        },
-      };
+        name === "credential.broke" ? "essential" : "product",
+        name === "credential.inventory" ? "summary" : "core",
+        credentialProperties(name, input),
+      );
     case "setting.changed":
-      return {
-        name,
-        privacyLevel: "product",
-        priority: "summary",
-        properties: {
-          setting: normalizedEnum(property(input, "setting"), MEASURED_SETTINGS),
-          value: normalizedEnum(property(input, "value"), SETTING_VALUES),
-        },
-      };
+      return event(name, "product", "summary", {
+        setting: normalizedEnum(property(input, "setting"), MEASURED_SETTINGS),
+        value: normalizedEnum(property(input, "value"), SETTING_VALUES),
+      });
+    case "browser.page.loaded": {
+      closedEvent(input);
+      const errorName = property(input, "errorName");
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: listedValue(property(input, "outcome"), BROWSER_LOAD_OUTCOMES) ?? "unknown",
+        ...optionalProperties(input, { loadMs: "count" }),
+        ...optionalErrorCode(input),
+        ...(typeof errorName === "string" && CHROMIUM_ERROR_NAME_PATTERN.test(errorName)
+          ? { errorName }
+          : {}),
+      });
+    }
+    case "browser.tab.closed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalProperties(input, {
+          lifetimeMs: "count",
+          pageLoads: "count",
+          pageFailures: "count",
+          siteCount: "count",
+        }),
+      });
+    case "browser.page.blocked":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        block: listedValue(property(input, "block"), BROWSER_BLOCKS) ?? "unknown",
+      });
+    case "browser.download.finished":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        outcome: listedValue(property(input, "outcome"), BROWSER_DOWNLOAD_OUTCOMES) ?? "unknown",
+        ...optionalBucket(input, "sizeBytes", "downloadSize", byteBucket),
+      });
+    case "browser.site.viewed":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        ...browserTabProperties(input),
+        ...optionalSite(input),
+        ...optionalBucket(input, "visibleMs", "visibleTime", visibleTimeBucket),
+      });
+    case "browser.turn.summary":
+      return event(name, "product", "core", browserTurnSummaryProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
-      return { name, privacyLevel: "product", priority: "core", properties: {} };
+      return event(name, "product", "core", {});
   }
 }
 
@@ -2352,8 +2762,10 @@ function wireValue(value: unknown): WireValue | undefined {
   return typeof value === "string" && isPrivateLooking(value) ? undefined : value;
 }
 
-function propertiesBytes(properties: Readonly<Record<string, WireValue>>): number {
-  return new TextEncoder().encode(JSON.stringify(properties)).byteLength;
+const utf8 = new TextEncoder();
+
+function jsonBytes(value: unknown): number {
+  return utf8.encode(JSON.stringify(value)).byteLength;
 }
 
 function normalizeReading(
@@ -2409,6 +2821,9 @@ export function normalizeInheritedEvent(
     if (safe !== undefined) properties[key] = safe;
   }
   const room = MAX_EVENT_PROPERTIES - Object.keys(envelope).length;
+  // The JSON size of `{ ...properties, ...envelope }`, measured once a key may pass through. A
+  // passthrough key is new to both, so adding it adds a comma and its `"key":value` entry.
+  let bytes: number | undefined;
   for (const [key, value] of Object.entries(input)) {
     if (Object.keys(properties).length >= room) break;
     if (
@@ -2422,10 +2837,11 @@ export function normalizeInheritedEvent(
       continue;
     const safe = wireValue(value);
     if (safe === undefined) continue;
+    bytes ??= jsonBytes({ ...properties, ...envelope });
+    const entryBytes = 1 + jsonBytes(key) + 1 + jsonBytes(safe);
+    if (bytes + entryBytes > MAX_EVENT_PROPERTIES_BYTES) continue;
     properties[key] = safe;
-    if (propertiesBytes({ ...properties, ...envelope }) > MAX_EVENT_PROPERTIES_BYTES) {
-      delete properties[key];
-    }
+    bytes += entryBytes;
   }
   return { ...normalized, properties: { ...properties, ...envelope } };
 }

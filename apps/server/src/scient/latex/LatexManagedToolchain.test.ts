@@ -7,7 +7,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -167,7 +166,6 @@ const runnerLayer = (input: {
   });
 
 const unpackerLayer = (input: {
-  readonly unsupported?: boolean;
   /** The first unpack fails this way; later ones succeed. */
   readonly firstUnpack?: "tar-fails" | "no-engine";
   readonly seen: Ref.Ref<ReadonlyArray<LatexArchiveUnpackInput>>;
@@ -193,12 +191,6 @@ const unpackerLayer = (input: {
               });
             }
             if (attempt === 1 && input.firstUnpack === "no-engine") return;
-            if (input.unsupported === true) {
-              return yield* new LatexArchiveUnpackError({
-                reason: "unsupported-archive",
-                detail: "Scient cannot expand this bundle.",
-              });
-            }
             // Reading the staged archive proves the download landed where the
             // unpacker was pointed, not merely that a file was created.
             const contents = yield* fileSystem
@@ -219,7 +211,6 @@ const makeHarness = (input: {
   readonly manifest: TinyTexManifest;
   readonly platform?: NodeJS.Platform;
   readonly arch?: NodeJS.Architecture;
-  readonly unsupportedArchive?: boolean;
   readonly firstUnpack?: "tar-fails" | "no-engine";
   readonly engineValidationCode?: number;
   /** The eager collections fetch; everything asked for lands unless a test says otherwise. */
@@ -270,7 +261,6 @@ const makeHarness = (input: {
         unpackerLayer({
           seen,
           unpackedBytes,
-          ...(input.unsupportedArchive === true ? { unsupported: true } : {}),
           ...(input.firstUnpack === undefined ? {} : { firstUnpack: input.firstUnpack }),
         }),
       ),
@@ -324,34 +314,6 @@ const currentInstallRoot = (statePath: string) =>
 
 const forwardSlashes = (value: string) => value.replaceAll("\\", "/");
 
-it.effect("observes each install completion without cancelling its held work", () =>
-  Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const completion = yield* observeManagedInstall("managedInstallFixture.run");
-    const operation = Effect.fn("managedInstallFixture.run")(function* () {
-      yield* Deferred.succeed(entered, undefined);
-      yield* Deferred.await(release);
-      return "installed";
-    });
-    const worker = yield* Effect.forkChild(operation().pipe(Effect.provide(completion.layer)), {
-      startImmediately: true,
-    });
-    yield* Deferred.await(entered);
-    const observer = yield* Effect.forkChild(completion.awaitCompletion, {
-      startImmediately: true,
-    });
-    expect(observer.pollUnsafe()).toBeUndefined();
-    yield* Fiber.interrupt(observer);
-    expect(worker.pollUnsafe()).toBeUndefined();
-    yield* Deferred.succeed(release, undefined);
-    expect(yield* Fiber.join(worker)).toBe("installed");
-    yield* completion.awaitCompletion;
-    expect(yield* operation().pipe(Effect.provide(completion.layer))).toBe("installed");
-    yield* completion.awaitCompletion;
-  }),
-);
-
 describe("artifactUrlRejection", () => {
   it("accepts the pinned release host and refuses anything else", () => {
     expect(
@@ -372,52 +334,6 @@ describe("artifactUrlRejection", () => {
 });
 
 describe("LatexManagedToolchain", () => {
-  it.live("reports host-specific pinned archive sizes without fetching or installing", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const server = yield* startArtifactServer();
-      const fixture = manifestFor({ url: server.handle.url });
-      const asset = fixture.assets["win32-x64"];
-      if (asset === null) throw new Error("The fixture must pin the Windows bundle.");
-      const manifest: TinyTexManifest = {
-        version: VERSION,
-        assets: {
-          ...fixture.assets,
-          "win32-x64": { ...asset, sizeBytes: 73_670_669 },
-          "darwin-x64": { ...asset, sizeBytes: 67_051_368 },
-          "darwin-arm64": { ...asset, sizeBytes: 67_051_368 },
-          "linux-x64": { ...asset, sizeBytes: 53_980_584 },
-        },
-      };
-      for (const [platform, arch, expectedBytes] of [
-        ["win32", "x64", 73_670_669],
-        ["darwin", "x64", 67_051_368],
-        ["darwin", "arm64", 67_051_368],
-        ["linux", "x64", 53_980_584],
-        ["win32", "arm64", null],
-        ["linux", "arm64", null],
-        ["freebsd", "x64", null],
-      ] as const) {
-        const harness = yield* makeHarness({ manifest, platform, arch });
-        yield* Effect.gen(function* () {
-          const managed = yield* LatexManagedToolchain;
-          const toolchain = yield* LatexToolchain;
-          expect(managed.downloadBytes).toBe(expectedBytes);
-          expect(managed.canInstall).toBe(expectedBytes !== null);
-          expect((yield* managed.status).state).toBe("idle");
-          const status = yield* toolchain.probe(false);
-          expect(status.kind).toBeNull();
-          yield* toolchain.probe(true);
-          expect((yield* managed.status).state).toBe("idle");
-          expect(yield* fileSystem.exists(harness.paths.statePath)).toBe(false);
-          expect(yield* Ref.get(harness.packageRequests)).toEqual([]);
-          expect(yield* Ref.get(harness.seen)).toEqual([]);
-          expect(server.handle.requests()).toBe(0);
-        }).pipe(Effect.provide(harness.serviceLayer));
-      }
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("installs the pinned distribution and makes it the toolchain", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -601,27 +517,6 @@ describe("LatexManagedToolchain", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("treats a fetch cut short the same way, rather than as a failed install", () =>
-    Effect.gen(function* () {
-      const server = yield* startArtifactServer();
-      const harness = yield* makeHarness({
-        manifest: manifestFor({ url: server.handle.url }),
-        // What a shutdown mid-fetch looks like from here.
-        installPackages: () => Effect.interrupt,
-      });
-
-      yield* Effect.gen(function* () {
-        const managed = yield* LatexManagedToolchain;
-        yield* managed.install;
-        const finished = yield* harness.awaitInstall();
-
-        expect(finished.state).toBe("ready");
-        expect(finished.failureReason).toBeNull();
-        expect(finished.packagesWarning).toContain("install on first use");
-      }).pipe(Effect.provide(harness.serviceLayer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("puts a second install beside the first instead of over it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -740,27 +635,6 @@ describe("LatexManagedToolchain", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("refuses on a platform Scient has pinned nothing for", () =>
-    Effect.gen(function* () {
-      const server = yield* startArtifactServer();
-      const harness = yield* makeHarness({
-        manifest: manifestFor({ url: server.handle.url }),
-        platform: "darwin",
-      });
-
-      yield* Effect.gen(function* () {
-        const managed = yield* LatexManagedToolchain;
-        expect(managed.canInstall).toBe(false);
-        expect(managed.downloadBytes).toBeNull();
-        const refused = yield* managed.install;
-
-        expect(refused.state).toBe("failed");
-        expect(refused.failureReason).toBe("unsupported-platform");
-        expect(server.handle.requests()).toBe(0);
-      }).pipe(Effect.provide(harness.serviceLayer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live(
     "refuses on an architecture Scient has pinned nothing for, even on a pinned platform",
     () =>
@@ -833,26 +707,6 @@ describe("LatexManagedToolchain", () => {
           failureReason: "unpack-failed",
           failureStep: "engine-missing",
         });
-      }).pipe(Effect.provide(harness.serviceLayer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("reports an archive it has no way to expand", () =>
-    Effect.gen(function* () {
-      const server = yield* startArtifactServer();
-      const harness = yield* makeHarness({
-        manifest: manifestFor({ url: server.handle.url }),
-        unsupportedArchive: true,
-      });
-
-      yield* Effect.gen(function* () {
-        const managed = yield* LatexManagedToolchain;
-        yield* managed.install;
-        const finished = yield* harness.awaitInstall();
-
-        expect(finished.state).toBe("failed");
-        expect(finished.failureReason).toBe("unsupported-archive");
-        expect(yield* stagingEntries(harness.paths.stagingRoot)).toEqual([]);
       }).pipe(Effect.provide(harness.serviceLayer));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

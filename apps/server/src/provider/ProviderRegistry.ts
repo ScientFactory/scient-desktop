@@ -71,6 +71,8 @@ import { makeScientProviderReload } from "./ScientProviderReload.ts";
 import {
   makeScientProviderTransientState,
   overlayScientProviderTransientState,
+  withoutAccountFailure,
+  type AccountChange,
 } from "./ScientProviderTransientState.ts";
 import {
   makeScientProviderNativeInventory,
@@ -181,8 +183,14 @@ export interface ProviderRegistryShape {
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
 
-  /** Refresh usage limits without login-shell PATH, maintenance, or full health probes. */
-  readonly refreshUsageLimits: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+  /**
+   * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
+   * `fresh` marks a user's refresh; see `ManagedServerProvider.refreshUsage`.
+   */
+  readonly refreshUsageLimits: (
+    instanceId?: ProviderInstanceId,
+    options?: { readonly fresh?: boolean },
+  ) => Effect.Effect<void>;
 
   /**
    * Refresh one instance without substituting cached state when its live probe
@@ -201,6 +209,8 @@ export interface ProviderRegistryShape {
    */
   readonly refreshInstanceAfterAccountChange: (
     instanceId: ProviderInstanceId,
+    /** SCIENT-FORK: which sign-in changed, and what proves it. */
+    change?: AccountChange,
   ) => Effect.Effect<ReadonlyArray<ServerProvider>, ProviderRegistryRefreshError>;
 
   // SCIENT-FORK:START — a waiting sign-in reads fresh account evidence without publishing it.
@@ -291,7 +301,7 @@ export interface ProviderRegistryShape {
    * extend this action map without adding driver-scoped APIs.
    */
   readonly setProviderMaintenanceActionState: (input: {
-    readonly instanceId: ProviderInstanceId;
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
     readonly action: ProviderMaintenanceActionKind;
     readonly state: ServerProviderUpdateState | null;
     readonly targetVersion?: string | undefined;
@@ -315,6 +325,14 @@ export interface ProviderRegistryShape {
   readonly setProviderAuthenticationFailure: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly message: string;
+    /** SCIENT-FORK: only this model account of the provider's list needs a sign-in. */
+    readonly account?: string;
+  }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+  /** SCIENT-FORK: a turn on this model account succeeded; drop the account's own failure. */
+  readonly clearProviderAccountAuthenticationFailure: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly account: string;
   }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /** Overlay the current derived app-private runtime summary without persisting operation state. */
@@ -354,6 +372,31 @@ const makeManualProviderMaintenanceCapabilities = (provider: ProviderDriverKind)
 
 const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
   (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
+
+/** A select that arrives without a default keeps the cached one while it is still offered. */
+const retainSelectDefaults = (
+  capabilities: ServerProvider["models"][number]["capabilities"],
+  previous: ServerProvider["models"][number]["capabilities"],
+): ServerProvider["models"][number]["capabilities"] => {
+  if (!capabilities?.optionDescriptors || !previous?.optionDescriptors) return capabilities;
+  let changed = false;
+  const optionDescriptors = capabilities.optionDescriptors.map((descriptor) => {
+    if (descriptor.type !== "select" || descriptor.currentValue !== undefined) return descriptor;
+    const cached = previous.optionDescriptors?.find(
+      (candidate) => candidate.id === descriptor.id && candidate.type === "select",
+    );
+    const currentValue = cached?.type === "select" ? cached.currentValue : undefined;
+    if (
+      currentValue === undefined ||
+      !descriptor.options.some((option) => option.id === currentValue)
+    ) {
+      return descriptor;
+    }
+    changed = true;
+    return { ...descriptor, currentValue };
+  });
+  return changed ? { ...capabilities, optionDescriptors } : capabilities;
+};
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
 
@@ -500,9 +543,12 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const retainCapabilities = !hasModelCapabilities(model) && hasModelCapabilities(previousModel);
+    const capabilities =
+      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+        ? previousModel.capabilities
+        : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
-    if (!retainCapabilities && !retainDefault) {
+    if (capabilities === model.capabilities && !retainDefault) {
       return model;
     }
     const aliases = retainDefault
@@ -510,7 +556,7 @@ const mergeProviderModels = (
       : undefined;
     return {
       ...model,
-      ...(retainCapabilities ? { capabilities: previousModel.capabilities } : {}),
+      ...(capabilities === model.capabilities ? {} : { capabilities }),
       ...(retainDefault
         ? {
             isDefault: true,
@@ -529,20 +575,33 @@ const mergeProviderModels = (
 const carrySavedAntigravityAccount = (
   previousProvider: ServerProvider,
   nextProvider: ServerProvider,
-): Pick<ServerProvider, "auth" | "status"> | undefined => {
+): Pick<ServerProvider, "auth" | "status" | "message"> | undefined => {
   const antigravity = ProviderDriverKind.make("antigravity");
   if (
     nextProvider.driver !== antigravity ||
     previousProvider.driver !== antigravity ||
     !nextProvider.enabled ||
     nextProvider.auth.status !== "unknown" ||
-    previousProvider.auth.status !== "authenticated" ||
+    // SCIENT-FORK:START — a refusal (`auth.rejected`) also stays until a verified session.
+    (previousProvider.auth.status !== "authenticated" && previousProvider.auth.rejected !== true) ||
+    // SCIENT-FORK:END
     (nextProvider.auth.type !== undefined &&
       nextProvider.auth.type !== previousProvider.auth.type) ||
     (!nextProvider.installed && nextProvider.status !== "warning")
   ) {
     return undefined;
   }
+  // SCIENT-FORK:START — a failed probe's message names its own failure; others only say unchecked.
+  if (previousProvider.auth.rejected === true) {
+    return {
+      auth: previousProvider.auth,
+      status: nextProvider.status,
+      ...(nextProvider.status === "error" || previousProvider.message === undefined
+        ? {}
+        : { message: previousProvider.message }),
+    };
+  }
+  // SCIENT-FORK:END
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
   return { auth: previousProvider.auth, status };
@@ -789,6 +848,11 @@ export const layer = Layer.effect(
     const scientTransientState = yield* makeScientProviderTransientState();
     const { authenticationFailuresRef } = scientTransientState;
     const nativeInventory = yield* makeScientProviderNativeInventory;
+    // Settled once the reload helpers exist; a credential change waits for it.
+    const verifyAfterCredentialChange =
+      yield* Deferred.make<
+        (instanceId: ProviderInstanceId, changedAt: number) => Effect.Effect<void>
+      >();
     const inventoryEpoch = yield* Random.nextInt;
     let nextInventoryGeneration = 0;
     const inventoryGenerations = new WeakMap<ProviderInstance, string>();
@@ -977,31 +1041,43 @@ export const layer = Layer.effect(
 
     const setProviderMaintenanceActionState = Effect.fn("setProviderMaintenanceActionState")(
       function* (input: {
-        readonly instanceId: ProviderInstanceId;
+        readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
         readonly action: "update";
         readonly state: ServerProviderUpdateState | null;
         readonly targetVersion?: string | undefined;
       }) {
+        const targetIds = new Set(input.instanceIds);
+        if (targetIds.size === 0) {
+          return yield* Ref.get(providersRef);
+        }
         yield* Ref.update(maintenanceActionStatesRef, (previous) => {
           const next = new Map(previous);
-          if (input.state === null || input.state.status === "idle") {
-            next.delete(input.instanceId);
-          } else {
-            next.set(input.instanceId, { update: input.state, targetVersion: input.targetVersion });
+          for (const instanceId of targetIds) {
+            if (input.state === null || input.state.status === "idle") {
+              next.delete(instanceId);
+            } else {
+              next.set(instanceId, { update: input.state, targetVersion: input.targetVersion });
+            }
           }
           return next;
         });
 
         const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
+        const matchingProviders = existingProviders.filter((candidate) =>
+          targetIds.has(candidate.instanceId),
         );
-        if (!matchingProvider) {
+        if (matchingProviders.length === 0) {
           return existingProviders;
         }
 
-        const nextProvider = yield* applyProviderTransientState(matchingProvider);
-        return yield* upsertProviders([nextProvider], {
+        const nextProviders = yield* Effect.forEach(
+          matchingProviders,
+          applyProviderTransientState,
+          {
+            concurrency: "unbounded",
+          },
+        );
+        return yield* upsertProviders(nextProviders, {
           persist: false,
         });
       },
@@ -1111,6 +1187,36 @@ export const layer = Layer.effect(
         Effect.andThen(providerSource.getSnapshot),
       );
       return yield* correlateSnapshotWithSource(providerSource, nextProvider);
+    });
+
+    // A turn on a model account succeeded, so its own failure is over. The published snapshot
+    // carries the overlay, so the source's own snapshot is published again without it.
+    const clearProviderAccountAuthenticationFailure = Effect.fn(
+      "ProviderRegistry.clearProviderAccountAuthenticationFailure",
+    )(function* (input: { readonly instanceId: ProviderInstanceId; readonly account: string }) {
+      const accounts =
+        (yield* Ref.get(providersRef)).find(
+          (candidate) => candidate.instanceId === input.instanceId,
+        )?.connection?.accounts ?? [];
+      const changed = yield* Ref.modify(authenticationFailuresRef, (previous) => {
+        const current = previous.get(input.instanceId);
+        const remaining =
+          current === undefined
+            ? undefined
+            : withoutAccountFailure(current, input.account, accounts);
+        if (remaining === current) return [false, previous];
+        const next = new Map(previous);
+        if (remaining === undefined) next.delete(input.instanceId);
+        else next.set(input.instanceId, remaining);
+        return [true, next];
+      });
+      const instance = changed ? yield* instanceRegistry.getInstance(input.instanceId) : undefined;
+      if (instance === undefined) return yield* Ref.get(providersRef);
+      const source = buildSnapshotSource(instance);
+      return yield* source.getSnapshot.pipe(
+        Effect.flatMap((provider) => correlateSnapshotWithSource(source, provider)),
+        Effect.flatMap(syncProvider),
+      );
     });
     // SCIENT-FORK:END
 
@@ -1480,6 +1586,16 @@ export const layer = Layer.effect(
             ).pipe(Effect.forkScoped);
           }
           // SCIENT-FORK:END
+          // SCIENT-FORK:START — a sign-in saved outside Scient, such as in a terminal, is verified.
+          const credentialChanges = instance.credentialChanges;
+          if (credentialChanges) {
+            yield* Stream.runForEach(credentialChanges, ({ changedAt }) =>
+              Deferred.await(verifyAfterCredentialChange).pipe(
+                Effect.flatMap((verify) => verify(instance.instanceId, changedAt)),
+              ),
+            ).pipe(Effect.forkScoped);
+          }
+          // SCIENT-FORK:END
           if (instance.workspaceRescans) {
             yield* Stream.runForEach(instance.workspaceRescans, (cwd) =>
               Queue.offer(workspaceRescans, { instance, cwd }),
@@ -1613,6 +1729,22 @@ export const layer = Layer.effect(
       syncProvider,
       authenticationFailuresRef,
     });
+    yield* Deferred.succeed(
+      verifyAfterCredentialChange,
+      Effect.fn("ProviderRegistry.verifyAfterCredentialChange")(function* (
+        instanceId: ProviderInstanceId,
+        changedAt: number,
+      ) {
+        // Only a sign-in saved after the failure, of the provider's own sign-in, can end it.
+        const failure = (yield* Ref.get(authenticationFailuresRef)).get(instanceId);
+        if (failure === undefined || failure.accounts !== undefined) return;
+        if (changedAt <= failure.failedAt) return;
+        yield* refreshInstanceAfterAccountChange(instanceId, {
+          onlyIfAuthenticated: true,
+          changedAt,
+        }).pipe(Effect.ignoreCause({ log: true }));
+      }),
+    );
     // SCIENT-FORK:END
 
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
@@ -1952,13 +2084,15 @@ export const layer = Layer.effect(
       }
     });
 
-    const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (instance: ProviderInstance) {
+    const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
+      instance: ProviderInstance,
+      fresh: boolean,
+    ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot.refreshUsage.pipe(
-        Effect.andThen(providerSource.getSnapshot),
-        Effect.exit,
-      );
+      const result = yield* instance.snapshot
+        .refreshUsage({ fresh })
+        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1982,7 +2116,7 @@ export const layer = Layer.effect(
     const runAllUsageLimits = syncLiveSourcesAndContinue.pipe(
       Effect.andThen(Ref.get(liveSubsRef)),
       Effect.flatMap((instances) =>
-        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance), {
+        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance, false), {
           concurrency: "unbounded",
           discard: true,
         }),
@@ -2028,15 +2162,25 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
+      options?: { readonly fresh?: boolean },
     ) {
-      if (instanceId === undefined) {
+      const fresh = options?.fresh === true;
+      // A user's refresh does not join an automatic one, which may skip a recent read.
+      if (instanceId === undefined && !fresh) {
         yield* refreshAllUsageLimits();
         return;
       }
       yield* syncLiveSourcesAndContinue;
-      const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-      if (!instance) return;
-      yield* refreshOneUsage(instance);
+      const live = yield* Ref.get(liveSubsRef);
+      if (instanceId === undefined) {
+        yield* Effect.forEach(live.values(), (instance) => refreshOneUsage(instance, true), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+        return;
+      }
+      const instance = live.get(instanceId);
+      if (instance) yield* refreshOneUsage(instance, fresh);
     });
 
     return {
@@ -2068,8 +2212,8 @@ export const layer = Layer.effect(
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
       ),
-      refreshUsageLimits: (instanceId?: ProviderInstanceId) =>
-        refreshUsageLimits(instanceId).pipe(
+      refreshUsageLimits: (instanceId, options) =>
+        refreshUsageLimits(instanceId, options).pipe(
           Effect.catchCause(recoverRefreshFailure),
           Effect.asVoid,
         ),
@@ -2085,6 +2229,7 @@ export const layer = Layer.effect(
       setProviderMaintenanceActionState,
       setProviderConnectionOperation,
       setProviderAuthenticationFailure,
+      clearProviderAccountAuthenticationFailure,
       setProviderManagedRuntimeSummary,
       get streamChanges() {
         return Stream.fromPubSub(changesPubSub);

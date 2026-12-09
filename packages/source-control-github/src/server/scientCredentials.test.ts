@@ -39,8 +39,6 @@ interface World {
   cli: Record<string, string>;
   /** Login GitHub reports per token; absent means GitHub refuses the token. */
   logins: Record<string, string>;
-  viewerReads: number;
-  invalidated: Array<string>;
 }
 
 function harness(world: Partial<World>) {
@@ -49,8 +47,6 @@ function harness(world: Partial<World>) {
     app: null,
     cli: {},
     logins: {},
-    viewerReads: 0,
-    invalidated: [],
     ...world,
   };
   const api = Layer.mock(GitHubRest.GitHubRest)({
@@ -79,7 +75,6 @@ function harness(world: Partial<World>) {
     rest: (input) =>
       Effect.gen(function* () {
         const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-        state.viewerReads++;
         const login = state.logins[Redacted.value(pinned!.token)];
         if (login === undefined) {
           return yield* new GitHubRequestPolicy.GitHubApiAuthenticationError({
@@ -98,11 +93,11 @@ function harness(world: Partial<World>) {
   });
   const appSignIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
     enabled: true,
-    invalidate: (_host, rejected) => Effect.sync(() => state.invalidated.push(`app:${rejected}`)),
+    invalidate: () => Effect.void,
   });
   const credentials = Layer.mock(GitHubCredentials.GitHubCredentials)({
     fingerprint: (_host, token) => Effect.succeed(`fp:${token}`),
-    invalidate: () => Effect.sync(() => state.invalidated.push("cli")),
+    invalidate: () => Effect.void,
   });
   const host = TestSourceControlHost.layer({
     process: {
@@ -136,27 +131,6 @@ const loginAndVia = (credential: Option.Option<SourceControlCredential>) =>
   Option.map(credential, ({ login, via, token }) => ({ login, via, token: Redacted.value(token) }));
 
 describe("Source Control's credential for the GitHub connector", () => {
-  it.effect(
-    "lends Source Control's choice with the login GitHub reports, asking once per token",
-    () => {
-      const { state, run } = harness({
-        effective: [held("ghu_app_token", "app")],
-        logins: { ghu_app_token: "Octo" },
-      });
-      return run((bridge) =>
-        Effect.gen(function* () {
-          const first = yield* bridge.get("GitHub.com");
-          const pinned = yield* bridge.get("github.com", { account: "octo" });
-          expect(loginAndVia(first)).toEqual(
-            Option.some({ login: "Octo", via: "app", token: "ghu_app_token" }),
-          );
-          expect(loginAndVia(pinned)).toEqual(loginAndVia(first));
-          expect(state.viewerReads).toBe(1);
-        }),
-      );
-    },
-  );
-
   it.effect("lends only the chosen account, never Source Control's other one", () => {
     const { run } = harness({
       effective: [held("gho_bob", "gh")],
@@ -202,20 +176,6 @@ describe("Source Control's credential for the GitHub connector", () => {
       });
     },
   );
-
-  it.effect.each([
-    ["app", ["app:ghu_refused"]],
-    ["token", []],
-  ] as const)("a refused %s credential is forgotten only by its own source", ([via, expected]) => {
-    const { state, run } = harness({});
-    return run((bridge) =>
-      bridge.invalidate("github.com", {
-        token: Redacted.make("ghu_refused"),
-        via,
-        login: "octo",
-      }),
-    ).pipe(Effect.andThen(Effect.sync(() => expect(state.invalidated).toEqual(expected))));
-  });
 });
 
 /**

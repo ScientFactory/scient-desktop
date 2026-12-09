@@ -1,11 +1,11 @@
 import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationSections,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
+  type T3AcpInstructionState,
   type T3AcpPromptWithInstructionsInput,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
@@ -36,7 +36,7 @@ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
 ### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: [id]\` in a later response, once the start result shows the ID, before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: [id]\` in a later response, once the start result shows the ID, before you end your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
 `;
 
 export const SCIENT_CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = scientAgentCopy(
@@ -44,7 +44,10 @@ export const SCIENT_CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = scientAgentCopy(
 );
 
 /** Scient's awareness carries the browser text, gated on the browser grant. */
-const ACP_BROWSER_BLOCK = `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n\n`;
+const withoutBrowserTools = (state: T3AcpInstructionState): T3AcpInstructionState => ({
+  ...state,
+  hasBrowserTools: false,
+});
 
 /** Prompt-delivered awareness goes first, inside the instructions block. */
 const withAwareness = (awareness: string | undefined) =>
@@ -63,9 +66,13 @@ export function buildScientAcpPromptWithInstructions(
 ): string {
   return t3AcpPromptWithInstructions({
     ...input,
+    state: withoutBrowserTools(input.state),
+    ...(input.previousState === undefined
+      ? {}
+      : { previousState: withoutBrowserTools(input.previousState) }),
     content: {
       wrapperElement: "scient_instructions",
-      rewrite: (text) => scientAgentCopy(text.replace(ACP_BROWSER_BLOCK, "")),
+      rewrite: scientAgentCopy,
       orchestration: withAwareness(awareness),
     },
   });
@@ -80,8 +87,10 @@ export function buildScientOrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   readonly awareness?: string;
   /** A provider's own tool guidance, in upstream's words. */
   readonly providerInstructions?: string;
@@ -92,6 +101,8 @@ export function buildScientOrchestrationPrompt(input: {
     ...(input.providerInstructions === undefined
       ? {}
       : { providerInstructions: scientAgentCopy(input.providerInstructions) }),
+    // Scient's awareness carries the browser text.
+    hasBrowserTools: false,
     instructions: withAwareness(input.awareness),
     deviceInstructions: SCIENT_DEVICE_TOOL_INSTRUCTIONS,
     wrapperElement: "scient_orchestration_instructions",
@@ -99,10 +110,10 @@ export function buildScientOrchestrationPrompt(input: {
 }
 
 /**
- * OpenCode's per-message Scient awareness already carries the device block for
- * sessions holding `device`, so this system text stays orchestration only.
+ * OpenCode's per-message Scient awareness already carries the device and browser
+ * blocks for sessions holding them, so this system text stays orchestration only.
  */
 export const buildScientOrchestrationSystemPrompt = (hasT3Mcp: boolean): string | undefined =>
-  t3OrchestrationSystemPrompt(hasT3Mcp, false) === undefined
+  t3OrchestrationSystemPrompt(hasT3Mcp, false, false) === undefined
     ? undefined
     : SCIENT_ORCHESTRATION_INSTRUCTIONS;

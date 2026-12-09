@@ -1,6 +1,7 @@
 import type { Loader, Spec as VegaSpec, View } from "vega";
 import type { Result as VegaEmbedResult, VisualizationSpec } from "vega-embed";
 
+import { isRecord } from "./chartJson";
 import { SCIENT_CHART_SERIES_COLORS } from "./chartPalette";
 import {
   type ParsedVegaLiteSource,
@@ -26,7 +27,7 @@ const MICRO_CROSS_CURSOR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="white" stroke-linecap="round" stroke-width="3"/><path d="M8 3v10M3 8h10" fill="none" stroke="#171717" stroke-linecap="round" stroke-width="1"/></svg>';
 
 /** Compact, dual-contrast inspection cursor with a native crosshair fallback. */
-export const SCIENT_VEGA_TOOLTIP_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+const SCIENT_VEGA_TOOLTIP_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   MICRO_CROSS_CURSOR_SVG,
 )}") 8 8, crosshair`;
 
@@ -89,7 +90,7 @@ function isRedundantFitWarning(
   return fit === "fit-x" ? containerWidth : containerHeight;
 }
 
-export function normalizedVegaLiteError(cause: unknown): Error {
+function normalizedVegaLiteError(cause: unknown): Error {
   if (cause instanceof Error && cause.message.trim().length > 0) {
     const line = cause.message.split("\n").find((value) => value.trim().length > 0);
     return new Error(line?.trim() || "Vega-Lite could not render this chart.", { cause });
@@ -273,7 +274,7 @@ const X_LABEL_ANGLE_CONFIG_SCOPES = [
 ] as const;
 
 /** Whether the chart's own config already sets the angle of its category labels. */
-export function authorSetsXLabelAngle(spec: unknown): boolean {
+function authorSetsXLabelAngle(spec: unknown): boolean {
   const config = isRecord(spec) ? spec.config : null;
   return (
     isRecord(config) &&
@@ -285,7 +286,7 @@ export function authorSetsXLabelAngle(spec: unknown): boolean {
 }
 
 /** `null` leaves category label angles to the chart and to Vega-Lite. */
-export function vegaLiteThemeConfig(
+function vegaLiteThemeConfig(
   theme: VegaLiteTheme,
   xCategoryLabelAngle: XCategoryLabelAngle | null = 0,
 ): Record<string, unknown> {
@@ -347,10 +348,6 @@ export function vegaLiteThemeConfig(
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function hasEncodedProperty(encode: Record<string, unknown>, property: string): boolean {
   return ["enter", "update", "hover"].some((phase) => {
     const encodedPhase = encode[phase];
@@ -379,7 +376,7 @@ function applyTooltipCursorDefaults(marks: unknown): void {
 }
 
 /** Adds only runtime presentation defaults; the authored Vega-Lite source is untouched. */
-export function applyScientVegaRuntimeDefaults(spec: VegaSpec): VegaSpec {
+function applyScientVegaRuntimeDefaults(spec: VegaSpec): VegaSpec {
   applyTooltipCursorDefaults(spec.marks);
   return spec;
 }
@@ -434,7 +431,7 @@ function isCategoryAxis(
  * The labels of every horizontal category axis drawn at `angle`, left to right. Number axes
  * hide their own overlapping labels, and an axis at another angle has one the chart set itself.
  */
-export function categoryAxisLabels(
+function categoryAxisLabels(
   view: Pick<View, "scale" | "scenegraph">,
   angle: XCategoryLabelAngle,
 ): ReadonlyArray<ReadonlyArray<AxisLabelBox>> {
@@ -470,7 +467,7 @@ export function categoryAxisLabels(
   return axes;
 }
 
-export function axisLabelsCollide(
+function axisLabelsCollide(
   axes: ReadonlyArray<ReadonlyArray<AxisLabelBox>>,
   angle: XCategoryLabelAngle,
 ): boolean {

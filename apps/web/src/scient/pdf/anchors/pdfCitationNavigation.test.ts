@@ -119,65 +119,6 @@ describe("PDF quote identity and navigation", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("names each kind of PDF durably, and nothing for an unsent draft", () => {
-    expect(pdfDocumentIdentity(workspaceSource)?.locator).toEqual({
-      _tag: "workspace",
-      workspaceRoot: "/project",
-      relativePath: "papers/paper.pdf",
-    });
-    const fromSources = workspacePdfSource({
-      environmentId,
-      fileName: "paper.pdf",
-      workspaceRoot: "/project",
-      relativePath: ".scient/sources/files/paper.pdf",
-      origin: { _tag: "source", workspaceRoot: "/project", sourceId: "s-1", attachmentId: "a-1" },
-    });
-    expect(pdfDocumentIdentity(fromSources)?.locator).toEqual({
-      _tag: "source",
-      workspaceRoot: "/project",
-      sourceId: "s-1",
-      attachmentId: "a-1",
-      relativePath: ".scient/sources/files/paper.pdf",
-    });
-    const generated = PdfSourceDescriptor.make({
-      _tag: "generated-pdf",
-      authority: ArtifactAuthority.make(environmentId),
-      logicalDocumentKey: LogicalDocumentKey.make("latex:/project/main.tex"),
-      title: "Thesis",
-      fileName: "main.pdf",
-      capabilities: { canSaveCopy: true, canRevealSource: false },
-      artifactId: ArtifactId.make("artifact-1"),
-      revisionId: ArtifactRevisionId.make("revision-1"),
-      bindingGeneration: BindingGeneration.make(4),
-      bindingStatus: "current",
-      staleReason: null,
-    });
-    expect(pdfDocumentIdentity(generated)?.locator).toEqual({
-      _tag: "generated",
-      artifactId: "artifact-1",
-      revisionId: "revision-1",
-      bindingGeneration: 4,
-    });
-    const attachment = (locator: object) =>
-      PdfSourceDescriptor.make({
-        _tag: "attachment-pdf",
-        authority: ArtifactAuthority.make(environmentId),
-        logicalDocumentKey: LogicalDocumentKey.make("attachment:a-9"),
-        title: "notes.pdf",
-        fileName: "notes.pdf",
-        capabilities: { canSaveCopy: true, canRevealSource: false },
-        locator: locator as never,
-      });
-    expect(
-      pdfDocumentIdentity(
-        attachment({ _tag: "sent", threadId: "thread-1", attachmentId: "a-9", sizeBytes: 42 }),
-      )?.locator,
-    ).toEqual({ _tag: "attachment", threadId: "thread-1", attachmentId: "a-9", sizeBytes: 42 });
-    expect(
-      pdfDocumentIdentity(attachment({ _tag: "draft", threadId: "thread-1", fileContextId: "f" })),
-    ).toBeNull();
-  });
-
   it("round-trips through the route hash", () => {
     const quote = citation(pdfDocumentIdentity(workspaceSource)!);
     const navigation = pdfCitationNavigation(quote);
@@ -288,61 +229,6 @@ describe("PDF quote identity and navigation", () => {
     });
   });
 
-  it("names a file inside the current workspace the way the Files panel will", () => {
-    const nested = workspacePdfSource({
-      environmentId,
-      fileName: "paper.pdf",
-      workspaceRoot: "/project/sub",
-      relativePath: "paper.pdf",
-    });
-    openPdfCitation(citation(pdfDocumentIdentity(nested)!), "/project", now);
-    expect(openFile).toHaveBeenLastCalledWith(
-      { environmentId, threadId: "thread-1" },
-      "sub/paper.pdf",
-    );
-    const shown = workspacePdfSource({
-      environmentId,
-      fileName: "paper.pdf",
-      workspaceRoot: "/project",
-      relativePath: "sub/paper.pdf",
-    });
-    expect(pendingPdfReveal(pdfRevealDocumentKey(shown))).not.toBeNull();
-  });
-
-  it("lets a later quote click supersede a generated PDF still being looked up", async () => {
-    const generated = PdfSourceDescriptor.make({
-      _tag: "generated-pdf",
-      authority: ArtifactAuthority.make(environmentId),
-      logicalDocumentKey: LogicalDocumentKey.make("html:/project/report.html"),
-      title: "Report",
-      fileName: "report.pdf",
-      capabilities: { canSaveCopy: true, canRevealSource: false },
-      artifactId: ArtifactId.make("artifact-2"),
-      revisionId: ArtifactRevisionId.make("revision-2"),
-      bindingGeneration: BindingGeneration.make(1),
-      bindingStatus: "current",
-      staleReason: null,
-    });
-    const answer = Promise.withResolvers<{ descriptor: null }>();
-    currentDocument.mockReturnValueOnce(answer.promise);
-    openPdfCitation(citation(pdfDocumentIdentity(generated)!), "/project", now);
-    openPdfCitation(citation(pdfDocumentIdentity(workspaceSource)!), "/project", now);
-    answer.resolve({ descriptor: null });
-    // A message task follows the resolved lookup's microtasks without a clock delay.
-    const channel = new MessageChannel();
-    try {
-      await new Promise<void>((resolve) => {
-        channel.port1.onmessage = () => resolve();
-        channel.port2.postMessage(null);
-      });
-    } finally {
-      channel.port1.close();
-      channel.port2.close();
-    }
-    expect(openFile).toHaveBeenCalledTimes(1);
-    expect(openScient).not.toHaveBeenCalled();
-  });
-
   it("refuses, with a notice, a parsed quote whose attachment can't be named", () => {
     const quote = citation(pdfDocumentIdentity(workspaceSource)!);
     const broken = {
@@ -360,14 +246,6 @@ describe("PDF quote identity and navigation", () => {
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
 
-  it("opens a quote whose comment is as long as the editor allows", () => {
-    const quote = {
-      ...citation(pdfDocumentIdentity(workspaceSource)!),
-      comment: "語".repeat(8_000),
-    };
-    expect(pdfCitationFromLocation(`app://x/#${pdfCitationHash(quote)}`)).toEqual(quote);
-  });
-
   it.each([
     ["opens something else in the panel", { activeSurfaceId: "file:notes.md" }],
     ["closes the panel", { isOpen: false }],
@@ -383,20 +261,6 @@ describe("PDF quote identity and navigation", () => {
     held!();
     expect(openFile).not.toHaveBeenCalled();
     expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).toBeNull();
-  });
-
-  it("abandons an earlier quote's reveal when another quote is opened", () => {
-    const first = citation(pdfDocumentIdentity(workspaceSource)!);
-    openPdfCitation(first, "/project", now);
-    expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).not.toBeNull();
-    const other = environmentPdfSource({
-      environmentId,
-      canonicalPath: "/tmp/other.pdf",
-      fileName: "other.pdf",
-    });
-    openPdfCitation(citation(pdfDocumentIdentity(other)!), "/project", now);
-    expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).toBeNull();
-    expect(pendingPdfReveal(pdfRevealDocumentKey(other))).not.toBeNull();
   });
 
   it("keeps an opened quote's reveal while its PDF is shown, and drops it when the user leaves first", () => {

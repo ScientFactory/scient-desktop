@@ -7,6 +7,8 @@ export interface CdpRelayTarget {
     sessionId: string | undefined,
     /** The extra session that sent it, such as a viewer's; the main connection has none. */
     owner?: string,
+    /** Marks the frame-tree snapshot boundary before the host finishes the command. */
+    received?: () => void,
   ) => Promise<unknown>;
   readonly sessionDetached?: (owner: string) => void;
   /** Whether a page session, by owner as `send` names it, gets the page's screencast frames. */
@@ -15,6 +17,8 @@ export interface CdpRelayTarget {
   readonly ackScreencastFrame: (frameId: number) => void;
   /** The page's own CDP target id; Playwright keys the main frame by it. */
   readonly targetId: () => Promise<string>;
+  /** An out-of-process frame's own debugger session, by its target id, while it is attached. */
+  readonly frameSession?: (targetId: string) => string | undefined;
   readonly url: () => string;
   readonly title: () => string;
   readonly userAgent: () => string;
@@ -26,6 +30,17 @@ export interface CdpRelayConnection {
   readonly receive: (raw: string) => void;
   readonly event: (method: string, params: unknown, sessionId: string | undefined) => void;
 }
+
+const EXTRA_PAGE_NETWORK_EVENTS: ReadonlySet<string> = new Set([
+  "Network.requestWillBeSent",
+  "Network.responseReceived",
+  "Network.requestWillBeSentExtraInfo",
+  "Network.responseReceivedExtraInfo",
+  "Network.dataReceived",
+  "Network.loadingFinished",
+  "Network.loadingFailed",
+]);
+const EXTRA_PAGE_RUNTIME_EVENTS: ReadonlySet<string> = new Set(["Runtime.consoleAPICalled"]);
 
 interface CdpCommand {
   readonly id: number;
@@ -80,11 +95,48 @@ export function createCdpRelayConnection(
   close: () => void,
 ): CdpRelayConnection {
   let closed = false;
+  let initialized = false;
+  let initialization: Promise<void> | undefined;
+  let releaseInitialization: (() => void) | undefined;
+  let initialEvents: Array<string> | undefined;
+  let initialEventSize = 0;
+  const closeRelay = () => {
+    closed = true;
+    initialEvents = undefined;
+    initialEventSize = 0;
+    releaseInitialization?.();
+    releaseInitialization = undefined;
+    close();
+  };
+  const finishInitialization = () => {
+    const pending = initialEvents;
+    initialized = true;
+    initialEvents = undefined;
+    initialEventSize = 0;
+    if (!closed) for (const message of pending ?? []) write(message);
+    releaseInitialization?.();
+    releaseInitialization = undefined;
+    initialization = undefined;
+  };
   const send = (message: Record<string, unknown>) => {
-    if (closed) return;
+    if (closed) return false;
     if (fitsPayloadBudget(message)) {
-      write(JSON.stringify(message));
-      return;
+      const encoded = JSON.stringify(message);
+      // Playwright installs renderer listeners after its first frame-tree reply. Other
+      // sessions can consume events immediately, including viewers and raw CDP callers.
+      if (
+        initialEvents !== undefined &&
+        message["sessionId"] === PAGE_SESSION_ID &&
+        typeof message["method"] === "string" &&
+        /^(?:(?:Page|Runtime)\.|Target\.(?:attachedToTarget|detachedFromTarget)$)/.test(
+          message["method"],
+        )
+      ) {
+        initialEventSize += encoded.length;
+        if (initialEventSize > MAX_CDP_PAYLOAD_SIZE) closeRelay();
+        else initialEvents.push(encoded);
+      } else write(encoded);
+      return !closed;
     }
     // An error reply fails only that command. A dropped event would leave
     // Playwright out of step with the page, so the relay closes instead.
@@ -96,15 +148,19 @@ export function createCdpRelayConnection(
           ...(message["sessionId"] === undefined ? {} : { sessionId: message["sessionId"] }),
         }),
       );
-      return;
+      return false;
     }
-    closed = true;
-    close();
+    closeRelay();
+    return false;
   };
   let attached = false;
   let downloadEventsEnabled = false;
   /** Relay-created page sessions share one real debugger; child frame sessions retain their own ids. */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  /** A client's own session on an out-of-process frame: its relay id, to the frame's debugger session. */
+  const frameSessions = new Map<string, string>();
+  const extraNetworkEnabled = new Set<string>();
+  const extraRuntimeEnabled = new Set<string>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -178,14 +234,21 @@ export function createCdpRelayConnection(
         return { sessionId: newSession("browser") };
       case "Target.attachToTarget": {
         const targetId = command.params?.["targetId"];
-        if (targetId !== (await target.targetId()))
-          throw new Error("Only this preview tab's page can be attached.");
-        return { sessionId: newSession("page") };
+        if (targetId === (await target.targetId())) return { sessionId: newSession("page") };
+        const frame = typeof targetId === "string" ? target.frameSession?.(targetId) : undefined;
+        if (frame === undefined)
+          throw new Error("Only this preview tab's page and its frames can be attached.");
+        const sessionId = `t3-preview-frame-${++sessionSequence}`;
+        frameSessions.set(sessionId, frame);
+        return { sessionId };
       }
       case "Target.detachFromTarget": {
         const sessionId = command.params?.["sessionId"];
+        if (typeof sessionId === "string" && frameSessions.delete(sessionId)) return {};
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
+          extraNetworkEnabled.delete(sessionId);
+          extraRuntimeEnabled.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
@@ -211,10 +274,16 @@ export function createCdpRelayConnection(
 
   let runtimeReset: Promise<unknown> | undefined;
 
-  const pageCommand = (command: CdpCommand): Promise<unknown> => {
-    const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
+  const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
+    const child =
+      frameSessions.get(command.sessionId!) ??
+      (sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId);
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
+    if (owner !== undefined) {
+      if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
+      else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
+    }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
       return Promise.resolve({});
@@ -242,6 +311,20 @@ export function createCdpRelayConnection(
       skippedFrames.delete(command.sessionId!);
       releaseHeldFramesWithoutHolders();
     }
+    // A frame can load after the snapshot while Playwright's empty world script waits for the reply.
+    if (
+      command.sessionId === PAGE_SESSION_ID &&
+      command.method === "Page.addScriptToEvaluateOnNewDocument" &&
+      command.params?.["source"] === "" &&
+      typeof command.params["worldName"] === "string"
+    ) {
+      return target.send(
+        command.method,
+        { ...command.params, runImmediately: true },
+        undefined,
+        owner,
+      );
+    }
     // The shared debugger keeps Runtime enabled after an earlier connection, and a repeated
     // enable reports no existing contexts; Playwright waits for them, so reset once per connection.
     if (command.method === "Runtime.enable" && child === undefined) {
@@ -250,7 +333,9 @@ export function createCdpRelayConnection(
         target.send(command.method, command.params ?? {}, undefined, owner),
       );
     }
-    return target.send(command.method, command.params ?? {}, child, owner);
+    return received === undefined
+      ? target.send(command.method, command.params ?? {}, child, owner)
+      : target.send(command.method, command.params ?? {}, child, owner, received);
   };
 
   return {
@@ -263,10 +348,37 @@ export function createCdpRelayConnection(
         return;
       }
       if (!isCommand(command)) return;
-      const result =
+      const initializesPage =
+        !initialized &&
+        initialization === undefined &&
+        command.sessionId === PAGE_SESSION_ID &&
+        command.method === "Page.getFrameTree";
+      if (initializesPage)
+        initialization = new Promise<void>((resolve) => {
+          releaseInitialization = resolve;
+        });
+      const run = () =>
         command.sessionId === undefined || sessions.get(command.sessionId) === "browser"
           ? browserCommand(command)
-          : pageCommand(command);
+          : pageCommand(
+              command,
+              initializesPage
+                ? () => {
+                    if (!closed) initialEvents = [];
+                  }
+                : undefined,
+            );
+      const result =
+        initialization !== undefined &&
+        !initializesPage &&
+        command.sessionId === PAGE_SESSION_ID &&
+        // Crash detection must work even when the renderer never returns its frame tree.
+        command.method !== "Inspector.enable"
+          ? initialization.then(() => {
+              if (closed) throw new Error("The preview relay closed during initialization.");
+              return run();
+            })
+          : run();
       const route = command.sessionId === undefined ? {} : { sessionId: command.sessionId };
       // Reply as commands finish so slow commands cannot block later replies.
       void result.then(
@@ -275,10 +387,14 @@ export function createCdpRelayConnection(
             typeof value === "object" && value !== null && ANNOUNCE in value
               ? (value as { [ANNOUNCE]: Record<string, unknown> })[ANNOUNCE]
               : undefined;
-          send({ id: command.id, result: announce ? {} : (value ?? {}), ...route });
+          const sent = send({ id: command.id, result: announce ? {} : (value ?? {}), ...route });
+          if (initializesPage) {
+            if (sent) finishInitialization();
+            else if (!closed) closeRelay();
+          }
           if (announce) send(announce);
         },
-        (cause: unknown) =>
+        (cause: unknown) => {
           send({
             id: command.id,
             error: {
@@ -286,7 +402,9 @@ export function createCdpRelayConnection(
               message: cause instanceof Error ? cause.message : String(cause),
             },
             ...route,
-          }),
+          });
+          if (initializesPage && !closed) closeRelay();
+        },
       );
     },
     event: (method, params, sessionId) => {
@@ -300,6 +418,9 @@ export function createCdpRelayConnection(
       // Electron reports the page's own events with an empty session id.
       if (sessionId) {
         send({ method, params, sessionId });
+        // A client's own session on that frame gets its events too, such as DOM.setChildNodes.
+        for (const [own, frame] of frameSessions)
+          if (frame === sessionId) send({ method, params, sessionId: own });
         return;
       }
       if (method === "Page.screencastFrame") {
@@ -323,8 +444,19 @@ export function createCdpRelayConnection(
         else target.ackScreencastFrame(frameId);
         return;
       }
-      for (const [id, kind] of sessions)
-        if (kind === "page") send({ method, params, sessionId: id });
+      if (method === "Page.frameResized") {
+        // Buffered frames belong to the previous viewport. Keep the consumer ack slots.
+        skippedFrames.clear();
+        releaseHeldFramesWithoutHolders();
+      }
+      for (const [id, kind] of sessions) {
+        if (kind !== "page") continue;
+        if (id !== PAGE_SESSION_ID) {
+          if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
+          if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
+        }
+        send({ method, params, sessionId: id });
+      }
     },
   };
 }

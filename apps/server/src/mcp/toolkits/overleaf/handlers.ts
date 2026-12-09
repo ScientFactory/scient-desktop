@@ -399,53 +399,53 @@ const codeOrDataIn = (folder: string) =>
     return count;
   });
 
-export const overleafStatusForInvocation = Effect.fn("ScientOverleafToolkit.status")(
-  function* (input: { readonly connectionId?: string | undefined }) {
-    const overleaf = yield* OverleafSync;
-    const caller = yield* callerOf;
-    const tokenSaved = (yield* overleaf.tokenStatus).saved;
-    const listed = yield* mapErrors(overleaf.list(caller));
-    const connections =
-      input.connectionId === undefined
-        ? listed
-        : listed.filter((connection) => connection.connectionId === input.connectionId);
-    const ids =
-      input.connectionId === undefined
-        ? listed.map((connection) => connection.connectionId)
-        : [input.connectionId];
-    const lines = [
-      tokenSaved
-        ? "An Overleaf Git token is saved."
-        : `No Overleaf Git token is saved; connecting and syncing need one. ${SAVE_TOKEN}`,
-    ];
-    if (ids.length === 0)
+const overleafStatusForInvocation = Effect.fn("ScientOverleafToolkit.status")(function* (input: {
+  readonly connectionId?: string | undefined;
+}) {
+  const overleaf = yield* OverleafSync;
+  const caller = yield* callerOf;
+  const tokenSaved = (yield* overleaf.tokenStatus).saved;
+  const listed = yield* mapErrors(overleaf.list(caller));
+  const connections =
+    input.connectionId === undefined
+      ? listed
+      : listed.filter((connection) => connection.connectionId === input.connectionId);
+  const ids =
+    input.connectionId === undefined
+      ? listed.map((connection) => connection.connectionId)
+      : [input.connectionId];
+  const lines = [
+    tokenSaved
+      ? "An Overleaf Git token is saved."
+      : `No Overleaf Git token is saved; connecting and syncing need one. ${SAVE_TOKEN}`,
+  ];
+  if (ids.length === 0)
+    lines.push(
+      "No folder of this project is linked to Overleaf. Link one with scient_overleaf_connect.",
+    );
+  const statuses = [];
+  for (const connectionId of ids) {
+    const found = yield* overleaf.status({ caller, connectionId }).pipe(
+      Effect.catch((error) =>
+        input.connectionId === undefined
+          ? Effect.map(toToolError(error), (mapped) => ({
+              connectionId,
+              error: mapped.message,
+            }))
+          : Effect.flatMap(toToolError(error), Effect.fail),
+      ),
+    );
+    statuses.push(found);
+    if ("error" in found) {
+      const summary = listed.find((connection) => connection.connectionId === connectionId);
       lines.push(
-        "No folder of this project is linked to Overleaf. Link one with scient_overleaf_connect.",
+        ...(summary === undefined ? [] : [connectionLine(summary)]),
+        `Its status could not be read: ${found.error}`,
       );
-    const statuses = [];
-    for (const connectionId of ids) {
-      const found = yield* overleaf.status({ caller, connectionId }).pipe(
-        Effect.catch((error) =>
-          input.connectionId === undefined
-            ? Effect.map(toToolError(error), (mapped) => ({
-                connectionId,
-                error: mapped.message,
-              }))
-            : Effect.flatMap(toToolError(error), Effect.fail),
-        ),
-      );
-      statuses.push(found);
-      if ("error" in found) {
-        const summary = listed.find((connection) => connection.connectionId === connectionId);
-        lines.push(
-          ...(summary === undefined ? [] : [connectionLine(summary)]),
-          `Its status could not be read: ${found.error}`,
-        );
-      } else lines.push(...statusLines(found));
-    }
-    return { lines, tokenSaved, connections, statuses };
-  },
-);
+    } else lines.push(...statusLines(found));
+  }
+  return { lines, tokenSaved, connections, statuses };
+});
 
 export const overleafPreviewForInvocation = Effect.fn("ScientOverleafToolkit.preview")(
   function* (input: {
@@ -707,7 +707,7 @@ export const overleafKeptCopiesForInvocation = Effect.fn("ScientOverleafToolkit.
   },
 );
 
-export const overleafUndoForInvocation = Effect.fn("ScientOverleafToolkit.undo")(function* (input: {
+const overleafUndoForInvocation = Effect.fn("ScientOverleafToolkit.undo")(function* (input: {
   readonly connectionId: string;
   readonly attemptNumber?: number | undefined;
   readonly files?: FileDecisions | undefined;

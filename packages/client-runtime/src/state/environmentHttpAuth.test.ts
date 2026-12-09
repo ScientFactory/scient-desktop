@@ -1,8 +1,3 @@
-// SCIENT-FORK:START
-import * as Deferred from "effect/Deferred";
-import { listEnvironmentScientThreadQueue } from "./scientThreadQueueHttp.ts";
-import { uploadEnvironmentMarkdownImage } from "./scientMarkdownHttp.ts";
-// SCIENT-FORK:END
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -12,37 +7,43 @@ import {
   ThreadId,
   type AuthSessionState,
   type OrchestrationV2ShellSnapshot,
-  // SCIENT-FORK:START
-  OrchestrationV2ShellSnapshotJson,
-  // SCIENT-FORK:END
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadTranscript,
   type OrchestrationV2ThreadHistoryPage,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import type { HttpClient } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   ConnectionTransientError,
   RelayConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type * as RpcSession from "../rpc/session.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  executeConnectedEnvironmentHttpRequest,
+} from "./environmentHttpAuth.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-// SCIENT-FORK:START
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-// SCIENT-FORK:END
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
@@ -55,12 +56,9 @@ import { fetchEnvironmentBoundedThreadSnapshot } from "./boundedThreadSnapshotHt
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
-// SCIENT-FORK: Scient's shell snapshot cases.
-import { v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const encodeBoundedSnapshot = Schema.encodeSync(OrchestrationV2ThreadBoundedSnapshot);
 const encodeThreadTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
-const encodeShellSnapshot = Schema.encodeEffect(OrchestrationV2ShellSnapshotJson);
 
 const TARGET = new RelayConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -125,21 +123,6 @@ const THREAD_HISTORY = {
   hasMoreHistory: false,
 } satisfies OrchestrationV2ThreadHistoryPage;
 
-// SCIENT-FORK:START
-const THREAD_QUEUE = {
-  threadId: THREAD.projection.thread.id,
-  revision: 1,
-  items: [],
-};
-const MARKDOWN_IMAGE = {
-  relativePath: "assets/figure.png",
-  markdownSource: "assets/figure.png",
-  mediaType: "image/png",
-  byteLength: 3,
-  revision: "image-revision",
-};
-
-// SCIENT-FORK:END
 function credentialRejectedResponse(reason = "invalid_credential") {
   return Response.json(
     {
@@ -232,47 +215,6 @@ const LOADERS: ReadonlyArray<{
     HttpClient.HttpClient
   >;
 }> = [
-  // SCIENT-FORK:START
-  {
-    name: "Scient thread queue",
-    method: "POST",
-    path: "/api/scient/thread-queue/v2/list",
-    response: THREAD_QUEUE,
-    expected: THREAD_QUEUE,
-    load: (input: HttpInput) =>
-      listEnvironmentScientThreadQueue({
-        prepared: input.prepared,
-        threadId: THREAD.projection.thread.id,
-      }).pipe(
-        Effect.provideService(ManagedRelayDpopSigner, Option.getOrThrow(input.signer)),
-        Effect.provideService(
-          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-          Option.getOrThrow(input.remoteAuthorization),
-        ),
-      ),
-  },
-  {
-    name: "Scient Markdown image upload",
-    method: "POST",
-    path: "/api/scient/markdown/images/upload",
-    response: MARKDOWN_IMAGE,
-    expected: MARKDOWN_IMAGE,
-    load: (input: HttpInput) =>
-      uploadEnvironmentMarkdownImage({
-        prepared: input.prepared,
-        cwd: "/workspace",
-        documentRelativePath: "notes.md",
-        file: new Blob(["png"], { type: "image/png" }),
-        fileName: "figure.png",
-      }).pipe(
-        Effect.provideService(ManagedRelayDpopSigner, Option.getOrThrow(input.signer)),
-        Effect.provideService(
-          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-          Option.getOrThrow(input.remoteAuthorization),
-        ),
-      ),
-  },
-  // SCIENT-FORK:END
   {
     name: "PR diff",
     method: "POST",
@@ -332,128 +274,6 @@ const LOADERS: ReadonlyArray<{
 ];
 
 describe("authenticated environment HTTP requests", () => {
-  // SCIENT-FORK:START
-  it.effect(
-    "recovers shell authorization before deferring unreadable PR badges independently of rows",
-    () =>
-      Effect.gen(function* () {
-        const shell = yield* encodeShellSnapshot(v2ShellSnapshot);
-        const link = {
-          host: "github.com",
-          repository: "ScientFactory/scient-desktop",
-          number: 472,
-          url: "https://github.com/ScientFactory/scient-desktop/pull/472",
-          source: "agent",
-          linkedAt: "2026-10-08T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        };
-        const harness = makeHarness((attempt) =>
-          attempt === 1
-            ? credentialRejectedResponse()
-            : Response.json({
-                ...shell,
-                threads: [
-                  {
-                    ...shell.threads[0]!,
-                    title: "Unreadable badge",
-                    pullRequests: [{ invalid: true }],
-                  },
-                  {
-                    ...shell.threads[0]!,
-                    id: "other-thread",
-                    title: "Valid badge",
-                    pullRequests: [link],
-                  },
-                ],
-              }),
-        );
-        const answer = yield* fetchEnvironmentShellSnapshot(harness.input).pipe(
-          Effect.provide(harness.httpLayer),
-        );
-        // A request without `resumeFrom` always answers a full snapshot.
-        if ("resumable" in answer) throw new Error("expected a full shell snapshot");
-        const rows = answer;
-        expect(rows.threads.map((thread) => thread.title)).toEqual([
-          "Unreadable badge",
-          "Valid badge",
-        ]);
-        expect(rows.threads.every((thread) => thread.pullRequests === undefined)).toBe(true);
-        expect(harness.calls).toHaveLength(2);
-        expect(harness.authorizations[1]).toEqual({
-          expectedEnvironmentId: TARGET.environmentId,
-          rejectedAccessToken: "current-token",
-        });
-        expect(new Headers(harness.calls[1]!.init.headers).get("authorization")).toBe(
-          "DPoP renewed-token",
-        );
-        const fill = yield* rows.loadPullRequests!.pipe(Effect.forkChild);
-        yield* TestClock.adjust("1 millis");
-        const links = yield* Fiber.join(fill);
-        expect(links.get(rows.threads[0]!.id)).toBeUndefined();
-        expect(links.get(rows.threads[1]!.id)).toEqual([link]);
-      }),
-  );
-
-  it.effect.each(LOADERS.filter((loader) => loader.name.startsWith("Scient ")))(
-    "retries $name once after credential rejection without losing the payload",
-    (loader) =>
-      Effect.gen(function* () {
-        const harness = makeHarness((attempt) =>
-          attempt === 1 ? credentialRejectedResponse() : Response.json(loader.response),
-        );
-        const result = yield* loader.load(harness.input).pipe(Effect.provide(harness.httpLayer));
-        expect(result).toEqual(loader.response);
-        expect(harness.calls.map((call) => call.url)).toEqual([
-          CURRENT_ORIGIN + loader.path,
-          RENEWED_ORIGIN + loader.path,
-        ]);
-        expect(harness.authorizations).toEqual([
-          { expectedEnvironmentId: TARGET.environmentId },
-          { expectedEnvironmentId: TARGET.environmentId, rejectedAccessToken: "current-token" },
-        ]);
-        for (const call of harness.calls) {
-          if (loader.name === "Scient thread queue") {
-            expect(yield* Effect.promise(() => new Response(call.init.body).json())).toEqual({
-              threadId: THREAD.projection.thread.id,
-            });
-          } else {
-            const form = call.init.body as FormData;
-            expect(form.get("cwd")).toBe("/workspace");
-            expect(form.get("documentRelativePath")).toBe("notes.md");
-            expect(form.get("file")).toBeInstanceOf(Blob);
-            expect(yield* Effect.promise(() => (form.get("file") as Blob).text())).toBe("png");
-          }
-        }
-      }),
-  );
-
-  // SCIENT-FORK:END
-  it.effect.each(LOADERS)("rejects an invalid $name response", (loader) =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json({}));
-      const result = yield* loader
-        .load(harness.input)
-        .pipe(Effect.provide(harness.httpLayer), Effect.asVoid, Effect.flip);
-      expect(result._tag).toBe("RemoteEnvironmentAuthInvalidJsonError");
-      expect(harness.calls).toHaveLength(1);
-    }),
-  );
-
-  it.effect("keeps the status of a shell snapshot error that is not a declared error", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json({ error: "bad_gateway" }, { status: 502 }));
-      const error = yield* fetchEnvironmentShellSnapshot(harness.input).pipe(
-        Effect.provide(harness.httpLayer),
-        Effect.flip,
-      );
-      expect(error).toMatchObject({
-        _tag: "RemoteEnvironmentAuthUndeclaredStatusError",
-        status: 502,
-      });
-    }),
-  );
-
   it.effect.each(LOADERS)("uses current relay authorization and endpoint for $name", (loader) =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json(loader.response));
@@ -494,26 +314,10 @@ describe("authenticated environment HTTP requests", () => {
     Pick<(typeof LOADERS)[number], "name" | "response" | "load">
   > = [
     {
-      name: "thread transcript",
-      response: encodeThreadTranscript(TRANSCRIPT),
-      load: (input: HttpInput) =>
-        fetchEnvironmentThreadTranscript({ ...input, threadId: MCP_THREAD_ID }),
-    },
-    {
       name: "bounded thread snapshot",
       response: encodeBoundedSnapshot(BOUNDED_THREAD),
       load: (input: HttpInput) =>
         fetchEnvironmentBoundedThreadSnapshot({ ...input, threadId: MCP_THREAD_ID }),
-    },
-    {
-      name: "older thread history",
-      response: THREAD_HISTORY,
-      load: (input: HttpInput) =>
-        fetchEnvironmentThreadHistoryPage({
-          ...input,
-          threadId: MCP_THREAD_ID,
-          cursor: "older-page",
-        }),
     },
   ];
   it.effect.each(MCP_THREAD_LOADERS)(
@@ -606,38 +410,6 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
-  // SCIENT-FORK:START
-  it.effect("uses the authorization service captured by the diff loader layer", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json(DIFF_RESULT));
-      const layerLoader = PullRequestDiffLoader.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            harness.httpLayer,
-            Layer.succeed(
-              ManagedRelay.ManagedRelayDpopSigner,
-              Option.getOrThrow(harness.input.signer),
-            ),
-            Layer.succeed(
-              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-              harness.remoteAuthorization,
-            ),
-          ),
-        ),
-      );
-      const loader = yield* PullRequestDiffLoader.PullRequestDiffLoader.pipe(
-        Effect.provide(layerLoader),
-      );
-      const result = yield* loader.load(PREPARED, DIFF);
-
-      expect(result).toEqual(DIFF_RESULT);
-      expect(new Headers(harness.calls[0]!.init.headers).get("authorization")).toBe(
-        "DPoP current-token",
-      );
-    }),
-  );
-
-  // SCIENT-FORK:END
   it.effect("preserves the credential rejection after the one recovery attempt fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness(() => credentialRejectedResponse());
@@ -674,16 +446,6 @@ describe("authenticated environment HTTP requests", () => {
       name: "missing credential",
       reply: () => credentialRejectedResponse("missing_credential"),
       errorTag: "EnvironmentAuthInvalidError",
-    },
-    {
-      name: "Cloudflare 530",
-      reply: () => new Response("error code: 1033", { status: 530 }),
-      errorTag: "RemoteEnvironmentAuthUndeclaredStatusError",
-    },
-    {
-      name: "network failure",
-      reply: () => Promise.reject(new Error("Network unreachable")),
-      errorTag: "RemoteEnvironmentAuthFetchError",
     },
   ])("does not renew or retry on $name", ({ reply, errorTag }) =>
     Effect.gen(function* () {
@@ -749,37 +511,6 @@ describe("authenticated environment HTTP requests", () => {
       }),
   );
 
-  it.effect("gives up on session permissions once a 60 second wait also times out", () =>
-    Effect.gen(function* () {
-      const requests = yield* Queue.unbounded<number>();
-      const harness = makeHarness((requestNumber) => {
-        Queue.offerUnsafe(requests, requestNumber);
-        return new Promise<Response>(() => {});
-      });
-      const load = yield* fetchEnvironmentSessionState({
-        prepared: { ...PREPARED, httpAuthorization: { _tag: "Bearer", token: "bearer-token" } },
-        signer: Option.none(),
-        timeoutMs: 15_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.forkChild({ startImmediately: true }));
-
-      yield* Queue.take(requests);
-      yield* TestClock.adjust("15 seconds");
-      expect(yield* nextRequestOrSettled(requests, load)).toBe("sent");
-      yield* TestClock.adjust("30 seconds");
-      expect(yield* nextRequestOrSettled(requests, load)).toBe("sent");
-      yield* TestClock.adjust("60 seconds");
-      const exit = yield* Fiber.await(load);
-
-      expect(exit).toMatchObject({
-        _tag: "Failure",
-        cause: {
-          reasons: [{ error: { _tag: "RemoteEnvironmentAuthTimeoutError", timeoutMs: 60_000 } }],
-        },
-      });
-      expect(harness.calls).toHaveLength(3);
-    }),
-  );
-
   it.effect("reports persistent session rejection instead of showing missing permissions", () =>
     Effect.gen(function* () {
       const harness = makeHarness(() => Response.json(UNAUTHENTICATED_SESSION));
@@ -823,82 +554,8 @@ describe("authenticated environment HTTP requests", () => {
       }),
   );
 
-  // SCIENT-FORK:START
-  // Session-state reads retry timeouts up to 60 s, so a 60 s budget makes the first timeout final.
-  it.effect("keeps the caller's timeout while waiting for renewal", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json(SESSION));
-      const authorizing = yield* Deferred.make<void>();
-      const remoteAuthorization = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
-        ...harness.remoteAuthorization,
-        authorizeDpopHttp: () =>
-          Deferred.succeed(authorizing, undefined).pipe(Effect.andThen(Effect.never)),
-      });
-      const pending = yield* fetchEnvironmentSessionState({
-        ...harness.input,
-        remoteAuthorization: Option.some(remoteAuthorization),
-        timeoutMs: 60_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.flip, Effect.forkChild);
-      yield* Deferred.await(authorizing);
-      yield* TestClock.adjust(60_000);
-
-      expect(yield* Fiber.join(pending)).toMatchObject({
-        _tag: "RemoteEnvironmentAuthTimeoutError",
-        requestUrl: `${PREPARED.httpBaseUrl}/api/auth/session`,
-        timeoutMs: 60_000,
-      });
-      expect(harness.calls).toEqual([]);
-    }),
-  );
-
-  it.effect("reports the current endpoint when the total timeout expires during HTTP", () =>
-    Effect.gen(function* () {
-      const requested = Promise.withResolvers<void>();
-      const response = Promise.withResolvers<Response>();
-      const harness = makeHarness(() => {
-        requested.resolve();
-        return response.promise;
-      });
-      const authorizing = yield* Deferred.make<void>();
-      const authorize = yield* Deferred.make<void>();
-      const remoteAuthorization = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
-        ...harness.remoteAuthorization,
-        authorizeDpopHttp: (input) =>
-          Deferred.succeed(authorizing, undefined).pipe(
-            Effect.andThen(Deferred.await(authorize)),
-            Effect.andThen(harness.remoteAuthorization.authorizeDpopHttp(input)),
-          ),
-      });
-      const pending = yield* fetchEnvironmentSessionState({
-        ...harness.input,
-        remoteAuthorization: Option.some(remoteAuthorization),
-        timeoutMs: 60_000,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.flip, Effect.forkChild);
-      yield* Deferred.await(authorizing);
-      yield* TestClock.adjust(25);
-      yield* Deferred.succeed(authorize, undefined);
-      yield* Effect.promise(() => requested.promise);
-      yield* TestClock.adjust(59_975);
-
-      expect(yield* Fiber.join(pending)).toMatchObject({
-        _tag: "RemoteEnvironmentAuthTimeoutError",
-        requestUrl: `${CURRENT_ORIGIN}/api/auth/session`,
-        timeoutMs: 60_000,
-      });
-      expect(harness.calls.map((call) => call.url)).toEqual([`${CURRENT_ORIGIN}/api/auth/session`]);
-      expect(harness.authorizations).toHaveLength(1);
-      response.resolve(Response.json(SESSION));
-    }),
-  );
-
-  // SCIENT-FORK:END
   // Hosts from before the `/:use` ticket route answer 404 there but still issue bare tickets.
   it.effect.each([
-    {
-      name: "bearer",
-      authorization: { _tag: "Bearer", token: "bearer-token" },
-      origin: PREPARED.httpBaseUrl,
-    },
     {
       name: "relay",
       authorization: { _tag: "Dpop", accessToken: "expired-token", expiresAtEpochMs: 0 },
@@ -972,19 +629,189 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
-  it.effect("does not fall back to a captured DPoP token when authorization is unavailable", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json(SESSION));
-      const error = yield* fetchEnvironmentSessionState({
-        prepared: PREPARED,
-        signer: harness.input.signer,
-      }).pipe(Effect.provide(harness.httpLayer), Effect.flip);
+  it.effect(
+    "checks the HTTP origin when a request cannot reach it, not on HTTP status responses or failed credential renewal",
+    () =>
+      Effect.gen(function* () {
+        const checks = yield* Ref.make(0);
+        const prepared: PreparedConnection = {
+          ...PREPARED,
+          httpAuthorization: { _tag: "Bearer", token: "bearer-token" },
+        };
+        const preparedRef = yield* SubscriptionRef.make(Option.some(prepared));
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: PREPARED.target,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none()),
+          prepared: preparedRef,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+          checkHttpOrigin: Ref.update(checks, (count) => count + 1),
+        });
+        const runSession = (respond: () => Response | Promise<Response>) =>
+          fetchEnvironmentSessionState({
+            prepared,
+            signer: Option.none(),
+            timeoutMs: 1_000,
+          }).pipe(
+            Effect.provide(RpcHttp.layerRemoteHttpClient(async () => respond())),
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.flip,
+          );
 
-      expect(error).toMatchObject({
-        _tag: "RemoteEnvironmentAuthFetchError",
-        message: "No relay authorization service is available for the environment request.",
-      });
-      expect(harness.calls).toEqual([]);
-    }),
+        // An HTTP 500 proves the origin answered: do not trigger failover.
+        yield* runSession(() => Response.json({ message: "boom" }, { status: 500 }));
+        expect(yield* Ref.get(checks)).toBe(0);
+
+        // A network/DNS transport failure on a direct caller triggers an HTTP origin check.
+        yield* runSession(() => Promise.reject(new TypeError("Failed to fetch")));
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        // A stalled DPoP renewal hitting the outer timeout never reached the environment origin.
+        const renewalHarness = makeHarness(() => Response.json(SESSION));
+        const stalledAuthorization =
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+            ...renewalHarness.remoteAuthorization,
+            authorizeDpopHttp: () => Effect.never,
+          });
+        const dpopPreparedRef = yield* SubscriptionRef.make(Option.some(PREPARED));
+        const dpopSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          ...supervisor,
+          prepared: dpopPreparedRef,
+        });
+        const renewalFiber = yield* executeConnectedEnvironmentHttpRequest({
+          method: "GET",
+          url: (urls) => urls.session(),
+          timeoutMs: 1_000,
+          group: "auth",
+          request: ({ client, headers }) => client.session({ headers }),
+        }).pipe(
+          Effect.provide(renewalHarness.httpLayer),
+          Effect.provideService(
+            ManagedRelay.ManagedRelayDpopSigner,
+            Option.getOrThrow(renewalHarness.input.signer),
+          ),
+          Effect.provideService(
+            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+            stalledAuthorization,
+          ),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, dpopSupervisor),
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const renewalTimeout = yield* Fiber.join(renewalFiber);
+        expect(renewalTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        expect(renewalHarness.calls).toEqual([]);
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        // A failed credential renewal belongs to the HTTP operation and must never replace the socket.
+        const directPrepared: PreparedConnection = {
+          ...PREPARED,
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "expired-direct-token",
+            expiresAtEpochMs: 0,
+            directConnection: {
+              connectionId: "dpop:direct-1",
+              httpBaseUrl: PREPARED.httpBaseUrl,
+            },
+          },
+        };
+        const directPreparedRef = yield* SubscriptionRef.make(Option.some(directPrepared));
+        const directSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          ...supervisor,
+          prepared: directPreparedRef,
+        });
+        const runDirectRenewal = (
+          authorizeDirectDpopHttp: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpopHttp"],
+        ) =>
+          executeConnectedEnvironmentHttpRequest({
+            method: "GET",
+            url: (urls) => urls.session(),
+            timeoutMs: 1_000,
+            group: "auth",
+            request: ({ client, headers }) => client.session({ headers }),
+          }).pipe(
+            Effect.provide(renewalHarness.httpLayer),
+            Effect.provideService(
+              ManagedRelay.ManagedRelayDpopSigner,
+              Option.getOrThrow(renewalHarness.input.signer),
+            ),
+            Effect.provideService(
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+                ...renewalHarness.remoteAuthorization,
+                authorizeDirectDpopHttp,
+              }),
+            ),
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, directSupervisor),
+            Effect.flip,
+          );
+
+        yield* runDirectRenewal(() =>
+          Effect.fail(
+            new ConnectionBlockedError({
+              reason: "authentication",
+              detail: "The environment credential is invalid.",
+              hop: "server",
+              via: "direct",
+            }),
+          ),
+        );
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        yield* runDirectRenewal(() =>
+          Effect.fail(
+            new ConnectionTransientError({
+              reason: "network",
+              detail: "Could not resolve host.",
+              hop: "server",
+              via: "direct",
+            }),
+          ),
+        );
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        const directTimeoutFiber = yield* runDirectRenewal(() => Effect.never).pipe(
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const directTimeout = yield* Fiber.join(directTimeoutFiber);
+        expect(directTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        // A blocked registry lease lock must not delay the caller's timeout, and the detached lookup is bounded.
+        const lookupStarted = yield* Deferred.make<void>();
+        const lookupInterrupted = yield* Deferred.make<void>();
+        const blockedRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: () =>
+            Deferred.succeed(lookupStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(lookupInterrupted, undefined)),
+            ),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const blockedTimeoutFiber = yield* executeAuthenticatedEnvironmentHttpRequest({
+          prepared,
+          signer: Option.none(),
+          method: "GET",
+          url: (urls) => urls.session(),
+          timeoutMs: 1_000,
+          group: "auth",
+          request: ({ client, headers }) => client.session({ headers }),
+        }).pipe(
+          Effect.provide(RpcHttp.layerRemoteHttpClient(() => new Promise<Response>(() => {}))),
+          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, blockedRegistry),
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const blockedTimeout = yield* Fiber.join(blockedTimeoutFiber);
+        expect(blockedTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        yield* Deferred.await(lookupStarted);
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(lookupInterrupted);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 });

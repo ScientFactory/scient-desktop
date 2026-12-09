@@ -31,8 +31,12 @@ import {
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { type ConnectorFetch, isConnectorEgressRejected } from "./ConnectorOutbound.ts";
-import { isProtectableCredential } from "./ConnectorRedaction.ts";
+import {
+  checkConnectorUrl,
+  type ConnectorEgressPolicy,
+  type ConnectorFetch,
+  isConnectorEgressRejected,
+} from "./ConnectorOutbound.ts";
 
 export const CONNECTOR_OAUTH_CALLBACK_PATH = "/oauth/connectors/callback";
 const PENDING_SIGN_IN_TTL_MS = 10 * 60_000;
@@ -143,6 +147,13 @@ const validateResource = async (serverUrl: string | URL, advertised?: string): P
   return new URL(advertised);
 };
 
+/** Whether a sign-in's RFC 8707 resource covers this connector address. */
+export const sessionServes = (session: ConnectorOAuthSession, serverUrl: string): boolean =>
+  checkResourceAllowed({
+    requestedResource: resourceUrlFromServerUrl(serverUrl),
+    configuredResource: session.resource,
+  });
+
 /** Refresh or exchange failures that mean the grant is gone, not a transient fault. */
 export const isGrantLost = (error: unknown): boolean =>
   error instanceof InvalidGrantError ||
@@ -246,15 +257,7 @@ export interface ConnectorSignInResult {
     | undefined;
 }
 
-/** A stored client is usable only without a secret or with one Scient can protect. */
-const hasProtectableSecret = (client: Readonly<Record<string, unknown>>) =>
-  typeof client.client_secret !== "string" || isProtectableCredential(client.client_secret);
-
-/**
- * The material a successful sign-in commits. Registrations whose secret is too
- * short are retired at every issuer and redirect URI (not only the one just
- * used), so legacy material can never block the new grant.
- */
+/** The material a successful sign-in commits; a new registration replaces its issuer's. */
 export const applySignIn = (
   material: ConnectorOAuthMaterial,
   result: ConnectorSignInResult,
@@ -263,10 +266,9 @@ export const applySignIn = (
   const registration = result.registration;
   const kept = material.registrations.filter(
     (entry) =>
-      hasProtectableSecret(entry.client) &&
-      (registration === undefined ||
-        entry.issuer !== registration.issuer ||
-        entry.redirectUri !== registration.redirectUri),
+      registration === undefined ||
+      entry.issuer !== registration.issuer ||
+      entry.redirectUri !== registration.redirectUri,
   );
   const { ownerEnvironmentId: _previous, ...rest } = material;
   return {
@@ -343,6 +345,8 @@ export class ConnectorOAuthFlows {
     readonly callbackOrigin: string;
     readonly material: ConnectorOAuthMaterial;
     readonly fetch: ConnectorFetch;
+    /** The flow's egress policy, also applied to the page the browser opens. */
+    readonly policy: ConnectorEgressPolicy;
     readonly resourceMetadataUrl: URL | undefined;
     readonly scope: string | undefined;
   }): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
@@ -370,14 +374,6 @@ export class ConnectorOAuthFlows {
     input: Parameters<ConnectorOAuthFlows["start"]>[0],
     reservation: symbol,
   ): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
-    const ownSecret = input.material.ownClient?.clientSecret;
-    if (ownSecret !== undefined && !isProtectableCredential(ownSecret)) {
-      throw new ConnectorOAuthError({
-        reason: "sign-in-failed",
-        message:
-          "The stored OAuth client secret is shorter than Scient can keep out of agent output (16 characters). Remove the service and add it again with a longer client secret.",
-      });
-    }
     const state = NodeCrypto.randomBytes(32).toString("base64url");
     const redirectUri = `${input.callbackOrigin}${CONNECTOR_OAUTH_CALLBACK_PATH}`;
     const ownClient = input.material.ownClient;
@@ -410,10 +406,7 @@ export class ConnectorOAuthFlows {
         const stored = input.material.registrations.find(
           (entry) => entry.issuer === issuer && entry.redirectUri === redirectUri,
         );
-        // A stored registration whose secret is too short to protect is not
-        // reused: returning nothing makes the flow register a new client.
-        const usable = stored !== undefined && hasProtectableSecret(stored.client);
-        return (usedClient = usable ? asClientInformation(stored.client) : undefined);
+        return (usedClient = stored === undefined ? undefined : asClientInformation(stored.client));
       },
       saveClientInformation: (information) => {
         registeredClient = information;
@@ -464,18 +457,11 @@ export class ConnectorOAuthFlows {
     } catch (error) {
       throw classifyFailure(error, "Sign-in could not be started");
     }
-    if (authorizationUrl.protocol !== "https:" && authorizationUrl.protocol !== "http:") {
+    // The browser opens this page outside the socket guard, so it passes the same address rule.
+    if (isConnectorEgressRejected(checkConnectorUrl(authorizationUrl, input.policy))) {
       throw new ConnectorOAuthError({
         reason: "sign-in-failed",
         message: "The service returned an unusable sign-in page.",
-      });
-    }
-    const issuedSecret = registeredClient?.client_secret;
-    if (typeof issuedSecret === "string" && !isProtectableCredential(issuedSecret)) {
-      throw new ConnectorOAuthError({
-        reason: "sign-in-failed",
-        message:
-          "The service registered a client secret shorter than Scient can keep out of agent output (16 characters), so Scient will not use it.",
       });
     }
     if (this.starting.get(input.connectorId) !== reservation) {
