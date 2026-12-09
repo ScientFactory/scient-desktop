@@ -45,6 +45,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "../ModelManifest.ts";
+import { mergeProviderSnapshot } from "../ProviderRegistry.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -694,6 +695,26 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         yield* peerNative.turn(1);
         expect(nativeLaunches(peer)).toHaveLength(1);
         expect(yield* sessions.read(peerNative.threadId)).toEqual(peerNative.mcp);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps sign-out available for a restored sign-in that a health check did not verify",
+    () =>
+      Effect.gen(function* () {
+        const signedIn = yield* makeHarness();
+        const { actions } = actionsFor(signedIn);
+        yield* (yield* actions.start("antigravity_google")).waitForCompletion;
+        const verified = yield* signedIn.instance.snapshot.getSnapshot;
+        expect(verified.auth.status).toBe("authenticated");
+        expect(verified.connection?.canDisconnect).toBe(true);
+
+        // After a restart, the health check only initializes and cannot see the sign-in.
+        const unchecked = yield* (yield* makeHarness()).instance.snapshot.getSnapshot;
+        expect(unchecked.auth.status).toBe("unknown");
+        const restored = mergeProviderSnapshot(verified, unchecked);
+        expect(restored.auth.status).toBe("authenticated");
+        expect(restored.connection?.canDisconnect).toBe(true);
       }).pipe(Effect.scoped),
   );
 
