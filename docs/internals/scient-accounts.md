@@ -1019,66 +1019,35 @@ the first step that isn't a code (`codeTaken` when a code Scient typed took the 
 the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
 code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
 goes back only once nothing in it shows the code; when that can't be shown it stays private
-(`keepPrivateUntil`). The proof covers everything in the tab's documents that an agent's page
+(`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
+(`codeTaken`, or signed in) a box gone from the document counts as cleared (`gone`); a box still
+there that won't clear fails. The proof then reads the whole tab through the browser (Chromium's
+own snapshots over CDP, not page script), every frame included, and covers what an agent's page
 reading or accessibility tree could show: text, every attribute, fields' values, titles and
-addresses, open and closed shadow roots, template contents, frames, and CSS-generated content
-from attributes or stylesheets. Out of scope, since no proof is possible once the page runs its
-own script: the site's JavaScript memory, storage and network. Also out of scope, as a deliberate
-limit: a code the site draws as pixels (a canvas, an image, a video). It has no DOM text to prove
-absent, though a screenshot would show it. The clear empties the box while it
-still holds the code; past the step (`codeTaken`, or signed in) a box gone from the document
-counts as cleared (`gone`); a box still there that won't clear, hidden or disabled, fails. Then,
-whatever happened to the box, the clear reads the whole tab with CDP's
-`DOMSnapshot.captureSnapshot` (Chromium's tree, not page script: closed shadow roots, fields' live
-values and laid-out text in, generated content from any stylesheet included), on the page's
-session and on each out-of-process frame's own; the frames read must be every frame Playwright
-knows, or nothing is proven. A `<template>`'s inert content is in no snapshot and
-`DOM.getDocument` leaves it out, so where a snapshot holds templates the clear finds each content
-fragment (`DOM.getDocument` with `pierce`) and asks for its nodes (`DOM.requestChildNodes`, nested
-templates and shadow roots in them included); the fragments found must be every template the
-snapshot holds, each read whole, or nothing is proven. A field in inert content keeps the value
-script gave it (a filled box moved or copied there), which no node read shows and whose nodes can't
-be resolved on their own, so where that content holds fields the clear resolves each live
-`<template>` in Scient's isolated world and reads its fields' values, nested contents and open
-roots included; fewer values than fields (one in a closed root) is no proof. A dialog open on
-the tab whose message or default value shows the code is no proof either. Text, fields' values,
-every attribute, the title, the address and laid-out text are matched with any decimal digit as
-ASCII and separators
-between digits dropped (spaces of any width, invisible marks, dashes, dots, middle dots, slashes),
-so `482 913`, `482-913` and `４８２９１３` are the code; script and style text and comments with
-digits mapped but separators kept, since program text is full of numbers. A coincidental match
-(two table cells reading `482` and `913`, say) only holds the tab. Both runtimes prove absence: the
-server browser attaches to each out-of-process frame, and the desktop relay gives a client its own
-session on one (`CdpRelayTarget.frameSession`), with the frame's events (templates are read
-through them); a frame either refuses is no proof. The person's own tab is never closed by
-Scient: its hold ends when a clear proves absence (a new page is read the same way, so leaving the
-page usually ends it) or the browser shows the tab gone; tries back off from 2 s to 30 s, and a
-dismissed hand-off isn't shown again while the tab stays private. Agent sign-ins clear without
-`absent`, and their holds close the tab when the wait ends, as before. The saved key's code
-typed on the person's Insert authenticator code goes in `typedCodes` too, an unanswered send
-included, so it is cleared and held the same way. Each code is noted (with the entry and document
-in the person's tab) before it is typed, not after: the value can land and a page's handler then
-stall or fail the typing (a synchronous `alert()` times the evaluation out), so a failed or timed-out
-typing is held to the same proof as one that worked. Only the success-only callbacks (the box
-told as the key's or Scient's, `onSavedCode`) wait for the typing to answer.
-Back and forward are covered too. The page a code went in on stays in the tab's history after the
-tab is released. Chromium may bring it back whole on Back (the back-forward cache, where it is on),
-or load it again and refill the box from saved form state. The server browser is launched by
-Playwright with that cache off, so there only the refill happens. Either way the page's own script
-may `pushState` as it shows, putting the tab on a new entry with the code still on screen, so the
-mark is on the document as well as the entry. The engine reads the tab's history entry and
-main-frame document (`Page.getNavigationHistory` and the CDP loader id, through the
-`accountHistory` browser operation) before and after each code it types in the person's tab. At the
-end, `holdTypedCodes` notes those entries and documents, with the codes and their proofs, in
-`SignInAttempts.privateHistory`, then holds the tab as above. The browser keeps the documents
-(`PrivatePlaces`): one restored from the cache keeps its loader id, a reload or refill gets a new
-one at the entry's address (`Page.frameNavigated` at a noted address marks it), and a document is
-marked whenever it is seen on a noted entry; its own history changes keep the mark until a proof.
-History names no document, so a pairing of a document with an entry is a guess by address: it may
-add a mark, never take one off. Only a proof on that document does, so a document that is really
-gone (a refilled page's predecessor, say) keeps its tab in `privateHistory` until the tab closes;
-the tab is private only while it is in a noted place. Each read hands the browser's set back to
-`privateHistory`.
+addresses, open and closed shadow roots, template contents, frames, CSS-generated content and a
+dialog's text. A part it can't read is no proof. Any decimal digit matches as ASCII, with
+separators between digits dropped (kept in script and style text), so `482 913` and `４８２９１３`
+are the code; a coincidental match only holds the tab. Out of scope, since no proof is possible
+once the page runs its own script: the site's JavaScript memory, storage and network. Also out of
+scope, as a deliberate limit: a code the site draws as pixels (a canvas, an image, a video), though
+a screenshot would show it. Both runtimes prove absence.
+The person's own tab is never closed by Scient: its hold ends when a proof shows the code absent
+(a new page is read the same way, so leaving the page usually ends it) or the browser shows the tab
+gone; tries back off from 2 s to 30 s, and a dismissed hand-off isn't shown again while the tab
+stays private. Agent sign-ins clear without `absent`, and their holds close the tab when the wait
+ends, as before. Every code Scient types in the person's tab, the saved key's code on Insert
+included, goes in `typedCodes` and is noted before it is typed: a typing that fails or times out
+may still have landed, so it is held to the same proof.
+Back and forward are covered too. The page a code went in on stays in the tab's history, and
+Chromium may bring it back whole (the back-forward cache, off in the server browser) or load it
+again and refill the box. The page's own script may `pushState` as it shows, putting the tab on a
+new entry with the code on screen, so the mark is on the document as well as the history entry.
+The engine notes the tab's entry and document before and after each code it types;
+`holdTypedCodes` records them in `SignInAttempts.privateHistory`, and the browser keeps the
+documents (`PrivatePlaces`). History names no document, so pairing a document with an entry by
+address is a guess: it may add a mark, never take one off. Only a proof on that document releases
+it, so a document that is really gone keeps its tab noted until the tab closes; the tab is private
+only while it is in a noted place.
 Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
 asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
 request names only), not taken from navigation events. `watchPrivateHistory` also asks on each
