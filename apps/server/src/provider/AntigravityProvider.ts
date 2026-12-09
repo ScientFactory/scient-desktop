@@ -600,8 +600,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
             // SCIENT-FORK:START — a started session is what verifies the sign-in; health checks
-            // only initialize, so they keep this time.
-            lastVerifiedAt: updatedAt,
+            // only initialize, so they keep this time. Only a Google sign-in, which Scient keeps
+            // in the instance's own profile, records it: configured credentials can be replaced
+            // outside Scient, and a time verified for old ones would be shown for new ones.
+            ...(usesCredentials ? {} : { lastVerifiedAt: updatedAt }),
             // SCIENT-FORK:END
           },
           checkedAt: updatedAt,

@@ -52,14 +52,10 @@ const notion: ServerProviderMcpServer = {
   canStartSignIn: true,
 };
 
-function provider(
-  checkedAt: string,
-  inventory: ProviderNativeInventory = {},
-  driver: typeof DRIVER = DRIVER,
-): ServerProvider {
+function provider(checkedAt: string, inventory: ProviderNativeInventory = {}): ServerProvider {
   return {
     instanceId: INSTANCE_ID,
-    driver,
+    driver: DRIVER,
     status: "ready",
     enabled: true,
     installed: true,
@@ -101,9 +97,8 @@ const BackgroundPolicyAlwaysRunLayer = Layer.mock(BackgroundPolicy.BackgroundPol
 
 const makeHarness = Effect.fn("ProviderRegistryNativeInventory.makeHarness")(function* (
   actionOverrides: Partial<ProviderPluginActions> = {},
-  driver: typeof DRIVER = DRIVER,
 ) {
-  const snapshotRef = yield* Ref.make(provider("2026-10-21T00:00:00.000Z", {}, driver));
+  const snapshotRef = yield* Ref.make(provider("2026-10-21T00:00:00.000Z"));
   const registryChanges = yield* PubSub.unbounded<void>();
 
   const harnessScope = yield* Effect.scope;
@@ -196,14 +191,14 @@ const makeHarness = Effect.fn("ProviderRegistryNativeInventory.makeHarness")(fun
     };
     const instance: ScientProviderInstance = {
       instanceId: INSTANCE_ID,
-      driverKind: driver,
-      continuationIdentity: { driverKind: driver, continuationKey: `${driver}:instance:codex` },
+      driverKind: DRIVER,
+      continuationIdentity: { driverKind: DRIVER, continuationKey: "codex:instance:codex" },
       displayName: undefined,
       enabled: true,
       snapshot: {
         resolveMaintenance: () =>
           Effect.succeed(
-            makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
+            makeManualOnlyProviderMaintenanceCapabilities({ provider: DRIVER, packageName: null }),
           ),
         getSnapshot: Ref.get(snapshotRef),
         applyUsageLimits: () => Effect.void,
@@ -397,49 +392,6 @@ describe("ProviderRegistry provider-native inventory", () => {
         assert.deepStrictEqual(recorded[0]?.workspaceSnapshots?.[0]?.plugins, [linear]);
         // A workspace listing leaves the machine inventory alone.
         assert.strictEqual(recorded[0]?.plugins, undefined);
-      }),
-    ),
-  );
-
-  it.effect("drops the sign-in's verification time when the instance is rebuilt", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const antigravity = ProviderDriverKind.make("antigravity");
-        const harness = yield* makeHarness({}, antigravity);
-        const { registry, snapshotRef, instancesRef, registryChanges, makeInstance } = harness;
-        const verified = {
-          ...provider("2026-10-21T00:00:00.000Z", {}, antigravity),
-          auth: {
-            status: "authenticated",
-            lastVerifiedAt: "2026-10-21T00:00:00.000Z",
-          },
-        } satisfies ServerProvider;
-        yield* Ref.set(snapshotRef, verified);
-        yield* registry.refreshInstance(INSTANCE_ID);
-
-        // An initialize-only check cannot see the sign-in, so the registry keeps the verified one.
-        const unchecked = {
-          ...verified,
-          status: "warning",
-          auth: { status: "unknown" },
-          checkedAt: "2026-10-21T00:01:00.000Z",
-        } satisfies ServerProvider;
-        yield* Ref.set(snapshotRef, unchecked);
-        const kept = (yield* registry.refreshInstance(INSTANCE_ID))[0];
-        assert.deepStrictEqual(kept?.auth, verified.auth);
-
-        // New settings, such as replaced credentials, rebuild the instance; its first check
-        // cannot verify them, so the earlier verification must not be shown for them.
-        const rebuilt = yield* makeInstance();
-        yield* Ref.set(instancesRef, [rebuilt.instance]);
-        yield* PubSub.publish(registryChanges, undefined);
-        const generation = kept?.nativeInventoryGeneration;
-        yield* awaitProviders(
-          registry,
-          (current) => current?.nativeInventoryGeneration !== generation,
-        );
-        const shown = (yield* registry.refreshInstance(INSTANCE_ID))[0];
-        assert.deepStrictEqual(shown?.auth, { status: "authenticated" });
       }),
     ),
   );

@@ -1554,16 +1554,10 @@ export const layer = Layer.effect(
             (previousProviders) => {
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
-                // SCIENT-FORK:START — a rebuilt configuration may sign in with other credentials,
-                // so its predecessor's verification no longer applies; the sign-in itself stays
-                // until the new configuration reports.
-                const { lastVerifiedAt, ...auth } = provider.auth;
-                const unverified = lastVerifiedAt === undefined ? provider : { ...provider, auth };
-                // SCIENT-FORK:END
                 // SCIENT-FORK:START — Scient Extensions: a rebuilt configuration reports its own inventory.
                 const generation = inventoryGeneration(nextByInstance.get(provider.instanceId)!);
-                if (unverified.nativeInventoryGeneration === generation) return unverified;
-                const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = unverified;
+                if (provider.nativeInventoryGeneration === generation) return provider;
+                const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
                 return {
                   ...withoutProviderNativeInventory(machineSnapshot),
                   nativeInventoryGeneration: generation,

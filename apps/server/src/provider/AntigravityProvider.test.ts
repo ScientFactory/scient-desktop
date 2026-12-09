@@ -717,6 +717,16 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "authenticated",
         lastVerifiedAt: verified.checkedAt,
       });
+
+      // Configured credentials can be replaced outside Scient, so they record no time.
+      const credentials = yield* makeHarness({
+        auth: { type: "gemini-api-key", label: "Gemini API key" },
+      });
+      yield* credentials.initialize;
+      yield* credentials.provider.onSessionStarted(started, "/workspace");
+      const connected = yield* credentials.provider.snapshot.getSnapshot;
+      expect(connected.auth.status).toBe("authenticated");
+      expect(connected.auth.lastVerifiedAt).toBeUndefined();
     }),
   );
   // SCIENT-FORK:END
