@@ -71,6 +71,7 @@ import {
   accountHistory,
   accountsOwnRequest,
   outsidePrivateHistory,
+  statusOffPrivateHistory,
 } from "../scient/accounts/agent/browserOperations.ts";
 import {
   openProfileCookieJar,
@@ -2657,7 +2658,20 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
-  const statusWithTitle = async (
+  // SCIENT-FORK:START — Scient Accounts: no address or title read where a code Scient typed may show.
+  const statusWithTitle = (
+    tab: ServerTab | undefined,
+    agentSessionId?: string,
+  ): Promise<PreviewAutomationStatus> =>
+    tab === undefined
+      ? readStatusWithTitle(tab, agentSessionId)
+      : statusOffPrivateHistory(
+          [...tabs.values()].filter((candidate) => candidate.threadId === tab.threadId),
+          () => readStatusWithTitle(tab, agentSessionId),
+        );
+
+  const readStatusWithTitle = async (
+    // SCIENT-FORK:END
     tab: ServerTab | undefined,
     agentSessionId?: string,
   ): Promise<PreviewAutomationStatus> => {

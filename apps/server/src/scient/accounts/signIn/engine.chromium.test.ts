@@ -31,6 +31,7 @@ import {
   accountsWorldDispatch,
   accountsWorldEvaluation,
   outsidePrivateHistory,
+  statusOffPrivateHistory,
   typeAccountValue,
   waitForAccountPage,
 } from "../agent/browserOperations.ts";
@@ -83,7 +84,7 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
     switch (operation) {
       case "status":
       case "open":
-        return status();
+        return statusOffPrivateHistory([{ tabId: "tab-fixture", page, cdp }], async () => status());
       case "evaluate":
         return (
           accountsWorldEvaluation(cdp, input, timeoutMs) ??
@@ -107,25 +108,29 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
     operation === "status" || operation === "open" || accountsOwnRequest(operation, input)
       ? operate(operation, input, timeoutMs)
       : outsidePrivateHistory(page, cdp, () => operate(operation, input, timeoutMs));
-  return PreviewAutomationBroker.of({
-    connect: () => Effect.succeed(Stream.empty),
-    focusHost: () => Effect.void,
-    respond: () => Effect.void,
-    invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
-      Effect.tryPromise({
-        try: () => run(request.operation, request.input, request.timeoutMs) as Promise<A>,
-        catch: () =>
-          new PreviewAutomationTimeoutError({
-            operation: request.operation,
-            environmentId: EnvironmentId.make("env-fixture"),
-            threadId: scope.threadId,
-            clientId: "server-browser",
-            connectionId: "fixture-connection",
-            requestId: "fixture-request",
-            timeoutMs: 1_000,
-          }),
-      }),
-  });
+  return {
+    status,
+    operate,
+    broker: PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        Effect.tryPromise({
+          try: () => run(request.operation, request.input, request.timeoutMs) as Promise<A>,
+          catch: () =>
+            new PreviewAutomationTimeoutError({
+              operation: request.operation,
+              environmentId: EnvironmentId.make("env-fixture"),
+              threadId: scope.threadId,
+              clientId: "server-browser",
+              connectionId: "fixture-connection",
+              requestId: "fixture-request",
+              timeoutMs: 1_000,
+            }),
+        }),
+    }),
+  };
 };
 
 /**
@@ -186,7 +191,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const broker = tabBroker(page, cdp);
+    const { broker, status, operate } = tabBroker(page, cdp);
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),
@@ -244,6 +249,8 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       fake,
       service,
       broker,
+      status,
+      operate,
       result,
       privateTab,
       shows,
@@ -379,9 +386,9 @@ const navigated = (url: string): PreviewEvent => ({
 
 /**
  * The code goes in and the page hides its box with the code in it, so the tab is held; the person
- * goes on to a page with no code and the tab is released there. Then an agent goes back.
+ * goes on to a page with no code and the tab is released there.
  */
-const releasedThenBack = (options: { on?: Browser; script?: string }) =>
+const releasedOnHome = (options: { on?: Browser; script?: string }) =>
   Effect.gen(function* () {
     const tapped = yield* tapKeyIn(`code.hidden = true;`, options);
     const typed = yield* Effect.promise(() => tapped.page.locator("#code").inputValue());
@@ -392,16 +399,23 @@ const releasedThenBack = (options: { on?: Browser; script?: string }) =>
     yield* Queue.take(tapped.released);
     expect(tapped.privateTab()).toBe(false);
     expect(yield* tapped.agentMayRead).toBe(true);
-    yield* Effect.promise(() => tapped.cdp.send("Page.enable"));
+    return { ...tapped, typed };
+  });
+
+/** As `releasedOnHome`, then an agent goes back. */
+const releasedThenBack = (options: { on?: Browser; script?: string }) =>
+  Effect.gen(function* () {
+    const home = yield* releasedOnHome(options);
+    yield* Effect.promise(() => home.cdp.send("Page.enable"));
     /** How the main frame came back: whole from the cache, or loaded again. */
     const restored = Promise.withResolvers<string>();
-    tapped.cdp.on("Page.frameNavigated", ({ frame, type }) => {
+    home.cdp.on("Page.frameNavigated", ({ frame, type }) => {
       if (!frame.parentId) restored.resolve(type);
     });
-    yield* tapped.agentReads("history.back()");
+    yield* home.agentReads("history.back()");
     const restore = yield* Effect.promise(() => restored.promise);
-    const { privateHistory } = yield* tapped.service.signInAttempts;
-    return { ...tapped, typed, restore, privateHistory };
+    const { privateHistory } = yield* home.service.signInAttempts;
+    return { ...home, restore, privateHistory };
   });
 
 it.live.skipIf(!fullChromium)(
@@ -504,5 +518,65 @@ it.live(
         value: "",
       });
       yield* Effect.promise(() => locked.page.close());
+    }),
+);
+
+it.live(
+  "a read the person's Back lands in the middle of gives the agent nothing from the page, a failure included",
+  () =>
+    Effect.gen(function* () {
+      const home = yield* releasedOnHome({ script: `addEventListener("unload", () => {});` });
+      const failure = (read: () => Promise<unknown>) =>
+        Effect.promise(() =>
+          read().then(
+            () => "answered",
+            (error: Error) => error.message,
+          ),
+        );
+      const throwsBox = {
+        expression: `(() => { throw new Error("box: " + (document.getElementById("code")?.value ?? "none")); })()`,
+      };
+      // Off the private entry, the page's own error reaches the agent as it is.
+      expect(
+        yield* failure(() =>
+          outsidePrivateHistory(home.page, home.cdp, () => home.operate("evaluate", throwsBox)),
+        ),
+      ).toContain("box: none");
+      // regression: Back lands after the browser's first look, and the evaluation then throws on
+      // the page it restored, refilled with the code; the error went to the agent, code and all.
+      const refused = yield* failure(() =>
+        outsidePrivateHistory(home.page, home.cdp, async () => {
+          await home.page.goBack();
+          return home.operate("evaluate", throwsBox);
+        }),
+      );
+      expect(refused).toBe("The user is signing in on this tab. Wait for scient_account_sign_in.");
+      // Unguarded, the same evaluation there tells the code.
+      expect(yield* failure(() => home.operate("evaluate", throwsBox))).toContain(home.typed);
+
+      // A status read that the tab passed through that page in shows neither its address nor
+      // title; read where it stays, they show.
+      yield* Effect.promise(() => home.page.goForward());
+      const tab = [{ tabId: "tab-fixture", page: home.page, cdp: home.cdp }];
+      const stays = yield* Effect.promise(() =>
+        statusOffPrivateHistory(tab, async () => ({ ...home.status(), title: "Home" })),
+      );
+      expect(stays).toMatchObject({
+        url: "https://example.com/home",
+        title: "Home",
+        tabs: [{ url: "https://example.com/home" }],
+      });
+      const reads: Array<PreviewAutomationStatus> = [];
+      const passed = yield* Effect.promise(() =>
+        statusOffPrivateHistory(tab, async () => {
+          await home.page.goBack();
+          reads.push({ ...home.status(), title: "Verify" });
+          await home.page.goForward();
+          return reads[0]!;
+        }),
+      );
+      expect(reads[0]?.url).toBe("https://example.com/verify");
+      expect(passed).toMatchObject({ url: null, title: null, tabs: [{ url: null }] });
+      yield* Effect.promise(() => home.page.close());
     }),
 );

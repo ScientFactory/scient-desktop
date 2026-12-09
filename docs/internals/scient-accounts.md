@@ -1066,10 +1066,15 @@ page load, `absent` looks for the box by its selector, so a box the browser refi
 The hold never closes the tab. Once the proof shows the code absent on that entry, the entry stops
 being private. The browser enforces it as well, and both runtimes go through it, since desktop tabs
 are driven over the relay. `outsidePrivateHistory` refuses any agent operation while the tab is on
-a noted entry, and withholds its answer if the tab went to one meanwhile (the entry is read again
-after the operation, and main-frame loads of a noted address are counted). So a navigation between
-the account check and an operation on the page shows nothing. The browser's status (the tab's
-address and title) is checked after it is read. Scient's own account work on the tab is exempt.
+a noted entry, and refuses it after if the tab went to one meanwhile, answered or failed: an error
+such as an evaluation's exception can carry the page's text, so it is replaced by the same refusal
+(the entry is read again after the operation, and main-frame loads of a noted address are
+counted). So a navigation between the account check and an operation on the page shows nothing.
+The browser's status gets the same check around its read (`statusOffPrivateHistory`): a tab that
+was on a noted entry at any point of the read shows no address, title or load error, in the status
+and in its tab list. Its row stays, so Scient's own checks still see the tab open. The preview
+manager's tab list (`scient_preview_list`) is read outside the browser and checked after.
+Scient's own account work on the tab is exempt.
 When the history can't be read, the entry is noted as `null`, and every later read of that tab
 proves its page first. Entries gone from the history are forgotten, and so is the closed tab.
 A code Scient found goes in by itself there

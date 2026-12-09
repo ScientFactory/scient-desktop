@@ -1,5 +1,5 @@
 // @effect-diagnostics globalTimers:off -- This CDP boundary owns and clears its evaluation deadline.
-import { SessionCookie } from "@t3tools/contracts";
+import { SessionCookie, type PreviewAutomationStatus } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import {
@@ -786,28 +786,86 @@ export async function accountHistory(page: Page, cdp: CDPSession, input: unknown
   };
 }
 
+/** A page's private entries, when it has any. */
+const markedEntries = (page: Page) => {
+  const held = privateEntries.get(page);
+  return held !== undefined && held.entries.size > 0 ? held : undefined;
+};
+
+const onPrivateEntry = async (
+  held: { readonly entries: ReadonlyMap<number, string | undefined> },
+  cdp: CDPSession,
+) => {
+  const history = await navigationHistory(cdp);
+  const entry = history?.entries[history.currentIndex]?.id;
+  return entry === undefined || held.entries.has(entry);
+};
+
+/**
+ * Watches a page around a read: `now`, whether it is on a private entry; `since()`, whether it
+ * was on one at any point from then on. Unreadable history is private.
+ */
+const privateEntryWatch = async (page: Page, cdp: CDPSession) => {
+  const before = markedEntries(page);
+  const visits = privateEntries.get(page)?.visits ?? 0;
+  const now = before !== undefined && (await onPrivateEntry(before, cdp));
+  return {
+    now,
+    since: async () => {
+      if (now) return true;
+      const held = markedEntries(page);
+      return held !== undefined && (held.visits !== visits || (await onPrivateEntry(held, cdp)));
+    },
+  };
+};
+
+const PRIVATE_TAB = "The user is signing in on this tab. Wait for scient_account_sign_in.";
+
 /**
  * Runs an agent's operation only off the tab's private history entries: refused while the tab is
- * on one, its answer withheld when the tab went to one meanwhile. Unreadable history is private.
+ * on one, and its answer or its error withheld when the tab went to one meanwhile.
  */
 export async function outsidePrivateHistory<A>(
   page: Page,
   cdp: CDPSession,
   operation: () => Promise<A>,
 ) {
-  const held = privateEntries.get(page);
-  if (held === undefined || held.entries.size === 0) return operation();
-  const onPrivate = async () => {
-    const history = await navigationHistory(cdp);
-    const entry = history?.entries[history.currentIndex]?.id;
-    return entry === undefined || held.entries.has(entry);
-  };
-  const refused = "The user is signing in on this tab. Wait for scient_account_sign_in.";
-  const visits = held.visits;
-  if (await onPrivate()) throw new Error(refused);
-  const result = await operation();
-  if (held.visits !== visits || (await onPrivate())) throw new Error(refused);
-  return result;
+  const watch = await privateEntryWatch(page, cdp);
+  if (watch.now) throw new Error(PRIVATE_TAB);
+  const outcome = await operation().then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  // An error can carry what the page shows (an evaluation's exception): refused the same way.
+  if (await watch.since()) throw new Error(PRIVATE_TAB);
+  if ("error" in outcome) throw outcome.error;
+  return outcome.value;
+}
+
+/**
+ * Reads the browser's status with no address, title or load error from a tab that was on a
+ * private history entry at any point of the read. Its row stays, so the tab still shows open.
+ */
+export async function statusOffPrivateHistory(
+  tabs: ReadonlyArray<{ readonly tabId: string; readonly page: Page; readonly cdp: CDPSession }>,
+  read: () => Promise<PreviewAutomationStatus>,
+): Promise<PreviewAutomationStatus> {
+  const watches = await Promise.all(tabs.map(({ page, cdp }) => privateEntryWatch(page, cdp)));
+  const status = await read();
+  const seen = await Promise.all(watches.map((watch) => watch.since()));
+  const withheld = new Set(tabs.filter((_, index) => seen[index]).map(({ tabId }) => tabId));
+  if (withheld.size === 0) return status;
+  let shown = status;
+  if (status.tabId !== null && withheld.has(status.tabId)) {
+    const { loadError: _withheld, ...rest } = status;
+    shown = { ...rest, url: null, title: null };
+  }
+  return status.tabs === undefined
+    ? shown
+    : {
+        ...shown,
+        tabs: status.tabs.map((row) => (withheld.has(row.tabId) ? { ...row, url: null } : row)),
+      };
 }
 
 /** Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys. */
