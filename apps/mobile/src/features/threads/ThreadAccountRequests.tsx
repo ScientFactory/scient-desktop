@@ -2,7 +2,12 @@ import {
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
-import { BACKUP_CODE_ID, type AccountApproval, type EnvironmentId } from "@t3tools/contracts";
+import {
+  BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
+  type AccountApproval,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Alert, View } from "react-native";
 
@@ -138,6 +143,13 @@ export function ThreadAccountRequests(props: {
               onPress={() => insertCode(handoff.handoffId, code.codeId)}
             />
           ))}
+          {handoff.savedKey ? (
+            <Button
+              label={gt`Insert authenticator code`}
+              tone={handoff.codes?.length ? "secondary" : "primary"}
+              onPress={() => insertCode(handoff.handoffId, SAVED_KEY_CODE_ID)}
+            />
+          ) : null}
           {handoff.backupCodes ? (
             <Button
               label={gt`Use a backup code`}

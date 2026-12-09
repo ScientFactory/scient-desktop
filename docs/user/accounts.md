@@ -259,9 +259,14 @@ Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
-Scient is sure: the one code mailed to your login's address after the sign-in asked, from a sender
-whose code the site accepted before, with no other sign-in on that site under way. A texted code,
-and the first code from a sender, is always one click. Otherwise
+Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
+that site under way, and either a text that ends with the page's own address (`@example.com
+#123456`), or a message that names that service alone, from a sender whose code the site accepted
+before (remembered across restarts), mailed to your login's address when it is mail. The first
+code from a sender, and one
+from a sender many services share, is one click. A text bound to another site, or a card
+payment's code, is never offered for a sign-in.
+Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by
@@ -269,6 +274,26 @@ itself for each code the site asks for; if the site refuses it, the next one wai
 If a code Scient typed can't be cleared from the page, the tab stays with you, out of agents'
 reach, until you clear it or the tab closes. Scient never types a code while the site shows a limit or a CAPTCHA. Where nothing arrives, a private card asks you on
 any of your devices, phone included; agents never see a code Scient found.
+
+The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
+one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
+in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+started typing in the box, the login keeps one session, you signed out of it on purpose or
+**Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
+there and leaves the page where it is. While
+it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+gift card box is not a sign-in code, and Scient leaves it alone.
+When the login has a saved two-factor key and the page asks for an authenticator's code,
+**Insert authenticator code** shows there too; it types the key's current code into that box, and
+never into one that says the code was texted or mailed. In your own tab, after Scient types any
+code there, the tab goes back to agents only once nothing on the page shows that code, in any form
+or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
+reach, until it doesn't. Scient never closes that tab: going on to a page that doesn't show the
+code, or closing the tab yourself, ends the wait. Two numbers that happen to read as the code side
+by side hold it the same way. Going **Back** to that page later counts too: the browser may show
+it again with the code in the box, so the tab is out of agents' reach again until Scient has
+cleared the code there or sees the page doesn't show it. A code a site shows only as a picture
+(an image, a video or a drawing on the page) isn't covered.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,

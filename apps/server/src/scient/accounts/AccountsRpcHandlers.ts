@@ -16,6 +16,7 @@ import {
   type PaperQueueRequestInput,
   type Institution,
   type AccountSignInAsPersonInput,
+  type AccountTabCodeInput,
   type UniversityBrowseInput,
   type UniversitySignOutInput,
   type UniversitySignOutResult,
@@ -172,6 +173,10 @@ export const makeAccountsRpcHandlers = ({
       { readonly tabId: PreviewTabId; readonly threadId: ThreadId },
       AccountsError
     >;
+    /** A code box in the person's own tab: the code handler answers it there. */
+    readonly tabCode: (
+      input: AccountTabCodeInput,
+    ) => Effect.Effect<{ readonly watching: boolean }, AccountsError>;
     readonly universityBrowse: (
       input: UniversityBrowseInput,
     ) => Effect.Effect<{ readonly routed: boolean }, AccountsError>;
@@ -356,6 +361,8 @@ export const makeAccountsRpcHandlers = ({
       observe(WS_METHODS.accountsPapersList, papers.list(input)),
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
       observe(WS_METHODS.accountsSignInAsPerson, papers.signInAsPerson(input)),
+    [WS_METHODS.accountsTabCode]: (input) =>
+      observe(WS_METHODS.accountsTabCode, papers.tabCode(input)),
     [WS_METHODS.accountsPageKeep]: (input) =>
       observe(
         WS_METHODS.accountsPageKeep,
@@ -689,6 +696,10 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
               new AccountsError({ reason: "unavailable", message: "The browser is unavailable." }),
             )
           : run((environmentId) => agent.value.signInAsPerson(input, environmentId)),
+      tabCode: (input: AccountTabCodeInput) =>
+        Option.isNone(agent)
+          ? Effect.succeed({ watching: false })
+          : run((environmentId) => agent.value.watchTabCode(input, environmentId)),
       universitySignOut: (input: UniversitySignOutInput) =>
         run((environmentId) => signOutUniversity(input, environmentId)),
       universityBrowse: (input: UniversityBrowseInput) =>
@@ -831,6 +842,10 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         deferredRenewals: Effect.succeed([]),
         setRenewalDeferred: Effect.fn("AccountsService.setRenewalDeferred")(() => Effect.void),
         noteSignInFactor: Effect.fn("AccountsService.noteSignInFactor")(() => Effect.void),
+        codeSenders: Effect.fn("AccountsService.codeSenders")(() =>
+          Effect.succeed(new Set<string>()),
+        ),
+        noteCodeSender: Effect.fn("AccountsService.noteCodeSender")(() => Effect.void),
         updateTaskPin: unavailable,
         clearNeedsYou: unavailable,
         chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")(() => Effect.undefined),

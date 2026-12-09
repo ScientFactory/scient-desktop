@@ -34,6 +34,7 @@ import {
   openAthensUniversity,
 } from "@t3tools/shared/scientPaperLinks";
 import { AccountCookies } from "./agent/cookies.ts";
+import { personRunSession } from "./agent/browserOperations.ts";
 import { classifyProfilePage } from "./agent/profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./agent/profileDetection.ts";
 import { guardedSignIn } from "./agent/guardedSignIn.ts";
@@ -69,7 +70,7 @@ const lookedAt = new Map<string, number>();
 export const userRunInvocation = (threadId: ThreadId, environmentId: EnvironmentId) => ({
   environmentId,
   threadId,
-  providerSessionId: `user-run:${threadId}`,
+  providerSessionId: personRunSession(threadId),
   providerInstanceId: ProviderInstanceId.make("scient"),
   capabilities: new Set(["preview", "accounts"] as const),
   issuedAt: 0,

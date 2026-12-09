@@ -3,6 +3,7 @@ import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   type AccountHandoff,
   type AccountSummary,
   type PreviewAutomationStatus,
@@ -41,6 +42,7 @@ import {
   tickRememberScript,
 } from "./detection.ts";
 import { keepPrivateUntil } from "./keepPrivate.ts";
+import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { accountOtp, parseTotp } from "./totp.ts";
 import {
@@ -79,6 +81,8 @@ export interface SignInOptions {
     readonly look: (look: {
       readonly since: number;
       readonly requestedAt: number | undefined;
+      /** The host of the page whose box takes the code. */
+      readonly host?: string;
     }) => Effect.Effect<{
       readonly automatic: CodeCandidate | undefined;
       readonly offered: ReadonlyArray<CodeCandidate>;
@@ -101,6 +105,11 @@ export interface SignInOptions {
   readonly agentCode?: string;
   /** The login's next backup code, taken only when the person taps "Use a backup code". */
   readonly backupCode?: Effect.Effect<Redacted.Redacted<string> | undefined, AccountsError>;
+  /**
+   * The saved authenticator key, read only when the person taps for its code at a box that may
+   * take it: the page's one code box with no veto, or one naming an authenticator.
+   */
+  readonly offerKey?: Effect.Effect<Redacted.Redacted<string> | undefined>;
   /**
    * No person is here to answer: at a code, only look for one this long, then stop with the tab
    * kept. Unattended sessions look too. Other steps stop at once, as without it.
@@ -163,6 +172,13 @@ export interface SignInOptions {
   readonly handsOff?: boolean;
   /** Whether the site refused the password the person last submitted in the tab. */
   readonly personRefused?: () => boolean;
+  /**
+   * Only the code step of a sign-in the person makes in their own tab: anything else ends the run
+   * where the tab is, never navigating or typing elsewhere. `codeTaken` when a code Scient typed
+   * there took the page past the step, still on the site and asking nothing; `sourcedCodeTaken`
+   * too when that last code came from the sources.
+   */
+  readonly codeOnly?: true;
 }
 
 /** A second factor the person answers; an attempt stopped at one waits for them as it is. */
@@ -221,6 +237,19 @@ const inspected = (page: SignInDetection) =>
 const codeBoxId = (page: SignInDetection, selector: string) =>
   [page.origin, page.document ?? "", page.otpBox ?? `selector ${selector}`].join("|");
 
+/** A step that asks only for a code: a code box to wait at, or the saved key's code to type. */
+const asksOnlyCode = (
+  action:
+    | { readonly type: "needs-user"; readonly kind?: AccountHandoff["kind"] | undefined }
+    | { readonly type: "fill"; readonly fields: ReadonlyArray<{ readonly field: string }> }
+    | { readonly type: "signed-in" },
+) =>
+  action.type === "needs-user"
+    ? action.kind === "code"
+    : action.type === "fill" &&
+      action.fields.length > 0 &&
+      action.fields.every(({ field }) => field === "otp");
+
 export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   session: AccountSessionScope,
   account: AccountSummary,
@@ -253,6 +282,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   });
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, tabId);
   const current = status.tabs?.find((tab) => tab.tabId === (tabId ?? status.tabId));
+  // Only the person's own tab, as it is: never another the thread has open.
+  if (options.codeOnly && current === undefined)
+    return yield* new AccountsError({ reason: "unavailable", message: "The tab is gone." });
   const onSite = current?.url ? anySiteMatches(details.sites, current.url) : false;
   const sameProfile = details.profileId === undefined || current?.profileId === details.profileId;
   // The agent's own tab is used when it is on the account's site (in any profile: the password
@@ -281,7 +313,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ...(details.profileId === undefined ? {} : { profileId: details.profileId }),
     reuseExistingTab: reuse,
     ...(reuse && current ? { tabId: current.tabId } : {}),
-    open: options.person !== undefined,
+    open: options.person !== undefined && options.codeOnly !== true,
   };
   if (details.loginUrl && !anySiteMatches(details.sites, details.loginUrl))
     return yield* new AccountsError({
@@ -372,6 +404,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         !cueSeen &&
         page.otpOnly === true &&
         (page.otpContext === true || passwordSent())));
+  /** The person may have the saved key's code typed here, by the one-challenge rule, past the veto. */
+  const keyOffered = (page: SignInDetection) =>
+    options.offerKey !== undefined &&
+    totp === undefined &&
+    page.otp !== null &&
+    page.otpNoForm !== true &&
+    page.otpNoSubmit !== true &&
+    page.otpUnusable !== true &&
+    page.otpSent === undefined &&
+    page.otpDelivery !== true &&
+    (page.otpApp === true || page.otpOnly === true);
   /** The run sent the password: told to the page's own checks of a plain box too. */
   const passwordSent = () => submissions.some(({ fields }) => fields.includes("password"));
   /** How the key's code goes in, checked again in the page: the person's, by its words, or plain. */
@@ -448,7 +491,35 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   let requestedAt: number | undefined = options.resume?.submittedAt;
   /** Codes Scient typed: cleared before the tab goes back to anyone, unless the sign-in worked. */
   const typedCodes: Array<Typed> = [];
+  /**
+   * In the person's tab: the history entries and documents the codes went in on, read before and
+   * after each; an unknown document makes the entry unknown too, so every page is proven first.
+   */
+  const typedEntries: Array<number | null> = [];
+  const typedDocuments: Array<string> = [];
+  const notePlace = invoke<unknown>("accountHistory", {}, target).pipe(
+    Effect.map((reply) => Option.getOrUndefined(decodeTabHistory(reply))),
+    Effect.orElseSucceed(() => undefined),
+    Effect.map((place) => {
+      if (place === undefined || place.document === null) return void typedEntries.push(null);
+      typedEntries.push(place.entry);
+      typedDocuments.push(place.document);
+    }),
+  );
+  /**
+   * Types a code Scient will hold private, noted first: a page's handler can stall or fail the
+   * typing after the value landed, and then only a proof of absence gives the tab back.
+   */
+  const typeHeld = <A, E, R>(code: Typed, typing: Effect.Effect<A, E, R>) =>
+    options.codeOnly
+      ? notePlace.pipe(
+          Effect.andThen(Effect.sync(() => typedCodes.push(code))),
+          Effect.andThen(typing),
+          Effect.ensuring(notePlace),
+        )
+      : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
   let signedInAtEnd = false;
+  let codeTakenAtEnd = false;
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
   let lastChallenge: string | undefined;
   let agentCode = options.agentCode;
@@ -671,7 +742,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       }
       // After a submission, an empty page is that sign-in's next step, not a dead address.
       const nextAddress =
-        submissions.length === 0 && pageOffersNoSignIn(page, details.sites)
+        !options.codeOnly && submissions.length === 0 && pageOffersNoSignIn(page, details.sites)
           ? otherAddresses.shift()
           : undefined;
       if (nextAddress !== undefined) {
@@ -698,6 +769,28 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         };
       if (action.type === "signed-in" || action.type === "needs-user") clearFilled = false;
       if (action.type === "signed-in") return { outcome: "signed-in" as const, tabId: target };
+      if (options.codeOnly && !asksOnlyCode(action)) {
+        const codeTaken =
+          submissions.some(({ fields }) => fields.includes("otp")) &&
+          !page.username &&
+          !page.password &&
+          !page.otp &&
+          !page.challenge &&
+          !page.limited &&
+          !page.broken &&
+          !page.blank &&
+          !page.refused &&
+          anySiteMatches(details.sites, page.origin);
+        if (codeTaken) clearFilled = false;
+        const lastCode = submissions.findLast(({ fields }) => fields.includes("otp"));
+        return {
+          outcome: "needs-user" as const,
+          message: "Finish signing in on the site's page.",
+          tabId: target,
+          ...(codeTaken ? { codeTaken: true as const } : {}),
+          ...(codeTaken && lastCode?.sourced ? { sourcedCodeTaken: true as const } : {}),
+        };
+      }
       if (action.type === "needs-user") {
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
@@ -791,6 +884,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "continue" as const;
           }
+          // In the person's own tab, a box they started is theirs: Scient's own code is offered.
+          if (found && options.codeOnly && field.page.otpTouched) {
+            ({ page, timestamp } = field);
+            return "spent" as const;
+          }
           if (
             found &&
             (submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||
@@ -812,30 +910,33 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
-          yield* invoke(
-            "accountType",
+          yield* typeHeld(
             {
               origin: codeOrigin,
               selector: field.page.otp,
-              text: code,
-              clear: true,
-              secret: true,
-              ...inspected(field.page),
+              expected: code,
+              ...identity(field.page),
             },
-            target,
+            invoke(
+              "accountType",
+              {
+                origin: codeOrigin,
+                selector: field.page.otp,
+                text: code,
+                clear: true,
+                secret: true,
+                ...inspected(field.page),
+              },
+              target,
+            ),
           );
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
-          typedCodes.push({
-            origin: codeOrigin,
-            selector: field.page.otp,
-            expected: code,
-            ...identity(field.page),
-          });
           submissions.push({
             origin: field.page.origin,
             fields: ["otp"],
             otpPeriod: undefined,
             ...(found ? { found: true as const, challenge: challengeId() } : {}),
+            ...(fromSources ? { sourced: true as const } : {}),
           });
           if (yield* stopBeforeSubmit) {
             ({ page, timestamp } = yield* inspect(step));
@@ -921,7 +1022,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               (action.kind === "code" && page.via === "text")
                 ? page.via
                 : undefined;
-            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}`;
+            const savedKey = action.kind === "code" && keyOffered(page);
+            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
             if (signature === published) return;
             yield* accounts.setHandoff(
               {
@@ -941,6 +1043,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 (account.secrets["recovery"]?.left ?? 0) > 0
                   ? { backupCodes: true as const }
                   : {}),
+                ...(savedKey ? { savedKey: true as const } : {}),
                 ...(offering && savedRevision
                   ? { useSaved: details.username ?? "", useSavedRevision: savedRevision.id }
                   : {}),
@@ -992,7 +1095,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp, otpPeriod, continuation } = looked.value);
             action = decide(page);
             if (!(yield* tellCodeStep)) return "untold" as const;
-            if (action.type !== "needs-user" || action.kind === undefined)
+            if (
+              action.type !== "needs-user" ||
+              action.kind === undefined ||
+              (options.codeOnly && action.kind !== "code")
+            )
               return "continue" as const;
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
@@ -1014,6 +1121,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 if (entered !== "spent") return entered;
               }
             }
+            // The person's tap on the saved key: it goes into the box on screen, and only there.
+            if (action.kind === "code" && claimedId === SAVED_KEY_CODE_ID && options.offerKey) {
+              claimedId = undefined;
+              const key = keyOffered(page) ? yield* options.offerKey : undefined;
+              if (key !== undefined) {
+                totp = Redacted.value(key);
+                chosenBox = shownBox(page);
+                return "continue" as const;
+              }
+            }
             if (timestamp - startedAt >= waitFor.waitMs) break;
             if (action.kind === "code" && agentCode !== undefined) {
               const code = agentCode;
@@ -1028,6 +1145,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const look = yield* sources.look({
                 since: Math.min(startedAt, submittedAt ?? startedAt),
                 requestedAt,
+                host: new URL(codeOrigin ?? page.origin).host,
               });
               const previous = offered;
               offered = new Map(
@@ -1181,7 +1299,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           expected: text,
           ...(field.field === "otp" ? identity(page) : {}),
         });
-        yield* invoke(
+        const typing = invoke(
           "accountType",
           {
             origin: page.origin,
@@ -1199,6 +1317,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           },
           target,
         );
+        // In the person's own tab the key's code is held private like any other.
+        yield* options.codeOnly === true && field.field === "otp"
+          ? typeHeld(filled.at(-1)!, typing)
+          : typing;
         // Only once it is in.
         if (field.field === "otp") {
           options.onSavedCode?.();
@@ -1345,11 +1467,33 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.tap((result) =>
       Effect.sync(() => {
         signedInAtEnd = result.outcome === "signed-in";
+        codeTakenAtEnd = "codeTaken" in result;
       }),
     ),
     Effect.ensuring(
       Effect.gen(function* () {
         if ((yield* clearTyped(clearFilled ? filled : [])).length > 0) cleanupFailed = true;
+        if (options.codeOnly) {
+          if (typedCodes.length === 0) return;
+          // The person's tab goes back only once nothing in it shows a code Scient typed (a new
+          // page included); past the step, a box the page dropped is no longer one. The pages it
+          // typed them on stay private in the tab's history until shown clear there. Scient never
+          // closes the person's own tab: they leave or close it.
+          const gone = codeTakenAtEnd || signedInAtEnd ? { gone: true as const } : {};
+          codeHeld = !(yield* holdTypedCodes(
+            target,
+            {
+              invocation: scope,
+              accountId: account.accountId,
+              accountName: account.name,
+              entries: typedEntries,
+              documents: typedDocuments,
+              codes: typedCodes.map((code) => ({ ...code, absent: true as const, ...gone })),
+            },
+            patience.waitMs,
+          ).pipe(Effect.provideService(AccountsService, accounts)));
+          return;
+        }
         let codes: ReadonlyArray<Typed> = signedInAtEnd ? [] : typedCodes;
         if (codes.length === 0) return;
         // A code on screen never goes back to an agent: the tab stays private and the person's

@@ -349,6 +349,16 @@ export const AccountsState = Schema.Struct({
   signInFactors: Schema.optional(
     Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
   ),
+  /**
+   * By registrable site: senders whose sign-in code the site accepted and when it last did,
+   * newest last, so a code from them can go in by itself after a restart too.
+   */
+  codeSenderUses: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Array(Schema.Struct({ sender: Schema.String, usedAt: Schema.Number })),
+    ),
+  ),
   keyLinks: Schema.optional(Schema.Array(AccountKeyLink)),
   removedLogins: Schema.optional(Schema.Array(RemovedLogin)),
   /**

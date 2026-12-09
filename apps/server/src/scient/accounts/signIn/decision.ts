@@ -133,6 +133,8 @@ export interface SignInSubmission {
   saved?: true;
   /** The challenge a found code went into: one automatic code per challenge, across resumes. */
   challenge?: string;
+  /** A code from the sources the person turned on, rather than a backup, key or agent's code. */
+  sourced?: true;
   /** Still with the site, unanswered, when Scient stopped: no code is sent after it. */
   unanswered?: true;
 }

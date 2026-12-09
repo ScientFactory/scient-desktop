@@ -999,16 +999,128 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
+A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
+a page whose only login box is a code box (`DesktopLoginForm.code`), unless the box's autocomplete
+names other data by a real autofill name (`postal-code`, `cc-*`, `street-address`, `address-*`,
+`country*`, `tel*`, `email`, `bday*`, `transaction-*`) or its words do (zip, postal, card,
+cvv/cvc/csc, promo, coupon, voucher, gift, discount, referral, redeem): a checkout's boxes are no
+sign-in's. Values sites set only to stop autofill (`off`, `nope`, `chrome-off`) hide nothing; a box
+marked `new-password` is no code box to the field kit at all. Autofill never fills it and sends it to
+`accounts.tabCode` (protocol 4) at once, even while its own submit awaits a result, with its
+`evidence`: `one-time-code` when the box is marked so (`oneTimeCode`), `sign-in` when a username or
+password box showed in the same tab on the same registrable site in the last five minutes. With
+neither, the server reads the page first and goes on only if it says the code was texted or mailed
+(`via: "text"`, `otpSent`) or names an authenticator (`otpApp`); `otpContext` is no evidence, since
+"ZIP code" and "Promo code" say "code". The server takes it only for a tab no attempt holds, not an
+agent's or a private window's, on the reported https origin, whose profile has logins of exactly
+one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
+submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
+the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
+the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
+code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
+goes back only once nothing in it shows the code; when that can't be shown it stays private
+(`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
+(`codeTaken`, or signed in) a box gone from the document counts as cleared (`gone`); a box still
+there that won't clear fails. The proof then reads the whole tab through the browser (Chromium's
+own snapshots over CDP, not page script), every frame included, and covers what an agent's page
+reading or accessibility tree could show: text, every attribute, fields' values, titles and
+addresses, open and closed shadow roots, template contents, frames, CSS-generated content and a
+dialog's text. A part it can't read is no proof. Any decimal digit matches as ASCII, with
+separators between digits dropped (kept in script and style text), so `482 913` and `４８２９１３`
+are the code; a coincidental match only holds the tab. Out of scope, since no proof is possible
+once the page runs its own script: the site's JavaScript memory, storage and network. Also out of
+scope, as a deliberate limit: a code the site draws as pixels (a canvas, an image, a video), though
+a screenshot would show it. Both runtimes prove absence.
+The person's own tab is never closed by Scient: its hold ends when a proof shows the code absent
+(a new page is read the same way, so leaving the page usually ends it) or the browser shows the tab
+gone; tries back off from 2 s to 30 s, and a dismissed hand-off isn't shown again while the tab
+stays private. Agent sign-ins clear without `absent`, and their holds close the tab when the wait
+ends, as before. Every code Scient types in the person's tab, the saved key's code on Insert
+included, goes in `typedCodes` and is noted before it is typed: a typing that fails or times out
+may still have landed, so it is held to the same proof.
+Back and forward are covered too. The page a code went in on stays in the tab's history, and
+Chromium may bring it back whole (the back-forward cache, off in the server browser) or load it
+again and refill the box. The page's own script may `pushState` as it shows, putting the tab on a
+new entry with the code on screen, so the mark is on the document as well as the history entry.
+The engine notes the tab's entry and document before and after each code it types;
+`holdTypedCodes` records them in `SignInAttempts.privateHistory`, and the browser keeps the
+documents (`PrivatePlaces`). History names no document, so pairing a document with an entry by
+address is a guess: it may add a mark, never take one off. Only a proof on that document releases
+it, so a document that is really gone keeps its tab noted until the tab closes; the tab is private
+only while it is in a noted place.
+Whenever the tab is on a noted entry or in a noted document, it is private to agents. This is
+asked when an agent reads, lists or opens the tab (`privateTabs` → `historyHeld`, for the tabs the
+request names only), not taken from navigation events. `watchPrivateHistory` also asks on each
+navigation the preview manager reports, so the hold starts before any agent asks. The hold runs
+the same clear and proof on the page now. In a new page load, `absent` looks for the box by its
+selector, so a box the browser refilled is emptied. The hold never closes the tab. Once the proof
+shows the code absent there, that entry and document stop being private. The browser enforces it
+as well, and both runtimes go through it, since desktop tabs are driven over the relay.
+`ServerBrowser` runs every agent operation on a tab through one boundary (`offPrivateHistory` →
+`outsidePrivateHistory`): page operations, an existing tab's open, dialog answers, close and a
+recording's stop. It refuses the operation while the tab is in a noted place, and refuses it after
+if the tab went to one meanwhile, answered or failed: an error such as an evaluation's exception
+can carry the page's text, so it is replaced by the same refusal (the place is read again after
+the operation, and arrivals in a noted place are counted from navigation events; a tab closed
+meanwhile shows nothing more). So a navigation between the account check and an operation on the
+page shows nothing. The browser's status gets the same check around its read
+(`statusOffPrivateHistory`): a tab that was in a noted place at any point of the read shows no
+address, title, load error or dialog text (the dialog's kind stays, so an agent knows why it
+waits), in the status and in its tab list. Its row stays, so Scient's own checks still see the tab
+open. The preview manager's tab list (`scient_preview_list`) is read outside the browser from what
+the tab last reported, which no check ties to a document, so a tab with noted history is listed
+with its address and title withheld (`Idle`); its status gives them, checked. Scient's own account
+work on the tab is exempt, and so are the person's own runs (`user-run:` sessions, such as the
+hand-off that brings the tab to them).
+When the history or the document can't be read, the entry is noted as `null`, and every later read
+of that tab proves its page first. Entries gone from the history are forgotten, and so is the
+closed tab.
+A code Scient found goes in by itself there
+only into an empty box the person hasn't typed in (`otpTouched`: a value, or a trusted input event
+since Scient first read the page), and only while the one rule for automatic sign-ins, caller
+`tab`, names none of the person's choices (`one-session`, `signed-out`, `renewal-off`; asked when
+the code is found, `heldUnderOneRule`); the site's answer and the hour don't hold it, as for a
+resumed step, since the person's submit began it. Otherwise it is offered for Insert, and their
+click types it. The tab is a `person`
+attempt while it waits (ten minutes), so no agent reads it; one watch per tab
+(`AccountAgentService.watchTabCode`). An attempt kept at a
+code in another tab is a rival even on the same login. A sender is learned there when the tab ends
+`signed-in`, or on `codeTaken` when the last code typed was a found one (`sourcedCodeTaken`): a
+wrong code brings the box back, and a follow-up such as "Stay signed in?" or a sign-out hidden in a
+menu never reads as signed in. Past the step on a backup or key code, the found code before it
+teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
+closes (`whenPreviewTabClosed`).
+
 A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
 inserts one with no click only when it is certain: the one distinct unused code, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same
 attempt moves it to when that challenge appeared), from a sender whose code this site accepted
-before (`SignInAttempts.codeSenders`, learned when a sign-in works after a found code; in memory, so
-the first code after a restart is a click), addressed to this login (mail to an email username; a
-text names no recipient, so texts are always a click; mail to another known address is never
-offered, nor any copy of its digits), and no other attempt on the registrable site
-running or kept at a code (`codeWaits`, registered for the whole attempt, and `pending`). Every
+before (`AccountsService.codeSenders`, learned when a sign-in works after a found code and kept in
+the saved state by registrable site, `codeSenderUses`: the newest 8 senders for each of the last
+400 sites, each forgotten 180 days after a site last accepted its code; all of a site's senders
+are dropped once no login is left on it), naming this service alone (not `named: "shared"` or
+`false`), addressed to this login (mail to an email username; a text names no recipient, so with
+no rival on the site it is this one's; mail to another known address is never offered, nor any
+copy of its digits), and no other attempt on the registrable site running or kept at a code
+(`codeWaits`, registered for the whole attempt, and `pending`). A text whose last line binds it to
+an origin (`@login.example.com #123456`, the WebOTP form; `originBoundCode`, `CodeCandidate.bound`)
+needs no known sender: bound to one of the login's registrable sites it counts as named and is
+offered; it is certain under the same timing and rival rules only when bound to the code page's
+own host (`URL.host` of the code's origin), so a text bound to `mail.example.edu` is a click on a
+`scholar.example.edu` sign-in. Both hosts are compared as `URL.host` gives them, without a trailing
+dot (`normalHost`), so a Unicode host matches its punycode; a binding that is no host is dropped.
+Bound to another site it is never offered. The embedded form (`@top.example #123456
+@frame.example`, a card's 3-D Secure box inside a shop's checkout) binds the code to the frame's
+host and marks it `embedded`; no sign-in asks for such a code, so `chooseCode` never offers it.
+`codeWaits`, `codeSenders` and the rival check are keyed by the login's registrable sites
+(`codeSenderSites`: every registrable site in the login's `sites`), not by the attempt key, which
+for a saved login is `login|<accountId>`. The code path has no list of shared hosts: two logins
+whose sites include the same host, such as a sign-in host many universities use (Google,
+Microsoft, OpenAthens, OCLC), share that site's rival check and saved senders. That is safe: two
+of them waiting at once block each other's automatic insert, and a code still goes only into the
+challenge it was found for, after that sign-in's own submit, as the one unused code; a sender the
+site accepted is one condition of several, never enough alone. Every
 code goes only into the challenge it was found or chosen for (origin and code field), and Scient
 types at most one found code per challenge (attempt ID, origin and field); the spend rides in the
 attempt's submissions, so a resume and a cleared field keep it. The switch is read at every look
@@ -1027,7 +1139,7 @@ an agent's code) is the sign-in's one fallback and asks `SignInOptions.fallback`
 attempt budget (`AccountsService.takeFallback` with the login's attempt key); Scient's own fills in the person's sign-in count too. Every password and code is
 typed as `secret`: the tab's recorded traffic (`NetworkStudy`) masks it, every code Scient typed is
 cleared before the tab goes back to anyone unless the sign-in worked (one that won't clear goes to `keepPrivateUntil`: its own attempt keeps the tab private, a hand-off
-asks the person, Scient retries every 2 s and tries to close the tab when their wait ends; a refused
+asks the person, Scient retries every 2 s and tries to close the tab when their wait ends, except the person's own tab, above; a refused
 close changes nothing), nothing secret is typed while
 Playwright's protocol or API debug logging is on, and no code goes into an unmasked field of a tab
 being recorded. A limit is decided before any refusal. A 429 (to the page or its own requests), limit or "account locked" wording stops a
@@ -1126,6 +1238,15 @@ tabs; only the desktop reports, so server tabs are not watched.
   `BACKUP_CODE_ID` makes the engine take the next code (`takeBackupCode`, off the list before it
   is typed) and type it. Nothing uses one otherwise, and `scient_account_credentials` leaves
   them out.
+- **The saved key in the person's own tab**: a tab-code watch (`tabCodes.ts`) on a row with a
+  `totp` passes the engine `offerKey`, which reads the key only on the person's tap. A code box
+  that passes the veto (no `otpSent`, `otpDelivery`, `otpNoForm`, `otpNoSubmit` or
+  `otpUnusable`) and the one-challenge rule (`otpOnly`, or `otpApp`) sets the hand-off's
+  `savedKey`; **Insert authenticator code** sends `SAVED_KEY_CODE_ID`, which
+  `insertHandoffCode` accepts only on such a card and whatever the codes switch says. The engine
+  checks the box again, binds the key to the box on screen (`chosenBox`) and types it through the
+  key's own fill path (mode `explicit`). It is never typed there without the tap, and never into a
+  box that says its code was texted or mailed.
 
 ## Keeping sessions
 

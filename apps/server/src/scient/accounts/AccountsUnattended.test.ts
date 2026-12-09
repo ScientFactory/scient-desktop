@@ -140,6 +140,7 @@ it.effect("an app's own Accounts request opens the store only with someone at a 
         continue: unused,
         list: unused,
         signInAsPerson: unused,
+        tabCode: unused,
         universityBrowse: unused,
         universities: unused,
         universitySignOut: unused,

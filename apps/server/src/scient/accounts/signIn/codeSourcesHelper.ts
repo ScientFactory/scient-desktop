@@ -60,7 +60,7 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
       readers.readMailCodes(look.sinceMs, look.service, account, undefined, look.shared === true),
     ),
     // Whether it names the service travels with it: the engine decides by it.
-  ].map(({ key, code, source, at, sender, toAccount, named }) => ({
+  ].map(({ key, code, source, at, sender, toAccount, named, bound, embedded }) => ({
     key,
     code,
     source,
@@ -68,6 +68,8 @@ export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeR
     sender,
     ...(toAccount === undefined ? {} : { toAccount }),
     ...(named === undefined ? {} : { named }),
+    ...(bound === undefined ? {} : { bound }),
+    ...(embedded === undefined ? {} : { embedded }),
   }));
 }
 
@@ -118,7 +120,9 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
     /^\d{4,8}$/u.test(row.code) &&
     (row.source === "messages" || row.source === "mail") &&
     typeof row.at === "number" &&
-    typeof row.sender === "string"
+    typeof row.sender === "string" &&
+    (row.bound === undefined || typeof row.bound === "string") &&
+    (row.embedded === undefined || row.embedded === true)
   );
 };
 

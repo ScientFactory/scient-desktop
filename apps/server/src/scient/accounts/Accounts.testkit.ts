@@ -316,6 +316,7 @@ export function fakeAccounts(
   const needs = new Map<string, Omit<AccountNeedsYou, "since">>();
   const signOuts: Array<{ profileId: BrowserProfileId; site: string }> = [];
   const attempts = new Map<string, AccountSignInAttempt>();
+  const codeSenders = new Map<string, Set<string>>();
   const signInEnds = new Map<AccountId, AccountSignInEnd>();
   const cancelled = new Set<string>();
   const uses: Array<Omit<AccountActivityEntry, "at" | "decision">> = [];
@@ -402,6 +403,13 @@ export function fakeAccounts(
     deferredRenewals: Effect.succeed([]),
     setRenewalDeferred: () => Effect.void,
     noteSignInFactor: () => Effect.void,
+    codeSenders: (sites) =>
+      Effect.sync(() => new Set(sites.flatMap((site) => [...(codeSenders.get(site) ?? [])]))),
+    noteCodeSender: (sites, sender) =>
+      Effect.sync(() => {
+        for (const site of sites)
+          codeSenders.set(site, (codeSenders.get(site) ?? new Set<string>()).add(sender));
+      }),
     updateTaskPin: () => Effect.void,
     clearNeedsYou: (needId) => Effect.sync(() => void needs.delete(needId)),
     chosenHandoffCode: (id) =>

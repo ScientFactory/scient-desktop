@@ -7,6 +7,7 @@ import {
   AccountsSnapshot,
   BrowserProfileId,
   ProjectId,
+  SAVED_KEY_CODE_ID,
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
@@ -767,6 +768,63 @@ describe("AccountsService sign-in factors", () => {
         [texted.accountId]: "code",
         [keyed.accountId]: "totp",
       });
+    }),
+  );
+});
+
+describe("AccountsService code senders", () => {
+  it.effect("a sender a site accepted a code from is still known after a restart", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const first = yield* makeHarness({ storage });
+      yield* first.service.noteCodeSender(["example.com", "example.org"], "+15550100");
+      yield* first.service.noteCodeSender(["example.com"], "no-reply@example.com");
+      const { service } = yield* makeHarness({ storage });
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual([
+        "+15550100",
+        "no-reply@example.com",
+      ]);
+      expect([...(yield* service.codeSenders(["example.org"]))]).toEqual(["+15550100"]);
+      expect((yield* service.codeSenders(["other.test"])).size).toBe(0);
+      // A site keeps only its newest few.
+      for (let index = 0; index < 10; index++)
+        yield* service.noteCodeSender(["example.org"], `sender-${index}`);
+      const kept = [...(yield* service.codeSenders(["example.org"]))];
+      expect(kept).toHaveLength(8);
+      expect(kept.at(-1)).toBe("sender-9");
+    }),
+  );
+
+  it.effect("a sender no site accepted a code from for half a year is forgotten", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-06-01T12:00:00.000Z"));
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* TestClock.adjust("120 days");
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(2);
+      yield* TestClock.adjust("61 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      // A code accepted again keeps its sender.
+      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
+      yield* TestClock.adjust("179 days");
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+    }),
+  );
+
+  it.effect("a site's senders go with its last login", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const first = yield* service.save(website());
+      const second = yield* service.save({
+        ...website(),
+        details: { ...website().details, username: "second-user" },
+      });
+      yield* service.noteCodeSender(["example.com"], "+15550100");
+      yield* service.remove(first.accountId);
+      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["+15550100"]);
+      yield* service.remove(second.accountId);
+      expect((yield* service.codeSenders(["example.com"])).size).toBe(0);
     }),
   );
 });
@@ -6061,6 +6119,25 @@ it.effect("takes one code per hand-off: the first claim, Scient's or a device's,
     expect(
       (yield* service.insertHandoffCode("switched-off", "first").pipe(Effect.flip)).reason,
     ).toBe("denied");
+    // The saved key's code is the person's own: offered, the switch doesn't hold it back.
+    yield* service.setHandoff({
+      handoffId: "keyed",
+      threadId: scope.threadId,
+      accountId,
+      accountName: "Synthetic",
+      site: "example.com",
+      kind: "code",
+      savedKey: true,
+      startedAt: "1970-01-01T00:00:00Z",
+      expiresAt: "1970-01-01T00:03:00Z",
+    });
+    yield* service.insertHandoffCode("keyed", SAVED_KEY_CODE_ID);
+    expect(yield* service.chosenHandoffCode("keyed")).toBe(SAVED_KEY_CODE_ID);
+    // Not offered on this card: refused.
+    expect(
+      (yield* service.insertHandoffCode("switched-off", SAVED_KEY_CODE_ID).pipe(Effect.flip))
+        .reason,
+    ).toBe("not-found");
   }),
 );
 

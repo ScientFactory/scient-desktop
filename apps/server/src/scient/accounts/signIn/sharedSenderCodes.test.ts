@@ -6,7 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { chooseCodeFor } from "./codeChoice.ts";
 import { runSignInCodesWorker, type CodeReaders } from "./codeSourcesHelper.ts";
-import { readMailCodes } from "./mailCodes.ts";
+import { codeSenderSites, readMailCodes } from "./mailCodes.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { readMessageCodes, serviceIdentity, serviceWords } from "./messageCodes.ts";
 
@@ -85,6 +85,8 @@ function chosen(
     alone: true,
     requestedAt: now - 30_000,
     confirmed: new Set(confirmed),
+    sites: new Set(codeSenderSites(lookAt.sites)),
+    host: lookAt.sites[0],
   });
 }
 
@@ -201,5 +203,21 @@ describe("a code is this service's only when the message says so, and holds one 
     expect(chosen({ messages: dated }, overleafLook, []).offered.map(({ code }) => code)).toEqual([
       "482913",
     ]);
+  });
+});
+
+it("keeps a frame's code a frame's through the reader process, so no sign-in gets it", () => {
+  const bank = { name: "Bank", sites: ["acs.bank.test"] };
+  // Bound to the bank's own page, the code goes in by itself.
+  const own = messages([{ from: "Bank", text: "Bank code: 123456\n\n@acs.bank.test #123456" }]);
+  expect(chosen({ messages: own }, look(bank), []).automatic?.code).toBe("123456");
+  // A card's 3-D Secure text: the bank's box inside the shop's checkout. regression: the reader
+  // dropped `embedded`, so the bank's sign-in typed it.
+  const secure = messages([
+    { from: "Bank", text: "Bank code: 123456\n\n@shop.test #123456 @acs.bank.test" },
+  ]);
+  expect(chosen({ messages: secure }, look(bank), [])).toEqual({
+    automatic: undefined,
+    offered: [],
   });
 });

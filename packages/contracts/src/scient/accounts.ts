@@ -1293,6 +1293,11 @@ export const AccountHandoff = Schema.Struct({
   useSavedRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** The login has backup codes: one tap types the next (`BACKUP_CODE_ID`), never on its own. */
   backupCodes: Schema.optional(Schema.Literal(true)),
+  /**
+   * The box may take the saved authenticator key's code: one tap types it (`SAVED_KEY_CODE_ID`).
+   * Never on a box that says its code was texted or mailed.
+   */
+  savedKey: Schema.optional(Schema.Literal(true)),
   /** The site refused the password last tried in this tab, the person's or Scient's. */
   refused: Schema.optional(Schema.Literal("password")),
   /** The page lists accounts, none of them the saved one: the person picks. */
@@ -1364,9 +1369,11 @@ export type AccountNeedsYou = typeof AccountNeedsYou.Type;
 export const AccountNeedsYouDismissInput = Schema.Struct({ needId: TrimmedNonEmptyString });
 /** The code id that asks for the login's next backup code instead of a found one. */
 export const BACKUP_CODE_ID = "backup";
+/** The code id that asks for the saved authenticator key's code. */
+export const SAVED_KEY_CODE_ID = "saved-key";
 export const AccountHandoffInsertCodeInput = Schema.Struct({
   handoffId: TrimmedNonEmptyString,
-  /** A found code's id, or `BACKUP_CODE_ID`. */
+  /** A found code's id, `BACKUP_CODE_ID` or `SAVED_KEY_CODE_ID`. */
   codeId: TrimmedNonEmptyString,
 });
 
@@ -1803,7 +1810,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
  */
-export const ACCOUNTS_PROTOCOL = 3;
+export const ACCOUNTS_PROTOCOL = 4;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1816,6 +1823,12 @@ export const ACCOUNTS_PROTOCOL_1 = 1;
  * Undo (`accounts.passwords.undo`).
  */
 export const ACCOUNTS_PROTOCOL_2 = 2;
+/**
+ * 4: codes in the person's own tabs: `accounts.tabCode` and its `evidence`, answered in a tab the
+ * server runs no sign-in in, and the hand-off's `savedKey`, which `SAVED_KEY_CODE_ID` inserts. A
+ * client sends `tabCode` only to a server at 4 or above.
+ */
+export const ACCOUNTS_PROTOCOL_4 = 4;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2534,6 +2547,22 @@ export const AccountKeepTypedInput = Schema.Struct({
   password: SecretValue,
 });
 export type AccountKeepTypedInput = typeof AccountKeepTypedInput.Type;
+
+/**
+ * A sign-in code box showed in a tab Scient runs no sign-in in, on a site with a saved login: the
+ * server's code handler answers it there, as in its own sign-ins. Digits never reach the client.
+ */
+export const AccountTabCodeInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  origin: AccountFillValuesInput.fields.origin,
+  /**
+   * Why the client takes the box for a sign-in's: it says it takes a one-time code, or a sign-in
+   * form showed in the tab moments before. Absent, the page itself must say so.
+   */
+  evidence: Schema.optional(Schema.Literals(["one-time-code", "sign-in"])),
+});
+export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
 
 /**
  * How a sign-in with this saved password on the user's own tab ended. `attempt`, from the fill,

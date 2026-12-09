@@ -10,6 +10,7 @@ import {
   type PreviewTabId,
   type AccountKeepTypedInput,
   type AccountSignInAsPersonInput,
+  type AccountTabCodeInput,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -57,6 +58,8 @@ import {
   type SignInAttempt,
 } from "./guardedSignIn.ts";
 import { recordSignInEnd } from "./signInEnds.ts";
+import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
+import { watchPrivateHistory } from "../signIn/privateHistory.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
@@ -685,6 +688,11 @@ export class AccountAgentService extends Context.Service<
       PreviewAutomationBroker | FileSystem.FileSystem | Path.Path
     >;
     readonly keepTyped: (input: AccountKeepTypedInput) => Effect.Effect<{ readonly kept: boolean }>;
+    /** A code box in the person's own tab: its code is answered there, once per tab at a time. */
+    readonly watchTabCode: (
+      input: AccountTabCodeInput,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<{ readonly watching: boolean }, never, PreviewAutomationBroker>;
   }
 >()("t3/scient/accounts/agent/AccountAgentService") {}
 
@@ -695,12 +703,66 @@ export const layer = Layer.effect(
     const accounts = yield* AccountsService;
     // A kept sign-in ends with its tab, however the tab went: the browser's closed event says so.
     const previews = yield* Effect.serviceOption(PreviewManager);
-    if (Option.isSome(previews))
+    if (Option.isSome(previews)) {
       yield* settleKeptOnClose(yield* previews.value.subscribeEvents).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.forkScoped,
       );
+      // A person's tab that goes back to a page that may show a code Scient typed is held as it does.
+      const broker = yield* Effect.serviceOption(PreviewAutomationBroker);
+      if (Option.isSome(broker))
+        yield* watchPrivateHistory(yield* previews.value.subscribeEvents).pipe(
+          Effect.provideService(AccountsService, accounts),
+          Effect.provideService(PreviewAutomationBroker, broker.value),
+          Effect.forkScoped,
+        );
+    }
+    /** The person's tabs whose code step is being answered, by thread and tab. */
+    const watching = new Set<string>();
     return AccountAgentService.of({
+      watchTabCode: Effect.fn("AccountAgentService.watchTabCode")(function* (
+        input: AccountTabCodeInput,
+        environmentId: EnvironmentId,
+      ) {
+        const tab = `${input.threadId}\u0000${input.tabId}`;
+        const admitted = yield* Deferred.make<boolean>();
+        // Reserving the tab and starting its handler are one step, and the handler alone clears
+        // the reservation, however it ends: not admitted, answered, or interrupted while it looks.
+        // A request given up while the tab is still being looked at takes the look with it.
+        const watchingNow = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.suspend(() => {
+            if (watching.has(tab)) return Effect.succeed(true);
+            watching.add(tab);
+            return tabCodeLogin(input).pipe(
+              Effect.orElseSucceed(() => undefined),
+              Effect.tap((found) => Deferred.succeed(admitted, found !== undefined)),
+              Effect.flatMap((found) =>
+                found === undefined ? Effect.void : answerTabCode(input, found),
+              ),
+              Effect.ignore,
+              // Clear the reservation before answering "not admitted", so a request that follows
+              // at once starts its own handler instead of seeing a reservation about to go.
+              Effect.ensuring(
+                Effect.sync(() => void watching.delete(tab)).pipe(
+                  Effect.andThen(Deferred.succeed(admitted, false)),
+                ),
+              ),
+              Effect.provideService(AccountsService, accounts),
+              Effect.provideService(
+                AgentInvocationContext,
+                userRunInvocation(input.threadId, environmentId),
+              ),
+              Effect.forkIn(scope, { startImmediately: true }),
+              Effect.flatMap((handler) =>
+                restore(Deferred.await(admitted)).pipe(
+                  Effect.onInterrupt(() => Fiber.interrupt(handler)),
+                ),
+              ),
+            );
+          }),
+        );
+        return { watching: watchingNow };
+      }),
       signInAsPerson: Effect.fn("AccountAgentService.signInAsPerson")(function* (
         input: AccountSignInAsPersonInput,
         environmentId: EnvironmentId,

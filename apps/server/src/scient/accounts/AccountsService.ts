@@ -376,6 +376,10 @@ export interface AccountsServiceShape {
   /** The second step each row's last sign-in met, as Scient saw it, by account ID. */
   readonly signInFactors: Effect.Effect<Readonly<Record<string, SignInFactor>>>;
   readonly noteSignInFactor: (accountId: AccountId, factor: SignInFactor) => Effect.Effect<void>;
+  /** Senders whose sign-in code any of these registrable sites accepted. */
+  readonly codeSenders: (sites: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>;
+  /** These registrable sites accepted a code from `sender`; kept across restarts. */
+  readonly noteCodeSender: (sites: ReadonlyArray<string>, sender: string) => Effect.Effect<void>;
   /**
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
    * the write, so two writers never lose each other's change. A stored pin that can't be read is

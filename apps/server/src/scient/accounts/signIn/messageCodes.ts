@@ -140,6 +140,37 @@ function anyCodeInText(text: string) {
   return codes.size === 1 ? [...codes][0] : undefined;
 }
 
+/**
+ * The host a text binds its code to by its last line, in the origin-bound format: `@site #123456`,
+ * that site's alone; `@top #123456 @frame`, the frame's inside that page (a card's 3-D Secure box
+ * in a shop's checkout), marked `embedded`.
+ */
+export function originBoundCode(text: string) {
+  const last = text.trim().split(/\r?\n/u).at(-1)?.trim() ?? "";
+  const bound =
+    /^@([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?) #(\d{4,8})(?: @([\p{L}\p{N}\p{M}.-]+(?::\d{1,5})?))?$/u.exec(
+      last,
+    );
+  if (!bound) return undefined;
+  const top = normalHost(bound[1]!);
+  const frame = bound[3] === undefined ? undefined : normalHost(bound[3]);
+  if (top === undefined || (bound[3] !== undefined && frame === undefined)) return undefined;
+  return frame === undefined
+    ? { host: top, code: bound[2]! }
+    : { host: frame, code: bound[2]!, embedded: true as const };
+}
+
+/**
+ * A host as `URL.host` gives it (lowercase, punycode, no default port), without a trailing dot, so
+ * a text's binding and a page's host compare as the same name. Undefined when it is no host.
+ */
+export function normalHost(host: string) {
+  const url = URL.parse(`https://${host}`);
+  if (url === null || url.hostname === "") return undefined;
+  const name = url.hostname.replace(/\.$/u, "");
+  return name === "" ? undefined : url.port === "" ? name : `${name}:${url.port}`;
+}
+
 /** Recent messages keep their text only inside an archived attributed string. */
 export function attributedText(body: Uint8Array) {
   const bytes = Buffer.from(body);
@@ -192,6 +223,10 @@ export interface CodeCandidate {
    * sender other services share ("shared"): offered with the others. Neither is typed by Scient.
    */
   readonly named?: false | "shared";
+  /** The host a text binds its code to (`originBoundCode`): never another site's code. */
+  readonly bound?: string;
+  /** Bound to a frame inside another site's page (a card's 3-D Secure box): never offered to a sign-in. */
+  readonly embedded?: true;
 }
 
 /** Every code received since `sinceMs` that names the service, newest first. Throws without access. */
@@ -219,7 +254,9 @@ export function readMessageCodes(
         row.text ?? (row.attributedBody ? attributedText(row.attributedBody) : undefined);
       const named =
         text === undefined ? undefined : namedCodeInText(text, service, row.sender, shared);
-      const code = named?.code ?? (text === undefined ? undefined : anyCodeInText(text));
+      const bound = text === undefined ? undefined : originBoundCode(text);
+      const code =
+        bound?.code ?? named?.code ?? (text === undefined ? undefined : anyCodeInText(text));
       return code === undefined
         ? []
         : [
@@ -230,6 +267,8 @@ export function readMessageCodes(
               at: row.dateMs + APPLE_EPOCH_MS,
               sender: (row.sender ?? "").toLowerCase(),
               toAccount: undefined,
+              ...(bound ? { bound: bound.host } : {}),
+              ...(bound?.embedded ? { embedded: true as const } : {}),
               ...(named === undefined
                 ? { named: false as const }
                 : named.shared

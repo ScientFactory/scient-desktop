@@ -68,6 +68,10 @@ import {
   accountsWorldEvaluation,
   accountsWorldDispatch,
   waitForAccountPage,
+  accountHistory,
+  accountsOwnRequest,
+  outsidePrivateHistory,
+  statusOffPrivateHistory,
 } from "../scient/accounts/agent/browserOperations.ts";
 import {
   openProfileCookieJar,
@@ -2683,7 +2687,20 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
-  const statusWithTitle = async (
+  // SCIENT-FORK:START — Scient Accounts: no address or title read where a code Scient typed may show.
+  const statusWithTitle = (
+    tab: ServerTab | undefined,
+    agentSessionId?: string,
+  ): Promise<PreviewAutomationStatus> =>
+    tab === undefined
+      ? readStatusWithTitle(tab, agentSessionId)
+      : statusOffPrivateHistory(
+          [...tabs.values()].filter((candidate) => candidate.threadId === tab.threadId),
+          () => readStatusWithTitle(tab, agentSessionId),
+        );
+
+  const readStatusWithTitle = async (
+    // SCIENT-FORK:END
     tab: ServerTab | undefined,
     agentSessionId?: string,
   ): Promise<PreviewAutomationStatus> => {
@@ -3309,8 +3326,12 @@ const make = Effect.gen(function* () {
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
             reason: "dialogPending",
           });
-        return tab.control.agent(
-          request.agentSessionId,
+        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        const agentSessionId = request.agentSessionId;
+        const agentOffPrivateHistory = <A>(run: () => Promise<A>, deadline: number) =>
+          offPrivateHistory(tab, request, () => tab.control.agent(agentSessionId, run, deadline));
+        return agentOffPrivateHistory(
+          // SCIENT-FORK:END
           async () => {
             // A new tab's first page may already be asking for sign-in; report it.
             if (tab.dialog && (existing || tab.dialog.type !== "auth"))
@@ -3405,7 +3426,11 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+        return offPrivateHistory(tab, request, () =>
+          tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab)),
+        );
+        // SCIENT-FORK:END
       }
     }
     const tab = await requireTab(request);
@@ -3421,9 +3446,13 @@ const make = Effect.gen(function* () {
           message: "A human controls this tab.",
           reason: "humanControl",
         });
-      await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
-      dropTab(tab, false);
-      return {};
+      // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+      return offPrivateHistory(tab, request, async () => {
+        await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
+        dropTab(tab, false);
+        return {};
+      });
+      // SCIENT-FORK:END
     }
     // Resolve dialogs outside the queue, with ownership checked, to unblock waiting clicks.
     if (request.operation === "dialog") {
@@ -3439,8 +3468,12 @@ const make = Effect.gen(function* () {
           reason: "dialogPending",
         });
       const { accept, promptText, authChallengeId } = response;
-      await resolveDialog(tab, { accept, promptText, authChallengeId });
-      return statusWithTitle(tab, request.agentSessionId);
+      // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
+      return offPrivateHistory(tab, request, async () => {
+        await resolveDialog(tab, { accept, promptText, authChallengeId });
+        return statusWithTitle(tab, request.agentSessionId);
+      });
+      // SCIENT-FORK:END
     }
     const agentSessionId = request.agentSessionId!;
 
@@ -3451,7 +3484,9 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+        return offPrivateHistory(tab, request, () => executeTabOperation(tab, request, deadlineMs));
+        // SCIENT-FORK:END
       });
     }
     return tab.control.agent(
@@ -3467,7 +3502,11 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          // SCIENT-FORK:START — Scient Accounts: no agent operation where a code Scient typed may show.
+          return await offPrivateHistory(tab, request, () =>
+            executeTabOperation(tab, request, deadlineMs),
+          );
+          // SCIENT-FORK:END
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3477,6 +3516,15 @@ const make = Effect.gen(function* () {
       deadlineMs,
     );
   };
+
+  // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show,
+  // an agent's error included; Scient's own work and the person's own runs go ahead.
+  const offPrivateHistory = <A>(
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    run: () => Promise<A>,
+  ) => (accountsOwnRequest(request) ? run() : outsidePrivateHistory(tab, run));
+  // SCIENT-FORK:END
 
   const executeTabOperation = async (
     tab: ServerTab,
@@ -3493,9 +3541,11 @@ const make = Effect.gen(function* () {
       case "accountWriteCookie":
         return writeAccountCookie(tab.cdp, input);
       case "accountType":
-        return typeAccountValue(tab.page, tab.cdp, input, tab.recording !== null);
+        return typeAccountValue(tab.page, tab.cdp, input, tab.recording !== null, () => tab.dialog);
       case "accountWaitForLoad":
         return waitForAccountPage(tab.page, input, request.timeoutMs);
+      case "accountHistory":
+        return accountHistory(tab.page, tab.cdp, input);
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
       case "networkList":

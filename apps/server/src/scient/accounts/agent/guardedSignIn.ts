@@ -67,7 +67,7 @@ import { signIn, type SignInOptions } from "../signIn/engine.ts";
 import { closeLeftovers, withSignInService } from "../signInTabs.ts";
 import { authorize } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
-import { keepPrivateUntil } from "../signIn/keepPrivate.ts";
+import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
 import { signInCodes } from "./signInCodes.ts";
 import { notePage, type Pending, type Typed } from "./signInAttempts.ts";
@@ -332,14 +332,10 @@ const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
-  if (Option.isNone(status) || shows(status.value, kept.tabId)) return true;
+  if (Option.isNone(status) || showsTab(status.value, kept.tabId)) return true;
   yield* settle(key);
   return false;
 });
-
-/** A targeted status shows its tab, or that it has none (`tabId: null`, no `tabs`). */
-const shows = (status: PreviewAutomationStatus, tabId: PreviewTabId) =>
-  status.tabId === tabId || status.tabs?.some((tab) => tab.tabId === tabId) === true;
 
 /**
  * A kept attempt past its age: its tab is closed first, and the attempt ends only once the browser
