@@ -1,11 +1,18 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary, ProjectId, ScheduledTaskId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { dueRenewals, renewalTurn } from "./renewal.ts";
+import type { TaskPin } from "./AccountPersistence.ts";
+import { dueRenewals, pinWaitsOf, renewalTurn } from "./renewal.ts";
 
 const now = Date.UTC(2026, 10, 26, 10);
 const daysAgo = (days: number) =>
   DateTime.formatIso(DateTime.makeUnsafe(now - days * 24 * 60 * 60 * 1000));
+
+const task = (id: string, fields: { enabled?: boolean; projectId?: string } = {}) => ({
+  id: ScheduledTaskId.make(id),
+  enabled: fields.enabled ?? true,
+  projectId: ProjectId.make(fields.projectId ?? "project:a"),
+});
 
 const row = (id: string, fields: Partial<AccountSummary> = {}) =>
   ({
@@ -151,5 +158,99 @@ describe("which sign-in Scient renews next", () => {
         renewAutomatically: true,
       }),
     ).toEqual([{ account: orbit, lookOnly: true, defers: false }]);
+  });
+
+  it("looks first at a row a task waits on to reach its site, then about hourly", () => {
+    // Seen signed in an hour ago, so not due its daily look; a pinned task began waiting since.
+    const lab = row("lab", { signIn: { state: "signed-in", at: daysAgo(1 / 24) } });
+    const old = row("old", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    const pin = (waitingFor: TaskPin["waitingFor"], waiting: string): TaskPin => ({
+      scheduledTaskId: `task:${waitingFor}`,
+      accountId: lab.accountId,
+      profileId: "default" as TaskPin["profileId"],
+      environmentId: "env-here",
+      username: "someone",
+      waiting,
+      waitingFor,
+    });
+    // A sign-in wait is the person's to answer; the latest computer or check wait counts.
+    const pinWaits = pinWaitsOf(
+      [pin("sign-in", daysAgo(0.001)), pin("computer", daysAgo(0.02)), pin("check", daysAgo(0.01))],
+      ["task:sign-in", "task:computer", "task:check"].map((id) => task(id)),
+    );
+    expect(pinWaits).toEqual({ [lab.accountId]: daysAgo(0.01) });
+    const turn = (renewedAt: Record<string, string>) =>
+      renewalTurn({
+        accounts: [old, lab],
+        now,
+        renewedAt,
+        deferred: new Set<string>(),
+        personActive: false,
+        factors: {},
+        renewAutomatically: true,
+        pinWaits,
+      }).map(({ account }) => account.name);
+    // regression: the row waited its daily look, so a task waiting on it resumed up to a day late.
+    expect(turn({})).toEqual(["lab", "old"]);
+    // Looked at since the wait began: next after an hour, the overdue row first meanwhile.
+    expect(turn({ [lab.accountId]: daysAgo(0.005) })).toEqual(["old"]);
+    expect(turn({ [lab.accountId]: daysAgo(0.05) })).toEqual(["lab", "old"]);
+  });
+  it("asks no look for a wait its task can't replay: paused, gone, or no longer bound", () => {
+    const lab = row("lab", { signIn: { state: "signed-in", at: daysAgo(1 / 24) } });
+    const waits = (id: string, projectId?: string): TaskPin => ({
+      scheduledTaskId: id,
+      accountId: lab.accountId,
+      profileId: "default" as TaskPin["profileId"],
+      environmentId: "env-here",
+      username: "someone",
+      ...(projectId === undefined ? {} : { projectId }),
+      waiting: daysAgo(0.01),
+      waitingFor: "computer",
+    });
+    // regression: a paused task's wait kept its row in the front lane, a look every hour for a
+    // replay that would never run.
+    expect(
+      pinWaitsOf(
+        [waits("task:paused"), waits("task:gone"), waits("task:moved", "project:a")],
+        [task("task:paused", { enabled: false }), task("task:moved", { projectId: "project:b" })],
+      ),
+    ).toEqual({});
+    expect(pinWaitsOf([waits("task:on")], [task("task:on")])).toEqual({
+      [lab.accountId]: daysAgo(0.01),
+    });
+  });
+
+  it("gives one waited-on row a turn, and a due renewal the turn after", () => {
+    const waited = ["a", "b", "c"].map((id) =>
+      row(`wait-${id}`, { signIn: { state: "signed-in", at: daysAgo(1 / 24) } }),
+    );
+    const due = row("due", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    const turn = (pinWaitedLast: boolean) =>
+      renewalTurn({
+        accounts: [...waited, due],
+        now,
+        // b was looked at longest ago: it goes first of the waits.
+        renewedAt: {
+          [waited[0]!.accountId]: daysAgo(0.3),
+          [waited[1]!.accountId]: daysAgo(0.5),
+          [waited[2]!.accountId]: daysAgo(0.2),
+        },
+        deferred: new Set<string>(),
+        personActive: false,
+        factors: {},
+        renewAutomatically: true,
+        pinWaits: Object.fromEntries(waited.map((account) => [account.accountId, daysAgo(0.6)])),
+        pinWaitedLast,
+      }).map(({ account, pinWait }) => [account.name, pinWait === true] as const);
+    // regression: every waited-on row came before any renewal, so a few waits took every turn.
+    expect(turn(false)).toEqual([
+      ["wait-b", true],
+      ["due", false],
+    ]);
+    expect(turn(true)).toEqual([
+      ["due", false],
+      ["wait-b", true],
+    ]);
   });
 });
