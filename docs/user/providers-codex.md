@@ -142,8 +142,6 @@ Use a completely separate **CODEX_HOME path**, with no shadow home, when you wan
 separate Codex sessions and configuration. That instance cannot continue threads
 from the other home.
 
-## Approve app access
-
 ## Connect a ChatGPT account
 
 Scient can also run its own Codex runtime on a ChatGPT account connection. Open **Settings > Providers > Add provider > Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
@@ -153,11 +151,6 @@ Scient can also run its own Codex runtime on a ChatGPT account connection. Open 
 - **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.
 - Disconnecting stops running threads while preserving history.
-
-Codex tools can request access to another app. Respond to the named app's request
-in the thread on web, desktop, or mobile. Some tools offer access for one request,
-the current session, or permanently. See [Permission modes](./permission-modes.md)
-for command and file approvals.
 
 ## Switch accounts in an existing thread
 
@@ -252,10 +245,11 @@ integrations that provide separate light and dark logos use the logo for the cur
 
 ## Approve access to other apps
 
-When a Codex tool needs access to an app such as Safari, Scient shows the app name and asks for
-approval. You can approve, decline, or cancel the request from the desktop app
-or a connected web client. Some tools also offer approval for the current
-session or permanent approval.
+When a Codex tool needs access to another app, such as Safari, Scient shows the app name and asks
+for approval in the thread. You can approve, decline, or cancel the request from the desktop app,
+a connected web client, or the mobile app. Some tools offer approval for one request, the current
+session, or permanently. See [Permission modes](./permission-modes.md) for command and file
+approvals.
 
 ## I Want Work And Personal Codex Accounts
 
