@@ -2,6 +2,9 @@ import { expect, it } from "vite-plus/test";
 import { decodeImagePreview } from "./decodeImagePreview";
 import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
+// SCIENT-FORK:START
+import { LAYOUT_UNSUPPORTED } from "~/scient/fileSurfaces/tiffPreview/tiffLayout";
+// SCIENT-FORK:END
 
 it("decodes HEIC under the desktop content security policy", async () => {
   const bytes = await (await fetch(photoUrl)).arrayBuffer();
@@ -87,7 +90,9 @@ it("decodes a TIFF with one strip per row and rejects strips beyond its rows", a
   }
   for (const [rowsPerStrip, expected] of [
     [1, null],
-    [2, "Unsupported TIFF strip layout."],
+    // SCIENT-FORK:START — decodeImagePreview hands TIFFs to Scient's decoder, which words its refusal its own way.
+    [2, LAYOUT_UNSUPPORTED],
+    // SCIENT-FORK:END
   ] as const) {
     view.setUint16(10 + 7 * 12 + 8, rowsPerStrip, true);
     const src = URL.createObjectURL(new Blob([bytes]));

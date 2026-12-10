@@ -72,12 +72,16 @@ function setup(snapshot = readText()) {
   transport.query.mockReset().mockResolvedValue(AsyncResult.success(snapshot));
   const writes: Array<{ environmentId: EnvironmentId; input: ProjectWriteFileInput }> = [];
   const writeReceipt = Promise.withResolvers<void>();
+  // The clone list streams apart from the start reply, so a test can update it in between.
+  const start = { beforeReply: () => {} };
   transport.command.mockReset().mockImplementation(async (_registry, command, payload) => {
-    if (command === sourceControlEnvironment.startProjectClone)
+    if (command === sourceControlEnvironment.startProjectClone) {
+      start.beforeReply();
       return AsyncResult.success({
         projectId: payload.input.projectId,
         cwd: "/target/actual-clone",
       });
+    }
     if (command !== projectEnvironment.writeFile) throw new Error("Unexpected command");
     writes.push(payload);
     writeReceipt.resolve();
@@ -105,6 +109,7 @@ function setup(snapshot = readText()) {
     writes,
     writeReceipt: writeReceipt.promise,
     publishClone,
+    start,
     removeClone: () => appAtomRegistry.set(clones, []),
     [Symbol.dispose]() {
       // Settle a waiting clone even if an assertion fails.
@@ -236,7 +241,7 @@ describe("ignored-file transfer preflight", () => {
 
   it("copies when clone completion arrives before the start reply", async () => {
     using fixture = setup();
-    fixture.publishClone("done");
+    fixture.start.beforeReply = () => fixture.publishClone("done");
     await addProjectToMachine(fixture.input);
     await fixture.writeReceipt;
     expect(fixture.writes).toHaveLength(1);

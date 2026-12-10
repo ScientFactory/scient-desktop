@@ -178,16 +178,11 @@ it("offers an edit a full Stash refused once a prompt leaves it", async () => {
   const { MAX_STASH_ENTRIES, usePromptStashStore: store } = await import("../../promptStashStore");
   const { offerLegacyQueueEditJournals: offer } = await import("./legacyQueueEditStash");
   await writeOldJournal("journal-full", { stashed: false });
-  store.setState({
-    entries: Array.from({ length: MAX_STASH_ENTRIES }, (_, index) => {
-      const {
-        queueEditKey: _key,
-        queueEditSide: _side,
-        ...entry
-      } = stashEntryFor(`other-${index}`);
-      return entry;
-    }),
-  });
+  // Stash adopts the stored entries before each change, so the full Stash is stored, not just held.
+  for (let index = 0; index < MAX_STASH_ENTRIES; index++) {
+    const { queueEditKey: _key, queueEditSide: _side, ...entry } = stashEntryFor(`other-${index}`);
+    expect(store.getState().stashEntry(entry).written).toBe(true);
+  }
 
   await offer();
   const offered = () =>

@@ -117,7 +117,13 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
 it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div className="group flex w-80 justify-end p-2">
+      {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so the layout is inline and the hover push is a rule here. */}
+      <style>{"[data-held-badge-row]:hover [data-held-badge] { margin-right: 6rem; }"}</style>
+      <div
+        data-held-badge-row
+        style={{ display: "flex", width: 320, justifyContent: "flex-end", padding: 8 }}
+      >
+        {/* SCIENT-FORK:END */}
         {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
         <SharedTooltipTrigger
           label="Linked pull request"
@@ -125,7 +131,8 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
+          // SCIENT-FORK: the push comes from the rule above.
+          render={<button type="button" data-held-badge />}
         >
           Badge
         </SharedTooltipTrigger>
