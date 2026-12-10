@@ -73,7 +73,7 @@ const start = Tool.make("scient_podcast_start", {
   parameters: PodcastStart,
   success: PodcastJobResult,
   description:
-    "Start background narration for the saved script and revision. Defaults to local Phonon. Provider grok narrates English with the Grok sign-in in Scient Agent. A cloud provider and configured engineId send the script to that provider. Use retrySave to publish audio that is already staged.",
+    "Start background narration for the saved script and revision. Defaults to local Phonon. Provider grok narrates English with the Grok sign-in in Scient Agent. A cloud provider and configured engineId send the script to that provider. Starting again publishes audio already narrated for this revision.",
 })
   .annotate(Tool.OpenWorld, true)
   .annotate(
@@ -101,11 +101,12 @@ const status = Tool.make("scient_podcast_status", {
 
 export const ScientPodcastsToolkit = Toolkit.make(create, list, read, edit, start, cancel, status);
 
+// Episodes belong to the project's main workspace, also when a worktree chat manages them.
 const currentProject = Effect.fn("ScientPodcasts.project")(function* () {
   const { binding } = yield* consumeAgentWorkspace().pipe(
     Effect.mapError((error) => new PodcastNarrationError({ detail: error.message })),
   );
-  return { projectId: binding.hostProjectId, cwd: binding.canonicalRoot };
+  return { projectId: binding.hostProjectId };
 });
 
 const writableProject = Effect.fn("ScientPodcasts.writableProject")(function* () {

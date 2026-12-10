@@ -291,7 +291,6 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
-import { saveWorkspacePodcast } from "./scient/podcast/saveWorkspacePodcast.ts";
 import { PodcastJobs } from "./scient/podcast/PodcastJobs.ts";
 import { generatePodcastText } from "./scient/podcast/generatePodcastText.ts";
 import { TextGeneration } from "./textGeneration/TextGeneration.ts";
@@ -4781,10 +4780,10 @@ export const layerWsRpc = (
             }),
             { "rpc.aggregate": "workspace" },
           ),
-        [WS_METHODS.projectsSavePodcast]: (input) =>
-          observeRpcEffect(
-            WS_METHODS.projectsSavePodcast,
-            saveWorkspacePodcast(workspaceFileSystem, input),
+        [WS_METHODS.projectsSubscribePodcastJobs]: (input) =>
+          observeRpcStream(
+            WS_METHODS.projectsSubscribePodcastJobs,
+            Stream.unwrap(podcastJobs.subscribe(input)),
             { "rpc.aggregate": "workspace" },
           ),
         [WS_METHODS.projectsPodcastText]: (input) =>

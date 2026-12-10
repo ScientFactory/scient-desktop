@@ -30,7 +30,7 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
-  [WS_METHODS.projectsSavePodcast]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsSubscribePodcastJobs]: AuthFilesystemReadScope,
   [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,
   // SCIENT-FORK:START — transferring a project reads source files and creates a destination.
@@ -293,9 +293,11 @@ export function clientRpcRequiredScopes(
     "action" in input
   ) {
     if (input.action === "status") return [AuthFilesystemReadScope];
+    // Publishing audio already staged sends nothing to a narrator.
     if (input.action === "start")
-      return [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope];
-    if (input.action === "retry-save") return [AuthFilesystemReadScope, AuthFilesystemWriteScope];
+      return "narrator" in input
+        ? [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope]
+        : [AuthFilesystemReadScope, AuthFilesystemWriteScope];
     return [AuthFilesystemWriteScope];
   }
   if (method === WS_METHODS.documentsExportServerBrowserPdf)

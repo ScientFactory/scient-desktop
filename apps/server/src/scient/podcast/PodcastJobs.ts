@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off -- MP3 identity needs nanosecond ctime, which Effect's stat omits.
+import * as NodeCrypto from "node:crypto";
+import type * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+
 import {
   MAX_PODCAST_AUDIO_BYTES,
   MAX_PODCAST_SCRIPT_CHARACTERS,
@@ -6,7 +11,10 @@ import {
   PodcastNarrationEngine,
   PodcastNarrationError,
   supportsPodcastLanguage,
+  type PodcastJobEvent,
+  type ProjectId,
   type ProjectPodcastJobInput,
+  type ProjectSubscribePodcastJobsInput,
 } from "@t3tools/contracts";
 import {
   isPodcastScriptError,
@@ -22,15 +30,24 @@ import {
   type EpisodeSettings,
   type PodcastDocument,
 } from "@t3tools/shared/podcastDocument";
+import { pairPodcastFiles } from "@t3tools/shared/podcastFiles";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import { ServerConfig } from "../../config.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { CloudEngines } from "../../transcription/CloudEngines.ts";
@@ -39,6 +56,7 @@ import { WorkspaceEntries } from "../../workspace/WorkspaceEntries.ts";
 import type { AccountSessionScope } from "../accounts/AccountsService.ts";
 import { workspaceEntryDisposition } from "../workspace/WorkspaceEntryPolicy.ts";
 import { revisionForBytes } from "../workspace/WorkspaceFileMutations.ts";
+import { inspectGuardedFile } from "../workspace/RetainedFileMutation.ts";
 import { narratePodcastPassage } from "./narratePodcastPassage.ts";
 import { PodcastMedia } from "./PodcastMedia.ts";
 import { saveWorkspacePodcast } from "./saveWorkspacePodcast.ts";
@@ -53,36 +71,101 @@ import {
   type PodcastStart,
 } from "./podcastEpisodeSchemas.ts";
 
+const FileIdentity = Schema.Struct({
+  size: Schema.String,
+  mtimeNs: Schema.String,
+  ctimeNs: Schema.String,
+  dev: Schema.String,
+  ino: Schema.String,
+});
+type FileIdentity = typeof FileIdentity.Type;
 const JobRecord = Schema.fromJsonString(
   Schema.Struct({
     format: Schema.Literal(1),
-    scriptRevision: Schema.String,
+    versionId: Schema.optionalKey(Schema.String),
     transcriptRevision: Schema.String,
     audioRevision: Schema.optionalKey(Schema.String),
+    /** The published MP3 as last verified, so status can trust it without reading it. */
+    audioIdentity: Schema.optionalKey(FileIdentity),
     narrator: PodcastNarrationEngine,
-    model: Schema.String,
-    voices: Schema.Array(Schema.String),
-    speakers: Schema.Array(Schema.Literals(["first", "second"])),
     state: PodcastJobState,
   }),
 );
 type Record = typeof JobRecord.Type;
+type Target = Pick<ProjectPodcastJobInput, "stem" | "versionId">;
+type Root = { readonly projectId: ProjectId; readonly cwd: string };
 const decodeRecord = Schema.decodeUnknownEffect(JobRecord);
 const encodeRecord = Schema.encodeEffect(JobRecord);
 const bytes = (text: string) => new TextEncoder().encode(text);
+const digest = (text: string) => revisionForBytes(bytes(text)).slice("sha256:".length);
 const failure = (detail: string) => new PodcastNarrationError({ detail });
 const isNarrationError = Schema.is(PodcastNarrationError);
-const records = ".scient/podcasts/";
-const stateFile = (target: Pick<ProjectPodcastJobInput, "stem" | "versionId">) =>
-  records +
-  revisionForBytes(bytes(target.versionId ?? target.stem)).slice("sha256:".length) +
-  ".json";
-const stageFile = (jobId: string) => records + jobId + ".mp3";
 const audioFile = (stem: string) => `Podcasts/${stem}.mp3`;
 const scriptFile = (stem: string) => `Podcasts/${stem}.md`;
 const stemFromScript = (path: string) => path.slice("Podcasts/".length, -3);
 const episodeTitle = (stem: string) => stem.replace(/__[a-f0-9]{8}$/u, "");
 const isPodcastRead = Schema.is(PodcastRead);
+const readyState = (state: PodcastJobState, stem: string): PodcastJobState => {
+  const { audioStaged: _, message: __, invalidScript: ___, ...rest } = state;
+  return { ...rest, phase: "ready", audioPath: audioFile(stem) };
+};
+
+const identityOf = (info: NodeFS.BigIntStats): FileIdentity => ({
+  size: String(info.size),
+  mtimeNs: String(info.mtimeNs),
+  ctimeNs: String(info.ctimeNs),
+  dev: String(info.dev),
+  ino: String(info.ino),
+});
+const sameIdentity = (a: FileIdentity, b: FileIdentity | undefined) =>
+  b !== undefined &&
+  a.size === b.size &&
+  a.mtimeNs === b.mtimeNs &&
+  a.ctimeNs === b.ctimeNs &&
+  a.dev === b.dev &&
+  a.ino === b.ino;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A job republishes its staged audio when started again; after a week nobody is coming back.
+const STAGE_RETENTION_MS = 7 * DAY_MS;
+const RECORD_RETENTION_MS = 30 * DAY_MS;
+const HASH_SLICE_BYTES = 1 << 20;
+/** Hashes in slices so an hour of audio does not hold the event loop. */
+const audioRevision = Effect.fnUntraced(function* (audio: Uint8Array) {
+  const hash = NodeCrypto.createHash("sha256");
+  for (let offset = 0; offset < audio.byteLength; offset += HASH_SLICE_BYTES) {
+    hash.update(audio.subarray(offset, offset + HASH_SLICE_BYTES));
+    yield* Effect.yieldNow;
+  }
+  return `sha256:${hash.digest("hex")}`;
+});
+
+/** One permit per key; a key's semaphore lives only while someone holds or awaits it. */
+function keyedPermits() {
+  const permits = new Map<string, { readonly semaphore: Semaphore.Semaphore; users: number }>();
+  return (key: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        const permit = permits.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+        permit.users += 1;
+        permits.set(key, permit);
+        return permit.semaphore.withPermit(effect).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              permit.users -= 1;
+              if (permit.users === 0) permits.delete(key);
+            }),
+          ),
+        );
+      });
+}
+
+/** A subscriber's unread events: the latest per episode and whether files changed. */
+type Subscriber = {
+  readonly jobs: Map<string, PodcastJobEvent>;
+  episodes: boolean;
+  readonly pending: Latch.Latch;
+};
 
 function episodeSettings(
   input: typeof PodcastCreate.Type | typeof PodcastEdit.Type,
@@ -92,34 +175,10 @@ function episodeSettings(
     ...previous,
     language: input.language ?? previous.language,
     length: input.targetMinutes === undefined ? previous.length : `${input.targetMinutes}`,
-    secondVoice:
-      input.speakers === 1
-        ? undefined
-        : input.speakers === 2
-          ? (previous.secondVoice ?? (previous.voice === "am_adam" ? "af_heart" : "am_adam"))
-          : previous.secondVoice,
+    hosts: input.speakers ?? previous.hosts,
     ...(input.phononVoice ? { phononVoice: input.phononVoice } : {}),
     ...(input.secondPhononVoice ? { secondPhononVoice: input.secondPhononVoice } : {}),
   };
-}
-
-function engineDetails(narrator: PodcastNarrationEngine) {
-  const { model, voices } = {
-    phonon: { model: "Phonon", voices: ["maeve", "trevor"] },
-    grok: { model: "Grok TTS", voices: ["eve", "rex"] },
-    openai: { model: "gpt-realtime-2.1-mini", voices: ["marin", "cedar"] },
-    xai: { model: "xAI TTS", voices: ["eve", "rex"] },
-    openrouter: {
-      model: "mistralai/voxtral-mini-tts-2603",
-      voices: ["en_paul_neutral", "gb_jane_neutral"],
-    },
-  }[narrator.provider];
-  if (narrator.reverseVoices) voices.reverse();
-  if (narrator.provider === "phonon") {
-    if (narrator.phononVoice) voices[0] = narrator.phononVoice;
-    if (narrator.secondPhononVoice) voices[1] = narrator.secondPhononVoice;
-  }
-  return { model, voices: narrator.dual ? voices : voices.slice(0, 1) };
 }
 
 export class PodcastJobs extends Context.Service<
@@ -128,6 +187,10 @@ export class PodcastJobs extends Context.Service<
     readonly execute: (
       input: ProjectPodcastJobInput,
     ) => Effect.Effect<PodcastJobState | null, PodcastNarrationError>;
+    /** Starts with an `episodes` event, then carries the project's job and episode-file changes. */
+    readonly subscribe: (
+      input: ProjectSubscribePodcastJobsInput,
+    ) => Effect.Effect<Stream.Stream<PodcastJobEvent>, PodcastNarrationError, Scope.Scope>;
     readonly create: (
       project: PodcastProject,
       input: typeof PodcastCreate.Type,
@@ -162,51 +225,196 @@ const make = Effect.gen(function* () {
   const files = yield* WorkspaceFileSystem;
   const entries = yield* WorkspaceEntries;
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig;
   const providers = yield* ProviderInstanceRegistry;
   const cloud = yield* CloudEngines;
   const media = yield* PodcastMedia;
   const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
-  const admission = Semaphore.makeUnsafe(1);
-  const queue = Semaphore.makeUnsafe(1);
+  // Each episode's job record and narrated audio are the server's own, outside any project.
+  const storageRoot = path.join(config.stateDir, "podcasts");
+  // Start, cancel and every saved transition of one output file happen one at a time.
+  const episodeLock = keyedPermits();
+  // One narration at a time per engine; other engines and projects proceed.
+  const engineLane = keyedPermits();
   type Active = { record: Record; fiber?: Fiber.Fiber<void, never>; cancelled?: true };
   const running = new Map<string, Active>();
+  const subscribers = new Map<ProjectId, Set<Subscriber>>();
 
-  const projectRoot = Effect.fn("PodcastJobs.projectRoot")(function* (target: PodcastProject) {
+  const notify = (projectId: ProjectId, event: PodcastJobEvent) =>
+    Effect.sync(() => {
+      const listening = [...(subscribers.get(projectId) ?? [])];
+      for (const subscriber of listening) {
+        if (event.type === "episodes") subscriber.episodes = true;
+        else {
+          const key = `${event.stem}\0${event.versionId ?? ""}`;
+          subscriber.jobs.delete(key);
+          subscriber.jobs.set(key, event);
+        }
+      }
+      // Opening a latch can resume its reader at once, so every buffer is current first.
+      for (const subscriber of listening) subscriber.pending.openUnsafe();
+    });
+  const emitJob = (
+    root: Root,
+    stem: string,
+    versionId: string | undefined,
+    state: PodcastJobState,
+  ) => notify(root.projectId, { type: "job", stem, ...(versionId ? { versionId } : {}), state });
+  const emitEpisodes = (root: Root) => notify(root.projectId, { type: "episodes" });
+
+  const projectRoot = Effect.fn("PodcastJobs.projectRoot")(function* (projectId: ProjectId) {
     const project = yield* projects
-      .get(target.projectId)
+      .get(projectId)
       .pipe(Effect.mapError(() => failure("Could not find the podcast project.")));
     if (project._tag === "None") return yield* failure("The podcast project is unavailable.");
-    const cwd = project.value.workspaceRoot;
-    if (
-      target.cwd !== cwd &&
-      target.cwd !== (yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => undefined)))
-    )
-      return yield* failure("Podcast operations require the project’s main workspace.");
-    return cwd;
+    return { projectId, cwd: project.value.workspaceRoot } satisfies Root;
   });
 
-  const readRecord = Effect.fn("PodcastJobs.read")(
-    function* (cwd: string, relativePath: string) {
-      const found = yield* files.readFile({ cwd, relativePath, allowMissing: true });
-      if (found.exists === false) return null;
-      return yield* decodeRecord(found.contents);
+  // Settled once the startup sweep ends, however it ends.
+  const swept = Deferred.makeUnsafe<void>();
+  const afterSweep = Deferred.await(swept);
+
+  const episodeDirectory = (cwd: string, stem: string) =>
+    path.join(storageRoot, digest(cwd), digest(stem));
+  const recordPath = (cwd: string, stem: string) =>
+    path.join(episodeDirectory(cwd, stem), "record.json");
+  const stagePath = (cwd: string, stem: string, jobId: string) =>
+    path.join(episodeDirectory(cwd, stem), `${jobId}.mp3`);
+  /** Staged audio and unfinished writes in the episode's folder; never its record. */
+  const stagedNames = (cwd: string, stem: string) =>
+    afterSweep.pipe(
+      Effect.andThen(fs.readDirectory(episodeDirectory(cwd, stem))),
+      Effect.map((names) => names.filter((name) => !name.startsWith("record.json"))),
+      Effect.orElseSucceed((): string[] => []),
+    );
+  /** Removes this episode's staged audio, except the named job's. */
+  const removeStages = Effect.fn("PodcastJobs.removeStages")(function* (
+    cwd: string,
+    stem: string,
+    keepJobId?: string,
+  ) {
+    for (const name of yield* stagedNames(cwd, stem))
+      if (name !== `${keepJobId}.mp3`)
+        yield* fs.remove(path.join(episodeDirectory(cwd, stem), name)).pipe(Effect.ignore);
+  });
+  /** Owner-only folders and files whatever the umask; a write replaces the file in one step. */
+  const writePrivate = Effect.fn("PodcastJobs.writePrivate")(function* (
+    cwd: string,
+    stem: string,
+    name: string,
+    data: Uint8Array,
+  ) {
+    yield* afterSweep;
+    const episode = episodeDirectory(cwd, stem);
+    yield* fs.makeDirectory(config.stateDir, { recursive: true });
+    for (const directory of [storageRoot, path.dirname(episode), episode]) {
+      yield* fs.makeDirectory(directory, { mode: 0o700 }).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+      );
+      yield* fs.chmod(directory, 0o700);
+    }
+    const target = path.join(episode, name);
+    const temporary = `${target}.${yield* random.uuidV4()}.tmp`;
+    yield* Effect.gen(function* () {
+      const file = yield* fs.open(temporary, { flag: "wx", mode: 0o600 });
+      yield* fs.chmod(temporary, 0o600);
+      yield* file.writeAll(data);
+      yield* file.sync;
+    }).pipe(
+      Effect.scoped,
+      Effect.andThen(fs.rename(temporary, target)),
+      Effect.onError(() => fs.remove(temporary).pipe(Effect.ignore)),
+    );
+  });
+  const writeStage = (cwd: string, stem: string, jobId: string, audio: Uint8Array) =>
+    writePrivate(cwd, stem, `${jobId}.mp3`, audio).pipe(
+      Effect.mapError(() => failure("Could not stage the podcast audio.")),
+    );
+  const readStaged = Effect.fn("PodcastJobs.readStaged")(
+    function* (cwd: string, stem: string, record: Record) {
+      yield* afterSweep;
+      const staged = stagePath(cwd, stem, record.state.jobId);
+      const info = yield* fs.stat(staged).pipe(Effect.option);
+      if (info._tag === "None") return null;
+      const size = Number(info.value.size);
+      const audio =
+        info.value.type === "File" && size > 0 && size <= MAX_PODCAST_AUDIO_BYTES
+          ? yield* fs.readFile(staged)
+          : undefined;
+      if (!audio || (yield* audioRevision(audio)) !== record.audioRevision)
+        return yield* failure(
+          "The staged podcast audio changed. The project files were preserved.",
+        );
+      return audio;
+    },
+    Effect.mapError((cause) =>
+      isNarrationError(cause) ? cause : failure("Could not read the staged podcast audio."),
+    ),
+  );
+
+  const readRecord = Effect.fn("PodcastJobs.readRecord")(
+    function* (cwd: string, stem: string) {
+      yield* afterSweep;
+      const contents = yield* fs.readFileString(recordPath(cwd, stem)).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+      );
+      return contents === null ? null : yield* decodeRecord(contents);
     },
     Effect.mapError(() => failure("Could not read this episode’s narration record.")),
   );
 
   const persist = Effect.fn("PodcastJobs.persist")(
-    function* (cwd: string, relativePath: string, record: Record) {
-      const data = yield* encodeRecord(record);
-      yield* files.writeBinaryFile({
-        cwd,
-        relativePath,
-        bytes: bytes(data),
-        rejectSymlinks: true,
-      });
+    function* (cwd: string, stem: string, record: Record) {
+      yield* writePrivate(cwd, stem, "record.json", bytes(yield* encodeRecord(record)));
     },
     Effect.mapError(() => failure("Could not save this episode’s narration record.")),
   );
+
+  const keepWarning = (error: PlatformError.PlatformError) =>
+    error.reason._tag === "NotFound"
+      ? Effect.void
+      : Effect.logWarning("Could not clear old podcast job files", error);
+  /** Drops staged audio older than a week, then the folder once all it holds is a month old. */
+  const sweepEpisode = Effect.fnUntraced(function* (directory: string, now: number) {
+    let recent = false;
+    for (const name of yield* fs.readDirectory(directory)) {
+      const file = path.join(directory, name);
+      const { mtime } = yield* fs.stat(file);
+      const elapsed = now - (Option.getOrUndefined(mtime)?.getTime() ?? now);
+      // Removals finish before the gate opens, even when shutdown interrupts the sweep.
+      if (name !== "record.json" && elapsed > STAGE_RETENTION_MS)
+        yield* Effect.uninterruptible(fs.remove(file));
+      else recent ||= elapsed <= RECORD_RETENTION_MS;
+    }
+    if (!recent) yield* Effect.uninterruptible(fs.remove(directory, { recursive: true }));
+  }, Effect.catch(keepWarning));
+  // Runs once at startup; job storage waits for it, so it never removes what a new job wrote.
+  const sweep = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    for (const project of yield* fs.readDirectory(storageRoot)) {
+      const projectDirectory = path.join(storageRoot, project);
+      for (const episode of yield* fs
+        .readDirectory(projectDirectory)
+        .pipe(Effect.orElseSucceed((): string[] => [])))
+        yield* sweepEpisode(path.join(projectDirectory, episode), now);
+      // Left while any episode remains.
+      yield* fs.remove(projectDirectory).pipe(Effect.ignore);
+    }
+  }).pipe(
+    Effect.catch(keepWarning),
+    Effect.ensuring(Deferred.succeed(swept, undefined)),
+    Effect.withSpan("PodcastJobs.sweep"),
+  );
+  // Starting at once installs the finalizer that opens the gate before the scope can close.
+  yield* Effect.forkIn(sweep, scope, { startImmediately: true });
 
   const inspect = Effect.fn("PodcastJobs.inspect")(
     function* (cwd: string, relativePath: string, expectedBytes: Uint8Array = new Uint8Array()) {
@@ -225,54 +433,93 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const readAudio = Effect.fn("PodcastJobs.readAudio")(
-    function* (cwd: string, relativePath: string) {
-      if ((yield* inspect(cwd, relativePath)) === "absent") return null;
-      const { absolutePath } = yield* files.resolveEntryPath({ cwd, relativePath });
-      const stat = yield* fs.stat(absolutePath);
-      if (
-        stat.type !== "File" ||
-        Number(stat.size) === 0 ||
-        Number(stat.size) > MAX_PODCAST_AUDIO_BYTES
-      )
-        return yield* failure(`The existing ${relativePath} is not a supported podcast MP3.`);
-      const result = yield* Effect.gen(function* () {
-        const file = yield* fs.open(absolutePath, { flag: "r" });
-        return yield* file.readAlloc(Number(stat.size) + 1);
-      }).pipe(Effect.scoped);
-      if (
-        result._tag === "None" ||
-        result.value.byteLength !== Number(stat.size) ||
-        (yield* inspect(cwd, relativePath, result.value)) !== "matching"
-      )
-        return yield* failure(`The project file ${relativePath} changed while it was being read.`);
-      return result.value;
+  /** Hashes the file through one descriptor; the identity is that descriptor's. */
+  const hashedIdentity = Effect.fn("PodcastJobs.hashedIdentity")(
+    function* (absolutePath: string) {
+      const inspected = yield* Effect.tryPromise({
+        try: () => inspectGuardedFile(absolutePath),
+        catch: () => failure("Could not check the saved podcast MP3."),
+      });
+      return inspected && { revision: inspected.revision, identity: identityOf(inspected.stat) };
     },
-    (effect, _, relativePath) =>
-      Effect.mapError(effect, (cause) =>
-        isNarrationError(cause) ? cause : failure(`Could not read ${relativePath} in the project.`),
-      ),
+    Effect.mapError(() => failure("Could not check the saved podcast MP3.")),
   );
 
-  const savedPair = Effect.fn("PodcastJobs.savedPair")(
+  /** The MP3's identity while it still holds the record's audio; read only after it changed. */
+  const publishedAudio = Effect.fn("PodcastJobs.publishedAudio")(function* (
+    cwd: string,
+    stem: string,
+    record: Record,
+  ) {
+    if (!record.audioRevision) return null;
+    const absolutePath = yield* files
+      .resolveEntryPath({ cwd, relativePath: audioFile(stem) })
+      .pipe(Effect.mapError(() => failure("Could not check the saved podcast MP3.")));
+    const info = yield* Effect.promise(() =>
+      NodeFSP.lstat(absolutePath.absolutePath, { bigint: true }).catch(() => null),
+    );
+    if (!info?.isFile()) return null;
+    const identity = identityOf(info);
+    if (sameIdentity(identity, record.audioIdentity)) return record.audioIdentity!;
+    if (info.size === 0n || info.size > BigInt(MAX_PODCAST_AUDIO_BYTES)) return null;
+    const hashed = yield* hashedIdentity(absolutePath.absolutePath);
+    return hashed?.revision === record.audioRevision ? hashed.identity : null;
+  });
+
+  /** The record, with the MP3's current identity, while the saved script and MP3 are its recording. */
+  const publishedRecord = Effect.fn("PodcastJobs.publishedRecord")(
     function* (cwd: string, stem: string, record: Record) {
-      if (!record.audioRevision) return false;
+      if (!record.audioRevision) return null;
       const transcript = yield* files.readFile({
         cwd,
         relativePath: scriptFile(stem),
         allowMissing: true,
       });
-      if (transcript.revision !== record.transcriptRevision || transcript.truncated) return false;
-      const audio = yield* readAudio(cwd, audioFile(stem));
-      return audio !== null && revisionForBytes(audio) === record.audioRevision;
+      if (transcript.revision !== record.transcriptRevision || transcript.truncated) return null;
+      const identity = yield* publishedAudio(cwd, stem, record);
+      if (!identity) return null;
+      return identity === record.audioIdentity ? record : { ...record, audioIdentity: identity };
     },
     Effect.mapError((cause) =>
       isNarrationError(cause) ? cause : failure("Could not check the saved podcast transcript."),
     ),
   );
 
+  /** Whether a verified recording's record or staged audio still needs settling. */
+  const unsettled = Effect.fn("PodcastJobs.unsettled")(function* (
+    root: Root,
+    stem: string,
+    original: Record,
+    verified: Record,
+  ) {
+    const { state } = original;
+    return (
+      verified !== original ||
+      state.phase !== "ready" ||
+      state.audioStaged !== undefined ||
+      state.message !== undefined ||
+      state.audioPath !== audioFile(stem) ||
+      (yield* stagedNames(root.cwd, stem)).length > 0
+    );
+  });
+
+  /** Records a verified recording as ready and drops its leftover staged audio. Holds the lock. */
+  const settle = Effect.fn("PodcastJobs.settle")(function* (
+    root: Root,
+    stem: string,
+    original: Record,
+    verified: Record,
+  ) {
+    const state = readyState(verified.state, stem);
+    if (!(yield* unsettled(root, stem, original, verified))) return state;
+    yield* persist(root.cwd, stem, { ...verified, state });
+    yield* removeStages(root.cwd, stem);
+    if (original.state.phase !== "ready") yield* emitJob(root, stem, verified.versionId, state);
+    return state;
+  });
+
   const saveScript = Effect.fn("PodcastJobs.saveScript")(function* (
-    cwd: string,
+    root: Root,
     relativePath: string,
     transcript: string,
     createOnly = false,
@@ -280,232 +527,347 @@ const make = Effect.gen(function* () {
     if (transcript.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
       return yield* failure("The script and its metadata exceed the podcast file limit.");
     const contents = bytes(transcript);
-    const match = yield* inspect(cwd, relativePath, contents);
+    const match = yield* inspect(root.cwd, relativePath, contents);
     if (match === "matching" && !createOnly) return;
     if (match !== "absent")
       return yield* failure(
         "A script already exists at this episode’s path. Reopen it or save as a new version.",
       );
     yield* files
-      .createBinaryFile({ cwd, relativePath, bytes: contents, rejectSymlinks: true })
+      .createBinaryFile({ cwd: root.cwd, relativePath, bytes: contents, rejectSymlinks: true })
       .pipe(Effect.mapError(() => failure("Could not save the script in the project.")));
+    yield* emitEpisodes(root);
   });
 
-  const execute = Effect.fn("PodcastJobs.execute")(
-    function* (input: ProjectPodcastJobInput, agent?: AccountSessionScope) {
-      const cwd = yield* projectRoot(input);
-      const relativePath = stateFile(input);
-      const key = cwd + "\0" + relativePath;
-      const active = running.get(key);
-      if (active) {
+  const episodeKey = (root: Root, stem: string) => root.cwd + "\0" + stem;
+  // A caller naming a version is asking about that version only, not an unversioned job.
+  const otherVersion = (target: Target, record: Record) =>
+    target.versionId !== undefined && target.versionId !== record.versionId;
+
+  const status = Effect.fn("PodcastJobs.status")(function* (root: Root, target: Target) {
+    const key = episodeKey(root, target.stem);
+    const active = running.get(key);
+    // Another version's job is not this one's; its record is not either.
+    if (active && !otherVersion(target, active.record)) return active.record.state;
+    const record = yield* readRecord(root.cwd, target.stem);
+    if (!record || otherVersion(target, record)) return null;
+    const verified = yield* publishedRecord(root.cwd, target.stem, record);
+    if (verified) {
+      if (!(yield* unsettled(root, target.stem, record, verified)))
+        return readyState(record.state, target.stem);
+      return yield* Effect.gen(function* () {
+        const now = running.get(key);
+        if (now) return otherVersion(target, now.record) ? null : now.record.state;
+        const latest = yield* readRecord(root.cwd, target.stem);
         if (
-          (input.action === "start" || input.action === "retry-save") &&
-          revisionForBytes(bytes(input.transcript)) !== active.record.transcriptRevision
+          latest?.state.jobId !== record.state.jobId ||
+          latest.audioRevision !== record.audioRevision
         )
-          return yield* failure(
-            "An active narration job is using a different revision of this script.",
-          );
-        if (input.action !== "cancel" || active.record.state.phase === "saving")
-          return active.record.state;
-        active.cancelled = true;
-        if (active.fiber) yield* Fiber.interrupt(active.fiber);
-        const state = { ...active.record.state, phase: "stopped" as const };
-        yield* persist(cwd, relativePath, { ...active.record, state });
-        return state;
-      }
-      const previous = yield* readRecord(cwd, relativePath);
-      if (input.action === "status" || input.action === "cancel") {
-        if (!previous) return null;
-        if (yield* savedPair(cwd, input.stem, previous))
-          return { ...previous.state, phase: "ready" as const, audioPath: audioFile(input.stem) };
-        const { audioPath: _, ...state } = previous.state;
-        if (state.phase === "failed" || state.phase === "stopped") return state;
-        return {
-          ...state,
-          phase: "interrupted" as const,
-          ...(previous.audioRevision && (yield* inspect(cwd, stageFile(state.jobId))) !== "absent"
-            ? { audioStaged: true }
-            : {}),
-          message:
-            state.phase === "ready"
-              ? "The saved MP3 and script no longer match this recording."
-              : "Narration was interrupted. Retry from the saved script.",
-        };
-      }
+          return readyState(record.state, target.stem);
+        return yield* settle(root, target.stem, latest, verified);
+      }).pipe(Effect.uninterruptible, episodeLock(key));
+    }
+    const { audioPath: _, ...state } = record.state;
+    if (state.phase === "failed" || state.phase === "stopped") return state;
+    const { audioStaged: __, ...interrupted } = state;
+    const staged =
+      record.audioRevision !== undefined &&
+      (yield* stagedNames(root.cwd, target.stem)).includes(`${state.jobId}.mp3`);
+    return {
+      ...interrupted,
+      phase: "interrupted" as const,
+      ...(staged ? { audioStaged: true } : {}),
+      message:
+        state.phase === "ready"
+          ? "The saved MP3 and script no longer match this recording."
+          : "Narration was interrupted. Retry from the saved script.",
+    };
+  });
 
-      const { transcript, stem } = input;
-      const narrator = input.action === "start" ? input.narrator : previous?.narrator;
-      if (!narrator) return yield* failure("There is no staged recording for this episode.");
-      if (!supportsPodcastLanguage(narrator.provider, narrator.language))
-        return yield* failure("This engine cannot narrate the episode language.");
-      const script = podcastScriptText(transcript);
-      if (!script || script.length > MAX_PODCAST_SCRIPT_CHARACTERS)
-        return yield* failure("The podcast script is empty or exceeds the narration limit.");
-      const scriptRevision = revisionForBytes(bytes(script));
-      const transcriptRevision = revisionForBytes(bytes(transcript));
-      if (
-        previous?.transcriptRevision === transcriptRevision &&
-        (yield* savedPair(cwd, stem, previous))
-      ) {
-        return { ...previous.state, phase: "ready" as const, audioPath: audioFile(stem) };
-      }
-      const existingAudio = (yield* inspect(cwd, audioFile(stem))) !== "absent";
-      if (existingAudio) {
-        const stored =
-          previous?.transcriptRevision === transcriptRevision && previous.audioRevision
-            ? yield* readAudio(cwd, audioFile(stem))
-            : null;
-        if (!stored || revisionForBytes(stored) !== previous?.audioRevision)
-          return yield* failure(
-            "An MP3 already exists at this episode’s path. Move it aside or save the changed script as a new version.",
-          );
-      }
-      const reusable =
-        !existingAudio &&
-        previous?.transcriptRevision === transcriptRevision &&
-        previous.audioRevision
-          ? yield* readAudio(cwd, stageFile(previous.state.jobId))
-          : null;
-      if (reusable && revisionForBytes(reusable) !== previous?.audioRevision)
+  const cancel = Effect.fn("PodcastJobs.cancel")(function* (root: Root, target: Target) {
+    const key = episodeKey(root, target.stem);
+    const stopped = yield* Effect.gen(function* () {
+      const active = running.get(key);
+      if (!active) return undefined;
+      // A stale view of another version never stops this job.
+      if (otherVersion(target, active.record)) return null;
+      // Publishing has begun: it finishes, and a cancel sees it saving.
+      if (active.record.state.phase === "saving") return active.record.state;
+      // Saved before anything changes: if it fails, the job runs on and the cancel fails.
+      const record = {
+        ...active.record,
+        state: { ...active.record.state, phase: "stopped" as const },
+      };
+      yield* persist(root.cwd, target.stem, record);
+      active.cancelled = true;
+      active.record = record;
+      running.delete(key);
+      if (active.fiber) yield* Effect.forkIn(Fiber.interrupt(active.fiber), scope);
+      yield* emitJob(root, target.stem, record.versionId, record.state);
+      return record.state;
+    }).pipe(Effect.uninterruptible, episodeLock(key));
+    return stopped === undefined ? yield* status(root, target) : stopped;
+  });
+
+  /** Publishes matching staged audio, or narrates with the engine `narrator` resolves. Holds the lock. */
+  const start = Effect.fn("PodcastJobs.start")(function* (
+    root: Root,
+    target: Target & { readonly transcript: string },
+    narratorFor: Effect.Effect<PodcastNarrationEngine | undefined, PodcastNarrationError>,
+    agent: AccountSessionScope | undefined,
+  ) {
+    const { cwd } = root;
+    const { transcript, stem } = target;
+    const key = episodeKey(root, stem);
+    const versionId = readPodcastDocument(transcript)?.scriptVersionId;
+    if (target.versionId !== undefined && target.versionId !== versionId)
+      return yield* failure("This script is not the version of the episode it names.");
+    const transcriptRevision = revisionForBytes(bytes(transcript));
+    const active = running.get(key);
+    if (active) {
+      if (transcriptRevision !== active.record.transcriptRevision)
         return yield* failure(
-          "The staged podcast audio changed. The project files were preserved.",
+          "An active narration job is using a different revision of this script.",
         );
-      // Recovery only publishes saved bytes. Any synthesis needs a new start with a live caller.
-      if (input.action === "retry-save" && !existingAudio && !reusable)
-        return yield* failure("The staged MP3 is missing or belongs to a different script.");
-      yield* saveScript(cwd, scriptFile(stem), transcript);
-      if (existingAudio && previous) {
-        if (!(yield* savedPair(cwd, stem, previous)))
-          return yield* failure(
-            "The podcast files changed while the missing script was being restored.",
-          );
-        const state = { ...previous.state, phase: "ready" as const, audioPath: audioFile(stem) };
-        yield* persist(cwd, relativePath, { ...previous, state });
-        return state;
-      }
-
-      const passages = yield* Effect.try({
-        try: () => splitPodcastPassages(script, narrator.dual),
-        catch: (cause) =>
-          failure(cause instanceof Error ? cause.message : "The podcast script is invalid."),
-      });
-      if (!passages.length)
-        return yield* failure("The podcast script contains no spoken passages.");
-      const state = {
-        jobId: reusable ? previous!.state.jobId : yield* random.uuidV4(),
-        phase: "queued" as const,
-        completed: reusable ? previous!.state.completed : 0,
-        total: reusable ? previous!.state.total : passages.length,
-        ...(reusable ? { audioStaged: true } : {}),
+      return active.record.state;
+    }
+    const previous = yield* readRecord(cwd, stem);
+    const recording =
+      previous?.transcriptRevision === transcriptRevision && previous.audioRevision
+        ? previous
+        : undefined;
+    if (recording) {
+      const verified = yield* publishedRecord(cwd, stem, recording);
+      if (verified) return yield* settle(root, stem, recording, verified);
+    }
+    if ((yield* inspect(cwd, audioFile(stem))) !== "absent") {
+      // Only this recording may already be there; then its script is what is missing.
+      const identity = recording ? yield* publishedAudio(cwd, stem, recording) : null;
+      if (!recording || !identity)
+        return yield* failure(
+          "An MP3 already exists at this episode’s path. Move it aside or save the changed script as a new version.",
+        );
+      yield* saveScript(root, scriptFile(stem), transcript);
+      const restored = {
+        ...recording,
+        audioIdentity: identity,
+        state: readyState(recording.state, stem),
       };
-      const recordingEngine = reusable ? previous!.narrator : narrator;
-      const job: Active = {
-        record: {
-          format: 1,
-          scriptRevision,
-          transcriptRevision,
-          narrator: recordingEngine,
-          ...engineDetails(recordingEngine),
-          state,
-          speakers: reusable ? previous!.speakers : passages.map(({ speaker }) => speaker),
-          ...(reusable && previous?.audioRevision ? { audioRevision: previous.audioRevision } : {}),
-        },
-      };
-      yield* persist(cwd, relativePath, job.record);
-      running.set(key, job);
+      yield* persist(cwd, stem, restored);
+      yield* removeStages(cwd, stem);
+      yield* emitJob(root, stem, restored.versionId, restored.state);
+      return restored.state;
+    }
+    const staged = recording ? yield* readStaged(cwd, stem, recording) : null;
+    const narrator = staged ? recording!.narrator : yield* narratorFor;
+    // Publishing only saves audio already narrated; any synthesis needs a narrator from the caller.
+    if (!narrator)
+      return yield* failure("The staged MP3 is missing or belongs to a different script.");
+    if (!supportsPodcastLanguage(narrator.provider, narrator.language))
+      return yield* failure("This engine cannot narrate the episode language.");
+    const script = podcastScriptText(transcript);
+    if (!script || script.length > MAX_PODCAST_SCRIPT_CHARACTERS)
+      return yield* failure("The podcast script is empty or exceeds the narration limit.");
+    const passages = staged
+      ? []
+      : yield* Effect.try({
+          try: () => splitPodcastPassages(script, narrator.dual),
+          catch: (cause) =>
+            failure(cause instanceof Error ? cause.message : "The podcast script is invalid."),
+        });
+    if (!staged && !passages.length)
+      return yield* failure("The podcast script contains no spoken passages.");
+    yield* saveScript(root, scriptFile(stem), transcript);
 
-      const setState = Effect.fn("PodcastJobs.setState")(function* (
-        next: Partial<PodcastJobState>,
+    const state: PodcastJobState = staged
+      ? {
+          jobId: recording!.state.jobId,
+          phase: "queued",
+          completed: recording!.state.completed,
+          total: recording!.state.total,
+          audioStaged: true,
+        }
+      : { jobId: yield* random.uuidV4(), phase: "queued", completed: 0, total: passages.length };
+    const job: Active = {
+      record: {
+        format: 1,
+        ...(versionId ? { versionId } : {}),
+        transcriptRevision,
+        narrator,
+        state,
+        ...(staged ? { audioRevision: recording!.audioRevision! } : {}),
+      },
+    };
+    yield* persist(cwd, stem, job.record);
+    running.set(key, job);
+    yield* emitJob(root, stem, versionId, state);
+    // Superseded jobs' audio, and any a crash left before its record was replaced.
+    yield* removeStages(cwd, stem, state.jobId);
+
+    const release = () => {
+      if (running.get(key) === job) running.delete(key);
+    };
+    /** Saves the next state, then shows it; nothing after a cancel. Returns whether it applied. */
+    const transition = Effect.fn("PodcastJobs.transition")(
+      function* (
+        next: Partial<PodcastJobState> | ((state: PodcastJobState) => PodcastJobState),
+        fields: Partial<Record> = {},
       ) {
-        job.record = { ...job.record, state: { ...job.record.state, ...next } };
-        yield* persist(cwd, relativePath, job.record);
+        if (job.cancelled) return false;
+        const state =
+          typeof next === "function" ? next(job.record.state) : { ...job.record.state, ...next };
+        const record = { ...job.record, ...fields, state };
+        yield* persist(cwd, stem, record);
+        job.record = record;
+        // Whoever reacts to a finished job reads its record and may start the next one at once.
+        if (record.state.phase === "ready" || record.state.phase === "failed") release();
+        yield* emitJob(root, stem, versionId, record.state);
+        return true;
+      },
+      Effect.uninterruptible,
+      episodeLock(key),
+    );
+    // Live only: a restart reports the job interrupted whatever its progress.
+    const progress = (completed: number) =>
+      Effect.suspend(() => {
+        if (job.cancelled) return Effect.void;
+        job.record = { ...job.record, state: { ...job.record.state, completed } };
+        return emitJob(root, stem, versionId, job.record.state);
       });
-      const publish = Effect.fn("PodcastJobs.publish")(function* (audio: Uint8Array) {
-        if (job.cancelled) return;
-        job.record = { ...job.record, audioRevision: revisionForBytes(audio) };
-        yield* setState({ phase: "saving" });
-        if (!reusable)
-          yield* files.createBinaryFile({
-            cwd,
-            relativePath: stageFile(state.jobId),
-            bytes: audio,
-            rejectSymlinks: true,
-          });
-        yield* setState({ audioStaged: true });
-        if ((yield* inspect(cwd, scriptFile(stem), bytes(transcript))) !== "matching")
-          return yield* failure(
-            "The saved podcast script changed or moved during narration. Open the matching script to retry the save.",
-          );
-        const saved = yield* saveWorkspacePodcast(files, { cwd, stem, transcript, audio });
-        yield* setState({ phase: "ready", audioPath: saved.audioPath, audioStaged: false });
-        // The workspace delete stops at 1 MiB, so remove Scient's own staged copy here, and only
-        // while it still holds the audio just saved.
-        yield* Effect.gen(function* () {
-          const stage = stageFile(state.jobId);
-          if ((yield* inspect(cwd, stage, audio)) !== "matching") return;
-          const { absolutePath } = yield* files.resolveEntryPath({ cwd, relativePath: stage });
-          yield* fs.remove(absolutePath);
-        }).pipe(Effect.ignore);
-      }, Effect.uninterruptible);
-
-      const background = Effect.gen(function* () {
-        if (reusable) return yield* publish(reusable);
-        yield* setState({ phase: "narrating" });
-        const audio = yield* media.encode((consume) =>
-          Effect.forEach(
-            passages,
-            ({ text, speaker }, index) => {
-              const mapped = narrator.reverseVoices
-                ? speaker === "first"
-                  ? "second"
-                  : "first"
-                : speaker;
-              const voice = speaker === "first" ? narrator.phononVoice : narrator.secondPhononVoice;
-              return narratePodcastPassage(
-                providers,
-                cloud,
-                {
-                  projectId: input.projectId,
-                  engineId: narrator.engineId,
-                  provider: narrator.provider,
-                  language: narrator.language,
-                  text,
-                  speaker: mapped,
-                  ...(voice ? { phononVoice: voice } : {}),
-                },
-                agent,
-              ).pipe(
-                Effect.flatMap(({ audio }) => consume(audio)),
-                Effect.andThen(setState({ completed: index + 1 })),
-              );
-            },
-            { discard: true },
-          ),
+    const publish = Effect.fn("PodcastJobs.publish")(function* (audio: Uint8Array) {
+      const revision = job.record.audioRevision ?? (yield* audioRevision(audio));
+      // From here a cancel sees the job saving, until its final record is saved.
+      if (!(yield* transition({ phase: "saving" }, { audioRevision: revision }))) return;
+      if (!staged) yield* writeStage(cwd, stem, state.jobId, audio);
+      yield* transition({ audioStaged: true });
+      if ((yield* inspect(cwd, scriptFile(stem), bytes(transcript))) !== "matching")
+        return yield* failure(
+          "The saved podcast script changed or moved during narration. Open the matching script to retry the save.",
         );
-        yield* publish(audio);
-      }).pipe(
-        queue.withPermit,
-        Effect.catch((cause) =>
-          setState({
-            phase: "failed",
-            message: isNarrationError(cause)
-              ? cause.message
-              : "Could not publish the matching script and MP3. Check for conflicting files and retry.",
-            invalidScript: isPodcastScriptError(cause),
-          }).pipe(
-            Effect.tapError((error) => Effect.logWarning(error)),
-            Effect.ignore,
-          ),
+      yield* saveWorkspacePodcast(files, { cwd, stem, transcript, audio });
+      yield* emitEpisodes(root);
+      const { absolutePath } = yield* files
+        .resolveEntryPath({ cwd, relativePath: audioFile(stem) })
+        .pipe(Effect.mapError(() => failure("Could not check the saved podcast MP3.")));
+      const published = yield* hashedIdentity(absolutePath);
+      if (published?.revision !== revision)
+        return yield* failure("The saved podcast MP3 changed while it was being published.");
+      // Removed first: a crash before the record is saved still leaves a verifiable recording.
+      yield* removeStages(cwd, stem);
+      yield* transition((state) => readyState(state, stem), {
+        audioIdentity: published.identity,
+      });
+    }, Effect.uninterruptible);
+
+    const narrate = Effect.gen(function* () {
+      yield* transition({ phase: "narrating" });
+      return yield* media.encode((consume) =>
+        Effect.forEach(
+          passages,
+          ({ text, speaker }, index) => {
+            const mapped = narrator.reverseVoices
+              ? speaker === "first"
+                ? "second"
+                : "first"
+              : speaker;
+            const voice = speaker === "first" ? narrator.phononVoice : narrator.secondPhononVoice;
+            return narratePodcastPassage(
+              providers,
+              cloud,
+              {
+                projectId: root.projectId,
+                engineId: narrator.engineId,
+                provider: narrator.provider,
+                language: narrator.language,
+                text,
+                speaker: mapped,
+                ...(voice ? { phononVoice: voice } : {}),
+              },
+              agent,
+            ).pipe(
+              Effect.flatMap(({ audio }) => consume(audio)),
+              Effect.andThen(progress(index + 1)),
+            );
+          },
+          { discard: true },
         ),
-        Effect.ensuring(Effect.sync(() => running.delete(key))),
-        Effect.interruptible,
       );
-      job.fiber = yield* Effect.forkIn(background, scope);
-      return job.record.state;
-    },
-    admission.withPermit,
-    Effect.uninterruptible,
-  );
+    }).pipe(engineLane(narrator.engineId));
+
+    const background = (staged ? publish(staged) : Effect.flatMap(narrate, publish)).pipe(
+      Effect.catch((cause) =>
+        transition({
+          phase: "failed",
+          message: isNarrationError(cause)
+            ? cause.message
+            : "Could not publish the matching script and MP3. Check for conflicting files and retry.",
+          invalidScript: isPodcastScriptError(cause),
+        }).pipe(
+          Effect.tapError((error) => Effect.logWarning(error)),
+          Effect.ignore,
+        ),
+      ),
+      Effect.ensuring(Effect.sync(release)),
+      Effect.interruptible,
+    );
+    job.fiber = yield* Effect.forkIn(background, scope);
+    return state;
+  });
+
+  const startEpisode = Effect.fn("PodcastJobs.startEpisode")(function* (
+    projectId: ProjectId,
+    target: Target & { readonly transcript: string },
+    narratorFor: Effect.Effect<PodcastNarrationEngine | undefined, PodcastNarrationError>,
+    agent?: AccountSessionScope,
+  ) {
+    const root = yield* projectRoot(projectId);
+    return yield* start(root, target, narratorFor, agent).pipe(
+      Effect.uninterruptible,
+      episodeLock(episodeKey(root, target.stem)),
+    );
+  });
+
+  const execute = Effect.fn("PodcastJobs.execute")(function* (input: ProjectPodcastJobInput) {
+    if (input.action === "start")
+      return yield* startEpisode(input.projectId, input, Effect.succeed(input.narrator));
+    const root = yield* projectRoot(input.projectId);
+    return input.action === "status" ? yield* status(root, input) : yield* cancel(root, input);
+  });
+
+  const subscribe = Effect.fn("PodcastJobs.subscribe")(function* ({
+    projectId,
+  }: ProjectSubscribePodcastJobsInput) {
+    yield* projectRoot(projectId);
+    // Opens with `episodes`, so a client reconciles what it missed while disconnected.
+    const subscriber: Subscriber = {
+      jobs: new Map(),
+      episodes: true,
+      pending: Latch.makeUnsafe(true),
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const set = subscribers.get(projectId) ?? new Set();
+        set.add(subscriber);
+        subscribers.set(projectId, set);
+      }),
+      () =>
+        Effect.sync(() => {
+          const set = subscribers.get(projectId);
+          set?.delete(subscriber);
+          if (set?.size === 0) subscribers.delete(projectId);
+        }),
+    );
+    const next = Effect.gen(function* () {
+      yield* subscriber.pending.await;
+      subscriber.pending.closeUnsafe();
+      const batch: PodcastJobEvent[] = subscriber.episodes ? [{ type: "episodes" }] : [];
+      batch.push(...subscriber.jobs.values());
+      subscriber.episodes = false;
+      subscriber.jobs.clear();
+      return batch;
+    });
+    return Stream.fromEffectRepeat(next).pipe(Stream.flattenIterable);
+  });
 
   const readDocument = Effect.fn("PodcastJobs.readDocument")(function* (
     cwd: string,
@@ -535,9 +897,7 @@ const make = Effect.gen(function* () {
       script: document.script,
       focus: document.focus,
       language: document.settings.language,
-      speakers: document.settings.secondVoice ? 2 : 1,
-      voice: document.settings.voice,
-      ...(document.settings.secondVoice ? { secondVoice: document.settings.secondVoice } : {}),
+      speakers: document.settings.hosts,
       ...(document.settings.phononVoice ? { phononVoice: document.settings.phononVoice } : {}),
       ...(document.settings.secondPhononVoice
         ? { secondPhononVoice: document.settings.secondPhononVoice }
@@ -554,13 +914,13 @@ const make = Effect.gen(function* () {
     project: PodcastProject,
     { scriptPath }: typeof PodcastRead.Type,
   ) {
-    const cwd = yield* projectRoot(project);
+    const { cwd } = yield* projectRoot(project.projectId);
     const { document, file } = yield* readDocument(cwd, scriptPath);
     return describe(scriptPath, file.revision, document);
   });
 
   const saveVersion = Effect.fn("PodcastJobs.saveVersion")(function* (
-    cwd: string,
+    root: Root,
     title: string,
     document: PodcastDocument,
   ) {
@@ -571,7 +931,7 @@ const make = Effect.gen(function* () {
     const scriptPath = scriptFile(stem);
     const version = { ...document, episodeId: document.episodeId ?? id, scriptVersionId: id };
     const transcript = formatPodcastDocument(version);
-    yield* saveScript(cwd, scriptPath, transcript, true);
+    yield* saveScript(root, scriptPath, transcript, true);
     return describe(scriptPath, revisionForBytes(bytes(transcript)), version);
   });
 
@@ -579,7 +939,8 @@ const make = Effect.gen(function* () {
     project: PodcastProject,
     input: typeof PodcastCreate.Type,
   ) {
-    const cwd = yield* projectRoot(project);
+    const root = yield* projectRoot(project.projectId);
+    const { cwd } = root;
     const sources = [...new Set(input.sources ?? [])];
     for (const source of sources) {
       if (
@@ -603,7 +964,7 @@ const make = Effect.gen(function* () {
         );
       if (stat.type !== "File") return yield* failure("Select files as podcast sources.");
     }
-    return yield* saveVersion(cwd, input.title, {
+    return yield* saveVersion(root, input.title, {
       settings: episodeSettings(input, defaultEpisode),
       focus: input.focus ?? "",
       script: input.script,
@@ -616,13 +977,13 @@ const make = Effect.gen(function* () {
     project: PodcastProject,
     input: typeof PodcastEdit.Type,
   ) {
-    const cwd = yield* projectRoot(project);
-    const { document, file } = yield* readDocument(cwd, input.scriptPath);
+    const root = yield* projectRoot(project.projectId);
+    const { document, file } = yield* readDocument(root.cwd, input.scriptPath);
     if (file.revision !== input.revision)
       return yield* failure(
         "The podcast script changed. Read it again before saving a new version.",
       );
-    return yield* saveVersion(cwd, input.title ?? episodeTitle(stemFromScript(input.scriptPath)), {
+    return yield* saveVersion(root, input.title ?? episodeTitle(stemFromScript(input.scriptPath)), {
       ...document,
       settings: episodeSettings(input, document.settings),
       focus: input.focus ?? document.focus,
@@ -634,7 +995,7 @@ const make = Effect.gen(function* () {
     project: PodcastProject,
     input: typeof PodcastList.Type,
   ) {
-    const cwd = yield* projectRoot(project);
+    const { cwd } = yield* projectRoot(project.projectId);
     if ((yield* inspect(cwd, "Podcasts")) === "absent") return { episodes: [] };
     const directory = yield* files
       .withSettledWorkspaceRead({ cwd }, () =>
@@ -643,35 +1004,33 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(() => failure("Could not list the project’s Podcasts folder.")));
     if (!directory.complete)
       return yield* failure("Could not list all files in the project’s Podcasts folder.");
-    const filesByName = new Set(
+    const pairs = pairPodcastFiles(
       directory.entries.filter((entry) => entry.kind === "file").map((entry) => entry.name),
     );
-    const candidates = [
-      ...new Set(
-        [...filesByName]
-          .filter((name) => /\.(?:md|mp3)$/u.test(name))
-          .map((name) => name.slice(0, name.lastIndexOf("."))),
-      ),
-    ].sort();
     const offset = input.offset ?? 0;
-    const page = candidates.slice(offset, offset + (input.limit ?? 25));
-    const episodes: Array<(typeof PodcastListResult.Type.episodes)[number]> = [];
-    for (const stem of page) {
-      const scriptPath = scriptFile(stem);
-      const document =
-        filesByName.has(`${stem}.md`) &&
-        isPodcastRead({ scriptPath }) &&
-        (yield* readDocument(cwd, scriptPath).pipe(Effect.orElseSucceed(() => null)));
-      const audioFile = filesByName.has(`${stem}.mp3`) ? `Podcasts/${stem}.mp3` : undefined;
-      if (!document && !audioFile) continue;
-      episodes.push({
-        title: episodeTitle(stem),
-        ...(document ? { scriptPath } : {}),
-        ...(audioFile ? { audioFile } : {}),
-      });
-    }
+    const page = pairs.slice(offset, offset + (input.limit ?? 25));
+    const listed = yield* Effect.forEach(
+      page,
+      Effect.fnUntraced(function* (pair) {
+        const scriptPath = pair.script === undefined ? undefined : `Podcasts/${pair.script}`;
+        const document =
+          scriptPath !== undefined &&
+          isPodcastRead({ scriptPath }) &&
+          (yield* readDocument(cwd, scriptPath).pipe(Effect.orElseSucceed(() => null)));
+        if (!document && pair.audio === undefined) return null;
+        return {
+          title: episodeTitle(pair.stem),
+          ...(document ? { scriptPath } : {}),
+          ...(pair.audio === undefined ? {} : { audioFile: `Podcasts/${pair.audio}` }),
+        };
+      }),
+      { concurrency: 4 },
+    );
     const next = offset + page.length;
-    return { episodes, ...(next < candidates.length && page.length ? { nextOffset: next } : {}) };
+    return {
+      episodes: listed.filter((episode) => episode !== null),
+      ...(next < pairs.length && page.length ? { nextOffset: next } : {}),
+    };
   });
 
   /** The first Scient Agent signed in to Grok, as the podcast composer picks it. */
@@ -690,7 +1049,7 @@ const make = Effect.gen(function* () {
   ) {
     if (actor.projectId !== project.projectId)
       return yield* failure("The podcast project no longer matches the agent’s project.");
-    const cwd = yield* projectRoot(project);
+    const { cwd } = yield* projectRoot(project.projectId);
     const { document, file } = yield* readDocument(cwd, input.scriptPath);
     if (file.revision !== input.revision)
       return yield* failure("The podcast script changed. Read it again before narrating.");
@@ -698,51 +1057,44 @@ const make = Effect.gen(function* () {
       return yield* failure(
         "Save a new script version before starting a background job for this older podcast.",
       );
-    const target = {
-      ...project,
-      cwd,
-      stem: stemFromScript(input.scriptPath),
-      versionId: document.scriptVersionId,
-    };
-    if (input.retrySave) {
-      if (input.provider || input.engineId)
-        return yield* failure("Retry saving uses the staged recording’s original narrator.");
-      return yield* execute({ ...target, action: "retry-save", transcript: file.contents });
-    }
-    const provider = input.provider ?? "phonon";
-    const throughAgent = provider === "phonon" || provider === "grok";
-    if (!throughAgent && !input.engineId)
-      return yield* failure("Select a configured cloud engine to narrate this podcast.");
-    const engineId =
-      input.engineId ??
-      (provider === "grok"
-        ? yield* grokInstance
-        : (yield* providers.listInstances).find(
-            (instance) => instance.enabled && instance.narratePodcast,
-          )?.instanceId);
-    if (!engineId)
-      return yield* failure(
-        provider === "grok"
-          ? "Grok narration needs Scient Agent 0.2.0 or later on this project environment, signed in to Grok. Sign in under Settings."
-          : "Phonon is unavailable on this project environment. Connect a narrator in Settings.",
-      );
-    const { language, reverseVoices, secondVoice, phononVoice, secondPhononVoice } =
-      document.settings;
-    return yield* execute(
+    // Asked only when there is no matching staged audio to publish.
+    const narratorFor = Effect.gen(function* () {
+      const provider = input.provider ?? "phonon";
+      const throughAgent = provider === "phonon" || provider === "grok";
+      if (!throughAgent && !input.engineId)
+        return yield* failure("Select a configured cloud engine to narrate this podcast.");
+      const engineId =
+        input.engineId ??
+        (provider === "grok"
+          ? yield* grokInstance
+          : (yield* providers.listInstances).find(
+              (instance) => instance.enabled && instance.narratePodcast,
+            )?.instanceId);
+      if (!engineId)
+        return yield* failure(
+          provider === "grok"
+            ? "Grok narration needs Scient Agent 0.2.0 or later on this project environment, signed in to Grok. Sign in under Settings."
+            : "Phonon is unavailable on this project environment. Connect a narrator in Settings.",
+        );
+      const { language, reverseVoices, hosts, phononVoice, secondPhononVoice } = document.settings;
+      return {
+        provider,
+        engineId,
+        language,
+        dual: hosts === 2,
+        ...(reverseVoices ? { reverseVoices } : {}),
+        ...(phononVoice ? { phononVoice } : {}),
+        ...(secondPhononVoice ? { secondPhononVoice } : {}),
+      } satisfies PodcastNarrationEngine;
+    });
+    return yield* startEpisode(
+      project.projectId,
       {
-        ...target,
-        action: "start",
+        stem: stemFromScript(input.scriptPath),
+        versionId: document.scriptVersionId,
         transcript: file.contents,
-        narrator: {
-          provider,
-          engineId,
-          language,
-          dual: Boolean(secondVoice),
-          ...(reverseVoices ? { reverseVoices } : {}),
-          ...(phononVoice ? { phononVoice } : {}),
-          ...(secondPhononVoice ? { secondPhononVoice } : {}),
-        },
       },
+      narratorFor,
       { ...actor, unattended: true },
     );
   });
@@ -752,22 +1104,16 @@ const make = Effect.gen(function* () {
     action: "status" | "cancel",
     { scriptPath }: typeof PodcastRead.Type,
   ) {
-    const cwd = yield* projectRoot(project);
-    const { document } = yield* readDocument(cwd, scriptPath);
+    const root = yield* projectRoot(project.projectId);
+    const { document } = yield* readDocument(root.cwd, scriptPath);
     if (!document.scriptVersionId) return null;
-    return yield* execute({
-      ...project,
-      cwd,
-      action,
-      stem: stemFromScript(scriptPath),
-      versionId: document.scriptVersionId,
-    });
+    const target = { stem: stemFromScript(scriptPath), versionId: document.scriptVersionId };
+    return action === "status" ? yield* status(root, target) : yield* cancel(root, target);
   });
 
   return PodcastJobs.of({
-    execute: Effect.fn("PodcastJobs.executePanel")((input: ProjectPodcastJobInput) =>
-      execute(input),
-    ),
+    execute,
+    subscribe,
     create,
     edit,
     list,

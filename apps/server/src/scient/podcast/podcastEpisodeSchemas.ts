@@ -10,7 +10,8 @@ import {
 import { MAX_PODCAST_MINUTES } from "@t3tools/shared/podcastDocument";
 import * as Schema from "effect/Schema";
 
-export type PodcastProject = { readonly projectId: ProjectId; readonly cwd: string };
+/** Episodes live in the project's main workspace, whichever checkout asks. */
+export type PodcastProject = { readonly projectId: ProjectId };
 
 const scriptPath = Schema.String.check(
   Schema.isPattern(/^Podcasts\/[^<>:"/\\|?*\p{Cc}]{1,200}\.md$/u),
@@ -58,7 +59,6 @@ export const PodcastStart = Schema.Struct({
   revision,
   provider: Schema.optionalKey(PodcastNarrationEngine.fields.provider),
   engineId: Schema.optionalKey(PodcastNarrationEngine.fields.engineId),
-  retrySave: Schema.optionalKey(Schema.Literal(true)),
 });
 const PodcastListing = Schema.Struct({
   title: Schema.String,
@@ -79,8 +79,6 @@ export const PodcastEpisode = Schema.Struct({
   focus: Schema.String,
   language,
   speakers,
-  voice: Schema.String,
-  secondVoice: Schema.optionalKey(Schema.String),
   phononVoice: Schema.optionalKey(PhononPodcastVoice),
   secondPhononVoice: Schema.optionalKey(PhononPodcastVoice),
   reverseVoices: Schema.optionalKey(Schema.Literal(true)),

@@ -387,11 +387,11 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
-  ProjectSavePodcastInput,
   ProjectPodcastTextInput,
   ProjectPodcastJobInput,
   PodcastJobState,
-  ProjectSavePodcastResult,
+  PodcastJobEvent,
+  ProjectSubscribePodcastJobsInput,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -852,7 +852,7 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
-  projectsSavePodcast: "projects.savePodcast",
+  projectsSubscribePodcastJobs: "projects.subscribePodcastJobs",
   projectsPodcastText: "projects.podcastText",
   projectsPodcastJob: "projects.podcastJob",
   projectsMutate: "projects.mutate",
@@ -2237,10 +2237,11 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
-const WsProjectsSavePodcastRpc = Rpc.make(WS_METHODS.projectsSavePodcast, {
-  payload: ProjectSavePodcastInput,
-  success: ProjectSavePodcastResult,
-  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+const WsProjectsSubscribePodcastJobsRpc = Rpc.make(WS_METHODS.projectsSubscribePodcastJobs, {
+  payload: ProjectSubscribePodcastJobsInput,
+  success: PodcastJobEvent,
+  error: Schema.Union([PodcastNarrationError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsProjectsPodcastTextRpc = Rpc.make(WS_METHODS.projectsPodcastText, {
@@ -3473,7 +3474,7 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
-  WsProjectsSavePodcastRpc,
+  WsProjectsSubscribePodcastJobsRpc,
   WsProjectsPodcastTextRpc,
   WsProjectsPodcastJobRpc,
   WsProjectsRenameFileRpc,

@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./kokoroAssets": {
-      "types": "./src/kokoroAssets.ts",
-      "import": "./src/kokoroAssets.ts"
-    },
     "./podcastDocument": {
       "types": "./src/podcastDocument.ts",
       "import": "./src/podcastDocument.ts"
@@ -14,6 +10,10 @@
     "./podcastDialogue": {
       "types": "./src/podcastDialogue.ts",
       "import": "./src/podcastDialogue.ts"
+    },
+    "./podcastFiles": {
+      "types": "./src/podcastFiles.ts",
+      "import": "./src/podcastFiles.ts"
     },
     "./threadSectionCatalog": {
       "types": "./src/threadSectionCatalog.ts",

@@ -13,47 +13,6 @@ export type PodcastLibrarySource = { id: string; title: string };
 
 export const PODCAST_MP3_KBPS = 96;
 
-export const PODCAST_VOICES = {
-  af_heart: "Heart",
-  am_adam: "Adam",
-  af_bella: "Bella",
-  am_michael: "Michael",
-  bf_emma: "Emma",
-  bm_george: "George",
-  af_alloy: "Alloy",
-  af_aoede: "Aoede",
-  af_jessica: "Jessica",
-  af_kore: "Kore",
-  af_nicole: "Nicole",
-  af_nova: "Nova",
-  af_river: "River",
-  af_sarah: "Sarah",
-  af_sky: "Sky",
-  am_echo: "Echo",
-  am_eric: "Eric",
-  am_fenrir: "Fenrir",
-  am_liam: "Liam",
-  am_onyx: "Onyx",
-  am_puck: "Puck",
-  am_santa: "Santa",
-  bf_alice: "Alice",
-  bf_isabella: "Isabella",
-  bf_lily: "Lily",
-  bm_daniel: "Daniel",
-  bm_fable: "Fable",
-  bm_lewis: "Lewis",
-} as const;
-
-export type PodcastVoice = keyof typeof PODCAST_VOICES;
-export const DEFAULT_PODCAST_VOICES: readonly PodcastVoice[] = [
-  "af_heart",
-  "am_adam",
-  "af_bella",
-  "am_michael",
-  "bf_emma",
-  "bm_george",
-];
-
 export function podcastStemForTitle(title: string, versionId: string) {
   const safeTitle = title
     .normalize("NFC")
@@ -80,15 +39,14 @@ export function isTargetMinutes(value: string): value is `${number}` {
 }
 
 export const defaultEpisode = {
-  voice: "af_heart",
-  secondVoice: undefined,
+  hosts: 1,
   length: "20",
   language: "en",
   reviewFirst: false,
 } as const;
 export type EpisodeSettings = {
-  voice: PodcastVoice;
-  secondVoice: PodcastVoice | undefined;
+  /** Two hosts speak as `Host 1:` and `Host 2:` turns. */
+  hosts: 1 | 2;
   reverseVoices?: true;
   phononVoice?: PhononPodcastVoice;
   secondPhononVoice?: PhononPodcastVoice;
@@ -165,7 +123,6 @@ export function formatPodcastDocument(document: PodcastDocument) {
     "podcast: 1",
     ...Object.entries({
       ...settings,
-      secondVoice: settings.secondVoice ?? null,
       sources,
       library,
       focus,
@@ -200,7 +157,8 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
       fields.set(field[1]!, field[2]);
     }
   }
-  const voice = fields.get("voice");
+  const hosts = fields.get("hosts");
+  // Before `hosts`, a two-host document named a second voice.
   const secondVoice = fields.get("secondVoice");
   const phononVoice = PhononPodcastVoice.literals.find((id) => id === fields.get("phononVoice"));
   const secondPhononVoice = PhononPodcastVoice.literals.find(
@@ -222,12 +180,7 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
     typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
   if (
     fields.get("podcast") !== 1 ||
-    typeof voice !== "string" ||
-    !Object.hasOwn(PODCAST_VOICES, voice) ||
-    (secondVoice != null &&
-      (typeof secondVoice !== "string" ||
-        !Object.hasOwn(PODCAST_VOICES, secondVoice) ||
-        voice === secondVoice)) ||
+    (hosts !== undefined && hosts !== 1 && hosts !== 2) ||
     typeof length !== "string" ||
     !(["quick", "standard", "deep", "auto"].includes(length) || isTargetMinutes(length)) ||
     !language ||
@@ -245,8 +198,7 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
     ...(isId(scriptVersionId) ? { scriptVersionId } : {}),
     settings: {
       language,
-      voice: voice as EpisodeSettings["voice"],
-      secondVoice: (secondVoice ?? undefined) as EpisodeSettings["secondVoice"],
+      hosts: hosts === 2 || (hosts === undefined && typeof secondVoice === "string") ? 2 : 1,
       length: length as EpisodeSettings["length"],
       reviewFirst: fields.get("reviewFirst") === true,
       ...(fields.get("reverseVoices") === true ? { reverseVoices: true as const } : {}),

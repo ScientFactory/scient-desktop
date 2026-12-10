@@ -1,14 +1,16 @@
-import { ProjectWriteFileError, type ProjectSavePodcastInput } from "@t3tools/contracts";
+import { ProjectWriteFileError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Semaphore from "effect/Semaphore";
 import type { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import { workspaceEntryDisposition } from "../workspace/WorkspaceEntryPolicy.ts";
 
-const savePermit = Semaphore.makeUnsafe(1);
-
 export const saveWorkspacePodcast = Effect.fn("WorkspacePodcast.save")(function* (
   files: WorkspaceFileSystem["Service"],
-  input: ProjectSavePodcastInput,
+  input: {
+    readonly cwd: string;
+    readonly stem: string;
+    readonly transcript: string;
+    readonly audio: Uint8Array;
+  },
 ) {
   const { cwd, stem } = input;
   const audioPath = `Podcasts/${stem}.mp3`;
@@ -73,4 +75,4 @@ export const saveWorkspacePodcast = Effect.fn("WorkspacePodcast.save")(function*
       return yield* new ProjectWriteFileError({ cwd, relativePath, failure: "operation_failed" });
   }
   return { audioPath, transcriptPath };
-}, savePermit.withPermit);
+});

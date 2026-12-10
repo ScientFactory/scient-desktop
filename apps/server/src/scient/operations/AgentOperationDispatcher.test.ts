@@ -190,8 +190,8 @@ it.effect(
         resolver(() => Effect.die("Unexpected root resolution")),
       ),
       Layer.mock(PodcastJobs)({
-        list: ({ cwd }) => {
-          expect(cwd).toBe("/fixture/podcast-plan");
+        list: ({ projectId }) => {
+          expect(projectId).toBe("project");
           return Effect.succeed({ episodes: [] });
         },
         create: () => Effect.die("A read-only client must not create a file"),
