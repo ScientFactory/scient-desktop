@@ -242,6 +242,7 @@ export function projectInlineReferences(input: {
           if (citation.unit === "cells" || citation.unit === "rows") {
             // Cells have no page: the export gives their place in words, as for a Compute quote.
             const label = citation.unit === "cells" ? "Sheet quote" : "Table quote";
+            const place = `${document} · ${officeQuotePlace(citation)}`;
             return {
               label,
               image: false,
@@ -249,7 +250,8 @@ export function projectInlineReferences(input: {
                 _tag: "compute-excerpt",
                 id,
                 label,
-                place: `${document} · ${officeQuotePlace(citation)}`,
+                // Column names can each be as long as the export allows a whole place to be.
+                place: place.length > 4_096 ? `${place.slice(0, 4_095)}…` : place,
                 text: citation.text,
                 comment: citation.comment ?? null,
               },
