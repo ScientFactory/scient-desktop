@@ -28,7 +28,10 @@ export function providerInventoryScope(providers: ReadonlyArray<ServerProvider>)
   );
 }
 
-/** Missing retained snapshots mean eviction, not an authoritative empty plugin list. */
+/**
+ * Missing retained snapshots mean eviction, not an authoritative empty plugin list. Replies to
+ * concurrent reads land in any order, so an older scan never replaces a newer one.
+ */
 export function mergeProviderInventory(
   previous: ReadonlyArray<ServerProvider>,
   incoming: ReadonlyArray<ServerProvider>,
@@ -46,7 +49,10 @@ export function mergeProviderInventory(
         .map((snapshot) => [snapshot.cwd, snapshot]),
     );
     for (const snapshot of provider.workspaceSnapshots ?? []) {
-      if (roots.has(snapshot.cwd)) snapshots.set(snapshot.cwd, snapshot);
+      const held = snapshots.get(snapshot.cwd);
+      if (!roots.has(snapshot.cwd)) continue;
+      if (held && Date.parse(held.checkedAt) > Date.parse(snapshot.checkedAt)) continue;
+      snapshots.set(snapshot.cwd, snapshot);
     }
     return { ...provider, workspaceSnapshots: [...snapshots.values()] };
   });
@@ -75,27 +81,48 @@ function hasUnknownInventory(providers: ReadonlyArray<ServerProvider>, roots: Re
   );
 }
 
-/** One mounted page's serial request, retaining replies only for its project roots. */
+/** Per-workspace reads that may run at once; each scans one project root for one agent. */
+const READ_CONCURRENCY = 4;
+/** A complete inventory this recent is shown again on a revisit without reading it again. */
+export const PROVIDER_INVENTORY_REUSE_MS = 60_000;
+
+/** The last complete inventory of one page scope, kept across visits. */
+export interface RetainedProviderInventory {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  /** The last provider-store revision the inventory reflects. */
+  readonly revision: number | null | undefined;
+  readonly readAt: number;
+}
+
+/**
+ * One mounted page's request, retaining replies only for its project roots. Workspace reads run
+ * concurrently up to READ_CONCURRENCY; a recent retained inventory is shown without any read.
+ */
 export function createProviderInventoryRequest({
   roots,
   providerScope,
   read,
   publish,
+  retained,
+  retain,
+  now = Date.now,
 }: {
   readonly roots: ReadonlySet<string>;
   readonly providerScope?: string;
   readonly read: (input: RefreshInput) => Promise<ServerProviderUpdatedPayload>;
   readonly publish: (view: ProviderInventoryView) => void;
+  readonly retained?: RetainedProviderInventory | undefined;
+  readonly retain?: (inventory: RetainedProviderInventory) => void;
+  readonly now?: () => number;
 }) {
-  let providers: ReadonlyArray<ServerProvider> = [];
-  let received = false;
+  let providers: ReadonlyArray<ServerProvider> = retained?.providers ?? [];
+  let received = retained !== undefined;
   let disposed = false;
   let initial = true;
   let pending = false;
   let lastRevision: number | null | undefined;
   let running: Promise<void> | null = null;
   const errors = new Map<string, string>();
-
   const emit = (checking: boolean) => {
     if (disposed) return;
     publish({
@@ -111,8 +138,9 @@ export function createProviderInventoryRequest({
     });
   };
 
-  const fetch = async (target: RefreshInput) => {
-    if (disposed) return;
+  /** Whether this read answered. */
+  const fetch = async (target: RefreshInput): Promise<boolean> => {
+    if (disposed) return false;
     // Any full raw reply also observes revisions received before this request started.
     pending = false;
     const key = JSON.stringify([target.instanceId ?? null, target.cwd ?? null]);
@@ -123,62 +151,85 @@ export function createProviderInventoryRequest({
         refreshModels: false,
         refreshManagedRuntimeCatalog: false,
       });
-      if (disposed) return;
+      if (disposed) return false;
       // The config stream admits the replacement scope; this request cannot publish across it.
       if (
         providerScope !== undefined &&
         providerInventoryScope(reply.providers) !== providerScope
       ) {
         disposed = true;
-        return;
+        return false;
       }
       providers = mergeProviderInventory(providers, reply.providers, roots);
       received = true;
       errors.delete(key);
+      emit(true);
+      return true;
     } catch (error) {
-      if (disposed) return;
+      if (disposed) return false;
       const message = error instanceof Error ? error.message : "Could not read agent extensions.";
       errors.set(key, target.cwd ? `${target.cwd}: ${message}` : message);
+      emit(true);
+      return false;
     }
-    emit(true);
   };
 
   const drain = async () => {
     emit(true);
     // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- fetch clears pending and can dispose; refresh/dispose also update these flags while reads await.
     while (pending && !disposed) {
-      await fetch({});
-      if (initial && received && !disposed) {
+      const listed = await fetch({});
+      if (initial && listed && !disposed) {
         initial = false;
-        const instances = providers.filter((provider) => provider.enabled && provider.installed);
-        for (const provider of instances) {
-          for (const cwd of roots) {
-            if (disposed) return;
-            await fetch({ instanceId: provider.instanceId, cwd });
-          }
-        }
+        const targets = providers
+          .filter((provider) => provider.enabled && provider.installed)
+          .flatMap((provider) =>
+            [...roots].map((cwd) => ({ instanceId: provider.instanceId, cwd })),
+          );
+        let next = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(READ_CONCURRENCY, targets.length) }, async () => {
+            // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- workers share `next`; dispose sets `disposed` while reads await.
+            while (next < targets.length && !disposed) await fetch(targets[next++]!);
+          }),
+        );
       }
     }
+    if (!disposed && received && errors.size === 0)
+      retain?.({ providers, revision: lastRevision, readAt: now() });
     emit(false);
   };
 
-  const start = (): Promise<void> => {
+  const run = (): Promise<void> => {
     running ??= Promise.resolve()
       .then(drain)
       .finally(() => {
         running = null;
-        if (pending && !disposed) void start();
+        if (pending && !disposed) void run();
       });
     return running;
   };
 
+  const refresh = (revision: number | null): Promise<void> => {
+    if (disposed || revision === lastRevision) return running ?? Promise.resolve();
+    lastRevision = revision;
+    pending = true;
+    return run();
+  };
+
   return {
-    refresh(revision: number | null) {
-      if (disposed || revision === lastRevision) return running ?? Promise.resolve();
-      lastRevision = revision;
-      pending = true;
-      return start();
+    /** Shows a recent retained inventory as it is; otherwise reads everything again. */
+    start(): Promise<void> {
+      if (retained !== undefined && now() - retained.readAt < PROVIDER_INVENTORY_REUSE_MS) {
+        initial = false;
+        lastRevision = retained.revision;
+        emit(false);
+        return Promise.resolve();
+      }
+      return refresh(null);
     },
+    /** Reads again once per new provider-store revision. */
+    refresh,
     changesFailed(message: string | null) {
       if (message === null) errors.delete("changes");
       else errors.set("changes", message);
