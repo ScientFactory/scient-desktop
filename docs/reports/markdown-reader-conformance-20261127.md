@@ -105,10 +105,21 @@ Costs are estimated from reading the code, not measured.
    - The saved file loses its HTML for every reader. No test covers this yet.
    - Cause: the editor tokenizes with `html: false`, so the tags are plain text to it and are escaped when written back.
 2. **Raw HTML has three policies** [run].
-   - The editor shows it as source.
-   - The PDF export renders what its sanitizer allows: `<b>`, `<i>`, `<sub>`, `<sup>`, `<table>` blocks.
-   - Word turns `<br>` into a line break and removes other raw HTML, with a note except for comments. It keeps the text of inline tags, but an HTML `<table>` block disappears with its text.
-   - This is a product decision: show it as source, render it within the sanitizer, or drop it.
+   - The editor shows it as source: an inline tag as literal text (`A <b>x</b> word.`), an HTML block as a labelled source block.
+   - The PDF export renders the tags of GitHub's safe list, the default schema of rehype-sanitize (`<b>`, `<i>`, `<sub>`, `<sup>`, `<table>`, `<details>`, `<div>`, `<span>`…), without their `style` except Scient's font forms. It removes any other tag, keeps its text and adds an export note ("HTML <u> is not supported in exported documents and was left out.") [code]. `<u>` and `<mark>` are outside the list; a colour `style` on a `<span>` is removed without a note.
+   - Word turns `<br>` into a line break and removes all other raw HTML, with a note except for comments. It keeps the text of inline tags, but an HTML block such as `<table>` disappears with its text.
+   - Comments are literal text in the editor and hidden in the PDF export and in Word.
+
+   **The decision.** It concerns HTML that is not one of Scient's own forms (font spans, and in the first editing batch `<u>`, `<sub>`, `<sup>` and the small-caps span). Whatever is chosen, the file keeps its HTML (finding 1). Each policy applies to all three readers:
+
+   - **A. Source everywhere.** The editor is unchanged; the PDF export and Word print the tags as text. What is exported matches what the editor shows and nothing is lost, but exported documents show code, and what the PDF export renders today (`<b>`, HTML tables) would print as tags. Cost: small, in the two exports.
+   - **B. One shared list of tags, rendered everywhere.** In the editor, each listed tag becomes formatting the author can edit, as the first batch does for `<u>`, `<sub>` and `<sup>`; Word maps each one to its own formatting, as the first batch also does. Inline pairs such as `<b>` and `<i>` can reuse the first batch's shared tag reader; blocks such as `<table>` or `<details>` need new editor blocks. Best rendering, but every listed tag must be supported in three readers, and one more choice is needed: when a paragraph holding `<b>` is edited, keep `<b>` or write `**`. Cost: moderate for inline pairs, large for blocks.
+   - **C. Tags removed everywhere, text kept.** The PDF export and Word stay close to today (Word must keep the text of HTML blocks). The editor cannot remove tags without changing the file, so it keeps showing them as source and still differs from the exports. Formatting is lost, with a note. Cost: small.
+
+   Recommended: B for a short list, C for every other tag. The list holds Scient's own forms plus `<br>`, `<b>` and `<i>`, which agents write and the first batch's mechanism can read. Any other tag stays a source island in the editor, as the editor principles require ("Rich when possible, source when necessary"), and the exports keep its text with a note. The readers then agree on everything they render, and nothing is lost without a note. One consequence: the PDF export stops rendering tags outside the list, so an HTML table prints as plain text with a note.
+
+   Costs are estimated from reading the code, not measured.
+
 3. **The PDF export rewrites `\(…\)` in some places** [run].
    - In ``Fences ` ```math ` and `\(x\)` here.``, the PDF export shows the second code span as `$$x$$`. The editor shows `\(x\)`. Seen in `docs/internals/scient-math.md` and `docs/user/math-in-chat.md`.
    - `Value \(x\)2 here.` shows `$$x$$2` in the PDF export, text the author never wrote. The editor shows math.
@@ -121,7 +132,7 @@ Fixes for findings 1, 3 and 4 will follow in separate PRs.
 ## Recommendation
 
 1. **Before the colours batch, fix the escaping** (part 2, finding 1), on top of the first editing batch, which changes which tags the editor recognises. Each batch adds HTML that agents write with variants, so the risk grows with each one. The fix does not depend on the policy below: whatever the policy, the file keeps its HTML.
-2. **Before the colours batch, decide the raw-HTML policy** (part 2, finding 2).
+2. **Before the colours batch, decide the raw-HTML policy** (part 2, finding 2: three policies, B for a short list and C for the rest recommended).
 3. **Fix the PDF export's math defects** (part 2, findings 3 and 4).
 4. **Fix Word's backslash math directly** (option 1).
 5. **Do not move Word to the PDF export's parse now.** Once Word's backslash math is fixed directly, its own gains are the rare dollar misreads and future fixes shared with the PDF export, for a moderate cost and a hand-written format to maintain. The prototype shows it would work, changing only math on the measured corpora, so it stays available if Markdown-level divergences grow.
