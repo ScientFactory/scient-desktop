@@ -77,10 +77,12 @@ it("asks in chat about cells selected in a Hebrew sheet and reopens the attachme
   await screen.getByRole("tab", { name: "תוצאות" }).click();
   const grid = screen.getByRole("grid", { name: "תוצאות" });
   await expect.element(grid).toBeVisible();
-  // One cell offers nothing until it is right-clicked; Shift and the arrows select a block.
+  // An empty cell offers nothing; a cell with a value does, and Shift and the arrows take a block.
   grid.element().focus();
-  await userEvent.keyboard("{ArrowDown}");
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
   await expect.element(page.getByRole("button", { name: "Ask in chat" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowDown}");
+  await expect.element(page.getByRole("button", { name: "Ask in chat" })).toBeVisible();
   await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowDown}{/Shift}");
   await page.getByRole("button", { name: "Ask in chat", exact: true }).click();
   expect(citeText).toHaveBeenCalledOnce();

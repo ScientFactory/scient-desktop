@@ -101,9 +101,9 @@ it("asks in chat about rows of a sorted table with their column names, and selec
     await expect
       .element(screen.getByRole("columnheader", { name: /ממוצע/ }))
       .toHaveAttribute("aria-sort", "descending");
-    // The first row, sorted, is "שינה מלאה"; Shift and the arrows take two rows of two columns.
+    // A click on one cell offers it; Shift and the arrows then take two rows of two columns.
     await screen.getByText("שינה מלאה").click();
-    await expect.element(page.getByRole("button", { name: "Ask in chat" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Ask in chat" })).toBeVisible();
     await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
     await page.getByRole("button", { name: "Ask in chat", exact: true }).click();
   }

@@ -741,10 +741,11 @@ function SpreadsheetGrid(props: {
           });
         return;
       }
-      // SCIENT-FORK:START — a drag across cells, a Shift+click or a header offers Ask in chat.
+      // SCIENT-FORK:START — a click, a drag across cells, a Shift+click or a header offers Ask in
+      // chat for the selection.
       const dragged = drag;
       drag = false;
-      if (dragged && offersMany()) offer(event.clientX);
+      if (dragged) offer(event.clientX);
       // SCIENT-FORK:END
       const found = hit(event);
       if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
@@ -799,10 +800,6 @@ function SpreadsheetGrid(props: {
         });
     };
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
-    const offersMany = () => {
-      const selected = range();
-      return selected.bottom > selected.top || selected.right > selected.left;
-    };
     const offer = (anchorLeft: number | null) => {
       const offerQuote = quote.current;
       const used = layout.used;
@@ -891,9 +888,7 @@ function SpreadsheetGrid(props: {
         ),
       );
       reveal();
-      // SCIENT-FORK: a keyboard selection of several cells offers Ask in chat.
-      if (offersMany()) offer(null);
-      else quote.current?.(null);
+      offer(null); // SCIENT-FORK: a keyboard selection offers Ask in chat.
     };
     const cancel = (event: PointerEvent) => {
       if (resizing && event.pointerId !== resizing.pointerId) return;

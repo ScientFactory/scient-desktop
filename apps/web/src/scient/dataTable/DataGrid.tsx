@@ -492,7 +492,6 @@ export function DataGrid(props: DataGridProps) {
   // A Mac's Control+click opens the context menu, which keeps or replaces the selection itself.
   const controlClickMenu = (event: PointerEvent<HTMLElement>) =>
     props.onQuotable !== undefined && event.ctrlKey && isMacPlatform(navigator.platform);
-  const many = (area: Area) => area.bottom > area.top || area.right > area.left;
   const withdraw = useEffectEvent(() => props.onQuotable?.(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- withdraws this table's Ask in chat when it goes away
   useEffect(() => () => withdraw(), []);
@@ -541,7 +540,7 @@ export function DataGrid(props: DataGridProps) {
       const all = { top: 0, bottom: rowCount - 1, left: 0, right: columns.length - 1 };
       setAnchor({ row: 0, column: 0 });
       setFocus({ row: rowCount - 1, column: columns.length - 1 });
-      if (many(all)) offer(all, null);
+      offer(all, null);
       return;
     }
     const current = focus ?? { row: visibleRows.first, column: visibleColumns.first };
@@ -568,9 +567,7 @@ export function DataGrid(props: DataGridProps) {
     setAnchor(nextAnchor);
     setFocus(next);
     reveal(next);
-    const area = areaOf(nextAnchor, next);
-    if (many(area)) offer(area, null);
-    else props.onQuotable?.(null);
+    offer(areaOf(nextAnchor, next), null);
   };
 
   const selectCell = (cell: Cell, extend: boolean) => {
@@ -851,7 +848,7 @@ export function DataGrid(props: DataGridProps) {
         onPointerUp={(event) => {
           if (!selecting.current || event.button !== 0) return;
           selecting.current = false;
-          if (selection && many(selection)) offer(selection, event.clientX);
+          if (selection) offer(selection, event.clientX);
         }}
         onContextMenu={onContextMenu}
       >

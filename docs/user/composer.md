@@ -307,9 +307,9 @@ are writing cannot be quoted yet, as with a PDF.
 
 ## Quote spreadsheet cells or table rows
 
-Select cells by dragging, Shift+clicking, clicking a row header, or with Shift and the arrow keys,
-then choose **Ask in chat**. Right-click a cell, or press the menu key, to ask about a single cell
-or the current selection. A quote must fit in 8,000 characters.
+Click a cell, or select a block by dragging, Shift+clicking, clicking a row header, or with Shift
+and the arrow keys, then choose **Ask in chat**. Right-clicking a cell, or pressing the menu key,
+offers the same. A quote must fit in 8,000 characters.
 
 - **An Excel workbook attached to a sent message** opens as its sheets. The quote keeps the file,
   the sheet, the range (such as `Outcomes!B4:E12`) and the values as the sheet shows them, one row
