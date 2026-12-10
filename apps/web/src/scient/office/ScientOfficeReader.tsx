@@ -125,7 +125,9 @@ export function ScientOfficeReader(props: {
   const [focusRequest, setFocusRequest] = useState(0);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [checkingReferences, setCheckingReferences] = useState(false);
-  const checkable = file !== null && file.path.toLowerCase().endsWith(".docx") ? file : null;
+  // The reference check reads a workspace file; an attachment is not one.
+  const checkable =
+    file !== null && "path" in file && file.path.toLowerCase().endsWith(".docx") ? file : null;
   const quoted = reveal && reveal.page <= office.pages.length ? reveal : null;
   const revealed = useRef<typeof reveal>(null);
   const current = office.pages[Math.min(page, office.pages.length - 1)];

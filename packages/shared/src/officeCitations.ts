@@ -20,9 +20,12 @@ export const {
 
 /** "report.docx · Page 3" or "talk.pptx · Slide 3". */
 export function officeCitationPlaceLabel(citation: OfficeCitation): string {
-  const name = citation.path.slice(
-    Math.max(citation.path.lastIndexOf("/"), citation.path.lastIndexOf("\\")) + 1,
-  );
+  const name =
+    "attachment" in citation
+      ? citation.attachment.name
+      : citation.path.slice(
+          Math.max(citation.path.lastIndexOf("/"), citation.path.lastIndexOf("\\")) + 1,
+        );
   return `${name} · ${citation.unit === "slide" ? "Slide" : "Page"} ${citation.page}`;
 }
 
@@ -37,8 +40,9 @@ export function officeCitationForProvider(citation: OfficeCitation) {
   return {
     kind: "office" as const,
     environmentId: citation.environmentId,
-    workspaceRoot: citation.cwd,
-    path: citation.path,
+    ...("attachment" in citation
+      ? { attachment: citation.attachment.name }
+      : { workspaceRoot: citation.cwd, path: citation.path }),
     [citation.unit]: citation.page,
     text: citation.text,
     ...(citation.comment === undefined ? {} : { comment: citation.comment }),
@@ -46,4 +50,4 @@ export function officeCitationForProvider(citation: OfficeCitation) {
 }
 
 export const OFFICE_CITATION_PROVIDER_NOTE =
-  "Office quotes give text from a Word page or a PowerPoint slide as Scient's reader laid it out; the page number is the reader's, which can differ from Word's. Read the file itself for its full text. The file may have changed since the quote was taken.";
+  "Office quotes give text from a Word page or a PowerPoint slide as Scient's reader laid it out; the page number is the reader's, which can differ from Word's. Read the file itself for its full text; a quote naming an attachment is from a file attached to this conversation. The file may have changed since the quote was taken.";

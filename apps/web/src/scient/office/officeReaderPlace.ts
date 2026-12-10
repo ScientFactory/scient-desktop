@@ -14,7 +14,11 @@ const LIMIT = 100;
 const places = new Map<string, OfficeReaderPlace>();
 
 export const officeReaderPlaceKey = (file: OfficeFile) =>
-  JSON.stringify([file.citeThread.environmentId, file.cwd, file.path]);
+  JSON.stringify(
+    "attachment" in file
+      ? [file.citeThread.environmentId, "attachment", file.attachment.id]
+      : [file.citeThread.environmentId, file.cwd, file.path],
+  );
 
 export const officeReaderPlace = (key: string) => places.get(key);
 

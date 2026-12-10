@@ -298,10 +298,12 @@ and what happens when the PDF has changed.
 
 ## Quote a Word page or slide
 
-Select text on a Word page or a PowerPoint slide in the file viewer and choose **Ask in
-chat**. The quote keeps the file, the page or slide number and the text; its chip reopens the
-file at that page with the quote marked. The page number is the one Scient's viewer shows,
-which can differ from Word's own pagination. Text in a slide's pictures cannot be selected.
+Select text on a Word page or a PowerPoint slide in the file viewer, or in a Word or PowerPoint
+file attached to a sent message, and choose **Ask in chat**. The quote keeps the file, the page
+or slide number and the text; its chip reopens the file, or the attachment, at that page with the
+quote marked. The page number is the one Scient's viewer shows, which can differ from Word's own
+pagination. Text in a slide's pictures cannot be selected. An attachment still in the message you
+are writing cannot be quoted yet, as with a PDF.
 
 ## Quote an assistant response
 

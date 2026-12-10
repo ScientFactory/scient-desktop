@@ -2,6 +2,7 @@ import { PdfTarget } from "@scientfactory/document-artifacts";
 import * as Schema from "effect/Schema";
 import { AssistantCitation } from "./assistantCitations.ts";
 import { EnvironmentId, ThreadId, NonNegativeInt } from "./baseSchemas.ts";
+import { ChatAttachmentId } from "./chatAttachment.ts";
 
 const Offset = NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
 const Path = Schema.String.check(
@@ -112,26 +113,40 @@ export const ComputeCitation = Schema.Struct({
 }).check(Schema.makeFilter((value) => value.end > value.start && value.text.trim().length > 0));
 export type ComputeCitation = typeof ComputeCitation.Type;
 
-/**
- * A quote from a Word page or a PowerPoint slide, as the Office reader shows it: the file, the page
- * or slide it was on, and the text with what surrounds it there. Its positions are the reader's,
- * not the file's: an Office file's text lives in compressed XML.
- */
-export const OfficeCitation = Schema.Struct({
+const officeQuoteFields = {
   kind: Schema.Literal("office"),
   version: Schema.Literal(1),
   environmentId: EnvironmentId.check(Schema.isMaxLength(512)),
   threadId: ThreadId.check(Schema.isMaxLength(512)),
-  cwd: WorkspaceRoot,
-  path: Path,
   unit: Schema.Literals(["page", "slide"]),
   page: Offset.check(Schema.isGreaterThan(0)),
   text: AssistantCitation.fields.text,
   comment: AssistantCitation.fields.comment,
   prefix: AssistantCitation.fields.prefix,
   suffix: AssistantCitation.fields.suffix,
-}).check(Schema.makeFilter((value) => value.text.trim().length > 0));
+};
+
+/**
+ * A quote from a Word page or a PowerPoint slide, as the Office reader shows it: the file, the page
+ * or slide it was on, and the text with what surrounds it there. Its positions are the reader's,
+ * not the file's: an Office file's text lives in compressed XML. The file is a workspace file, or
+ * a chat attachment sent to the quote's thread.
+ */
+export const OfficeCitation = Schema.Union([
+  Schema.Struct({ ...officeQuoteFields, cwd: WorkspaceRoot, path: Path }),
+  Schema.Struct({
+    ...officeQuoteFields,
+    attachment: Schema.Struct({
+      id: ChatAttachmentId,
+      name: Path.check(Schema.isMaxLength(255)),
+      mimeType: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100)),
+      /** Lets a quote reopen the attachment with its real size. */
+      sizeBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    }),
+  }),
+]).check(Schema.makeFilter((value) => value.text.trim().length > 0));
 export type OfficeCitation = typeof OfficeCitation.Type;
+export type OfficeAttachmentCitation = Extract<OfficeCitation, { readonly attachment: unknown }>;
 
 export type ComposerCitation =
   | AssistantCitation
