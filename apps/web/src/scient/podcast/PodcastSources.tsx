@@ -335,10 +335,7 @@ type SourceUse =
   | (Pick<PodcastSourceResult, "pdfPages" | "pdfFileName"> & { status?: "abstract" })
   | void;
 /** A read source; using it spends the shared writing budget, so uses run in source order. */
-type LoadedSource = { name: string; details: SourceDetails } & (
-  | { use: () => Promise<SourceUse> }
-  | { error: unknown }
-);
+type LoadedSource = { name: string; details: SourceDetails; use: () => Promise<SourceUse> };
 /** Sources are read a few at a time. */
 const SOURCE_READ_CONCURRENCY = 4;
 const WRITING_BUDGET = 195_000;
@@ -425,24 +422,27 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
     ): Promise<() => Promise<SourceUse>> => {
       const record = await readScientSource(environmentId, { root: cwd, sourceId: source.id });
       const attachment = record.attachments.find((item) => item.kind === "pdf");
-      const preview = attachment
+      // A failed preview still falls back to the abstract when the entry is used.
+      const readPdf = attachment
         ? await readScientSourceAttachmentPreview(environmentId, {
             root: cwd,
             sourceId: source.id,
             attachmentId: attachment.attachmentId,
           }).then(
-            (value) => ({ url: value.url }),
-            (error: unknown) => ({ error }),
+            ({ url }) =>
+              async () => ({
+                ...(await addPdf(source.title, url)),
+                pdfFileName: attachment.fileName,
+              }),
+            (error: unknown) => async (): Promise<never> => {
+              throw error;
+            },
           )
         : undefined;
       return async () => {
-        if (attachment && preview) {
+        if (readPdf) {
           try {
-            if ("error" in preview) throw preview.error;
-            return {
-              ...(await addPdf(source.title, preview.url)),
-              pdfFileName: attachment.fileName,
-            };
+            return await readPdf();
           } catch (error) {
             signal.throwIfAborted();
             if (!record.abstract?.trim()) throw error;
@@ -474,7 +474,13 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
           Effect.promise(async (): Promise<LoadedSource> =>
             load().then(
               (use) => ({ name, details, use }),
-              (error: unknown) => ({ name, details, error }),
+              (error: unknown) => ({
+                name,
+                details,
+                use: async () => {
+                  throw error;
+                },
+              }),
             ),
           ),
         { concurrency: SOURCE_READ_CONCURRENCY },
@@ -484,12 +490,10 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
       signal.throwIfAborted();
       throw error;
     });
-    for (const source of loaded) {
+    for (const { name, details, use } of loaded) {
       signal.throwIfAborted();
-      const { name, details } = source;
       try {
-        if ("error" in source) throw source.error;
-        const result = await source.use();
+        const result = await use();
         signal.throwIfAborted();
         report.push({ name, status: "ready", ...result, ...details });
       } catch (error) {
