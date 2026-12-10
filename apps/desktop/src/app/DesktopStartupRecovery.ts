@@ -19,12 +19,12 @@ import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts"
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
+// SCIENT-FORK:START — the file name lives where startup timing reads it without this module's graph.
+import { LAST_STARTED_VERSION_FILE } from "../scient/startupTiming/lastStartedVersionFile.ts";
+// SCIENT-FORK:END
 
 // SCIENT-FORK: Scient releases, not the upstream project releases.
 const RELEASES_URL = "https://github.com/ScientFactory/scient-desktop/releases";
-// SCIENT-FORK:START — exported for startup timing, which reads the previous started version.
-export const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
-// SCIENT-FORK:END
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
